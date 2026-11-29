@@ -1,12 +1,12 @@
 # Favorites & Updates
 
-> [中文](Favorites.md) · English | Part of the [Usage Guide](Usage-EN.md) series
+> [中文](Favorites) · English | Part of the [Usage Guide](Usage-EN) series
 
 ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID replacement management.
 
 ## Favorites (#/favorites)
 
-- **Prerequisites**: Requires configured ExHentai cookies (see [Usage Guide: Cookie Setup](Usage-EN.md#configuring-exhentai-cookies) or [Settings](Settings-EN.md) → ExHentai; stored encrypted in the database). Without cookies, checks will fail and cannot read favorite contents or covers.
+- **Prerequisites**: Requires configured ExHentai cookies (see [Usage Guide: Cookie Setup](Usage-EN#configuring-exhentai-cookies) or [Settings](Settings-EN) → ExHentai; stored encrypted in the database). Without cookies, checks will fail and cannot read favorite contents or covers.
 - **Overview & Basic Controls**:
   - Lists the 10 ExHentai favorite folders (folders 0–9), displaying cloud count, local count, and disk usage; a progress ring appears beside the folder name while a check is running. If the cloud counts page cannot be parsed, that result is treated as unknown (never as 0), the list falls back to the recorded cloud count, and the unknown result is cached only briefly before retrying.
   - **Sync folder names**: Pulls cloud custom folder names from ExHentai.
@@ -24,7 +24,7 @@ ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID
   - **Search & Sorting**: Top toolbar provides real-time title filtering; supports multi-criteria sorting by first added date, last added date (default), posted date, title, and file size.
   - **Filtering**: Supports All, Local only, and Cloud only state filters; provides a collapsible advanced filter panel (local star rating, page count range, file size, posted date, uploader, image quality, language, and local lists).
   - **Select All & Move**: Toolbar provides "Select All" for currently rendered cards (scroll down to load new cards and click again to merge into selection); supports batch moving to other favorite folders (folders 0–9), syncing local records after ExHentai cloud confirmation succeeds.
-  - **Views and tags**: A favorite folder uses the same card, list-row, and table components as the Library, so it also offers grid / list / table switching with a per-page memory. Tag counts, click-to-filter (`tags=ns:name&tag_mode=and`), long-press / right-click "copy raw text", and UI-language switching follow the same rules as [Browsing & Library → Tag display and interaction](Library-EN.md#tag-display-and-interaction).
+  - **Views and tags**: A favorite folder uses the same card, list-row, and table components as the Library, so it also offers grid / list / table switching with a per-page memory. Tag counts, click-to-filter (`tags=ns:name&tag_mode=and`), long-press / right-click "copy raw text", and UI-language switching follow the same rules as [Browsing & Library → Tag display and interaction](Library-EN#tag-display-and-interaction).
 - **Batch Download & Original Upgrade Rules**:
 
 | Action Button | Quality Rule | Uningested Gallery (Not in Library) | Ingested Gallery (Already Local) |
@@ -33,7 +33,7 @@ ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID
 | **Download selected original** | Forces page-by-page original quality | Enqueues normally | Skipped if local copy is already original; enqueues page-by-page original upgrade if local copy is resample/unknown, deleting superseded copies (including CBZ) upon ingest |
 | **Archive download selected** | Tier (original or resample) chosen in cost preview popup | Enqueues normally | Skipped if local copy is already original; triggers archive original upgrade if local copy is non-original and original tier is selected, deleting old copy upon ingest; skipped if resample tier is selected |
 
-For official archive channel cost previews, Range resumption, and fallback policies, see [Download Management → Archive Downloads (ExHentai Archive)](Downloads-EN.md#archive-downloads-exhentai-archive).
+For official archive channel cost previews, Range resumption, and fallback policies, see [Download Management → Archive Downloads (ExHentai Archive)](Downloads-EN#archive-downloads-exhentai-archive).
 
 ## Favorite duplicates (#/duplicates/favorites)
 
@@ -76,7 +76,7 @@ For official archive channel cost previews, Range resumption, and fallback polic
   When "Archive large favorites on scheduled scan" is enabled:
   - Candidates filtered by automatic checks batch-fetch total page counts in advance.
   - Items with page counts exceeding the "archive page threshold" (set to 0 for all galleries) switch automatically to ExHentai official archive full package downloads (quality tier follows "Archive quality"), while galleries below threshold continue page-by-page.
-  - If page count fetching fails, it falls back safely to page-by-page download; if the official archive channel cannot obtain the specified tier package, it defaults to page-by-page download (fallback toggleable in Settings; see [Download Management](Downloads-EN.md)).
+  - If page count fetching fails, it falls back safely to page-by-page download; if the official archive channel cannot obtain the specified tier package, it defaults to page-by-page download (fallback toggleable in Settings; see [Download Management](Downloads-EN)).
 
 ## The Three Modes
 

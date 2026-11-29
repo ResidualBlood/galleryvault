@@ -1,27 +1,27 @@
 **📖 GalleryVault**
-- [首页](Home.md) · [English](Home-EN.md)
+- [首页](Home) · [English](Home-EN)
 
 **开始**
-- [入门](Usage.md) · [Usage](Usage-EN.md)
-- [功能特性](Features.md) · [Features](Features-EN.md)
-- [兼容格式](Compatibility.md) · [Compatibility](Compatibility-EN.md)
-- [界面截图](Screenshots.md) · [Screenshots](Screenshots-EN.md)
+- [入门](Usage) · [Usage](Usage-EN)
+- [功能特性](Features) · [Features](Features-EN)
+- [兼容格式](Compatibility) · [Compatibility](Compatibility-EN)
+- [界面截图](Screenshots) · [Screenshots](Screenshots-EN)
 
 **使用**
-- [浏览与库](Library.md) · [Library](Library-EN.md)
-- [在线阅读](Online-Reading.md) · [Online Reading](Online-Reading-EN.md)
-- [阅读](Reading.md) · [Reading](Reading-EN.md)
-- [下载](Downloads.md) · [Downloads](Downloads-EN.md)
-- [收藏与更新](Favorites.md) · [Favorites](Favorites-EN.md)
-- [库维护](Manage.md) · [Manage](Manage-EN.md)
-- [设置](Settings.md) · [Settings](Settings-EN.md)
+- [浏览与库](Library) · [Library](Library-EN)
+- [在线阅读](Online-Reading) · [Online Reading](Online-Reading-EN)
+- [阅读](Reading) · [Reading](Reading-EN)
+- [下载](Downloads) · [Downloads](Downloads-EN)
+- [收藏与更新](Favorites) · [Favorites](Favorites-EN)
+- [库维护](Manage) · [Manage](Manage-EN)
+- [设置](Settings) · [Settings](Settings-EN)
 
 **运维**
-- [部署](Deployment.md) · [Deployment](Deployment-EN.md)
-- [备份与恢复](Backup.md) · [Backup](Backup-EN.md)
-- [静态加密](Encryption.md) · [Encryption](Encryption-EN.md)
-- [常见问题](FAQ.md) · [FAQ](FAQ-EN.md)
+- [部署](Deployment) · [Deployment](Deployment-EN)
+- [备份与恢复](Backup) · [Backup](Backup-EN)
+- [静态加密](Encryption) · [Encryption](Encryption-EN)
+- [常见问题](FAQ) · [FAQ](FAQ-EN)
 
 **开发**
-- [前端开发与构建](Frontend-Development.md) · [Frontend Development](Frontend-Development-EN.md)
+- [前端开发与构建](Frontend-Development) · [Frontend Development](Frontend-Development-EN)
 - [后端开发指南](https://github.com/ResidualBlood/galleryvault/wiki/Development) · [API 参考](https://github.com/ResidualBlood/galleryvault/wiki/API)

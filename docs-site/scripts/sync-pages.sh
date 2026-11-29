@@ -26,6 +26,10 @@ cp "$BACKEND_DOCS/DEVELOPMENT.md" "$DST_DIR/Development.md" 2>/dev/null || true
 # Landing page: the Chinese Home page serves as the site index.
 cp "$SRC_DIR/Home.md" "$DST_DIR/index.md"
 
+# docs/wiki links pages by bare name (the GitHub wiki convention); VitePress
+# resolves links as files, so put the .md extension back in the site copy.
+python3 "$REPO_ROOT/docs-site/scripts/wiki-links-to-md.py" "$DST_DIR"
+
 # Escape bare angle brackets (`<host>`, `<gid>` …) so VitePress renders them
 # as text instead of parsing them as (broken) HTML.
 python3 "$REPO_ROOT/docs-site/scripts/escape-bare-html.py" "$DST_DIR"

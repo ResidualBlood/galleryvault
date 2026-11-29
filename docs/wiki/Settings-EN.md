@@ -1,6 +1,6 @@
 # Settings
 
-> [中文](Settings.md) · English | Part of the [Usage](Usage-EN.md) series
+> [中文](Settings) · English | Part of the [Usage](Usage-EN) series
 
 Settings groups, save rules, per-group fields, OPDS, Telegram Bot, and which operations need network access.
 
@@ -47,14 +47,14 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Reading mode | `gv_reader_mode` | Single-page LTR / RTL, double-page, double-page RTL, webtoon; quick switch stays in the reader. |
 | Image fit | `gv_reader_fit` | Fit height / width / original; the old frontend kept this in memory only, now it persists per device. |
 | Slideshow interval | `gv_slideshow_interval` | Seconds; shared by the reader and the gallery detail page. |
-| Online image channel | `gv_online_image_mode` | `direct` (default: the browser fetches from H@H, no server image quota) / `proxy` (server proxy, enabled per device only when direct fails). See [Online Reading](Online-Reading-EN.md#reader-and-the-two-image-channels). |
+| Online image channel | `gv_online_image_mode` | `direct` (default: the browser fetches from H@H, no server image quota) / `proxy` (server proxy, enabled per device only when direct fails). See [Online Reading](Online-Reading-EN#reader-and-the-two-image-channels). |
 
 ### 3. E-Hentai site & network
 
 | Setting | Parameter / field | Notes and defaults |
 | :--- | :--- | :--- |
 | ExHentai base URL | `exhentai_base_url` | Only `exhentai.org` / `e-hentai.org` and their subdomains. |
-| Cookie authentication | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | Verified with “Test login”; fields are write-only and the status is exposed as `exhentai_cookie_configured`. See [Usage → ExHentai cookie setup](Usage-EN.md#configuring-exhentai-cookies). |
+| Cookie authentication | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | Verified with “Test login”; fields are write-only and the status is exposed as `exhentai_cookie_configured`. See [Usage → ExHentai cookie setup](Usage-EN#configuring-exhentai-cookies). |
 | Connectivity probe | Periodic | At startup and every 30 minutes; invalid cookie / no ExHentai access / banned IP shows a dismissible warning banner (network failures do not), and clicking it opens Settings. |
 | Network proxy | `http_proxy` / `socks5_proxy` | Mutually exclusive; filling both is rejected. |
 | Use H@H nodes | `use_hah` | Whether EH requests carry the H@H preference (`uh` cookie), deciding whether images come from H@H nodes or the main site. |
@@ -108,7 +108,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 
 | Setting | Parameter / values | Notes and constraints |
 | :--- | :--- | :--- |
-| Cold storage roots | `archive_roots` | One path per line (e.g. `/archive`); empty disables archiving, and the legacy `cold_storage_root` becomes a single entry. Mounting and capacity balancing: [Deployment → Tiered storage](Deployment-EN.md#2-tiered-storage--multi-disk-mounting). |
+| Cold storage roots | `archive_roots` | One path per line (e.g. `/archive`); empty disables archiving, and the legacy `cold_storage_root` becomes a single entry. Mounting and capacity balancing: [Deployment → Tiered storage](Deployment-EN#2-tiered-storage--multi-disk-mounting). |
 | Automatic archiving | `auto_archive_downloads` | Off by default. |
 | Delete source after archiving | `archive_delete_source` | Off by default. |
 | Cold archive limits | Fixed | A single volume holds **500 pages and 2 GiB** (AND); beyond that a cold directory is created instead of one CBZ. CBZ path `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz` with `.galleryvault.json` inside. Entry point: **Manage → Cold archive** (`#/archive`). |
@@ -153,7 +153,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Session lifetime | `galleryvault_session`<br>`galleryvault_csrf` | Default 30 days (`2592000` s, controlled by `auth_session_ttl`); changing the password or resetting the signing key invalidates existing sessions. |
 | Security confirmation | Current password / explicit confirmation | Changing login required, trusted proxies, download root, or library roots needs the admin password, or an explicit confirmation when no password is configured (otherwise `428`). |
 | Login protection | `429` / `Retry-After` | Five consecutive failures start exponential backoff (5 s up to 15 min); a separate per-IP limit allows 10 attempts per minute. Counters are per process and reset on restart. |
-| Companion script API token | Generate / revoke | Bearer authentication for the companion userscript. Plaintext is shown once (`POST /api/auth/api-token`); `GET` reports configured state and creation time; `DELETE` revokes immediately. Only a logged-in session may manage it — a Bearer token cannot create or revoke tokens. See [Online Reading → Companion script](Online-Reading-EN.md#companion-script-optional-zero-server-quota). |
+| Companion script API token | Generate / revoke | Bearer authentication for the companion userscript. Plaintext is shown once (`POST /api/auth/api-token`); `GET` reports configured state and creation time; `DELETE` revokes immediately. Only a logged-in session may manage it — a Bearer token cannot create or revoke tokens. See [Online Reading → Companion script](Online-Reading-EN#companion-script-optional-zero-server-quota). |
 | Logout | — | Clears the session cookie; also available in the top bar. |
 
 ### 12. Integrations

@@ -1,8 +1,8 @@
 # Usage Guide
 
-> [中文](Usage.md) · English
+> [中文](Usage) · English
 >
-> **Direct Chapters**: [Browsing & Library](Library-EN.md) · [Gallery Details & Reader](Reading-EN.md) · [Download Management](Downloads-EN.md) · [Favorites & Updates](Favorites-EN.md) · [Library Maintenance](Manage-EN.md) · [Settings](Settings-EN.md)
+> **Direct Chapters**: [Browsing & Library](Library-EN) · [Gallery Details & Reader](Reading-EN) · [Download Management](Downloads-EN) · [Favorites & Updates](Favorites-EN) · [Library Maintenance](Manage-EN) · [Settings](Settings-EN)
 
 GalleryVault is a single-page application built on hash routing (for example, `#/library`, `#/gallery/7`). Page transitions and interactions are driven entirely by the frontend; page refreshes and browser forward/back navigation operate without requesting a new HTML document. Stale responses that arrive during a view transition are discarded and never overwrite the new view.
 
@@ -36,10 +36,10 @@ Completed steps receive a checkmark indicator. Click "Finish setup" to enter the
 For a new deployment, the recommended initial sequence is:
 
 1. **Configure Cookies (optional)**: Enter ExHentai cookies in the wizard or Settings, and verify reachability with "Test login".
-2. **Check favorites to sync metadata**: Open [Favorites & Updates](Favorites-EN.md) (`#/favorites`) and click "Check all folders" to cache cloud gallery metadata and covers into the local database.
-3. **Scan the library**: Place existing archives and directories into the `./library` mount, then click "Scan library" in [Browsing & Library](Library-EN.md). The system indexes archives by matching them against cached cloud metadata.
-4. **Clean up duplicates**: Open [Library Maintenance](Manage-EN.md) → Duplicate Copies (`#/duplicates`) to resolve identical GID archives across multiple paths. Use Favorite Duplicates (`#/duplicates/favorites`; legacy route `#/favorites/manage` remains functional) to inspect multi-version galleries.
-5. **Daily usage and reading**: Enable desired favorite folders and set them to "Incremental download"; see [Gallery Details & Reader](Reading-EN.md) for reading instructions. Navigating into the reader from search results preserves filtering context.
+2. **Check favorites to sync metadata**: Open [Favorites & Updates](Favorites-EN) (`#/favorites`) and click "Check all folders" to cache cloud gallery metadata and covers into the local database.
+3. **Scan the library**: Place existing archives and directories into the `./library` mount, then click "Scan library" in [Browsing & Library](Library-EN). The system indexes archives by matching them against cached cloud metadata.
+4. **Clean up duplicates**: Open [Library Maintenance](Manage-EN) → Duplicate Copies (`#/duplicates`) to resolve identical GID archives across multiple paths. Use Favorite Duplicates (`#/duplicates/favorites`; legacy route `#/favorites/manage` remains functional) to inspect multi-version galleries.
+5. **Daily usage and reading**: Enable desired favorite folders and set them to "Incremental download"; see [Gallery Details & Reader](Reading-EN) for reading instructions. Navigating into the reader from search results preserves filtering context.
 
 ## Configuring ExHentai Cookies
 
@@ -54,7 +54,7 @@ Connecting with ExHentai, synchronizing favorite folders, fetching tags, or down
      - `ipb_pass_hash`: Password hash (32-character hexadecimal string);
      - `igneous`: Secret access token required for `exhentai.org` (generated only for accounts with sadpanda access permissions).
 2. **Enter Credentials**:
-   - Navigate to step 2 of the `#/welcome` wizard or open the **ExHentai** section in [Settings](Settings-EN.md) (`#/settings`);
+   - Navigate to step 2 of the `#/welcome` wizard or open the **ExHentai** section in [Settings](Settings-EN) (`#/settings`);
    - Keep the base URL default `https://exhentai.org` (or switch to `https://e-hentai.org` if your account lacks sadpanda clearance; only official domains and their subdomains are accepted);
    - Enter the three fields; saved cookies are masked and never echoed back in plain text.
 3. **Connectivity Verification & Health Probes**:
@@ -62,8 +62,8 @@ Connecting with ExHentai, synchronizing favorite folders, fetching tags, or down
    - The service automatically runs a probe on startup and every 30 minutes thereafter;
    - Expired cookies, missing clearance, or an IP ban show a dismissible warning banner at the top (network failures do not); clicking it opens Settings to update credentials.
 
-> **Security Note**: Cookies are sensitive credentials. Never commit them to version control, public documentation, or share them. The system supports AES-256-GCM database encryption at rest via the `ENCRYPTION_KEY` environment variable (see [Encryption at Rest](Encryption-EN.md)).
+> **Security Note**: Cookies are sensitive credentials. Never commit them to version control, public documentation, or share them. The system supports AES-256-GCM database encryption at rest via the `ENCRYPTION_KEY` environment variable (see [Encryption at Rest](Encryption-EN)).
 
 ## Documentation Chapters
 
-Per-module details are in the sidebar chapters: [Browsing & Library](Library-EN.md), [Online Reading](Online-Reading-EN.md), [Reading](Reading-EN.md), [Downloads](Downloads-EN.md), [Favorites & Updates](Favorites-EN.md), [Library Maintenance](Manage-EN.md), [Settings](Settings-EN.md).
+Per-module details are in the sidebar chapters: [Browsing & Library](Library-EN), [Online Reading](Online-Reading-EN), [Reading](Reading-EN), [Downloads](Downloads-EN), [Favorites & Updates](Favorites-EN), [Library Maintenance](Manage-EN), [Settings](Settings-EN).

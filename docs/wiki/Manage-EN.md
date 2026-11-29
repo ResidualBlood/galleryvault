@@ -1,6 +1,6 @@
 # Library Maintenance
 
-> [中文](Manage.md) · English | Part of the [Usage Guide](Usage-EN.md) series
+> [中文](Manage) · English | Part of the [Usage Guide](Usage-EN) series
 
 Manage in the top bar is a group heading (not clickable); its first item is Updates (`#/updates`), with Recycle Bin (`#/recycle`) as a sibling. Maintenance tabs: **Recycle**, **Duplicate copies**, **Favorite duplicates**, **Cross-GID**, **Integrity**, **Cold archive**. Logs are under the pinned Logs entry (`#/logs`).
 
@@ -52,7 +52,7 @@ Aggregates local library galleries with cloud favorites across distinct GIDs to 
 
 ## Cold archive (#/archive)
 
-- Manage tab `#/archive`. First configure `archive_roots` under **Settings → Archive & cold storage** (container paths, one per line) and mount the volumes in Compose. Storage topology and path rules are detailed in [Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN.md#2-tiered-storage--multi-disk-mounting).
+- Manage tab `#/archive`. First configure `archive_roots` under **Settings → Archive & cold storage** (container paths, one per line) and mount the volumes in Compose. Storage topology and path rules are detailed in [Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting).
 - **Start archive**: Packs ingested galleries into CBZ, selecting the archive root with the most free space. Target path: `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz`. `.galleryvault.json` and `ComicInfo.xml` are packaged inside the archive. Volumes are capped at 500 pages and 2GiB; galleries exceeding these limits are packed into `{cold}/dir/{hh}/{ii}/{gid}/` directories. Click **Cancel archive** to stop a running task.
 - **Purge archived sources**: After a valid CBZ is generated on cold storage, deletes matching unpacked folders in the hot download directory. Skips tasks in `pending` or `downloading` state. The same action is available in the Settings storage panel; task progress can be monitored in `#/logs`.
 - Without configured archive roots or explicit user trigger, the system does not automatically pack archives or delete source files.

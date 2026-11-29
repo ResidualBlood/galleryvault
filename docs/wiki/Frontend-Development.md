@@ -1,6 +1,6 @@
 # 前端开发与构建
 
-> 中文 · [English](Frontend-Development-EN.md)
+> 中文 · [English](Frontend-Development-EN)
 
 前端架构、开发 / 构建 / 测试命令、设计规范入口，以及在线阅读与伴侣脚本的实现要点。
 
@@ -108,13 +108,13 @@ npm run e2e:real      # Playwright 打真实测试环境（GV_E2E_BASE）
 - 解析结果服务端缓存 10 分钟（H@H 签名 15 分钟），过期或加载失败重新解析；失败自动换节点重试 2 次，仍失败则提示改用代理或在官方页打开。
 - 图片额度耗尽（509 / 429）停止预载并展示配额，不循环重试。
 - CSP 的 `img-src` 放开 `ehgt.org`、`*.hath.network:*` 与 EH 站点，`connect-src` 仍为 `'self'`；`scripts/check-dist.mjs` 会拒绝外部脚本、`eval` 与外部请求目标。
-- 用户侧说明见 [在线阅读](Online-Reading.md)。
+- 用户侧说明见 [在线阅读](Online-Reading)。
 
 ## API token 与伴侣脚本
 
 - 设置页「账户与安全」提供生成 / 撤销 API token；明文只返回一次，数据库只存哈希。撤销后使用该 token 的脚本立即失效。
 - Bearer 只允许访问白名单端点：会话状态、`GET /api/eh/status`、收藏夹分类、添加 / 移除收藏、创建 / 查询下载任务；其余接口返回 `403`。带会话 Cookie 的请求仍走 CSRF 校验，Bearer 与 Cookie 混用不豁免。
-- 脚本只在官方画廊页注入面板，不读取 EH Cookie；地址与 token 通过脚本管理器存储。安装与隐私说明见 [在线阅读 → 伴侣脚本](Online-Reading.md#伴侣脚本可选增强零服务端额度)。
+- 脚本只在官方画廊页注入面板，不读取 EH Cookie；地址与 token 通过脚本管理器存储。安装与隐私说明见 [在线阅读 → 伴侣脚本](Online-Reading#伴侣脚本可选增强零服务端额度)。
 
 ## 图标、基础组件与设计参考
 

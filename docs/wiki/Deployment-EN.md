@@ -1,6 +1,6 @@
 # Deployment Guide
 
-> [中文](Deployment.md) · **English**
+> [中文](Deployment) · **English**
 
 How to deploy GalleryVault with Docker Compose, plus reverse proxy, storage, and permission notes.
 
@@ -98,7 +98,7 @@ To mount multiple storage pools on your NAS, use existing download directories a
    - In *Settings → Archive & cold storage → Cold storage roots*, enter multiple archive mount paths (one per line, e.g. `/archive1` and `/archive2`).
    - **Dynamic Space Balancing**: A cold archive task checks free space across configured roots via `statvfs` and writes to the root where available space ≥ estimated size × 1.2 and free space is greatest.
 4. **Naming Standards & Volume Limits**:
-   - Naming conventions, UTF-8 byte boundary truncation, and temporary suffix rules are detailed in [Compatibility and Scope → Graceful Degradation & Fallback](Compatibility-EN.md#graceful-degradation--fallback).
+   - Naming conventions, UTF-8 byte boundary truncation, and temporary suffix rules are detailed in [Compatibility and Scope → Graceful Degradation & Fallback](Compatibility-EN#graceful-degradation--fallback).
    - Single-volume threshold is **500 pages and 2GiB** (packaged as CBZ only when both limits are respected). Exceeding either limit results in a directory-based cold archive rather than a multi-volume CBZ.
 5. **Safe Source Purge (`purge-archived-sources`)**:
    - After galleries are archived to cold storage, click **Purge archived sources** in *Settings → Storage* (`POST /api/system/purge-archived-sources`).

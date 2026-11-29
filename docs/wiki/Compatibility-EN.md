@@ -1,6 +1,6 @@
 # Compatibility and Scope
 
-> [中文](Compatibility.md) · **English**
+> [中文](Compatibility) · **English**
 
 GalleryVault reads export directories and metadata from common Ehviewer-family clients, plus CBZ / CBR / 7z / PDF and OPDS.
 
@@ -169,7 +169,7 @@ Reader Compatibility & Scanner Backfill:
      | Staging Suffix Headroom | 12 bytes | Reserved for intermediate state file `.cbz.partial` |
      | Intermediate Directory Name | 247 bytes | Applies to directory paths across storage levels |
 
-     When generating or renaming CBZ archives, the system applies these UTF-8 byte boundary truncation rules to prevent filesystem `[Errno 36] File name too long` errors. Existing archives with overlong names can be repaired using the script detailed in [Deployment Guide → Offline Maintenance & Repair Utilities](Deployment-EN.md#offline-maintenance--repair-utilities).
+     When generating or renaming CBZ archives, the system applies these UTF-8 byte boundary truncation rules to prevent filesystem `[Errno 36] File name too long` errors. Existing archives with overlong names can be repaired using the script detailed in [Deployment Guide → Offline Maintenance & Repair Utilities](Deployment-EN#offline-maintenance--repair-utilities).
 3. **Galleries without a GID**:
    - Fully browsable and readable locally, with support for star ratings and custom reading lists.
    - Without a persistent GID, these entries cannot participate in cloud sync, re-upload update tracking, or cross-GID duplicate resolution.

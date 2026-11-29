@@ -1,6 +1,6 @@
 # 系统设置
 
-> 中文 · [English](Settings-EN.md) | 属于 [使用指南](Usage.md) 系列
+> 中文 · [English](Settings-EN) | 属于 [使用指南](Usage) 系列
 
 设置分组、保存规则、各分组字段、OPDS、Telegram Bot，以及哪些操作需要访问网络。
 
@@ -47,14 +47,14 @@
 | 阅读模式 | `gv_reader_mode` | 单页 LTR / RTL、双页、双页 RTL、条漫；阅读器内保留快捷切换。 |
 | 图片适配 | `gv_reader_fit` | 适高 / 适宽 / 原始尺寸；旧版仅存在内存，新版持久化到本设备。 |
 | 幻灯片间隔 | `gv_slideshow_interval` | 秒；阅读器与画廊详情共用同一来源。 |
-| 在线取图通道 | `gv_online_image_mode` | `direct`（默认，浏览器直连 H@H，不占服务端图片额度）/ `proxy`（服务器代理，仅本机无法直连时按设备开启）。详见 [在线阅读](Online-Reading.md#阅读器与两种取图模式)。 |
+| 在线取图通道 | `gv_online_image_mode` | `direct`（默认，浏览器直连 H@H，不占服务端图片额度）/ `proxy`（服务器代理，仅本机无法直连时按设备开启）。详见 [在线阅读](Online-Reading#阅读器与两种取图模式)。 |
 
 ### 3. E-Hentai 站点与网络
 
 | 设置项 | 参数 / 字段 | 说明与默认值 |
 | :--- | :--- | :--- |
 | ExHentai 基础 URL | `exhentai_base_url` | 仅支持 `exhentai.org` / `e-hentai.org` 或其子域。 |
-| Cookie 认证 | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | 配置后通过「测试登录」验证，字段只写不回显；状态由 `exhentai_cookie_configured` 表示。获取流程见 [入门向导与 Cookie 配置](Usage.md#配置-exhentai-cookie)。 |
+| Cookie 认证 | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | 配置后通过「测试登录」验证，字段只写不回显；状态由 `exhentai_cookie_configured` 表示。获取流程见 [入门向导与 Cookie 配置](Usage#配置-exhentai-cookie)。 |
 | 连通性探活 | 周期探活 | 启动时探活，之后每 30 分钟检查一次；Cookie 失效、无里站权限或 IP 封禁显示可关闭的警告横幅（网络失败不显示），点击横幅进入设置页。 |
 | 网络代理 | `http_proxy` / `socks5_proxy` | 二选一，同时填写会被拒绝。 |
 | 使用 H@H 节点 | `use_hah` | 向 EH 请求时是否附带 H@H 偏好（`uh` cookie），影响图片由 H@H 节点还是主站提供。 |
@@ -108,7 +108,7 @@
 
 | 设置项 | 参数 / 取值 | 说明与约束 |
 | :--- | :--- | :--- |
-| 冷存储目录 | `archive_roots` | 多行路径（如 `/archive`）；留空不启用，旧配置 `cold_storage_root` 自动转为单项。挂载与容量均衡见 [部署指南 → 冷热分层存储](Deployment.md#2-冷热分层存储多盘挂载与归档规则)。 |
+| 冷存储目录 | `archive_roots` | 多行路径（如 `/archive`）；留空不启用，旧配置 `cold_storage_root` 自动转为单项。挂载与容量均衡见 [部署指南 → 冷热分层存储](Deployment#2-冷热分层存储多盘挂载与归档规则)。 |
 | 自动归档 | `auto_archive_downloads` | 默认关闭。 |
 | 归档后删除源 | `archive_delete_source` | 默认关闭。 |
 | 冷归档规格 | 限制规格 | 单卷上限 **500 页且 2GiB**（取 AND），超限生成冷目录而非单卷 CBZ；CBZ 路径 `{cold}/cbz/{hh}/{ii}/{gid}-{DB 英文标题}.cbz`，内含 `.galleryvault.json`。操作入口在 **管理 → 冷库归档**（`#/archive`）。 |
@@ -153,7 +153,7 @@
 | 会话时长 | `galleryvault_session`<br>`galleryvault_csrf` | 默认 30 天（`2592000` 秒，由 `auth_session_ttl` 控制）；修改密码或重置签名密钥后现存会话立即失效。 |
 | 安全确认 | 当前密码 / 显式确认 | 修改「需要登录」「可信代理」「下载根目录」「库根目录」需当前管理员密码；未配置密码时需一次显式确认（否则 `428`）。 |
 | 登录保护 | `429` / `Retry-After` | 连续失败 5 次后按指数退避（5 秒起，最长 15 分钟）；另有每 IP 每分钟 10 次的独立限速。计数在进程内，多进程各自计数，重启清零。 |
-| 伴侣脚本 API token | 生成 / 撤销 | 用于伴侣用户脚本的 Bearer 认证。明文只显示一次（`POST /api/auth/api-token`），`GET` 只返回是否已配置与创建时间，`DELETE` 立即撤销。只能在已登录会话中管理，Bearer 不能生成或撤销 token。安装见 [在线阅读 → 伴侣脚本](Online-Reading.md#伴侣脚本可选增强零服务端额度)。 |
+| 伴侣脚本 API token | 生成 / 撤销 | 用于伴侣用户脚本的 Bearer 认证。明文只显示一次（`POST /api/auth/api-token`），`GET` 只返回是否已配置与创建时间，`DELETE` 立即撤销。只能在已登录会话中管理，Bearer 不能生成或撤销 token。安装见 [在线阅读 → 伴侣脚本](Online-Reading#伴侣脚本可选增强零服务端额度)。 |
 | 登出 | — | 清除会话 Cookie；顶栏同时提供入口。 |
 
 ### 12. 集成

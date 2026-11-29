@@ -1,6 +1,6 @@
 # Frontend Development & Build
 
-> [中文](Frontend-Development.md) · English
+> [中文](Frontend-Development) · English
 
 Frontend architecture, development / build / test commands, the design-spec entry points, and how online reading and the companion script are implemented.
 
@@ -108,13 +108,13 @@ By default the server does not relay image bytes: the backend resolves a time-li
 - Resolved URLs are cached server-side for 10 minutes (H@H signatures live 15 minutes); expiry or a load failure triggers a re-resolve, and a failure is retried on another node twice before the UI offers proxy / official page.
 - Exhausted image quota (509 / 429) stops preloading and shows usage instead of retrying in a loop.
 - CSP `img-src` allows `ehgt.org`, `*.hath.network:*`, and the EH sites; `connect-src` stays `'self'`. `scripts/check-dist.mjs` rejects external scripts, `eval`, and external request targets.
-- User-facing behaviour: [Online Reading](Online-Reading-EN.md).
+- User-facing behaviour: [Online Reading](Online-Reading-EN).
 
 ## API token and companion script
 
 - Settings → Account & security can generate / revoke the API token; plaintext is returned once and only a hash is stored. Revoking invalidates scripts using that token immediately.
 - The Bearer token is restricted to a whitelist: session state, `GET /api/eh/status`, favorite categories, add / remove favorite, create / query download tasks; everything else returns `403`. Requests with a session cookie still go through CSRF checks, and mixing Bearer with a cookie does not grant an exemption.
-- The script only injects a panel on official gallery pages and reads no EH cookies; address and token live in the script manager. Install and privacy notes: [Online Reading → Companion script](Online-Reading-EN.md#companion-script-optional-zero-server-quota).
+- The script only injects a panel on official gallery pages and reads no EH cookies; address and token live in the script manager. Install and privacy notes: [Online Reading → Companion script](Online-Reading-EN#companion-script-optional-zero-server-quota).
 
 ## Icons, base components, and design references
 

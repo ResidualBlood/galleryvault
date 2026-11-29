@@ -1,6 +1,6 @@
 # Download Management
 
-> [中文](Downloads.md) · English | Part of the [Usage Guide](Usage-EN.md) series
+> [中文](Downloads) · English | Part of the [Usage Guide](Usage-EN) series
 
 Download queue, retries, and ExHentai's official zip archive channel.
 

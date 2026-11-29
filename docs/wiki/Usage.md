@@ -1,8 +1,8 @@
 # 使用指南
 
-> 中文 · [English](Usage-EN.md)
+> 中文 · [English](Usage-EN)
 >
-> **分册直达**：[浏览与库](Library.md) · [画廊详情与阅读](Reading.md) · [下载管理](Downloads.md) · [收藏与更新](Favorites.md) · [库维护](Manage.md) · [系统设置](Settings.md)
+> **分册直达**：[浏览与库](Library) · [画廊详情与阅读](Reading) · [下载管理](Downloads) · [收藏与更新](Favorites) · [库维护](Manage) · [系统设置](Settings)
 
 GalleryVault 是基于 hash 路由的单页应用（例如 `#/library`、`#/gallery/7`）。页面切换与交互由前端驱动，页面刷新与历史前进/后退操作无需重新请求 HTML。页面切换期间到达的过期响应会被丢弃，不会覆盖新视图内容。
 
@@ -36,10 +36,10 @@ GalleryVault 是基于 hash 路由的单页应用（例如 `#/library`、`#/gall
 初次部署建议按以下顺序开展配置与管理：
 
 1. **配置 Cookie（可选）**：在向导或系统设置中录入 ExHentai Cookie，并通过「测试登录」确认连通正常。
-2. **检查收藏夹同步元数据**：前往 [收藏与更新](Favorites.md)（`#/favorites`），执行「立即检查所有」，将云端画廊元数据与封面缓存至本地数据库。
-3. **扫描本地库**：将已有本子与归档置于 `./library` 挂载目录，在 [浏览与库](Library.md) 点击「扫描库」。系统会结合已缓存的云端元数据识别画廊建立索引。
-4. **清理重复副本**：前往 [库维护](Manage.md) 的「重复副本」（`#/duplicates`）处理相同 GID 的多路径归档；使用「收藏夹重复」（`#/duplicates/favorites`，旧路由 `#/favorites/manage` 仍可用）排查同作品多版本。
-5. **日常使用与阅读**：在收藏夹中启用目标文件夹并设置为「增量下载」；阅读操作参见 [画廊详情与阅读](Reading.md)。从搜索结果进入阅读器时，筛选上下文会自动保持。
+2. **检查收藏夹同步元数据**：前往 [收藏与更新](Favorites)（`#/favorites`），执行「立即检查所有」，将云端画廊元数据与封面缓存至本地数据库。
+3. **扫描本地库**：将已有本子与归档置于 `./library` 挂载目录，在 [浏览与库](Library) 点击「扫描库」。系统会结合已缓存的云端元数据识别画廊建立索引。
+4. **清理重复副本**：前往 [库维护](Manage) 的「重复副本」（`#/duplicates`）处理相同 GID 的多路径归档；使用「收藏夹重复」（`#/duplicates/favorites`，旧路由 `#/favorites/manage` 仍可用）排查同作品多版本。
+5. **日常使用与阅读**：在收藏夹中启用目标文件夹并设置为「增量下载」；阅读操作参见 [画廊详情与阅读](Reading)。从搜索结果进入阅读器时，筛选上下文会自动保持。
 
 ## 配置 ExHentai Cookie
 
@@ -54,7 +54,7 @@ GalleryVault 是基于 hash 路由的单页应用（例如 `#/library`、`#/gall
      - `ipb_pass_hash`：密码哈希（32 位字符串）；
      - `igneous`：里站专属访问凭据（访问 `exhentai.org` 必填；仅拥有里站权限的账号会生成该字段）。
 2. **录入系统**：
-   - 在 `#/welcome` 向导第二步，或进入 [系统设置](Settings.md)（`#/settings`）的 **ExHentai** 配置区；
+   - 在 `#/welcome` 向导第二步，或进入 [系统设置](Settings)（`#/settings`）的 **ExHentai** 配置区；
    - 基础 URL 保持默认 `https://exhentai.org`（若账号无里站权限可改为 `https://e-hentai.org`；系统限制仅允许输入官方域名及其子域）；
    - 依次填入对应的三个字段；Cookie 在前端提交保存后不会回显凭据明文。
 3. **连通性验证与探活**：
@@ -62,8 +62,8 @@ GalleryVault 是基于 hash 路由的单页应用（例如 `#/library`、`#/gall
    - 服务启动时会自动执行探活检测，运行中每 30 分钟轮询检测一次；
    - Cookie 失效、缺少里站权限或 IP 封禁时，顶栏显示可关闭的警告横幅（网络失败不显示），点击横幅前往设置页更新凭据。
 
-> **安全提示**：Cookie 属于敏感凭据，请切勿将其写入仓库正文、公开文档或分享给他人。系统支持配置环境变量 `ENCRYPTION_KEY` 进行数据库静态加密保护（详见 [静态加密](Encryption.md)）。
+> **安全提示**：Cookie 属于敏感凭据，请切勿将其写入仓库正文、公开文档或分享给他人。系统支持配置环境变量 `ENCRYPTION_KEY` 进行数据库静态加密保护（详见 [静态加密](Encryption)）。
 
 ## 文档分册目录
 
-各功能模块的详细说明见左侧导航对应分册：[浏览与库](Library.md)、[在线阅读](Online-Reading.md)、[阅读](Reading.md)、[下载](Downloads.md)、[收藏与更新](Favorites.md)、[库维护](Manage.md)、[系统设置](Settings.md)。
+各功能模块的详细说明见左侧导航对应分册：[浏览与库](Library)、[在线阅读](Online-Reading)、[阅读](Reading)、[下载](Downloads)、[收藏与更新](Favorites)、[库维护](Manage)、[系统设置](Settings)。

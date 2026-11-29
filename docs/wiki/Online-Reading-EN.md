@@ -1,6 +1,6 @@
 # Online Reading
 
-> [中文](Online-Reading.md) · English | Part of the [Usage](Usage-EN.md) series
+> [中文](Online-Reading) · English | Part of the [Usage](Usage-EN) series
 
 Browse ExHentai galleries online and read them while keeping server-side EH image usage at zero.
 
@@ -39,7 +39,7 @@ The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “re
 - Resolved URLs are cached server-side for 10 minutes (the H@H signature lives 15 minutes); an expired or failed image is resolved again, and a failure is retried twice on another node.
 - Still failing: the page offers “use the server proxy on this device” and “open on the official page”; the reader never falls back silently.
 - Image quota exhausted (509 / 429): preloading pauses and shows quota usage; it resumes afterwards instead of retrying in a loop.
-- Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN.md).
+- Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN).
 
 ## Privacy and network
 
@@ -87,7 +87,7 @@ Mobile support is best-effort; desktop Tampermonkey / Violentmonkey is the suppo
 
 ## See also
 
-- Settings groups and the network catalog: [Settings](Settings-EN.md)
-- Online list and local library: [Library](Library-EN.md)
-- Reader layouts and shortcuts: [Gallery detail & reading](Reading-EN.md)
-- Download queue and archive: [Downloads](Downloads-EN.md)
+- Settings groups and the network catalog: [Settings](Settings-EN)
+- Online list and local library: [Library](Library-EN)
+- Reader layouts and shortcuts: [Gallery detail & reading](Reading-EN)
+- Download queue and archive: [Downloads](Downloads-EN)

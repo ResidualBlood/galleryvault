@@ -1,6 +1,6 @@
 # 部署指南
 
-> **中文** · [English](Deployment-EN.md)
+> **中文** · [English](Deployment-EN)
 
 本文说明如何用 Docker Compose 部署 GalleryVault，以及反向代理、存储与权限相关配置。
 
@@ -98,7 +98,7 @@ docker compose up -d
    - 在「系统设置 → 归档与冷存储 → 冷存储目录」中填写多个冷存储挂载点（每行一个路径，例如 `/archive1` 与 `/archive2`）。
    - **动态空间均衡**：冷归档任务通过 `statvfs` 检查各 `archive_roots` 的剩余空间，写入剩余空间 ≥ 预估体积 × 1.2 且空闲空间最多的挂载目录。
 4. **命名规范与单卷规格**：
-   - 归档文件名与目录名规范、UTF-8 字节截断及临时后缀缓冲规则详见 [兼容性与格式规范 → 格式降级与容错处理](Compatibility.md#格式降级与容错处理)。
+   - 归档文件名与目录名规范、UTF-8 字节截断及临时后缀缓冲规则详见 [兼容性与格式规范 → 格式降级与容错处理](Compatibility#格式降级与容错处理)。
    - 单卷上限为 **500 页且 2GiB**（两项指标均未超出才打包为 CBZ）；超出任一限制时打成冷目录，不打成多卷 CBZ。
 5. **安全反向清理已归档源目录 (`purge-archived-sources`)**：
    - 当画廊在冷存储目录成功归档后，可在「系统设置 → 存储面板」点击「清理已归档源目录」（调用 `POST /api/system/purge-archived-sources`）。

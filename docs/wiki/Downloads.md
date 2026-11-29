@@ -1,6 +1,6 @@
 # 下载管理
 
-> 中文 · [English](Downloads-EN.md) | 属于 [使用指南](Usage.md) 系列
+> 中文 · [English](Downloads-EN) | 属于 [使用指南](Usage) 系列
 
 下载队列、重试，以及 ExHentai 官方 zip 归档通道。
 
