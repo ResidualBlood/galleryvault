@@ -4,7 +4,7 @@
 
 - 更新日期：2026-11-29
 - 当前分支 / HEAD：`dev`（文档巡检精简批次合入后，未 push）
-- 最近完成批次（来源 git log / HANDOFF）：
+- 最近完成批次（来源 git log / CHANGELOG / 决策）：
   - 文档巡检精简：全仓文档对照代码校正、删空壳/手维护 yaml、wiki 前端开发页改名、CHANGELOG 压缩（2026-11-29，决策 `docs/decisions/2026-11-29-docs-single-source.md`）
   - 前端 modern-web-guidance 审查修复：模态迁原生 `<dialog>`、菜单键盘契约、Toast region/暂停/top layer、详情封面 fetchpriority（2026-11-27，决策 `docs/decisions/2026-11-27-native-dialog-overlays.md`）
   - Dependabot #44-#48 依赖下限合并（2026-11-27）
@@ -29,6 +29,6 @@
 | 缺口 | 影响 | 何时补 | 记录位置 |
 |---|---|---|---|
 | `check_doc_links.py` 不识别 wiki 裸页名 | wiki 链接检查须在补 `.md` 的副本上跑 | 待定 | 决策 2026-11-29-docs-single-source |
-| 真实 GID 换版 finalize E2E 未执行 | 换版迁移缺端到端证据 | 待定 | HANDOFF 2026-11-15 |
-| Q9 超时默认值未对生产验证 | 生产超时行为未实证 | 待定 | HANDOFF 2026-11-15 |
-| 容器内 test_cold_* + test_storage_usage 组合偶发 1 例 503 | 既有测试隔离问题 | 待定 | HANDOFF 2026-11-15 |
+| 真实 GID 换版 finalize E2E 未执行 | 换版迁移缺端到端证据 | 待定 | `e58a59c`（2026-11-15 后端加固） |
+| Q9 超时默认值未对生产验证 | 生产超时行为未实证 | 待定 | `e58a59c`（2026-11-15 后端加固） |
+| 容器内 test_cold_* + test_storage_usage 组合偶发 1 例 503 | 既有测试隔离问题 | 待定 | `e58a59c`（2026-11-15 后端加固） |

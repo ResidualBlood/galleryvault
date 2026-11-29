@@ -6,7 +6,7 @@
 
 - **lint/格式化**：`ruff`（见 `backend/pyproject.toml` 的 `[tool.ruff]`）；测试容器内 `ruff check galleryvault/`。
 - **类型与结构**：`.importlinter` 16 条契约，`test_p2_architecture` 钉死导入边界（领域包之间不得互相 import）。
-- **生产代码禁止引用 `app.main` 除装配外的符号**（AGENTS.md），避免 import 时连带 DB/worker 副作用。
+- **生产代码禁止引用 `app.main` 除装配外的符号**（AGENTS.md），避免 import 时连带 DB/worker 副作用；AST 守卫 `backend/tests/test_no_main_facade.py`。
 - **错误**：抛 `app/exceptions.py` 里的领域异常，不裸抛 `HTTPException`；错误体 `{detail, code}` 见 [models.md](../api/models.md)。
 - **写文件用原子写**：`backend/galleryvault/fsutil.py` 共享一个原子 cache 写入器（commit `63f89af`）。
 - **DB 会话**：只读路径用 `Depends(get_session)`；EH 网络请求前先释放 session，避免长事务占用连接。
@@ -24,4 +24,4 @@
 - **验证必须进测试容器**（测试栈 compose，:8200/:8201），不能只在宿主编译树报绿（AGENTS.md 铁律）；测试栈命令见 skill `galleryvault-maintenance`。
 - **完成态拆三截**：验证 → commit（只 commit，默认 `dev`）→ 发布（人授权才 push）。
 - **文档**：权威源 `docs/wiki/`（中英成对）；dev 推送后由 `.github/workflows/sync-wiki.yml` rsync 到 wiki 仓，不直接改 wiki 仓。
-- **凭据**：密码/cookie/token 不写进仓库、wiki、commit、PLAN、HANDOFF；值用 `op-run`/env 注入，只写“值放哪”。
+- **凭据**：密码/cookie/token 不写进仓库、wiki、commit、PLAN 或任何被跟踪文档；值用 `op-run`/env 注入，只写“值放哪”。

@@ -6,11 +6,11 @@
 
 - 工作目录：仓库根（Monorepo：`backend/`、`frontend/`、`docs/`）。
 - 确认 `git status` 无用户未提交改动；测试栈 `docker compose ps`。
-- 读仓根 `AGENTS.md` 相关章节（按需 grep，不通读 `HANDOFF.md`），加载 skill `galleryvault-maintenance`。
+- 读仓根 `AGENTS.md` 相关章节（按需 grep，不通读全文），加载 skill `galleryvault-maintenance`。
 
 ## 与 AGENTS.md 的差异
 
-1. **依据分级**：事实源（代码、`docs/`、验收记录、git log）> 参考（`backend/docs/API.md`、`backend/docs/DEVELOPMENT.md`、HANDOFF 维护记录只摘要点并写出处）> 仅历史（聊天、废弃方案不作依据）；冲突时按此序，无法判断写进 `docs/plan/OPEN-QUESTIONS.md`。
+1. **依据分级**：事实源（代码、`docs/`、验收记录、git log）> 参考（`backend/docs/API.md`、`backend/docs/DEVELOPMENT.md`、`CHANGELOG.md` 与 `docs/plan/STATUS.md` 的发布记录只摘要点并写出处）> 仅历史（聊天、废弃方案不作依据）；冲突时按此序，无法判断写进 `docs/plan/OPEN-QUESTIONS.md`。
 2. **汇报口径**：完成内容、验收结果与命令、缺口、下一步；不贴长日志，给产物路径。
 3. **工单编号**：决策、缺口、待确认条目带编号，能回查到工单或记录（账号/API key 位置见项目记忆与本地 `redmine_token`，不写 URL/凭据值进文档）。
 

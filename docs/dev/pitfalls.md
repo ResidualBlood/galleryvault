@@ -12,7 +12,16 @@
 
 - **下载完成≠入库成功**：落盘到入库之间任务显示「入库中」，只有入库成功才标记成功（`docs/wiki/Features.md` §4）。入库失败重试只重新入库、不重下、不扣 GP。
 - **`[DL版] 4869` 类标题去噪后 core 为空**：跨 GID 查重对带数字后缀的标题可能抽不出核心标题。
+- **启动清理 `.gv-*` 必须 fail-closed**：读不到活跃下载（无 session factory 或查询失败）就整轮跳过，别让启动期 DB 抖动删掉可续传的分片（`backend/galleryvault/app/lifespan.py` 的 `cleanup_partial_downloads`）。
 - **换 GID 漏检**：定时收藏检查用「云端数量==本地已知数量」整体跳过，云端把旧 gid 换成新 gid（总数不变）时漏检。处置：跳过需同时满足数量相等 + 第一页 gid 全部已知 + 距上次完整检查 <15 天（`backend/galleryvault/services/favorites/poll.py` 的模块常量 `FAVORITES_FULL_CHECK_MAX_AGE_DAYS`）。
+
+## ExHentai 请求
+
+- **302 到 `remoteapi.php` 是反爬挑战，不是 Cookie 失效**：`services/eh/gallery.py` 的 `probe_challenge` 判定挑战是否解除，`services/eh/parsers/errors.py` 的 `EhChallengeError` 专表临时挑战；挑战期连接可能被 reset，按瞬时错误退避重试（暂停上限 `GV_MAX_CHALLENGE_PAUSES`，默认 5，`services/download/attempt.py`），不要因此清 Cookie 或重登。
+- **图片并发预算按 host 选，不按画质**：只有 H@H（`hath.network`、`.ehgt.org`）走 `_image_semaphore`，其余域名仍算页面预算 `_semaphore`（`services/eh/images.py`）。
+- **pToken 是 viewer URL 第二段**：现行 `/s/<pToken>/<gid>-<page>` 的第二段才是 `.ehviewer` 需要的 pToken，旧三段 `/s/<gid>/<pToken>/<page-token>/` 也要兼容（`services/eh/gallery.py` 的 viewer URL 解析）。
+- **收藏夹缩略图在 glthumb 单元格**：标题链接的 label 里找不到 `<img>`（恒为空），要整页先建 gid→thumb 映射再回填（`services/eh/favorites.py`）。
+- **未配 ExHentai Cookie 时收藏检查必然为空**：`favorites.php` 会 302 回首页，代码按「离开收藏页」报错（`services/eh/favorites.py` `fetch_favorites`）。
 
 ## 前端
 

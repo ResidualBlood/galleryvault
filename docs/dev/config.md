@@ -75,4 +75,4 @@
 ## 凭据位置（只写“在哪”，不写值）
 
 - 测试登录口令：`local-credentials` 的 `galleryvault-test.env`；E-Hentai Cookie：本地 `TEMP/cookies.txt`（均在 gitignore，见项目 AGENTS.md「环境与端口」与 skill `galleryvault-maintenance`）。
-- 生产口令与 SSH 入口：本地 `HANDOFF.md` §1（gitignore）；禁止抄进被跟踪文件。
+- 生产口令与 SSH 入口：仓根 `AGENTS.md`「环境与端口」+ 本地 `local-credentials`（skill `local-credentials`，不进仓库）；禁止抄进被跟踪文件。

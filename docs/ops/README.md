@@ -14,7 +14,7 @@
 - 环境与端口（测试/生产）：项目根 `AGENTS.md`「环境与端口」。
 - 最短命令与测试栈生命周期：skill `galleryvault-maintenance`。
 - 生产操作授权：默认不动生产，人授权才 SSH/改 compose/pull/restart（AGENTS.md 铁律）。
-- 生产远程：SSH 入口与口令见 AGENTS.md「环境与端口」+ HANDOFF.md §1（本地、gitignore）。
+- 生产远程入口：SSH 入口与端口见仓根 `AGENTS.md`「环境与端口」；口令只放本地 `local-credentials`（skill `local-credentials`），不进仓库。
 
 ## 相关
 

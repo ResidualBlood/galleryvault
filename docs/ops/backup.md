@@ -13,7 +13,7 @@
 
 ## 备份/恢复
 
-- 数据库：`pg_dump`/`pg_restore`（或 compose 里对应卷）；备份文件路径生产见 HANDOFF（`gv-pre-*.dump`）。
+- 数据库：`scripts/backup.sh`（`pg_dump -Fc`，留最近 14 份）→ `backups/*.dump`；恢复用 `docker compose exec -T db pg_restore ...`。生产发布前快照以 `gv-pre-*` 命名，路径见本地运维笔记（不进仓库）。
 - 生产变更前先做 DB 备份再迁移（见 [dev/pitfalls](../dev/pitfalls.md)「生产 compose 跟 :dev」）。
 - 完整命令与密钥保管规则见 wiki [备份与恢复](../wiki/Backup.md)。
 

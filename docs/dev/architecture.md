@@ -37,7 +37,25 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - **鉴权/CSRF**：全局中间件 `auth_and_csrf_middleware`（`app/middleware.py`）；会话 Cookie + 双提交 CSRF，Bearer 白名单见同文件 `_BEARER_ALLOWED_ROUTES`。
 - **全局状态**：`app_state`（`app/state.py`）持有 settings、engine、task_manager、eh_client 等单例；`create_app()` 时装配。
 - **后台 worker**：`app/workers.py` + `services/tasks.py` 的任务管理器；下载/标签同步/收藏检查/缩略图/更新检测等后台任务通过 `app/state.py` 的 `task_manager` 调度。
-- **EH 客户端**：`app/core/eh_client_manager.py` 管理 ExHentai 客户端生命周期；`services/eh/` 实现解析与请求。
+- **EH 客户端**：`app/core/eh_client_manager.py` 管理 ExHentai 客户端生命周期；`services/eh/` 实现解析与请求。三套并发预算都在 `services/eh/session.py` 的 `EhSession`（页面 / 图片 / archive 各一，数字见仓根 `AGENTS.md`「限流数字」）；下载解析第一页取 HTML 里的 `showkey`，其余页走 `showpage` API，失败回退 HTML。
+
+## 后台任务
+
+`app/lifespan.py` 的 `startup()` 把常驻循环注册进 `app_state.workers`（`restart_policy="always"`，崩溃带退避重启）；一次性启动工作走 `spawn_task`（收藏计数预热、Cookie 探活、`.gv-*` 分片清理）。注册名与入口：
+
+| 注册名 | 入口 |
+| :--- | :--- |
+| `favorites_poll` | `services/favorites_worker.py` `favorites_poll_loop`（60s tick，按每夹 `poll_interval_seconds` + `last_checked_at` 到期检查） |
+| `cookie_health` | `services/eh_client.py` `cookie_health_loop(1800)`（无里站权限与失效分开报） |
+| `download_worker` | `services/download_worker.py` `download_worker_loop` |
+| `download_ingest_pump` | `services/download_worker.py` `ingest_pump_loop`（下载完成后增量入库） |
+| `gallery_updates_finalize` | `services/updates_worker.py` `gallery_updates_finalize_loop`（新版本入库后才删旧版） |
+| `telegram_flush` | `services/download_worker.py` `telegram_flush_loop` |
+| `tag_sync_worker` | `services/tag_sync_worker.py` `tag_sync_worker_loop`（等收藏夹检查完再走网络同步） |
+| `thumbnail_worker` / `orphan_thumbnail_cleanup` / `thumbnail_periodic_seed` | `services/thumbnail_worker.py` 同名循环 |
+| `translation_updater` | `services/tag_sync_worker.py` `translation_update_loop`（词典/翻译数据） |
+
+扫描与完整性体检不是常驻循环：由路由按需触发 `services/scan_worker.py` `run_scan` 与 `services/integrity_worker.py` `run_integrity_magic_scan`。
 
 ## 前端模块划分（`frontend/src/`）
 

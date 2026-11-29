@@ -12,10 +12,10 @@
 ## 回滚
 
 - 镜像回滚 tag：`residualblood/galleryvault-{frontend,backend}:rb-<YYYYMMDD-HHMM>`（CI 不产出，需人工构建推送）。
-- DB 备份：生产 `gv-pre-*.dump`；有迁移的回滚需先 `alembic downgrade <target>`（具体目标见本地 HANDOFF 记录）。
+- DB 备份：生产 `gv-pre-*.dump`；有迁移的回滚需先 `alembic downgrade <target>`（具体目标看 `alembic history` 与当次发布提交）。
 - 回滚顺序与注意见 [dev/pitfalls](../dev/pitfalls.md) 与 wiki [部署指南](../wiki/Deployment.md)。
 
 ## 注意
 
 - 生产 compose 跟 `:dev` + watchtower 会**自动**拉取并迁移；发布前先做生产 DB 备份（[dev/pitfalls](../dev/pitfalls.md)）。
-- 数据库迁移是向前兼容的增量脚本；跨大版本升级前先看 alembic 迁移链与 HANDOFF。
+- 数据库迁移是向前兼容的增量脚本；跨大版本升级前先看 `alembic history` 迁移链与 `CHANGELOG.md`。

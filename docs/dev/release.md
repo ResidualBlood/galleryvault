@@ -44,12 +44,18 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 ## 发布节奏
 
 1. **日常**：`git push origin HEAD:dev` → 触发 ci-backend/ci-frontend，测试通过后自动推送 `:dev` 镜像（生产 compose 跟 `:dev` + watchtower 会**自动**拉取，见 [pitfalls](pitfalls.md)）。
-2. **发版**：`dev → main` 才发版；`git tag v*` 触发 `release-images.yml`。合 main 必须任务正文点名。
+2. **发版**：`dev → main` 才发版；`git tag v*` 触发 `release-images.yml`。合 main 必须任务正文点名。Release 附注手工从 `CHANGELOG.md` 对应小节复制（工作流不解析 CHANGELOG）。
 3. **生产更新**（仅授权后）：生产 `docker compose pull && up -d`；启动时 alembic 自动迁移。
-4. **回滚**：镜像 tag（`rb-*`）+ 生产 DB 备份（`gv-pre-*.dump`），见 HANDOFF 各条记录。
+4. **回滚**：镜像 tag（`rb-*`）+ 生产 DB 备份（`gv-pre-*.dump`）；有迁移的回滚先 `alembic downgrade <target>`（目标看 `alembic history` 与当次发布提交）。历史发布明细看 `CHANGELOG.md` 与 `git log`。
+
+## 发布记录
+
+- 打 tag 时把 `CHANGELOG.md` `[Unreleased]` 定型为该版本小节；版本基线 `git tag -l 'v*' --sort=v:refname | tail -1`。
+- 发布后只在 `docs/plan/STATUS.md`「最近完成批次」追加一条（日期、标题、commit/是否打 tag、回滚镜像与 DB 备份文件名、缺口），不另建交接文档；细节交给 `git log` 与 `CHANGELOG.md`。
 
 ## 文档同步
 
 - 权威源是 `docs/wiki/`（中英成对）。dev 推送后 `sync-wiki.yml` 用 `rsync --delete` 同步到 wiki 仓，**不要直接改 wiki 仓**。
+- 本地 wiki clone 可能与远端分叉；一律以 CI 同步结果为准，不手工 push wiki。
 - wiki 图片引用 `raw.githubusercontent.com/.../main/docs/screenshots/...`，新截图要等 `main` 更新后才在 wiki 显示。
 - 往 `main` 推 docs/wiki 改动时提交信息必须带 `[skip ci]`，否则会用旧内容覆盖 wiki。
