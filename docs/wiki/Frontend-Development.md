@@ -1,6 +1,6 @@
 # 前端开发与构建
 
-> 中文 · [English](Development-EN)
+> 中文 · [English](Frontend-Development-EN)
 
 前端架构、开发 / 构建 / 测试命令、设计规范入口，以及在线阅读与伴侣脚本的实现要点。
 
@@ -76,7 +76,7 @@ npm run e2e:real      # Playwright 打真实测试环境（GV_E2E_BASE）
 
 - `e2e:mock` 的端口按 worktree 路径哈希到 4200–4999，可用 `GV_E2E_PORT` 覆盖，避免并行工作树抢端口；截图目录由 `GV_SHOTS` 指定。
 - `e2e:real` 只由测试环境负责人执行，登录口令经 `GV_E2E_PASSWORD` 传入，不写进源码、日志、提交或截图。
-- CI 目前只跑后端测试与构建，前端 E2E 由发布前的测试环境统一执行。
+- CI 会运行前端 typecheck、lint、单元 / 契约测试、构建，以及 `check-dist`、`check-design` 与 `check-parity`；Playwright E2E（mock / real）不在 CI 中，由发布前的测试环境统一执行。
 - 伴侣脚本：
 
   ```bash

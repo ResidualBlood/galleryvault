@@ -21,4 +21,7 @@
 - [备份与恢复](Backup) · [Backup](Backup-EN)
 - [静态加密](Encryption) · [Encryption](Encryption-EN)
 - [常见问题](FAQ) · [FAQ](FAQ-EN)
-- [前端开发与构建](Development) · [Development](Development-EN)
+
+**开发**
+- [前端开发与构建](Frontend-Development) · [Frontend Development](Frontend-Development-EN)
+- [后端开发指南](https://github.com/ResidualBlood/galleryvault/wiki/Development) · [API 参考](https://github.com/ResidualBlood/galleryvault/wiki/API)

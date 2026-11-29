@@ -26,6 +26,7 @@ export default defineConfig({
         text: "使用",
         items: [
           { text: "浏览与库 (Library)", link: "/Library" },
+          { text: "在线阅读 (Online Reading)", link: "/Online-Reading" },
           { text: "阅读 (Reading)", link: "/Reading" },
           { text: "下载 (Downloads)", link: "/Downloads" },
           { text: "收藏与更新 (Favorites)", link: "/Favorites" },
@@ -46,7 +47,8 @@ export default defineConfig({
         text: "开发",
         items: [
           { text: "API 参考 (API Reference)", link: "/API" },
-          { text: "开发指南 (Development)", link: "/Development" },
+          { text: "后端开发指南 (Backend Development)", link: "/Development" },
+          { text: "前端开发与构建 (Frontend Development)", link: "/Frontend-Development" },
         ],
       },
       { text: "English", link: "/Home-EN" },
@@ -81,6 +83,8 @@ export default defineConfig({
         items: [
           { text: "浏览与库", link: "/Library" },
           { text: "Library (EN)", link: "/Library-EN" },
+          { text: "在线阅读", link: "/Online-Reading" },
+          { text: "Online Reading (EN)", link: "/Online-Reading-EN" },
           { text: "阅读", link: "/Reading" },
           { text: "Reading (EN)", link: "/Reading-EN" },
           { text: "下载", link: "/Downloads" },
@@ -112,9 +116,9 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: "API 参考", link: "/API" },
-          { text: "API Reference (EN/ZH)", link: "/API" },
-          { text: "开发指南", link: "/Development" },
-          { text: "Development Guide (EN/ZH)", link: "/Development" },
+          { text: "后端开发指南", link: "/Development" },
+          { text: "前端开发与构建", link: "/Frontend-Development" },
+          { text: "Frontend Development (EN)", link: "/Frontend-Development-EN" },
         ],
       },
     ],
@@ -125,8 +129,14 @@ export default defineConfig({
     },
     lastUpdated: { text: "最后更新" },
     editLink: {
-      pattern:
-        "https://github.com/ResidualBlood/galleryvault/edit/main/docs/wiki/:path",
+      pattern: (page) => {
+        // API / backend Development pages are generated from backend/docs.
+        const relativePath = page.relativePath || page.filePath || "";
+        const isBackend = relativePath === "API.md" || relativePath === "Development.md";
+        const source = isBackend ? "backend/docs" : "docs/wiki";
+        const file = relativePath === "index.md" ? "Home.md" : relativePath;
+        return `https://github.com/ResidualBlood/galleryvault/edit/main/${source}/${file}`;
+      },
       text: "在 GitHub 上编辑此页",
     },
   },

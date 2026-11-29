@@ -2,13 +2,13 @@
 
 > [中文](Manage) · English | Part of the [Usage Guide](Usage-EN) series
 
-Manage in the top bar lands on `#/recycle`. In-page tabs: **Recycle**, **Duplicate copies**, **Favorite duplicates**, **Cross-GID**, **Integrity**, **Cold archive**. Logs are under More → Logs (`#/logs`).
+Manage in the top bar is a group heading (not clickable); its first item is Updates (`#/updates`), with Recycle Bin (`#/recycle`) as a sibling. Maintenance tabs: **Recycle**, **Duplicate copies**, **Favorite duplicates**, **Cross-GID**, **Integrity**, **Cold archive**. Logs are under the pinned Logs entry (`#/logs`).
 
-## Duplicate Copies & Deduplication (`#/duplicates`)
+## Duplicate Copies & Deduplication (#/duplicates)
 
 The three dedupe tabs use independent hashes (no `?tab=` parameter):
 
-### Duplicate copies (`#/duplicates`)
+### Duplicate copies (#/duplicates)
 
 When the same gallery (same GID) exists across multiple scan roots (e.g. EhViewer download directory, CBZ archive, manual copy), the scan keeps one copy automatically according to the `duplicate_policy` setting and records extra copies on this tab.
 
@@ -21,21 +21,21 @@ When the same gallery (same GID) exists across multiple scan roots (e.g. EhViewe
 | `prefer_smaller` | Prioritizes the copy with smaller file size |
 | `manual` | Requires manual review; no automatic retention |
 
-- **Scan**: Click **Scan library** in the toolbar to rescan the library and refresh the list; scan progress and result messages are shown verbatim (no `&amp;`-style HTML escapes). When globally paused, the page displays a paused notification and does not trigger a scan.
+- **Scan**: Click **Scan library** in the toolbar to rescan the library and refresh the list; scan progress and result messages are shown verbatim. When globally paused, the page displays a paused notification and does not trigger a scan.
 - **Selection & display**: Each group displays cover thumbnail, tags, page count, size, and posted date, with a "Current" badge indicating the active index target. Groups can be filtered by "All / Pending / Dismissed" status.
 - **Execution**:
   - **Keep this copy**: Re-points the library index to this copy.
   - **Keep & delete others**: Retains the selected copy and deletes remaining copy files. Paths are resolved with `Path.resolve()` and must strictly reside within configured scan roots or archive roots (`archive_roots`, falling back to `cold_storage_root`) before deletion to prevent path traversal; archived copies in cold storage can likewise be kept here while deleting the rest. Deletion is rejected if any path validation fails or if the filesystem is read-only. If some copies cannot be deleted, the group stays in the list and the undeleted paths are returned in `failed_paths`.
 - **Dismiss & restore**: Click **Dismiss group** to hide the duplicate group; can be reviewed and restored later via the "Dismissed" filter option.
 
-### Favorite duplicates (`#/duplicates/favorites`)
+### Favorite duplicates (#/duplicates/favorites)
 
 Groups different re-uploaded versions of the same title across favorite folders (normalized title + artist).
 
 - **Actions**: Supports batch unfavorite, unfavorite and delete local copies, or dismiss group. Dismissed groups can be viewed and restored under `#/favorites/ignored`.
-- **Note**: Legacy route `#/favorites/manage` automatically redirects to this page.
+- **Note**: The legacy route `#/favorites/manage` renders this page as an alias without changing the URL.
 
-### Cross-GID duplicates (`#/duplicates/cross-gid`)
+### Cross-GID duplicates (#/duplicates/cross-gid)
 
 Aggregates local library galleries with cloud favorites across distinct GIDs to identify re-uploads, translations, and revisions:
 
@@ -43,21 +43,21 @@ Aggregates local library galleries with cloud favorites across distinct GIDs to 
 - **Local vs cloud comparison**: Displays local ingested copies (gallery ID, disk path, page count, quality) alongside uningested cloud favorites (cover, posted date).
 - **Actions & recomputation**: Supports batch unfavorite of redundant cloud items, deletion of local duplicate copies, or clicking **Dismiss group** (ignored in subsequent scans). Clustering is computed in the background after scans and cached in memory; click **Refresh** to recompute.
 
-## Recycle Bin (`#/recycle`)
+## Recycle Bin (#/recycle)
 
-- Default landing view of the Manage menu (direct access via `#/recycle` remains available). Two tabs: **User deleted** (removed from library without deleting files from disk) and **Scan missing** (not found on disk during scans).
+- Default view of the Manage group (direct access via `#/recycle` remains available). Two tabs: **User deleted** (removed from library without deleting files from disk) and **Scan missing** (not found on disk during scans).
 - **Restore**: Restores selected items back into the library (user-deleted galleries only; scan-missing entries are not restored into the library).
 - **Purge**: Prompts for confirmation before deleting disk files. When disk deletion is selected, the item is staged in the Recycle Bin and removed from the index only after disk deletion succeeds; if deletion fails, the item remains in the Recycle Bin. When files are kept, the response lists the now-untracked disk copies in `orphan_paths` and logs a warning so they can be handled manually. If any copy path falls outside the scan-root or archive-root whitelist, the entire gallery is skipped without deleting sibling files; a target that is itself a scan root is likewise refused. Archived (cold-storage) copies can be purged the same way; symlinks pointing outside the roots are judged by their resolved real path and still refused.
-- **Semantic protection**: Galleries in the Recycle Bin are not treated as "newer version in library" and will not trigger old version cleanup. Clearing history (`/api/history`) and resetting progress (`/api/galleries/progress`) require `?confirm=true`, prompting a confirmation modal. Deleting files and purging duplicate copies require absolute paths to reside within scan roots or archive roots (`archive_roots`, `archive_root`, `cold_storage_root`); filtered bulk deletion is rejected when no filter criteria are provided. Restore and purge result messages are shown verbatim, without `&amp;`-style escapes.
+- **Semantic protection**: Galleries in the Recycle Bin are not treated as "newer version in library" and will not trigger old version cleanup. Clearing history (`/api/history`) and resetting progress (`/api/galleries/progress`) require `?confirm=true`, prompting a confirmation modal. Deleting files and purging duplicate copies require absolute paths to reside within scan roots or archive roots (`archive_roots`, `archive_root`, `cold_storage_root`); filtered bulk deletion is rejected when no filter criteria are provided.
 
-## Cold archive (`#/archive`)
+## Cold archive (#/archive)
 
-- Manage tab `#/archive`. First configure `archive_roots` under **Settings → Library** (container paths, one per line) and mount the volumes in Compose. Storage topology and path rules are detailed in [Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#tiered-storage--multi-disk-mounting).
+- Manage tab `#/archive`. First configure `archive_roots` under **Settings → Archive & cold storage** (container paths, one per line) and mount the volumes in Compose. Storage topology and path rules are detailed in [Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting).
 - **Start archive**: Packs ingested galleries into CBZ, selecting the archive root with the most free space. Target path: `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz`. `.galleryvault.json` and `ComicInfo.xml` are packaged inside the archive. Volumes are capped at 500 pages and 2GiB; galleries exceeding these limits are packed into `{cold}/dir/{hh}/{ii}/{gid}/` directories. Click **Cancel archive** to stop a running task.
 - **Purge archived sources**: After a valid CBZ is generated on cold storage, deletes matching unpacked folders in the hot download directory. Skips tasks in `pending` or `downloading` state. The same action is available in the Settings storage panel; task progress can be monitored in `#/logs`.
 - Without configured archive roots or explicit user trigger, the system does not automatically pack archives or delete source files.
 
-## Missing Pages & Integrity (`#/integrity`)
+## Missing Pages & Integrity (#/integrity)
 
 - Access via `#/integrity`. Lists galleries where recorded page count disagrees with files on disk, or that contain corrupt image files (galleries without recorded page counts are excluded). Opening the page does not trigger an automatic scan.
 - **Scan missing & corrupt pages** (`POST /api/galleries/integrity/scan`): Click **Scan** in the toolbar to start a background inspection running at 2 worker concurrency:
@@ -68,7 +68,7 @@ Aggregates local library galleries with cloud favorites across distinct GIDs to 
   - Click **Repair** on a gallery card or **Select All & Repair** in the toolbar;
   - Repair re-downloads only missing or validation-failed pages; intact pages are preserved, using the gallery's original quality tier (original or resampled). Detailed logs are available in `#/logs`.
 
-## Logs (`#/logs`)
+## Logs (#/logs)
 
 Split into two tabs:
 

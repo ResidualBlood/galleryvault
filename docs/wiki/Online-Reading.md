@@ -4,7 +4,7 @@
 
 在线浏览 ExHentai 线上画廊，并在阅读时尽量不占用服务端的 EH 图片额度。
 
-## 在线浏览（`#/online`）
+## 在线浏览（#/online）
 
 旧链接 `#/discover` 仍会进入同一页面。
 
@@ -17,7 +17,7 @@
 - **状态提示**：无结果、需要登录、需要人机验证、IP 被封禁、图片配额耗尽分别给出页内说明与去设置的入口，不会把错误当成空结果继续翻页。
 - **接口字段**：`GET /api/eh/search` 的每条结果除 `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` 与本地角标外，还包含 `tags[]`（每项 `namespace` / `name` / `display`）、`posted`（发布时间）与 `uploader`（上传者）。这些字段都来自同一次列表页解析，不增加 EH 请求；`tags[]` 可能为空，原因见上一条。
 
-## 在线详情（`#/online/g/<gid>/<token>`）
+## 在线详情（#/online/g/<gid>/<token>）
 
 封面与双标题、分类 / 上传者 / 发布时间 / 页数 / 大小 / 评分，随后是操作行（阅读 · 继续阅读 · 收藏 · 下载）、按 namespace 分组的标签与缩略图。
 

@@ -4,7 +4,7 @@
 
 Browse, Discover, Series, Library, local lists, tags, and reading history.
 
-## Browse (`#/browse`)
+## Browse (#/browse)
 
 - **Default Landing Page**: The default entry point when no route is specified, displaying a gallery grid ordered from newest to oldest. Infinite scroll automatically loads the next page; the pager at the bottom serves as a fallback. The browser remembers the page size setting.
 - **Continue Reading Cards**: The top section displays recently read gallery cards with cover thumbnails, reading progress bars, and percentage indicators. Click a card to resume reading, or click "✕" to mark as unread (resets reading progress and removes the card from Continue Reading and History).
@@ -16,7 +16,7 @@ Browse, Discover, Series, Library, local lists, tags, and reading history.
   - The gallery grid supports arrow key navigation: `←` / `→` / `↑` / `↓` to move focus, and `Enter` to open the detail page.
 - **Late responses**: After switching views or re-rendering, a response that arrives late from an earlier request is discarded and never overwrites the current view; the same applies to Browse, Tags, the gallery detail page, and the reader.
 
-## Online browsing (`#/online`)
+## Online browsing (#/online)
 
 Browse, search, and read ExHentai galleries online. The legacy `#/discover` link opens the same page; the two image channels, privacy notes, and the companion script are covered in [Online Reading](Online-Reading-EN).
 
@@ -41,14 +41,14 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
 - **Reorganization**: A filesystem scan automatically triggers series rebuilding upon completion; you can also click "Re-cluster" manually on the page, with background progress and results logged in the Logs page (`#/logs`).
 - **Series Covers**: Series cards display corresponding gallery thumbnail covers.
 
-## Library (`#/library`)
+## Library (#/library)
 
 The Library is used to browse and search all locally indexed galleries, supporting multi-criteria sorting, status filtering, tag filtering, and batch maintenance.
 
 ### Views & Display
 
 - **Title Display Fallback**: When Title Display is configured to Japanese, galleries with an empty Japanese title or a numeric-only GID automatically fall back to the English title, preventing blank titles or raw numeric IDs.
-- **Infinite Scroll & Pagination**: Automatically loads the next page when scrolling near the bottom (defaults to 24 items per page; options include 5, 30, 50, 100, 200, and 500 items). The bottom pager remains available as a fallback. The browser remembers the selected page size. If loading fails, a "Click to retry" button appears at the bottom of the list (in the UI language); clicking it retries that load.
+- **Infinite Scroll & Pagination**: Automatically loads the next page when scrolling near the bottom (defaults to 24 items per page; options include 24 / 50 / 100 / 200 / 500 items). The bottom pager remains available as a fallback. The browser remembers the selected page size. If loading fails, a "Click to retry" button appears at the bottom of the list (in the UI language); clicking it retries that load.
 - **Cover Navigation**: Click a gallery cover to enter the detail page; see [Gallery Details & Reader](Reading-EN).
 - **Grid / List / Table views**: Browse-type pages (Browse, Library, Online list, favorite folder, Series, History, Recycle Bin, Integrity check) expose a view toggle at the right end of the toolbar and switch **in place**, without rebuilding the page. The preference is remembered per page (one key per page inside the browser's `gv_view_mode` local storage entry), so a reload or a later visit keeps the last choice; Browse and Library default to grid, the Online list and History default to list. Series, Recycle Bin, and Integrity check offer grid / list only. Below 600px the table is not offered: a saved table preference renders as a list temporarily and **is not overwritten**, so widening the window restores the table.
 - **Table view**: columns are title (primary) / category / tags / pages / rating / time / status / actions. Library header sorting maps to `order_by`; the Online list keeps fixed columns and offers no sorting (the ExHentai search itself does not support it). Narrow screens do not render the table, avoiding horizontal scrolling.
@@ -87,7 +87,7 @@ The Library is used to browse and search all locally indexed galleries, supporti
 | **Local Attributes** | Local star rating and local lists |
 | **Not in Favorites** | Shows local galleries not present in any ExHentai favorite folder (includes gid-less local archives; older local copies replaced by favorited newer versions are routed to Gallery Updates; equivalent to "All" if favorites were never synced) |
 
-- **Saved Searches**: Supports saving the active filter combinations as a named search (up to approximately 30 entries), which can be applied or deleted from the toolbar.
+- **Saved Searches**: Supports saving the active filter combinations as a named search (up to 30 entries), which can be applied or deleted from the toolbar.
 
 ### Search & Tag Syntax
 
@@ -140,21 +140,21 @@ Cards, list rows, table rows, and the Online list all show tags. Where and how m
   - **Last-page fallback**: After bulk or filtered deletion on the last page, if the current page exceeds the new total page count the list moves back one page; if the previous page is still out of range it jumps to the actual last page instead of staying on an empty page.
 - **Scan Library**: Triggers a filesystem scan: newly discovered archives are indexed, and missing files move to "Recycle Bin → Scan Missing" (restorable; completely removed from the index only upon permanent deletion). If a scan root is offline, unreadable, traversal fails, or a root that already has galleries yields no candidates this time, this scan skips the "Scan Missing" marking and logs the incomplete root(s), so the whole library is not moved to the recycle bin by mistake. Sends a Telegram notification upon completion; if duplicates are found, prompts to handle them in [Library Maintenance](Manage-EN). Library scans will not start if the system is in a globally paused state. Scan roots are deduplicated (`/library` and `/library/` are the same root); CBZ/RAR/7z archives with no image pages are not ingested and are counted in this scan's error count, and PDFs must yield extractable embedded images — text-only or image-less PDFs are likewise not ingested and count as errors; a corrupt or encrypted archive is parsed and reported once per process and then skipped silently without adding further errors, retried automatically once the file is repaired or replaced, and reported once more after a process restart; rows previously ingested through a symlink that escapes the library root are marked "Scan Missing" on the next complete scan (disk files are untouched, and an incomplete scan does not perform this marking); 7z scanning reads only the archive member table without extracting the whole archive; page count covers every image member and pages follow natural order; directory galleries include each page's name, size, and mtime in their storage signature, so in-place page edits are detected and re-ingested; records written by older releases with only the scanner fingerprint keep the old skip behaviour until that gallery changes again. A numeric prefix in a directory or archive name must be at least 5 digits to be treated as a GID.
 
-## Local Lists (`#/library`)
+## Local Lists (#/library)
 
 - **Independent Management**: Local lists are completely decoupled from ExHentai cloud favorites; GID-less local archives (CBZ, directory galleries) can be freely added and organized.
 - **Entry & Filtering**: Accessible from the list dropdown on the Library toolbar (URL: `#/library?list_id=<id>`) or from the gallery detail page (`#/gallery/<id>`).
 - **List Lifecycle**: Supports creating, renaming, and deleting local lists. Click "New List" in the Library toolbar and enter a name to create one.
 - **Gallery Assignment**: Select galleries in the Library and click "Add to List" to assign them in bulk (prompts to create a new list if none is selected). Galleries can also be added or removed with one click on the gallery detail page.
 
-## Tags (`#/tags`)
+## Tags (#/tags)
 
 - **Browsing & Category Filtering**: Search the local tag taxonomy and view usage counts; the top filter strip supports filtering by namespace (All, Tag, Artist, Character, Parody, Group, Female, Male, Language, Category). Uploader tags also belong to the local tag taxonomy (`namespace="uploader"`); see [Gallery Details & Reader](Reading-EN) for backfill rules. The top namespace filter strip remains fixed across pagination.
 - **Search & Autocomplete**: The search box supports Chinese autocomplete; selecting a suggestion remains on the tags page and filters the tag cloud for that namespace. Submitting Chinese directly also matches local tags via translations. Click "Search Tags" to query the current page, while the top bar search box performs global gallery searches and jumps to the Library.
 - **Tag Integration**: Clicking a tag in the tag cloud or detail page navigates to the Library and appends that tag to active filter criteria (multi-tag AND combination).
 - **Language & Pagination**: In Chinese UI mode, tags prioritize displaying translations; multi-value tags (`A | B`) display only the translated portion. Results display a fixed 100 entries per page.
 
-## History (`#/history`)
+## History (#/history)
 
 Lists reading history per gallery (last reading position and timestamp). Each item allows clicking "Read Now" to jump directly to the current progress, or clicking "✕" to mark as unread (clears progress and removes the entry from History and Continue Reading). The reader automatically saves and restores the reading position upon entry.
 

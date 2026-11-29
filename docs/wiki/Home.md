@@ -50,7 +50,7 @@ docker compose up -d
 3. 详情见 [库维护](Manage#重复副本与查重duplicates) 与 [更新画廊](Favorites#更新画廊updates)。
 
 ### D. 冷归档
-1. 在 compose 中挂载归档存储卷，并在 **设置 → 资料库** 中配置 `archive_roots`。
+1. 在 compose 中挂载归档存储卷，并在 **设置 → 归档与冷存储** 中配置 `archive_roots`（冷存储目录）。
 2. 进入 **归档**（`#/archive`）执行归档；归档完成后可通过设置页面存储表格清理已归档源目录。
 3. 详情见 [部署指南](Deployment) 与 [冷库归档](Manage#冷库归档archive)。
 
@@ -63,32 +63,10 @@ docker compose up -d
 
 ## 文档索引
 
-### 入门
+分册见左侧导航；常用入口：[使用指南](Usage)、[功能特性](Features)、[部署指南](Deployment)。
 
-- **[使用指南](Usage)** — 界面路由、首次配置向导、推荐流程与旧锚点迁徙对照
-- **[功能特性](Features)** — 按模块列出系统能力、运行前提与拓扑结构
-- **[界面截图](Screenshots)** — 核心功能与主要页面截图索引
-
-### 使用
-
-- **[浏览与库](Library)** — 画廊库浏览、在线列表、本地列表、高级筛选与阅读历史
-- **[在线阅读](Online-Reading)** — 在线浏览与阅读、浏览器直连 / 服务器代理回退、隐私提示、伴侣脚本与 API token
-- **[阅读器](Reading)** — 画廊详情页、标签同步、阅读器模式、快捷键与幻灯片
-- **[任务与下载](Downloads)** — 下载队列、状态徽标、重试机制与官方归档整包下载
-- **[收藏夹](Favorites)** — 收藏夹管理、同步模式、查重与重传更新检测
-- **[库维护](Manage)** — 重复副本清理、跨 GID 查重、回收站、冷库归档与体检日志
-- **[系统设置](Settings)** — 系统设置项、存储面板、Telegram Bot 命令与联网清单
-
-### 运维
-
-- **[部署指南](Deployment)** — Compose 配置、存储拓扑、权限控制、性能调优与修复脚本
-- **[兼容格式](Compatibility)** — 客户端支持矩阵、目录拓扑、元数据规范与命名限制
-- **[备份与恢复](Backup)** — 数据库备份与恢复、密钥保管、归档备份与运维说明
-- **[静态加密](Encryption)** — AES-256-GCM 字段加密原理、密钥职责与丢失恢复
-- **[常见问题](FAQ)** — 部署与使用过程中的常见问题定位与排错
-- **[前端开发与构建](Development)** — 前端架构、开发 / 构建 / 测试命令与设计规范入口
-
-开发接口文档位于仓库 `backend/docs/API.md` 与 `backend/docs/DEVELOPMENT.md`。
+- [前端开发与构建](Frontend-Development) — 前端架构、开发 / 构建 / 测试命令与设计规范入口
+- 后端开发指南与 API 参考由 `backend/docs/DEVELOPMENT.md`、`backend/docs/API.md` 生成，分别发布为 wiki 的 `Development` 与 `API` 页。
 
 ---
 

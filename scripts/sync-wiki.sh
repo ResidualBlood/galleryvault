@@ -5,7 +5,9 @@
 # Target:                   ResidualBlood/galleryvault.wiki  (local clone)
 #
 # API.md / Development.md / openapi.json are NOT managed here — the sync-docs
-# workflow pushes them from galleryvault-backend. They are excluded from rsync.
+# workflow pushes them from the same repo's backend/docs/ (API.md and
+# DEVELOPMENT.md). They are excluded from rsync so this script never deletes or
+# overwrites the backend-owned pages.
 #
 # Usage:
 #   ./scripts/sync-wiki.sh             sync (pull wiki, mirror docs/wiki, push)

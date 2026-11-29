@@ -4,7 +4,7 @@
 
 Browse ExHentai galleries online and read them while keeping server-side EH image usage at zero.
 
-## Online browsing (`#/online`)
+## Online browsing (#/online)
 
 The legacy link `#/discover` opens the same page.
 
@@ -17,7 +17,7 @@ The legacy link `#/discover` opens the same page.
 - **State messages**: no results, login required, human verification, banned IP, and exhausted image quota each get an inline explanation and a link to Settings; errors are never treated as an empty result and paged through.
 - **API fields**: each `GET /api/eh/search` result carries `tags[]` (each with `namespace` / `name` / `display`), `posted`, and `uploader` in addition to `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` and the local badges. All of them come from the same listing parse with no extra EH request; `tags[]` may be empty for the reason above.
 
-## Online detail (`#/online/g/<gid>/<token>`)
+## Online detail (#/online/g/<gid>/<token>)
 
 Cover and both titles, category / uploader / posted / pages / size / rating, then the action row (read · continue · favorite · download), namespace-grouped tags, and thumbnails.
 

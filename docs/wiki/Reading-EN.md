@@ -4,14 +4,14 @@
 
 Gallery details, tag synchronization, and the web reader.
 
-## Gallery Detail (`#/gallery/<id>`)
+## Gallery Detail (#/gallery/<id>)
 
 ### Page Information & Action Entries
 
 | Entry / Area | Description & Supported Actions | Outcome & Constraints |
 | :--- | :--- | :--- |
 | **Metadata & Tags** | Displays gallery size (adaptive units), categories, tags, and page thumbnails. Clicking a tag jumps to the library and appends it to the active filter (syntax in [Browsing & Library](Library-EN)). If `uploader` namespace tags exist, this group is pinned to the end of all tag groups; omitted when no uploader exists. | Displays local database records only without initiating remote network requests. |
-| **Thumbnail List** | Defaults to 30 items per page (switchable between 5 / 30 / 50 / 100 / 200 / 500, persisted across sessions). Supports infinite scroll (a "Load more" button appears after ~5 batches) alongside the bottom pager. | Automatically navigates to the batch matching your last reading progress; an explicit `?page=` query parameter takes precedence. |
+| **Thumbnail List** | Thumbnails render for all pages with viewport virtualization; there is no per-page count and no "Load more" button. | Automatically navigates to the page matching your last reading progress; an explicit `?page=` parameter is a page number (not a batch) and takes precedence. |
 | **Reading & Slideshow** | Click "Start reading" to enter the reader at your last recorded page. The top toolbar provides "▶ Slideshow" and interval settings (in seconds) to enter the reader directly in fullscreen auto-advance mode. | Reading progress and preferences are saved automatically; slideshow controls are unavailable in Webtoon mode. |
 | **Export CBZ** | Click "Export CBZ" to package and download the full gallery. | On-disk `.cbz` files are served directly; directory galleries are streamed and packed in page order without modifying on-disk storage structures. |
 | **Open on ExHentai** | Click "Open on ExHentai" to navigate to the ExHentai gallery page (`{base}/g/{gid}/{token}/`) in a new browser tab. | Requires an active ExHentai login session in the browser; button is hidden if no gallery token is stored locally. |
@@ -25,7 +25,7 @@ Gallery details, tag synchronization, and the web reader.
 - **Automatic Backfill**: Prioritizes local metadata cache reuse; queries batch gdata when cache is absent or forced sync is requested, falling back to gallery HTML parsing if gdata fails or returns incomplete fields.
 - **Tag Usage**: Once resolved, the uploader is stored on the gallery record and indexed as a `namespace="uploader"` tag; searchable in the library via exact `uploader:"..."` or prefix `uploader:name*` queries, see [Browsing & Library](Library-EN).
 
-## Reader (`#/reader/<id>/<page>`)
+## Reader (#/reader/<id>/<page>)
 
 ### Reading Modes & Shortcut Operations
 
@@ -66,5 +66,5 @@ Online galleries (`#/online/g/<gid>/<token>/read/<page>`) reuse the same layouts
 - **Start & Controls**: The toolbar provides a "▶" button and an interval input (default 5 seconds, persisted to `gv_slideshow_interval`). Clicking ▶ appends interval parameters to the URL (`?slideshow=<seconds>`), enters image fullscreen, and starts automatic cycling. Toolbars are hidden in fullscreen; pressing `Esc` or clicking fullscreen controls exits fullscreen and terminates playback.
 - **Animation Duration Probing**: When the current page is a GIF or WebP animation, the reader calls the page metadata endpoint to calculate total frame delay (`duration_ms`, scanning one full loop, capped at 120 seconds). Playback interval uses `max(user interval, duration_ms + 150ms)` with pre-decoding applied prior to page swaps. A missing or out-of-range page returns `404`, an invalid page path returns `400`, and an unreadable file returns `500` instead of being silently reported as a static image.
 - **Scheduling & Boundary Handling**: Manual paging or tapping active zones cancels the current timer and reschedules for the new page; changing the interval input requires clicking "▶" again to take effect. Turning past the last page stops the slideshow, exits fullscreen, and advances to the next gallery (auto-play does not chain across galleries). Paging backward on the first page neither exits fullscreen nor jumps to the previous gallery.
-- **Preloading & Caching**: Opening the reader preloads the next 3 pages (4 pages in double-spread modes); turning pages preloads 1–2 subsequent pages. Cover thumbnails are cached for 24 hours, remaining page thumbnails are cached long-term, and full-resolution images are managed by standard browser caching.
+- **Preloading & Caching**: Opening the reader preloads the next 2 pages (double-spread modes preload the next spread's 2 pages; webtoon prefetches a window from 2 pages back to 12 ahead). Cover thumbnails are cached for 24 hours, remaining page thumbnails are cached long-term, and full-resolution images are managed by standard browser caching.
 - **Layout Adaptability & Search Context**: The toolbar "Fit" toggle switches between maximum height (~82vh) and full page width. When entering the reader from library searches, page turns, thumbnail selections, and advancing to the next gallery preserve active search queries and tag filter context throughout navigation.
