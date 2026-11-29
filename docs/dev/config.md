@@ -2,6 +2,8 @@
 
 > 唯一事实来源是 `backend/galleryvault/config.py` 的 `Settings`（pydantic-settings，`model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)`）。环境变量名 = 字段名（大小写不敏感）；下表只列常用项，完整默认值与校验见 `config.py`。
 
+`config.py` 的 `EDITABLE_SETTINGS` 决定哪些项能在“设置”页修改；其余基础设施项（`database_*`、`worker_database_*`、`auth_cookie_secure`、`log_*`、`scan_batch_size` 等）只读环境变量，UI 无开关。
+
 ## 数据库
 
 | 字段（环境变量） | 默认值 | 说明 |
@@ -20,7 +22,7 @@
 | `cold_storage_root` | `""` | 冷存储根（未配置时回退 `archive_roots`） |
 | `archive_roots` | `[]` | 归档根（多盘，每行一个） |
 | `thumbnail_cache_dir` | `/gv-cache/thumbs` | 缩略图缓存 |
-| `log_file` / `log_max_bytes` / `log_backup_count` | 无 / 10MB / 3 | 日志文件与轮转 |
+| `log_file` / `log_max_bytes` / `log_backup_count` | 未设时 `{thumbnail_cache_dir 父目录}/logs/galleryvault.log`（容器内 `/gv-cache/logs/`）；10MB / 3 | 日志文件与轮转 |
 
 ## 鉴权与安全
 
@@ -40,13 +42,16 @@
 | :--- | :--- | :--- |
 | `exhentai_base_url` | `https://exhentai.org` | 里站基址（校验只允许 `exhentai.org` / `e-hentai.org` 域名） |
 | `exhentai_cookies` | `{}` | Cookie（JSON 对象；加密存储，见 wiki [静态加密](../wiki/Encryption.md)） |
-| `http_proxy` / `socks5_proxy` | 无 | 代理（二者只能配一个，`config.py:185`） |
+| `http_proxy` / `socks5_proxy` | 无 | 代理（二者只能配一个） |
+| `download_title` | `japanese` | 下载/归档标题语言（`japanese`/`english`） |
 | `download_quality` | `resample` | 下载画质（`original`/`resample`） |
 | `archive_quality` | `resample` | Archive 通道画质 |
 | `download_concurrency` | 2 | 下载并发 |
 | `page_concurrency` | 4 | 页并发 |
 | `exhentai_max_concurrency` | 6 | 全后台 EH 请求并发上限 |
 | `image_download_timeout_seconds` / `image_slow_warmup_seconds` / `image_min_speed_kb_s` | 120 / 30 / 10 | 图片下载看门狗 |
+| `generate_thumbnails` / `thumbnail_workers` | True / 4 | 缩略图生成与并发 |
+| `auto_archive_downloads` / `archive_delete_source` | False / False | 下载后自动归档、归档后删源 |
 
 ## 收藏 / 标签 / 通知 / Telegram
 
@@ -60,16 +65,14 @@
 | `auto_sync_tags` / `tag_sync_interval_seconds` / `tag_sync_concurrency` | True / 1.5 / 4 | 标签同步 |
 | `telegram_bot_token` / `telegram_chat_ids` / `telegram_allowed_user_ids` | 无 | Telegram Bot（token 为凭据，只写“值放哪”） |
 | `telegram_notify_level` / `telegram_notify_lang` | `summary` / `zh` | 通知级别/语言 |
+| `online_reader_concurrency` / `online_cache_max_mb` | 3 / 512 | 在线阅读并发与页缓存上限 |
 | `global_paused` | False | 全局暂停开关 |
 
 ## 前端偏好（localStorage，非环境变量）
 
-- `gv_theme`（dark/light/system）、`gv_lang`（zh/en）、`gv_page_size`、`gv_view_mode`（每页视图模式）——见 `frontend/src/stores/settings.ts:7-9` 与 `frontend/src/composables/useViewMode.ts`。
+- `gv_theme`（dark/light/system）、`gv_lang`（zh/en）、`gv_page_size`、`gv_view_mode`（每页视图模式）——见 `frontend/src/stores/settings.ts` 的 `THEME_KEY`/`LANG_KEY`/`PAGE_SIZE_KEY` 与 `frontend/src/composables/useViewMode.ts`。
 
 ## 凭据位置（只写“在哪”，不写值）
 
-- 测试登录口令：`local-credentials` 的 `galleryvault-test.env`（见项目 AGENTS.md「环境与端口」+ skill `galleryvault-maintenance`）。
-- 生产口令：HANDOFF.md §1（本地、gitignore）；禁止抄进被跟踪文件。
-- E-Hentai Cookie：测试用本地 `TEMP/cookies.txt`（见项目 AGENTS.md「环境与端口」，gitignore）。
-
-> 项目根 AGENTS.md 与 HANDOFF.md 均被 `.gitignore` 忽略、含内网信息，只读、不得抄进被跟踪文档。
+- 测试登录口令：`local-credentials` 的 `galleryvault-test.env`；E-Hentai Cookie：本地 `TEMP/cookies.txt`（均在 gitignore，见项目 AGENTS.md「环境与端口」与 skill `galleryvault-maintenance`）。
+- 生产口令与 SSH 入口：本地 `HANDOFF.md` §1（gitignore）；禁止抄进被跟踪文件。

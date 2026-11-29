@@ -4,7 +4,7 @@
 
 ## 定位
 
-GalleryVault 是面向 Ehviewer 导出目录的**自托管画廊库**：文件、索引与收藏关系保存在本机或 NAS，未配置 Cookie 时可作纯本地库，配置 Cookie 后启用在线发现、收藏夹同步、画廊下载与更新检测（`docs/wiki/Home.md:5`）。
+GalleryVault 是面向 Ehviewer 导出目录的**自托管画廊库**：文件、索引与收藏关系保存在本机或 NAS，未配置 Cookie 时可作纯本地库，配置 Cookie 后启用在线发现、收藏夹同步、画廊下载与更新检测（`docs/wiki/Home.md`）。
 
 ## 能力边界
 

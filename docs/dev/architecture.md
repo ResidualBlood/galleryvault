@@ -12,7 +12,7 @@ Browser ── :8000 ──▶ nginx (frontend/: SPA + 反代 /api,/login,/logou
 Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + routers) ──▶ PostgreSQL
 ```
 
-后端是纯 JSON API（`backend/galleryvault/app/main.py:82` 创建 `FastAPI(title="GalleryVault")`）；前端 SPA 由 nginx 服务并反代 `/api`、`/login`、`/logout`。
+后端是纯 JSON API（`backend/galleryvault/app/main.py` 的 `create_app()` 创建 `FastAPI(title="GalleryVault")`）；前端 SPA 由 nginx 服务并反代 `/api`、`/login`、`/logout`。
 
 ## 后端模块划分（`backend/galleryvault/`）
 
@@ -24,32 +24,24 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 | `app/core/` | 应用核心协作对象（EhClient 管理、任务分发、UoW） | `app/core/eh_client_manager.py`、`task_dispatcher.py`、`uow.py` |
 | `config.py` | `Settings`（pydantic-settings），全部环境变量与默认值 | `config.py` |
 | `db/` | SQLAlchemy 模型、session、repository、UoW | `db/models.py`、`db/session.py`、`db/repository.py`、`db/repositories/` |
-| `services/` | 业务用例，按领域分包 | `services/{download,eh,favorites,reading,library,cold,maintain,tgbot,tasks}/` |
+| `services/` | 业务用例，按领域分包；任务管理是模块 | `services/{download,eh,favorites,reading,library,cold,maintain,tgbot}/`、`services/tasks.py` |
 | `scanners/` | 文件系统扫描（Ehviewer 目录、CBZ/RAR/7z/PDF） | `scanners/` |
 | `metadata/` | SpiderInfo / sidecar 元数据解析 | `metadata/` |
 | `scripts/` | 运维/导出脚本（含 `export_openapi.py`） | `scripts/` |
 | `alembic/` | 数据库迁移（46 个版本） | `alembic/versions/` |
 
-`services/` 是按领域拆包后的业务层；旧的平铺模块通过 re-export 保留兼容（见 HANDOFF 2026-11-15 记录）。`services/tgbot/` 是 Telegram Bot 控制面。
+`services/` 是按领域拆包后的业务层；旧的平铺模块通过 re-export 保留兼容。`services/tgbot/` 是 Telegram Bot 控制面。
 
 ## 关键横切设计
 
 - **鉴权/CSRF**：全局中间件 `auth_and_csrf_middleware`（`app/middleware.py`）；会话 Cookie + 双提交 CSRF，Bearer 白名单见同文件 `_BEARER_ALLOWED_ROUTES`。
 - **全局状态**：`app_state`（`app/state.py`）持有 settings、engine、task_manager、eh_client 等单例；`create_app()` 时装配。
-- **后台 worker**：`app/workers.py` + `services/tasks` 的任务管理器；下载/标签同步/收藏检查/缩略图/更新检测等后台任务通过 `app/state.py` 的 `task_manager` 调度。
+- **后台 worker**：`app/workers.py` + `services/tasks.py` 的任务管理器；下载/标签同步/收藏检查/缩略图/更新检测等后台任务通过 `app/state.py` 的 `task_manager` 调度。
 - **EH 客户端**：`app/core/eh_client_manager.py` 管理 ExHentai 客户端生命周期；`services/eh/` 实现解析与请求。
 
 ## 前端模块划分（`frontend/src/`）
 
-| 目录 | 职责 |
-| :--- | :--- |
-| `router/` | hash 路由表（`routes.ts`）+ 守卫；旧锚点别名保留 |
-| `views/` | 每屏一个目录（browse/online/library/gallery/reader/series/tags/history/downloads/logs/settings/favorites/duplicates/updates/recycle/integrity/archive） |
-| `components/` | 设计系统原语 `ui/`、画廊数据视图 `gallery/`、标签 `tags/`、外壳 `shell/`、动作 `actions/` |
-| `stores/` | Pinia（auth/settings/ui/library/favorites/downloads/online） |
-| `api/` | HTTP client + 全部端点声明（按领域分组） |
-| `i18n/` + `locales/` | vue-i18n，构建期预编译（zh/en） |
-| `reader/` | 阅读器页源抽象（local / online-direct / online-proxy） |
+Vue 3 + Vite + TS 单页应用，nginx 托管并反代后端。`router/` 是 hash 路由表（`routes.ts`）与守卫；`views/` 每屏一个目录；`components/` 含设计系统原语 `ui/`、画廊视图 `gallery/`、标签 `tags/`、外壳 `shell/`、动作 `actions/`；`stores/` 用 Pinia（auth/settings/ui/library/favorites/downloads/online）；`api/` 按领域分组声明全部端点；`i18n/` + `locales/` 构建期预编译（zh/en）；`reader/` 是阅读器页源抽象（local / online-direct / online-proxy）。
 
 前端权威说明见 `frontend/README.md`（基础组件、视图切换、tag 规则、API client 契约）；设计 token 见 `frontend/docs/design/DESIGN.md`。
 

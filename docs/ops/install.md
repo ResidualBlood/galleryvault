@@ -10,12 +10,12 @@ curl -fsSL https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/doc
 docker compose up -d
 ```
 
-- 访问 `http://<主机IP>:8000`；默认密码 `p1a2s3s4`（登录后进入 `#/welcome`，首次必须改密）。
+- 访问 `http://<主机IP>:8000`；默认密码 `p1a2s3s4`。登录后进入 `#/browse`；首启有“必须改密”提示，向导页 `#/welcome` 从提示入口进入。
 - 数据目录：`./library`、`./downloads`、`./db-data`、`./cache`。
 
 ## 部署要点
 
-- **挂载**：把宿主机 Ehviewer 目录挂到 backend 容器（例 `/data/Ehviewer:/Ehviewer:ro`），再到 设置 → 资料库 添加库根。
+- **挂载**：把宿主机 Ehviewer 目录挂到 backend 容器的受管库根下（例 `/data/Ehviewer:/library/ehviewer:ro`），再到 设置 → 资料库 添加库根。
 - **权限**：可设 `PUID`/`PGID` 降权运行；PostgreSQL 数据目录 uid 999，勿 chown。
 - **冷归档**：挂载归档卷 + 在设置里配 `archive_roots`（容器内路径，每行一个）。
 - **代理/信任**：`TRUSTED_PROXIES` 配反代信任网段；`http_proxy`/`socks5_proxy` 二选一。

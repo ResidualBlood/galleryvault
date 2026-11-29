@@ -1,6 +1,6 @@
 # galleryvault 路线与里程碑
 
-> 里程碑按顺序推进；出口建议包含“文档已更新”。修订时保留历史行，不删旧记录。已完成批次来自 git log 与 HANDOFF 记录，未标注日期者标“未核实”。
+> 里程碑按顺序推进；出口建议包含“文档已更新”。修订时保留历史行，不删旧记录。已完成批次来自 git log，未标注日期者标“未核实”。
 
 ## 里程碑
 
@@ -17,7 +17,7 @@
 ## 本阶段预算与可砍范围
 
 - 本阶段：文档更新（wiki + `docs/` 骨架 + 截图），本地提交不 push；push 由主控授权。
-- 必保范围：`docs/wiki/` 中英成对、`docs/screenshots/` 重拍打码、`docs/api/` 真实端点与 OpenAPI yaml。
+- 必保范围：`docs/wiki/` 中英成对、`docs/screenshots/` 重拍打码、`docs/api/` 真实端点与机读契约 `backend/docs/openapi.json`。
 - 可砍范围：无（本轮为文档补齐，不砍业务）。
 
 ## 风险与缓解

@@ -36,9 +36,9 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 | `ci-backend.yml` | push 到 `main`/`dev` 且后端相关文件变更 | Postgres tmpfs + alembic 迁移 + `ruff` + `.importlinter` 契约 + contract 测试 + pytest（覆盖率 ≥45%）；通过后 buildx 多架构（amd64+arm64）构建镜像并 `imagetools create` 合成 manifest，推送 `:dev` |
 | `ci-frontend.yml` | push 到 `main`/`dev` 且前端相关文件变更 | npm 构建 + 单测 + mock E2E + 设计/parity 守门；构建并推送前端镜像 |
 | `release-images.yml` | 打 `v*` tag | gitleaks 扫描 + 后端测试 + 发布版镜像构建 |
-| `sync-wiki.yml` | push 到 `dev` | `rsync --delete` 把 `docs/wiki/` 同步到 wiki 仓 |
-| `sync-docs.yml` | push | 同步 `backend/docs/` |
-| `pages.yml` | 每小时 / main | 从 `main` 构建 VitePress `docs-site` |
+| `sync-wiki.yml` | push 到 `main`/`dev` 且 `docs/wiki/**` 变更 | `rsync --delete` 把 `docs/wiki/` 同步到 wiki 仓 |
+| `sync-docs.yml` | push 到 `main`/`dev` 且 `backend/docs/**` 变更；每 6 小时 cron | 把 `backend/docs/API.md → wiki/API.md`、`DEVELOPMENT.md → wiki/Development.md`、`openapi.json → wiki/openapi.json` |
+| `pages.yml` | main 推送（wiki/docs-site/backend/docs）或每小时 cron | 构建 VitePress `docs-site` |
 | `sync-dockerhub-desc.yml` | — | 同步 Docker Hub 描述 |
 
 ## 发布节奏

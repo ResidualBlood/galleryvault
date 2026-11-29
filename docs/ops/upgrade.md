@@ -11,8 +11,8 @@
 
 ## 回滚
 
-- 镜像回滚 tag：`residualblood/galleryvault-{frontend,backend}:rb-<YYYYMMDD-HHMM>`。
-- DB 备份：生产 `gv-pre-*.dump`；有迁移的回滚需先 `alembic downgrade <target>`（见 HANDOFF 各条记录的具体 downgrade 目标）。
+- 镜像回滚 tag：`residualblood/galleryvault-{frontend,backend}:rb-<YYYYMMDD-HHMM>`（CI 不产出，需人工构建推送）。
+- DB 备份：生产 `gv-pre-*.dump`；有迁移的回滚需先 `alembic downgrade <target>`（具体目标见本地 HANDOFF 记录）。
 - 回滚顺序与注意见 [dev/pitfalls](../dev/pitfalls.md) 与 wiki [部署指南](../wiki/Deployment.md)。
 
 ## 注意

@@ -2,7 +2,7 @@
 
 > 每批合入后由主控更新；只写当前事实，长期规则写进根 `AGENTS.md`。时间只写日期，不写“刚刚”“最近”。
 
-- 更新日期：2026-11-27
+- 更新日期：2026-11-29
 - 当前分支 / HEAD：`dev`（前端 a11y 批次 + Dependabot #44-#48 合并后）
 - 最近完成批次（来源 git log / HANDOFF）：
   - 前端 modern-web-guidance 审查修复：模态迁原生 `<dialog>`、菜单键盘契约、Toast region/暂停/top layer、详情封面 fetchpriority（2026-11-27，决策 `docs/decisions/2026-11-27-native-dialog-overlays.md`）
@@ -16,6 +16,7 @@
 
 | 项 | 谁在做 | 开始日期 | 当前进展 | 解除条件 |
 |---|---|---|---|---|
+| 2026-11-29 文档巡检精简 | 文档巡检批次（docs/dev、docs/ops、docs/plan、docs/decisions、docs/devlog） | 2026-11-29 | 进行中 | 批次验收合入 |
 
 ## 协同
 
