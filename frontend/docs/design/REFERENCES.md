@@ -1,10 +1,10 @@
 # GalleryVault 前端设计参考清单
 
-- 版本：1.0（Batch 1，2026-11-12）
-- 取证报告：`/tmp/opencode/gv-frontend-rewrite/inv-design-refs.md`（下列链接均取自该报告，报告记录为实际打开核实；未新造 URL）
+- 版本：1.2（最近修订 2026-11-27）
 - 使用边界：**只借鉴布局、信息层级与交互模式**，不复制第三方代码、图标、截图、字符串或字体资源；Kavita / EhViewer_CN_SXJ 为 GPL-3.0，尤其禁止复制其源码、布局 XML、样式或字符串资源。
-- 视觉基线：Material Design 3 的 token 结构；品牌色与背景色沿用本仓 `frontend/assets/styles.css`，不复刻 M3 默认紫。
-- 历史排除项的现状：FooIbar / EhViewer-Overhauled 仓库仍返回 HTTP 451（DMCA），不引用；**EhViewer_CN_SXJ 已按本地源码核实（`d129f20`），作为浏览页与 tag 交互参考纳入**（仅交互，GPL-3.0 边界见 §4）。
+- 视觉基线：Material Design 3 的 token 结构；品牌色与背景色在本仓 `frontend/src/styles/tokens.css`，不复刻 M3 默认紫。
+- 历史排除项的现状：FooIbar / EhViewer-Overhauled 仓库仍返回 HTTP 451（DMCA），不引用；**EhViewer_CN_SXJ 已按本地源码核实（`d129f20`），作为浏览页与 tag 交互参考纳入**（仅交互，GPL-3.0 边界见上文“使用边界”与 `frontend/THIRD_PARTY_NOTICES.md`）。
+- 外链：下表记录参考对象与许可证；本轮只读核对，未逐条联网复核可达性。
 
 ---
 
@@ -12,7 +12,7 @@
 
 | 界面 / 用途 | 参考对象 | 参考方面 | 链接 | 许可证 |
 | --- | --- | --- | --- | --- |
-| 应用壳 / 断点导航 | Material 3 / Android | Compact / Medium / Expanded / Large 五档与 bar / rail / drawer 选择 | https://developer.android.com/develop/ui/compose/layouts/adaptive/window-size-classes | 官方文档（站点条款） |
+| 应用壳 / 断点导航 | Material 3 / Android | Compact / Medium / Expanded / Large 窗口尺寸档与 bar / rail / drawer 选择 | https://developer.android.com/develop/ui/compose/layouts/adaptive/window-size-classes | 官方文档（站点条款） |
 | 应用壳 / 断点导航 | Material 3 | 断点与布局原则 | https://m3.material.io/foundations/layout/breakpoints | 官方文档（站点条款） |
 | 应用壳 / 抽屉分组 | Komga | Logo → 主区 → 固定库 → More → 管理组的抽屉顺序；选中项容器色 | https://github.com/gotson/komga/blob/master/komga-webui/src/views/HomeView.vue#L21-L140 | MIT |
 | 应用壳 / 底部导航 | Material 3 | Navigation bar 的层级、选中态与高度 | https://m3.material.io/components/navigation-bar/overview | 官方文档（站点条款） |
@@ -22,14 +22,14 @@
 | 本机库网格卡片 | Komga | 封面四角浮层位（左上状态 / 右上标签 / 左下编辑 / 右下菜单）+ 底部进度 | https://github.com/gotson/komga/blob/master/komga-webui/src/components/ItemCard.vue#L4-L111 | MIT |
 | 网格 / 列表角标 | Mihon | 用 color role 区分角标语义（未读 primary、下载 tertiary、语言） | https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/library/components/LibraryBadges.kt#L14-L42 | Apache-2.0 |
 | 在线列表卡片 | JHenTai | 左封面右信息；标题 2 行 + 上传者；分类/收藏/语言/页数/半星评分/时间 | https://github.com/jiangtian616/JHenTai/blob/master/lib/src/widget/eh_gallery_list_card_.dart#L130-L223 | Apache-2.0 |
-| 在线列表卡片 | JHenTai | 官方列表卡截图（只作为布局证据，不入库） | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/mobile_v2.jpg | Apache-2.0 |
+| 在线列表卡片 | JHenTai | 官方列表卡截图 | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/mobile_v2.jpg | Apache-2.0 |
 | 浏览页视图切换 / 条目字段 | EhViewer_CN_SXJ | 列表 / 网格两态字段组合；页内三视图为本仓扩展 | https://github.com/xiaojieonly/Ehviewer_CN_SXJ/blob/d129f20/app/src/main/java/com/hippo/ehviewer/ui/scene/gallery/list/GalleryAdapterNew.java#L60-L68 | GPL-3.0 |
 | 行内 / 浮层 tag | EhViewer_CN_SXJ | chip 只显示标签体、namespace 独立表达；条目内 tag 的聚焦呈现 | https://github.com/xiaojieonly/Ehviewer_CN_SXJ/blob/d129f20/app/src/main/java/com/hippo/ehviewer/ui/scene/gallery/list/GalleryListScene.java#L794-L812 | GPL-3.0 |
 | tag 点击与搜索语法 | EhViewer_CN_SXJ | 本机 / 收藏 AND 筛选；在线 `ns:"name$"` 包裹 | https://github.com/xiaojieonly/Ehviewer_CN_SXJ/blob/d129f20/app/src/main/java/com/hippo/ehviewer/ui/scene/gallery/list/GalleryListScene.java#L557-L574 | GPL-3.0 |
 | 筛选角标 / 跳页 | EhViewer_CN_SXJ | 生效条件数 1–9 / 9+；有页码校验范围、无页码日期跳转 | https://github.com/xiaojieonly/Ehviewer_CN_SXJ/blob/d129f20/app/src/main/java/com/hippo/ehviewer/ui/scene/gallery/list/GalleryListScene.java#L1399-L1543 | GPL-3.0 |
 | 详情页 | JHenTai | 封面 + 信息 → 操作行 → namespace 标签 → 缩略图 → 评论的顺序；宽窄屏信息排布 | https://github.com/jiangtian616/JHenTai/blob/master/lib/src/pages/details/details_page.dart#L210-L233 | Apache-2.0 |
 | 详情页 | JHenTai | 窄屏两行 / 宽屏三行数据信息 | https://github.com/jiangtian616/JHenTai/blob/master/lib/src/pages/details/details_page.dart#L483-L560 | Apache-2.0 |
-| 详情页 | JHenTai | 官方详情页截图（只作为布局证据，不入库） | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/detail.png | Apache-2.0 |
+| 详情页 | JHenTai | 官方详情页截图 | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/detail.png | Apache-2.0 |
 | 阅读器（分页） | Mihon | 中区点按呼出上下栏；顶栏返回/标题/书签；底栏四等距图标；上下栏动画 200ms | https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderAppBars.kt | Apache-2.0 |
 | 阅读器（分页） | Kavita | 首页按钮 + 滑条 + 末页按钮；适高/适宽/原始；单页/双页/双页无封面/反向 | https://github.com/Kareadita/Kavita/blob/develop/UI/Web/src/app/manga-reader/_models/reader-enums.ts | GPL-3.0 |
 | 阅读器（分页） | Kavita | 底栏滑条、设置面板、点按分区实现 | https://github.com/Kareadita/Kavita/blob/develop/UI/Web/src/app/manga-reader/_components/manga-reader/manga-reader.component.html | GPL-3.0 |
@@ -53,30 +53,18 @@
 | 空状态 / 错误状态 | Komga | 居中图标 + 标题 + 说明 + 主按钮的 EmptyState 结构 | https://github.com/gotson/komga/blob/master/komga-webui/src/components/EmptyState.vue | MIT |
 | 空状态 / 错误状态 | Mihon | ReaderError 的错误呈现（不大面积铺红） | https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/reader/ReaderError.kt | Apache-2.0 |
 | 缩略图 / 紧凑双视图 | LANraragi | thumbnail 与 compact list 双视图、可配置 namespace 列 | https://sugoi.gitbook.io/lanraragi/v/dev/basic-operations/archives | MIT |
-| 缩略图视图（截图） | LANraragi | 官方缩略图视图截图（只作为布局证据，不入库） | https://raw.githubusercontent.com/Difegue/LANraragi/dev/tools/Documentation/.gitbook/assets/archive_thumb.png | MIT |
-| 阅读器覆盖层（截图） | LANraragi | 官方阅读器 + overlay 截图（只作为布局证据，不入库） | https://raw.githubusercontent.com/Difegue/LANraragi/dev/tools/Documentation/.gitbook/assets/reader_overlay.jpg | MIT |
+| 缩略图视图（截图） | LANraragi | 官方缩略图视图截图 | https://raw.githubusercontent.com/Difegue/LANraragi/dev/tools/Documentation/.gitbook/assets/archive_thumb.png | MIT |
+| 阅读器覆盖层（截图） | LANraragi | 官方阅读器 + overlay 截图 | https://raw.githubusercontent.com/Difegue/LANraragi/dev/tools/Documentation/.gitbook/assets/reader_overlay.jpg | MIT |
 
 ## 2. Material Design 3 通用参考
 
 | 主题 | 参考方面 | 链接 | 许可证 |
 | --- | --- | --- | --- |
-| Color roles | 角色清单与 on-* 配对语义 | https://m3.material.io/styles/color/roles | 官方文档（站点条款） |
-| Color system | 色调/色阶与主题生成 | https://m3.material.io/styles/color/system/overview | 官方文档（站点条款） |
-| Typography | 字族、字阶与使用场景 | https://m3.material.io/styles/typography/overview | 官方文档（站点条款） |
-| Type scale tokens | 15 档字号/行高/字重/字距 | https://m3.material.io/styles/typography/type-scale-tokens | 官方文档（站点条款） |
-| Shape scale tokens | 0 / 4 / 8 / 12 / 16 / 28 / full | https://m3.material.io/styles/shape/shape-scale-tokens | 官方文档（站点条款） |
-| Elevation overview | 0–5 级海拔与用途 | https://m3.material.io/styles/elevation/overview | 官方文档（站点条款） |
-| Elevation tokens | 各级 shadow 值 | https://m3.material.io/styles/elevation/tokens | 官方文档（站点条款） |
-| State layers | hover 0.08 / focus 0.12 / pressed 0.12 / dragged 0.16 | https://m3.material.io/foundations/interaction/states/state-layers | 官方文档（站点条款） |
-| Design tokens | token 分层与命名方法 | https://m3.material.io/foundations/design-tokens/overview | 官方文档（站点条款） |
-| material-web type scale | 官方 SCSS 数值（本仓字阶来源） | https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-typescale.scss | Apache-2.0 |
-| material-web shape | 官方圆角数值 | https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-shape.scss | Apache-2.0 |
-| material-web elevation | 官方阴影数值 | https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-elevation.scss | Apache-2.0 |
-| material-web state | 官方状态层数值（本仓采用这一套） | https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-state.scss | Apache-2.0 |
-| material-web color roles | 官方角色清单 | https://github.com/material-components/material-web/blob/main/tokens/_md-sys-color.scss | Apache-2.0 |
-| 4dp / 8dp 网格 | 间距基线 4/8/12/16/24/32/48 | https://m2.material.io/design/layout/understanding-layout.html | 官方文档（站点条款） |
-| Material Symbols | 图标集（构建期内联 SVG，语义名注册表） | https://fonts.google.com/icons | Apache-2.0 |
-| Material Symbols 仓库 | 图标源文件与许可证 | https://github.com/google/material-design-icons | Apache-2.0 |
+| Color roles / color system | 角色清单、on-* 配对、色阶与主题生成 | https://m3.material.io/styles/color/roles ; https://m3.material.io/styles/color/system/overview ; https://github.com/material-components/material-web/blob/main/tokens/_md-sys-color.scss | 站点条款；material-web Apache-2.0 |
+| Typography / type scale | 字族、15 档字号/行高/字重/字距（本仓数值来源） | https://m3.material.io/styles/typography/overview ; https://m3.material.io/styles/typography/type-scale-tokens ; https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-typescale.scss | 站点条款；material-web Apache-2.0 |
+| Shape / elevation | 0 / 4 / 8 / 12 / 16 / 28 / full；0–5 级海拔与阴影 | https://m3.material.io/styles/shape/shape-scale-tokens ; https://m3.material.io/styles/elevation/overview ; https://m3.material.io/styles/elevation/tokens ; https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-shape.scss ; https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-elevation.scss | 站点条款；material-web Apache-2.0 |
+| State layers / design tokens | hover 0.08 / focus 0.12 / pressed 0.12 / dragged 0.16；token 分层与命名（本仓采用 material-web 数值） | https://m3.material.io/foundations/interaction/states/state-layers ; https://m3.material.io/foundations/design-tokens/overview ; https://github.com/material-components/material-web/blob/main/tokens/versions/v0_192/_md-sys-state.scss | 站点条款；material-web Apache-2.0 |
+| 间距 / Material Symbols | 4/8dp 网格；图标集（构建期内联 SVG，语义名注册表） | https://m2.material.io/design/layout/understanding-layout.html ; https://fonts.google.com/icons ; https://github.com/google/material-design-icons | 站点条款；Apache-2.0 |
 
 ## 3. 项目主页、许可证与截图来源
 
@@ -84,7 +72,7 @@
 | --- | --- | --- | --- |
 | JHenTai | 在线列表、详情、阅读器、下载、设置、EH 色彩语义的主要参考 | https://github.com/jiangtian616/JHenTai | Apache-2.0 |
 | JHenTai LICENSE | 许可核实 | https://github.com/jiangtian616/JHenTai/blob/master/LICENSE | Apache-2.0 |
-| JHenTai 截图目录 | 布局证据（不入库） | https://github.com/jiangtian616/JHenTai/tree/master/screenshot | Apache-2.0 |
+| JHenTai 截图目录 | 截图来源 | https://github.com/jiangtian616/JHenTai/tree/master/screenshot | Apache-2.0 |
 | JHenTai 连续滚动截图 | Webtoon 布局证据 | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/read_continuous_scroll.png | Apache-2.0 |
 | JHenTai 设置页截图 | 设置分组证据 | https://github.com/jiangtian616/JHenTai/blob/master/screenshot/setting_zh.jpg | Apache-2.0 |
 | Mihon | M3 落地、角标语义、阅读器上下栏、设置子页 | https://github.com/mihonapp/mihon | Apache-2.0 |

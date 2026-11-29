@@ -1,13 +1,12 @@
 # GalleryVault 前端设计规范
 
-- 版本：1.0（Batch 1，2026-11-12）
+- 版本：1.2（最近修订 2026-11-27：原生 dialog / 菜单键盘 / toast top layer / 图片优先级）
 - 适用：`frontend/` 全部 UI（在线浏览、本机库、详情、阅读器、收藏/下载、设置、管理页）
-- Token 单一来源：`frontend/src/styles/tokens.css`
+- Token 单一来源：`frontend/src/styles/tokens.css`（本文只写语义，色值以该文件与 `tokens.required.json` 为准）
 - 必备清单：`frontend/docs/design/tokens.required.json`
 - 静态样张：`frontend/docs/design/specimen.html`
 - 检查脚本：`frontend/scripts/check-design.mjs`
 - 参考清单：`frontend/docs/design/REFERENCES.md`
-- 取证报告：`/tmp/opencode/gv-frontend-rewrite/inv-design-refs.md`（链接均经实际打开核实）
 
 本规范只借参考对象的布局与交互模式，**不复制第三方代码、图标、截图**；Kavita / EhViewer_CN_SXJ 为 GPL-3.0，只取设计模式，不复制代码、资源或字符串。EhViewer_CN_SXJ（`xiaojieonly/Ehviewer_CN_SXJ`）的浏览与 tag 交互已按本地源码核实，作为浏览页、视图切换与 tag 呈现的参考；其 GPL-3.0 边界见 `REFERENCES.md`。
 
@@ -23,23 +22,23 @@
 4. 组件结构、尺寸、状态按第 4 节执行；偏离须在回执中说明理由与替代方案。
 5. 设计走查报告由 reviewer 依据截图与本文件产出，存树外。
 
-常用命令：
+常用命令（在 `frontend/` 下）：
 
 ```bash
-cd frontend
 node scripts/check-design.mjs --tokens-only   # token 完整性 + 对比度
 node scripts/check-design.mjs                 # 额外扫描 src/
 ```
 
-截图基线（宿主 Playwright）：
+截图基线（宿主 Playwright，输出目录树外，`$GV_SHOTS` 可覆盖）：
 
 ```bash
-mkdir -p /tmp/opencode/gv-frontend-rewrite/shots/<batch>
+cd frontend
+mkdir -p "${GV_SHOTS:-/tmp/gv-shots}/<batch>"
 for s in dark light; do
   for v in 1280,900 390,844; do
     playwright screenshot -b chromium --full-page --viewport-size "$v" \
-      --color-scheme "$s" "file://$PWD/frontend/docs/design/specimen.html" \
-      "/tmp/opencode/gv-frontend-rewrite/shots/<batch>/specimen-$s-${v%%,*}.png"
+      --color-scheme "$s" "file://$PWD/docs/design/specimen.html" \
+      "${GV_SHOTS:-/tmp/gv-shots}/<batch>/specimen-$s-${v%%,*}.png"
   done
 done
 ```
@@ -141,7 +140,7 @@ done
 - 正文用 `on-surface`；说明/元信息用 `on-surface-variant`；分隔线用 `outline-variant`；控件边界用 `outline`。
 - 错误只用 `error` / `on-error` / `error-container`，不用分类红或品牌色代替。
 - 亮色 `primary` 上的文字必须是 `on-primary`（深色），不要用白字（对比度不足）。
-- `primary` 只用于填充与非文字元素；surface 上的文字、图标、链接一律用 `primary-text`（亮色 `#b0792c` 对浅底仅 3.3:1，不可直接当正文色）。
+- `primary` 只用于填充与非文字元素；surface 上的文字、图标、链接一律用 `primary-text`（亮色 `primary` `#b0792c` 对浅底仅 3.3:1，不可直接当正文色；`primary-text` 为 `#96601a`）。
 
 ### 2.2 字阶
 
@@ -197,7 +196,7 @@ done
 
 ### 2.6 状态层
 
-统一采用 material-web token 数值（与 Compose 常见 0.10 的差异已在取证报告 §7.5 记录；本仓固定这一套）：
+统一采用 material-web token 数值（与 Compose 常见 0.10 的差异按 material-web 这一套固定，不在本仓另调）：
 
 | 状态 | Token | 值 | 做法 |
 | --- | --- | --- | --- |
@@ -228,11 +227,11 @@ done
 
 | 宽度 | Token | 导航 |
 | --- | --- | --- |
-| < 600px | `--gv-bp-compact` | 底部 Navigation bar（80px） |
+| < 600px | `--gv-bp-compact` | 底部 Navigation bar（80px）+ 顶栏“更多”sheet |
 | 600–839px | `--gv-bp-medium` | Navigation rail（80px 宽） |
-| 840–1199px | `--gv-bp-expanded` | 可折叠 drawer（264px） |
-| 1200–1599px | `--gv-bp-large` | 常驻 drawer + 内容区 |
-| ≥ 1600px | — | 常驻 drawer + 更宽内容（`--gv-size-content-max` 1440） |
+| ≥ 840px | （同 840 阈值） | 常驻 drawer（264px，可收起）+ 内容区 |
+
+`--gv-bp-expanded`（1200）与 `--gv-bp-large`（1600）是预留 token，当前导航与布局未使用；`--gv-size-content-max`（1440）只限制内容宽。
 
 CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width: 840px)` 等字面断点；数值必须与上表一致，并在同一组件的注释中写明对应 token。
 
@@ -263,7 +262,7 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 色值 | `#9E9E9E` | `#FC4E4E` | `#FCB417` | `#DDE500` | `#17B91B` | `#36B940` | `#68C9DE` | `#5050D7` | `#9755F5` | `#FE93FF` |
 
-收藏心形颜色 = 画廊所在槽位色，不统一用红色，也不要用 `primary`（避免与交互色混淆）。部分槽位色在亮色底上对比度低（如黄、青），**FavHeart 必须带 `outline` 描边或 `surface` 光晕**，保证形状可辨。
+收藏心形颜色 = 画廊所在槽位色，不统一用红色，也不要用 `primary`（避免与交互色混淆）。部分槽位色在亮色底上对比度低（如黄、青），**FavButton 必须带 `outline` 描边或 `surface` 光晕**，保证形状可辨。
 
 ### 2.10 固定尺寸
 
@@ -293,67 +292,13 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 
 ---
 
-## 3. 旧变量 → 新 token 对照
-
-旧文件 `frontend/assets/styles.css:1-59` 的变量只用于迁移参考，新工程不得继续使用旧名。
-
-| 旧变量 | 旧值（暗/亮） | 新 token | 说明 |
-| --- | --- | --- | --- |
-| `--bg` | `#0c0e0f` / `#f4f1ea` | `--gv-color-surface`（兼容 `--gv-color-background`） | 页面底 |
-| `--bg-glow` | `#29271f` / `#e8dcc8` | `--gv-color-primary-container` | 仅用于 `radial-gradient` 背景光晕，不新增独立 token |
-| `--topbar-bg` | `#0d0f10ef` / `#f4f1eaef` | `color-mix(in srgb, var(--gv-color-surface-container) 94%, transparent)` | 顶栏 + `backdrop-filter: blur(8px)` |
-| `--panel` | `#171a1c` / `#fffdf8` | `--gv-color-surface-container` | 卡片/面板 |
-| `--panel-2` | `#202426` / `#efeae2` | `--gv-color-surface-container-high` | 悬浮面板 |
-| `--ink` | `#f1eee7` / `#1c1a17` | `--gv-color-on-surface` | 正文 |
-| `--muted` | `#929a97` / `#6b6560` | `--gv-color-on-surface-variant` | 次级文字 |
-| `--line` | `#303638` / `#d9d2c8` | `--gv-color-outline-variant` | 分隔线 |
-| `--accent` | `#d8a55b` / `#b0792c` | `--gv-color-primary`（填充）/ `--gv-color-primary-text`（文字） | 品牌主色 |
-| `--danger` | `#ed8b83` / `#c4564e` | `--gv-color-error` | 错误 |
-| `--ok` | `#7fc8a9` / `#3d8f6e` | `--gv-color-success` | 成功 |
-| `--warning` | `#ff9800` / `#c07812` | `--gv-color-warning` | 警告/评分 |
-| `--color-bg` | 别名 | `--gv-color-background` | 兼容别名保留 |
-| `--color-panel` | 别名 | `--gv-color-surface-container` | — |
-| `--color-ink` | 别名 | `--gv-color-on-surface` | — |
-| `--color-muted` | 别名 | `--gv-color-on-surface-variant` | — |
-| `--color-line` | 别名 | `--gv-color-outline-variant` | — |
-| `--color-accent` | 别名 | `--gv-color-primary` | — |
-| `--color-danger` | 别名 | `--gv-color-error` | — |
-| `--color-ok` | 别名 | `--gv-color-success` | — |
-| `--space-xs` | 4px | `--gv-space-xs` | 数值不变 |
-| `--space-sm` | 8px | `--gv-space-sm` | 数值不变 |
-| `--space-md` | 12px | `--gv-space-md` | 数值不变 |
-| `--space-lg` | 16px | `--gv-space-lg` | 数值不变 |
-| `--space-xl` | 24px | `--gv-space-xl` | 数值不变 |
-| `--radius-sm` | 4px | `--gv-radius-xs` | 改名对齐 M3 梯度 |
-| `--radius-md` | 6px | `--gv-radius-sm` | 6px 无 M3 对应，并入 8px |
-| `--radius-lg` | 8px | `--gv-radius-sm` | 与旧 md 合并 |
-| `--font-size-xs` | 0.72rem | `--gv-type-label-small-size` | 11px；接近旧 11.5px |
-| `--font-size-sm` | 0.82rem | `--gv-type-body-medium-size` / `--gv-type-label-large-size` | 14px |
-| `--font-size-md` | 1rem | `--gv-type-body-large-size` / `--gv-type-title-medium-size` | 16px |
-| `--font-size-lg` | 1.1rem | `--gv-type-title-medium-size` | 17.6px 无对应，收敛到 16px |
-| `--font-size-xl` | 1.5rem | `--gv-type-headline-small-size` | 24px |
-| `--font-size-2xl` | 2rem | `--gv-type-headline-large-size` | 32px |
-| `--transition-fast` | 120ms | `--gv-motion-duration-short` | 数值不变 |
-| `--transition-base` | 180ms | `--gv-motion-duration-medium` | 统一为 200ms |
-| `--focus-ring` | `0 0 0 2px var(--accent)` | `outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring); outline-offset: var(--gv-state-focus-ring-offset)` | 用 outline 不占布局 |
-
-旧 `body` 的 `font-size: 15px; line-height: 1.5` 统一改为 `body-large`（16/24），字族改为 `--gv-type-family-plain`；页面背景光晕改为：
-
-```css
-background:
-  radial-gradient(circle at 15% 0, var(--gv-color-primary-container) 0, transparent 34%),
-  var(--gv-color-background);
-```
-
----
-
 ## 4. 核心组件规范
 
 每个组件给出结构、尺寸、token、状态与参考来源。未列出的组合视为新组件，须先补本节再实现。
 
 ### C01 AppShell / 导航
 
-**结构**：顶栏（左侧菜单按钮 + 页面标题 + 右侧操作）→ 按断点切换的导航（底部 bar / rail / 可折叠 drawer / 常驻 drawer）→ 内容区。抽屉分组：品牌 → 主区（本机库、在线、收藏、下载）→ 固定项（设置、管理）→ “更多”折叠。
+**结构**：顶栏（左侧菜单按钮 + 页面标题 + 右侧操作）→ 按断点切换的导航（<600 底部 bar + “更多” sheet / 600–839 rail / ≥840 可收起的常驻 drawer）→ 内容区。抽屉分组：品牌 → 主区（浏览、在线、本机库、收藏、下载）→ “更多”（系列、标签、历史）→ “管理”（更新、查重、回收站、完整性、归档）→ 固定底部（设置、日志）。
 
 **尺寸**：顶栏 56px；底部 bar 80px；rail 80px；drawer 264px；内容最大 1440px；页面边距 16px（<600）/ 24px（≥600）。顶栏图标按钮视觉取 lg 档 40px（Material 3 icon button），命中区由 IconButton 伪元素扩到 ≥44×44，行高与同行控件不变；动作组内间距 8px，为两侧各 2px 的命中区外扩留出净空。
 
@@ -399,9 +344,9 @@ background:
 
 参考：Mihon（color role 区分角标语义）+ Kavita（数量/来源角标）https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/library/components/LibraryBadges.kt#L14-L42
 
-### C05 CategoryChip
+### C05 分类角标（CategoryChip，内联）
 
-**结构**：单行 chip，`分类名` 文本；底色 = 对应 `--gv-cat-*`，文字 = `--gv-cat-*-ink`。列表内高 20px，详情/筛选可高 24px。
+**结构**：分类角标没有独立组件：`GalleryCard.vue` 用 `BadgeStrip` 的 `category` 项渲染，单行 chip 显示分类名；底色 = 对应 `--gv-cat-*`，文字 = `--gv-cat-*-ink`。列表内高 20px，详情/筛选可高 24px。
 
 **尺寸**：高 20 / 24px；内边距 0 8px；圆角 `xs`；`label-small`；不可点击时保持纯展示。
 
@@ -411,9 +356,9 @@ background:
 
 参考：JHenTai（分类常量与纯色底 chip）https://github.com/jiangtian616/JHenTai/blob/master/lib/src/config/ui_config.dart#L47-L59 ；https://github.com/jiangtian616/JHenTai/blob/master/lib/src/widget/eh_gallery_category_tag.dart#L38-L42
 
-### C06 FavHeart
+### C06 FavButton（收藏心形）
 
-**结构**：心形图标按钮。未收藏 = 描边心形（`on-surface-variant`）；已收藏 = 实心心形，颜色 = 当前收藏槽位 `--gv-favcat-N`；外层 1px `outline` 描边或 2px `surface` 光晕，避免浅色槽位在亮色底上消失。点击循环槽位或打开槽位菜单（按产品行为），长按/右键打开槽位选择。
+**结构**：`src/components/actions/FavButton.vue` 是心形图标按钮（`FavPicker.vue` 提供槽位菜单）。未收藏 = 描边心形（`on-surface-variant`）；已收藏 = 实心心形，颜色 = 当前收藏槽位 `--gv-favcat-N`；外层 1px `outline` 描边或 2px `surface` 光晕，避免浅色槽位在亮色底上消失。点击循环槽位或打开槽位菜单（按产品行为），长按/右键打开槽位选择。
 
 **尺寸**：视觉图标 20–24px；点击区 44×44（列表内可 40×40，但不得小于 40）；圆角 full。
 
@@ -433,7 +378,7 @@ background:
 
 **状态**：默认只读；hover / focus-visible 显示底色 + 1px `--gv-tagns-*` 描边；按下 12% 状态层；`+N` 与普通 chip 同高但用 `outline` 描边，不叠色点。
 
-**交互**：单击本机库 / 收藏 / 系列内的 tag → `tags=<ns>:<name>&tag_mode=and`；在线列表 / 在线详情 → `q=<ns>:"<name>$"`（`formatTagQuery` 必须幂等：已带引号或 `$` 时不重复包裹）。长按（触屏）或右键（桌面）打开同一菜单，仅提供「复制原文 `ns:name`」与「在官方页查看该 tag」（有外部链接时）；不做屏蔽、订阅。chip 点击必须 `@click.stop.prevent`，避免触发行跳转；焦点顺序按视觉顺序，`+N` 在末尾。
+**交互**：单击本机库 / 收藏 / 系列内的 tag → `tags=<ns>:<name>&tag_mode=and`；在线列表 / 在线详情 → `q=<ns>:"<name>$"`（`formatEhTagQuery` 必须幂等：已带引号或 `$` 时不重复包裹）。长按（触屏）或右键（桌面）打开同一菜单，仅提供「复制原文 `ns:name`」与「在官方页查看该 tag」（有外部链接时）；不做屏蔽、订阅。chip 点击必须 `@click.stop.prevent`，避免触发行跳转；焦点顺序按视觉顺序，`+N` 在末尾。
 
 参考 EhViewer SXJ `GalleryListScene.java:794-812`（chip 只显示标签体、按翻译开关切换）、`GalleryListScene.java:557-574`（`ns:"name$"` 包裹与幂等）、`GalleryListScene.java:828-873`（点击 tag 以 AND 追加筛选）。
 
@@ -451,19 +396,19 @@ background:
 
 ### C09 阅读器（上下栏 / 点按分区 / 滑条）
 
-**结构**：全屏 `Stack`：页面内容 → 右下页码浮层 → 顶部栏 → 底部栏。顶部栏 = 返回 + 标题/章节 + 书签 + 在 EH 打开；底部栏 = 首页按钮 + 页码滑条 + 末页按钮 + 设置。中间区域按宽度三等分：左 1/3 上一页、中 1/3 呼出/隐藏上下栏、右 1/3 下一页。连续滚动模式改为上/下 1/4 翻页、中间呼出。
+**结构**：全屏壳 `ReaderShell`：页面区（分页 / 双页 / Webtoon）→ 顶部栏 → 底部栏 → 设置 Sheet。顶部栏 = 返回 / 标题 / 跳页输入 + 当前页标签 / 全屏；底部栏 = 首页 / 上一页 / 滑条 / 下一页 / 末页 / 下一本（到末页时）/ 轮播 / 设置。点按分区按 3fr / 4fr / 3fr（左 / 中 / 右）：左区上一页、中区呼出/隐藏上下栏、右区下一页；RTL 模式左右互换。双击缩放；Webtoon 模式改为纵向滚动。
 
-**尺寸**：上下栏各 56px（`--gv-size-reader-bar`）；滑条轨道 6px，thumb 16px；页码浮层 `body-small` 粗体 + 1px 深色描边；底部栏左右内边距 12px；缩略图条（可选）高 88px。
+**尺寸**：上下栏各 56px（`--gv-size-reader-bar`）；滑条轨道 4px（`--gv-space-1`），thumb 20px（`--gv-size-icon-md`），整行按 lg 档对齐；页码是顶栏内的 `body-small` 文本（无独立浮层）；底部栏左右内边距 12px。
 
-**Token**：`--gv-color-reader-surface`、`--gv-color-reader-on-surface`、`--gv-color-surface-container-high`（工具栏）、`--gv-color-primary`（滑条/当前页）、`--gv-elev-3`、`--gv-motion-duration-medium`、`--gv-type-label-large`、`--gv-type-body-small`。
+**Token**：`--gv-color-reader-surface`、`--gv-color-reader-on-surface`、`--gv-color-surface-container-high`（工具栏）、`--gv-color-primary`（滑条/当前页）、`--gv-elev-3`、`--gv-motion-duration-medium`、`--gv-type-title-small`、`--gv-type-body-small`。
 
-**状态**：上下栏默认隐藏（移动端），点按中区 200ms 滑入 + 150ms 淡入；无操作 3s 自动隐藏，拖动滑条时暂停计时；键盘 ←/→/PageUp/PageDown/Home/End；滑条可键盘操作（焦点环）；图片加载失败显示重试按钮，切页回来重新加载；页码浮层在菜单打开时淡出。
+**状态**：上下栏默认隐藏，点按中区滑入/淡出；无操作 3s 自动隐藏，打开设置或拖动滑条时暂停计时；键盘 ←/→/PageUp/PageDown/Home/End 翻页，Webtoon 另加 ↑/↓ 滚动；滑条可键盘操作（焦点环）；图片加载失败显示重试按钮，切页回来重新加载。阅读模式 5 种（ltr / rtl / double / double-rtl / webtoon）、适配 3 种（height / width / original）、轮播间隔与快捷键在设置中配置，参数存 `localStorage`。
 
 参考：Mihon（上下栏/点按分区/页码浮层）+ Kavita（首页·滑条·末页与适配档位）https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderAppBars.kt ；https://github.com/Kareadita/Kavita/blob/develop/UI/Web/src/app/manga-reader/_models/reader-enums.ts ；https://komga.org/docs/guides/webreader-divina
 
 ### C10 设置页布局
 
-**结构**：≥840px 双栏：左侧分组列表（264px），右侧当前分组内容；<840px 单栏：分组列表 → 子页。顶部搜索（可搜索全部设置，Mihon 模式）。分组：外观 / 本机库 / 在线阅读 / 阅读器 / 下载 / 网络 / 安全 / 高级 / 关于。每行：左侧标题 + 说明，右侧控件（开关 / 当前值 + 箭头 / 输入）。服务器级设置底部固定“保存 / 重置”条。
+**结构**：≥840px 双栏：左侧分组列表（264px），右侧当前分组内容；<840px 单栏：分组列表 → 子页。顶部搜索（`searchSettings`，可搜索全部设置）。分组以 `parity/settings-map.json` 为准，共 13 组：外观 / 阅读器 / 网络 / 在线阅读 / 本机库 / 下载 / 收藏 / 归档 / 标签 / 通知 / 账户 / 集成 / 系统。每行：左侧标题 + 说明，右侧控件（开关 / 当前值 + 箭头 / 输入）。有未保存改动时底部固定“保存”条。
 
 **尺寸**：组标题 `label-large` + `primary`，上间距 16px；行最小高 56px，内边距 16px；行间 1px `outline-variant`；说明 `body-small`；右侧值 `body-medium`；保存条高 64px。
 
@@ -477,16 +422,16 @@ background:
 
 **结构**：
 
-- Dialog：`scrim` 遮罩 + 居中容器；标题 `headline-small`、正文 `body-medium`、底部按钮右对齐（次要在前、主要在后）。
-- Sheet：移动端从底部滑入，顶部圆角 `xl` + 32×4 拖拽条；桌面端可变为右侧面板。
-- Popover：锚点定位，`surface-container-high` 容器，8px 内边距，菜单项高 40px。
-- Toast：底部居中（桌面右下），`inverse-surface` 底 + `inverse-on-surface` 文字，可带一个文字按钮。
+- Dialog / Sheet：原生 `<dialog>` + `showModal()`，`::backdrop` 做遮罩；浏览器负责背景 inert 与焦点限制，组件不写 `role="dialog"` / 手写焦点陷阱 / document 级 Esc。`cancel` 事件 `preventDefault` 后由父组件控制 `open`。
+- Sheet：移动端从底部滑入，顶部圆角 `xl` + 32×4 拖拽条；≥840 变为右侧面板。
+- Popover / Menu：锚点定位，`surface-container-high` 容器，8px 内边距；菜单键盘契约统一走 `composables/useMenuKeyboard.ts`。
+- Toast：桌面右下、移动端底部通栏，`inverse-surface` 底 + `inverse-on-surface` 文字，带一个关闭按钮。
 
-**尺寸**：Dialog 宽 `min(560px, calc(100vw - 32px))`，内边距 24px，圆角 `xl`，`elev-5`；Sheet 最大高 90vh；Popover 圆角 `sm`，`elev-3`；Toast 最小高 48px，圆角 `xs`，边距 16px，显示 4s。
+**尺寸**：Dialog 宽 `min(560px, calc(100vw - 32px))`，内边距 24px，圆角 `xl`，`elev-5`；Sheet 最大高 90vh，桌面右侧宽 `min(420px, 100vw)`；Popover 圆角 `sm`，`elev-3`；Toast 最小高 48px，圆角 `xs`，边距 16px，TTL 4s。
 
-**Token**：`--gv-color-surface-container-highest`（Dialog）、`--gv-color-surface-container-high`（Popover/Sheet）、`--gv-color-inverse-surface` / `--gv-color-inverse-on-surface`（Toast）、`--gv-color-scrim`、`--gv-elev-3/5`、`--gv-radius-xl/sm/xs`、`--gv-motion-duration-medium/long`。
+**Token**：`--gv-color-surface-container-highest`（Dialog）、`--gv-color-surface-container-high`（Popover/Sheet）、`--gv-color-inverse-surface` / `--gv-color-inverse-on-surface` / `--gv-color-inverse-primary`（Toast）、`--gv-color-scrim`、`--gv-elev-3/5`、`--gv-radius-xl/sm/xs`、`--gv-motion-duration-medium/long`。
 
-**状态**：打开 200ms 淡入 + 上移 8px（Sheet 从底部滑入）；关闭 150ms 淡出；焦点锁定在容器内，Esc 关闭；遮罩点击关闭（Dialog 可配置）；Toast 不抢焦点，超时或点击关闭。
+**状态**：过渡用 `transition-behavior: allow-discrete`；点外关闭只认 `event.target` 为 dialog 本身且指针在面板矩形外，press 与 release 都在外才关。模态内浮层须用 `composables/useModalHost.ts` Teleport 到 `[data-gv-modal]`。Toast 支持时以 `popover="manual"` 进入 top layer，悬停/聚焦暂停计时；已知限制：模态后出现的 toast 视觉在上但不可交互，先于模态的 toast 会被压在模态下。
 
 参考：Material 3（对话框/面板/菜单的层级与状态层）https://m3.material.io/components/navigation-drawer/overview ；https://m3.material.io/styles/elevation/overview
 
@@ -497,7 +442,7 @@ background:
 - Button：`filled`（primary 填充）/ `tonal`（secondary-container）/ `outlined`（outline 描边 + primary-text 文字）/ `text`（primary-text，无底）；可带 18/20px 前置图标（随档位）。按钮内图标 `display: block; flex: none`，图标与文字间距 8px。
 - IconButton：视觉为方形（边长 = 当前档位高度），命中区用伪元素扩到 ≥44×44；图标 20px（32/36px 档用 18px）。命中区只做命中、不占布局：视觉盒与同一行的其它控件仍严格等高（顶栏图标按钮 = lg 档 40px）。因为单侧外扩最多 `(44 − 档位) / 2` px，同行相邻按钮之间的间距必须 ≥ 该外扩的 2 倍（lg 档即 ≥4px，C01 顶栏取 8px），否则后一个按钮的扩张区会盖住前一个的点击。
 - TextField：标签（外置）+ 输入区 + 辅助/错误文字；可选前置图标与清除按钮。**工具栏内的输入不带上置标签**，用占位文字 + 前置图标 + `aria-label`；需要标签的表单使用 `Field`（标签在上）。
-- Select：与 TextField 同构，右侧 chevron（Icon，20px）居中；展开用 Popover。
+- Select：包装原生 `<select>` + token 化外观 + 右侧 chevron（Icon，20px）；原语内部允许原生控件，页面模板禁止。
 - Switch：52×32 轨道 + 24px thumb（不随档位缩放）。
 
 **尺寸（统一三档，48 仅登录 / 欢迎）**：
@@ -519,9 +464,9 @@ background:
 
 参考：Material 3（按钮/输入/开关的角色与状态层，https://m3.material.io/styles/color/roles ；https://m3.material.io/foundations/interaction/states/state-layers ）+ Mihon（设置项控件写法，https://github.com/mihonapp/mihon/blob/main/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt#L76-L160 ）。
 
-### C13 DownloadItem
+### C13 下载列表行（内联于 DownloadsView）
 
-**结构**：列表/网格项：缩略图（可选，56×74）→ 标题 + 状态文案 → 进度条 → 操作（暂停/继续/取消/重试）。分组头显示目标库/来源，底色 `secondary-container` 60%。
+**结构**：下载行内联在 `views/downloads/DownloadsView.vue`（无独立组件）：缩略图（可选，56×74）→ 标题 + 状态文案 → 进度条 → 操作（暂停/继续/取消/重试）。分组头显示目标库/来源，底色 `secondary-container` 60%。
 
 **尺寸**：行高 ≥72px，内边距 12px；缩略图 56×74；进度条 4px；操作按钮 32–40px；标题 `title-small`；状态 `body-small`。
 
@@ -588,7 +533,7 @@ background:
 
 ### C18 视图切换与表格列
 
-**结构**：浏览类页面（本机库 `library`、首页 `browse`、在线列表 `online`、收藏单夹、系列）在工具栏右端提供 `ViewModeToggle`（图标式分段：网格 / 列表 / 表格，带 `aria-label` 与 tooltip）。偏好按页面记忆：`localStorage.gv_view_mode = { <pageKey>: "grid" | "list" | "table" }`，不进设置页。`<600` 不提供表格；已存 table 偏好临时回退 list，**不覆盖原值**。默认：本机库 / 首页网格，在线列表列表。
+**结构**：浏览类页面（本机库 `library`、首页 `browse`、在线列表 `online`、收藏单夹 `favlist`、系列 `series`、历史 `history`、完整性 `integrity`、回收站 `recycle`）在工具栏右端提供 `ViewModeToggle`（图标式分段：网格 / 列表 / 表格，带 `aria-label` 与 tooltip）。偏好按页面记忆：`localStorage.gv_view_mode = { <pageKey>: "grid" | "list" | "table" }`，不进设置页。`<600` 不提供表格；已存 table 偏好临时回退 list，**不覆盖原值**。默认：本机库 / 首页网格，在线列表列表。
 
 - 网格：封面 3:4 + 标题 2 行 + 类别角标；tag 默认不显示，卡片 hover 或 `:focus-within` 时用浮层展示前 4 条 + `+N`。
 - 列表：行高 `--gv-size-list-row`（152 / <600 132），左封面 2:3（约 96×144），右标题 2 行 + 元信息行 + 前 3–4 条 tag + `+N` + 行尾操作。
@@ -650,7 +595,7 @@ Pager
 | light | 1280×900 | `specimen-light-1280.png` |
 | light | 390×844 | `specimen-light-390.png` |
 
-本规范的样张位于 `/tmp/opencode/gv-frontend-rewrite/shots/b1/`（不提交仓库）。评审对照点：
+四张截图存树外（目录由 `$GV_SHOTS` 决定），评审对照点：
 
 1. 颜色角色是否只从 `--gv-color-*` 取；分类/收藏色是否只从 `--gv-cat-*` / `--gv-favcat-*` 取。
 2. 卡片标题是否固定两行、进度条是否只在未读完时出现。
@@ -666,5 +611,4 @@ Pager
 1. 新 token：先改 `tokens.css` 两套主题 → 更新 `tokens.required.json` → 跑 `--tokens-only` → 更新本文件 token 表。
 2. 新组件：先补第 4 节（结构/尺寸/token/状态/参考）→ 再实现 → 跑默认检查与四张截图。
 3. 参考对象变更：必须先在 `REFERENCES.md` 增加可核实链接与许可证，再改本文件；不得凭空发明 URL 或替换参考对象。
-4. 与取证报告冲突：停下报告，不自行取舍。
-5. 打磨阶段修订（2026-11-13，batch 19）：C12 输入框默认高度 48 → 40，48 降为 `--gv-size-control-xl` 仅用于登录 / 欢迎单列表单；新增 C16–C19（Icon、PageHeader/Toolbar/Pager、视图切换、页面骨架）；`tokens.css` 新增 control ladder、`--gv-size-icon-dense`、chip / tag / table-row / list-row 与 `--gv-tagns-*` 主题色板。`check-design` 同时启用「字符图标 / 原生控件 / 待打磨标记」规则。
+4. 与 `REFERENCES.md` 冲突：停下报告，不自行取舍。
