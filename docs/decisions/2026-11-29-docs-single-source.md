@@ -19,3 +19,4 @@ superseded_by: null
 5. 删除空壳 `docs/spec/requirements-index.md`、`docs/sources/README.md`；旧 PLAN 中仍有效的两条决定迁入 `docs/decisions/legacy-decisions.md`。
 6. `CHANGELOG.md`：1.11.0 起逐字保留，更早版本保留标题、每版 1–3 条要点。
 7. 文档中定位代码写“仓库相对路径 + 符号名”，不写行号。
+8. 本地 `HANDOFF.md` 退役（用户「没有意义就无所谓，旧的可以删」）：完成记录改写 `docs/plan/STATUS.md`『最近完成批次』，打 tag 时写 `CHANGELOG.md`；避坑迁 `docs/dev/pitfalls.md`；旧计划推迟项迁 `docs/plan/ROADMAP.md`『待办池』；登录口令只存本机 local-credentials，不入库。
