@@ -28,24 +28,28 @@ Browser ── :8001 ──▶ FastAPI app (backend/galleryvault/app/main.py + r
 Key points:
 
 - **Authentication is cookie-based.** The `auth_and_csrf_middleware`
-  (`galleryvault/app/middleware.py`) returns `401` JSON for unauthenticated `/api/*`
-  requests; the SPA detects the `401` and shows the login form. Login is
-  performed by `POST /login` (form-encoded) which sets the session cookie, and
-  `POST /logout` clears it. `/healthz`, `/metrics`, `/login`, `/logout` are
-  exempt.
+  (`galleryvault/app/middleware.py` → `_auth_and_csrf`) returns `401` JSON for
+  unauthenticated `/api/*` requests and `303` to `/login` for other paths; the
+  SPA detects the `401` and shows the login form. Login is performed by
+  `POST /login` (form-encoded) which sets the session cookie, and `POST /logout`
+  clears it. Only `/healthz`, `GET/POST /login` and `POST /logout` bypass auth
+  (so `/metrics` needs a session too). Companion-script Bearer tokens are
+  accepted on `_BEARER_ALLOWED_ROUTES` only.
 - **CSRF**: `/api/` mutations check `Origin` → `Referer` → `X-CSRF-Token`
   (cookie `galleryvault_csrf`, set on GET, 30-day `lax`, readable by JS). The
   SPA (`frontend/src/api/client.ts`) sends `X-CSRF-Token` on POST/PUT/DELETE/PATCH.
   `Sec-Fetch-Site: cross-site` is rejected. HTML form POSTs still use the
   double-submit cookie.
-- **Observability**: `GET /metrics` (exempt from auth) exposes Prometheus-style
-  counters (requests, download/scan/tag-sync activity); every request carries a
-  `X-Request-ID` correlation header (echoed in responses and structured logs),
-  so a failing request can be traced across the nginx / backend / DB boundary.
-- **Favorites skip heuristic**: `FAVORITES_SKIP_LIMIT` (default 5) — after five
-  consecutive checks report an unchanged cloud folder count, the full re-scan
-  is skipped (count-only checks continue); the first changed count re-enables
-  full checks.
+- **Observability**: `GET /metrics` exposes Prometheus-style counters (requests,
+  download/scan/tag-sync activity); every request carries a `X-Request-ID`
+  correlation header (echoed in responses and structured logs), so a failing
+  request can be traced across the nginx / backend / DB boundary.
+- **Favorites skip heuristic**: a scheduled check may skip the full folder
+  listing only when the live cloud count equals the known local count, every gid
+  on page 1 is already recorded, and the persisted full-check deadline
+  (`app_config` key `favorites_full_check`, `FAVORITES_FULL_CHECK_MAX_AGE_DAYS`
+  = 15 days in `services/favorites/poll.py`) has not expired. Manual runs and
+  `force` folders never skip; a skipped run does not refresh the deadline.
 
 ## Project layout
 
@@ -59,9 +63,14 @@ backend/
       middleware.py    # Authentication and CSRF protection middleware
       lifespan.py      # Lifespan startup/shutdown and background workers
       dependencies.py  # FastAPI dependencies and injection helpers
-      routers/         # route handlers split by domain
-        auth.py core.py tasks.py settings.py downloads.py favorites.py
-        galleries.py tags.py duplicates.py updates.py
+      routers/         # domain route handlers
+        auth.py core.py tasks.py settings.py downloads.py favorites.py updates.py
+        eh.py eh_online.py eh_online_proxy.py eh_progress.py
+        galleries/     # listing.py / detail.py / delete.py
+        maintain/      # integrity.py / favorite_duplicates.py
+        series.py lists.py reading.py tags.py duplicates.py saved_searches.py
+        notifications.py opds.py galleries_media.py
+      params.py        # shared query/auth/alias helpers (_tags_for_galleries, _tag_count)
     auth.py            # password hashing + session cookies
     config.py          # Settings model + DB persistence
     db/                # SQLAlchemy models, session, Unit of Work
@@ -71,55 +80,21 @@ backend/
     observability.py   # request-id middleware + /metrics counters
     secrets.py         # at-rest encryption (ENCRYPTION_KEY)
     scanners/          # ehviewer / zip / rar / folder scanners + registry
-    services/
-      downloader.py    # ExHentai download engine (concurrent pages, resume, max_pages, cancel)
-      eh_client.py     # ExHentai HTML scraper (httpx) + GalleryGoneError + favorites paging/sizes
-      favorites.py     # favorite-folder monitor + download queue (check-only when disabled)
-      ingest.py        # metadata ingestion from scan results
-      library.py       # filesystem scanning / expiry
-      tag_sync.py      # per-gallery tag & category sync, category backfill
-      tag_translation.py # EhTagTranslation database loading + translation lookups
-      telegram.py      # TelegramNotifier (async client)
-      telegram_bot.py  # long-poll bot for incoming commands
-      thumbnails.py    # static JPEG thumbnail generation + on-disk cache
-  alembic/             # database migrations (0001..0025)
+    services/          # modules + subpackages:
+      cold/ download/ eh/ favorites/ library/ maintain/ reading/ tgbot/
+      (e.g. downloader.py, download/, favorites/, eh_client.py, ingest.py,
+       library/, tag_sync.py, tag_translation.py, telegram.py, thumbnails.py)
+  alembic/             # database migrations (0001..0046)
   tests/               # pytest suite
   docs/                # this guide, API.md, openapi.json
   Dockerfile
   pyproject.toml
   requirements.txt
-
-frontend/
-  src/
-    api/               # HTTP client + per-domain endpoint declarations
-    components/        # AppShell, ui/ primitives, action rows
-    composables/       # useViewRequest, usePolling
-    i18n/ locales/     # build-time precompiled messages (zh/, en/)
-    pwa/               # Service Worker registration and update toast
-    reader/            # PageSource: local / online-direct / online-proxy
-    router/            # hash route table and navigation guard
-    stores/            # Pinia stores
-    styles/tokens.css  # design tokens (only source of colour/type/radius)
-    views/             # feature views
-  docs/design/         # DESIGN.md, REFERENCES.md, tokens.required.json, specimen.html
-  e2e/                 # Playwright specs + mocked backend fixtures
-  parity/              # legacy route/endpoint snapshots and waivers
-  scripts/             # check-design / check-dist / check-parity
-  userscript/          # companion userscript source, build, and tests
-  public/              # icons, manifest, companion script artifact
-  nginx.conf           # static serving + /api proxy to backend:8001
-  Dockerfile
-
-docs/wiki/             # Canonical bilingual wiki docs
-docs-site/             # VitePress documentation site
-docker-compose.yml     # Production compose
-docker-compose.dev.yml # Development hot-reload compose
 ```
 
-The frontend has a Node build step. `npm ci && npm run build` (inside
-`frontend/`) compiles the Vue SFCs, TypeScript, and the precompiled i18n
-messages into `dist/`; nginx serves that directory and the build is fully
-self-hosted (no CDN, CSP `script-src 'self'`).
+The frontend is a Vue 3 + Vite + TypeScript SPA; its layout, build and test
+commands live in `frontend/README.md`. User docs live in `docs/wiki/` and
+`docs-site/`.
 
 ## Running locally (without Docker)
 
@@ -175,13 +150,12 @@ Published images are `residualblood/galleryvault-backend` and
 python -m pytest tests -q -p no:cacheprovider
 ```
 
-`tests/test_auth.py` exercises the auth gate, the JSON API contract, and the
-SPA fallback page. `test_scanners.py`, `test_p1_services.py`, and
-`test_latest_requirements.py` cover the library/scanning services. The tests
-run against a real PostgreSQL (the container's `DATABASE_URL`); the
-`db_isolated` autouse fixture stubs the DB-backed auth bootstrap and disables
-the background worker loops (including `_thumbnail_worker_loop`) so they
-don't interfere with the test event loop.
+`tests/test_auth.py` exercises the auth gate and the JSON API contract.
+`test_scanners.py`, `test_p1_services.py`, and `test_latest_requirements.py`
+cover the library/scanning services. The tests run against a real PostgreSQL
+(the container's `DATABASE_URL`); the `db_isolated` autouse fixture stubs the
+DB-backed auth bootstrap and disables the background worker loops so they don't
+interfere with the test event loop.
 
 ## Database migrations
 
@@ -194,16 +168,17 @@ alembic upgrade head
 
 Migrations are applied automatically on container boot (`CMD` runs
 `alembic upgrade head` before uvicorn), so `docker compose pull && up -d` is a
-complete upgrade. Notable migrations: `0009` added the `category_refreshed_at`
-column (one-time category backfill), `0010` merged `other` into `misc` and
-moved coordinate-less galleries to `deleted`, `0011` added
-`download_tasks.max_pages` so partial/sample downloads survive the worker,
-`0012` added `favorite_items.file_size` for exact cloud-size estimates,
-`0015` added pg_trgm title indexes, `0018` added `favorite_items.thumb`
-(cover URLs captured from the favorites listing), `0021` added the
-`background_jobs` table backing the thumbnail / tag-sync queues, and `0025`
-added `gallery_metadata` versioning columns (`parent_gid`, `newer_gid`,
-`is_replaced`) for multi-chapter update tracking.
+complete upgrade. The tree currently ends at `0046_task_runs`. Notable
+migrations: `0009` added `category_refreshed_at` (one-time category backfill),
+`0010` merged `other` into `misc`, `0011` added `download_tasks.max_pages` for
+partial/sample downloads, `0012` added `favorite_items.file_size`, `0015` added
+pg_trgm title indexes, `0018` added `favorite_items.thumb`, `0021` added the
+`background_jobs` queue table, `0025` added `gallery_metadata` versioning
+(`parent_gid`, `newer_gid`, `is_replaced`), `0027` added gallery trash, `0031`
+added series tables, `0036` added the `idx_download_tasks_status_id` composite
+index, `0039` added audit constraints, `0042` added online reading progress,
+`0043` added download ingest state, `0044` added the gallery storage tier,
+`0045` added `duplicate_groups`, and `0046` added `task_runs`.
 
 ## Background job queues
 
@@ -332,9 +307,9 @@ docker compose up -d backend
   truncated `tags[]` can still render an accurate `+N` badge.
 - Affected handlers: `GET /api/galleries`, `GET /api/galleries/trash`,
   `GET /api/galleries/expunged`, favorite items (`GET /api/favorites/{favcat}`),
-  series detail, and series member lists. `galleryvault/app/routers/galleries.py`
+  series detail, and series member lists. `galleryvault/app/params.py`
   `_tags_for_galleries` / `_tag_count`, `favorites.py` `_clip_tags` /
-  `_tag_count`, and `series.py` `_serialize_card` implement the same contract;
+  `series.py` `_clip_tags` / `_serialize_card` implement the same contract;
   `backend/tests/test_list_tags.py` pins it.
 - Browse pages in the frontend request `tags_limit=0` and limit the inline row
   themselves (4 in list rows, 3 in table rows, 6 in the grid overlay).
@@ -384,61 +359,18 @@ docker compose -f docker-compose.dev.yml up -d --build   # backend + database
   `app_state.settings`, not `get_settings()`, and must not mutate the returned
   `Settings` in place — use `model_copy(update=...)`.
 
-## Frontend conventions (entry points)
+## Frontend
 
-The frontend owns its component and design rules; backend changes that touch
-list payloads or the API contract should read these first:
+The frontend owns its component, design-token and API-client rules: see
+`frontend/README.md` and `frontend/docs/design/DESIGN.md`. Backend changes that
+alter list payloads or the API contract should read those first.
 
-- **Icons**: Material Symbols Rounded compiled at build time
-  (`unplugin-icons` + `@iconify-json/material-symbols`, Apache-2.0;
-  `unplugin-icons` MIT). Registry: `frontend/src/components/icons/registry.ts`;
-  license notice: `frontend/THIRD_PARTY_NOTICES.md`; rules:
-  `frontend/docs/design/DESIGN.md` §C16.
-- **Base components / control tiers / page skeleton**: `DESIGN.md` §C12 and
-  §C17–C19; components live in `frontend/src/components/ui/` and
-  `frontend/src/components/gallery/`. UI work must not add a UI library.
-- **Views and tags**: `frontend/src/composables/useViewMode.ts` (grid / list /
-  table per page) and `frontend/src/components/tags/` (`tag-utils.ts`,
-  `useTagNavigation.ts`, `TagChip` / `TagList` / `TagMenu`). User-facing rules
-  are documented in `docs/wiki/Library.md` and `docs/wiki/Online-Reading.md`.
-- **Design references**: `frontend/docs/design/REFERENCES.md`, including the
-  polish-phase addition EhViewer_CN_SXJ (GPL-3.0, interaction-only).
+## Production log analysis scripts
 
-## Production Log Monitoring & Analysis Scripts
+- `scripts/monitor_prod_logs.sh [duration]` — streams `docker logs` from
+  `$PROD_HOST` (default `user@your_server_ip`) for `duration` (default `30m`),
+  bundles the logs, downloads them locally, then runs the analyzer.
+- `scripts/analyze_prod_logs.py <log_dir_or_archive>` — reports HTTP status
+  breakdown, top routes/errors, exception clusters, and per-component health.
 
-The `scripts/` directory provides command-line tools for inspecting and diagnosing production container logs:
-
-### 1. `scripts/monitor_prod_logs.sh`
-
-Remotely streams and collects logs from production containers (`galleryvault-backend`, `galleryvault-frontend`, `galleryvault-db`) over SSH, bundles them into a compressed archive, transfers them locally, and triggers automated analysis.
-
-- **Syntax**:
-  ```bash
-  ./scripts/monitor_prod_logs.sh [duration]
-  ```
-- **Arguments**:
-  - `duration`: Collection window duration (default `30m`). Supports suffixes `s`, `m`, `h` (e.g. `10m`, `1h`).
-- **Environment variables**:
-  - `PROD_HOST`: Remote host SSH target (default: `root@192.168.1.123`).
-  - `CHECK_INTERVAL`: Polling interval in seconds (default: adaptive, up to 300s).
-- **Execution flow**:
-  1. Generates and transfers a self-contained collector script to `${PROD_HOST}:/tmp/prod_collector.sh`;
-  2. Runs concurrent log streaming (`docker logs -f`) for backend, frontend, and db into `/tmp/galleryvault-prod-logs/`;
-  3. Periodically monitors collector process health and archive disk usage;
-  4. Automatically downloads the resulting `tar.gz` to local `/tmp/galleryvault-prod-logs-<timestamp>/`;
-  5. Cleans up remote files and runs `scripts/analyze_prod_logs.py` on the extracted logs.
-
-### 2. `scripts/analyze_prod_logs.py`
-
-Parses extracted container log files (or `.tar.gz` log bundles) and generates a structured, colorized terminal report.
-
-- **Syntax**:
-  ```bash
-  python3 scripts/analyze_prod_logs.py <log_dir_or_archive>
-  ```
-- **Key Metrics Analyzed**:
-  - **HTTP Status Code Breakdown**: Total requests, 2xx/3xx/4xx/5xx counts, and error percentages;
-  - **Top Routes & Error Hotspots**: Identifies high-traffic API routes and paths triggering 4xx/5xx responses;
-  - **Exception Clustering**: Groups Python exception types (e.g. `IntegrityError`, `TimeoutException`, `KeyError`) with occurrence counts;
-  - **Component Health Overview**: Segregates line counts, warnings, and errors across `backend`, `frontend` (nginx access/error), and `db` (PostgreSQL);
-  - **Structured Error Tracing**: Highlights critical traceback entries with timestamps and logger names.
+Both are read-only diagnostics.

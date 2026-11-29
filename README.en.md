@@ -49,7 +49,7 @@ docker compose up -d
 ```
 
 1. Open `http://<host-ip>:8000` (the API binds `127.0.0.1:8001` and is reverse-proxied by the frontend).
-2. Default password is **`p1a2s3s4`**. The first login goes to `#/welcome`; the password must be changed.
+2. Default password is **`p1a2s3s4`**. After login you land on `#/browse`; the login/settings pages flag the default password (no forced redirect), and the first-run wizard must be opened manually at `#/welcome`.
 3. Place existing galleries in `./library` and click **Scan library**. Subsequent downloads are written to `./downloads`, not library.
 
 ### Volumes
@@ -62,13 +62,13 @@ docker compose up -d
 | `./cache` | `/gv-cache` | Thumbnail and cover cache |
 | `./archive` | `/archive` | Optional; commented out in compose. After enabling, set `archive_roots` in Settings (one container path per line) |
 
-Cold archive: uncomment `- ./archive:/archive`, save `archive_roots` in Settings, then run **Manage → Cold archive** (`#/archive`). CBZ filenames are `gid-english-title.cbz`. Disk balancing and source cleanup: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).
+Cold archive: uncomment `- ./archive:/archive`, save `archive_roots` in Settings, then run **Manage → Cold archive** (`#/archive`). CBZ files land under `cbz/{hh}/{ii}/` partitions, named `{gid}-{title}.cbz` (the title is only sanitized, not transliterated; see `compute_cold_path` in `backend/galleryvault/services/cold/paths.py`). Disk balancing and source cleanup: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).
 
 ### Environment
 
 Set these on the backend service in `docker-compose.yml`:
 
-- `ENCRYPTION_KEY`: a long random string (not a 32-byte hex key). Cookies, bot token, and password hashes are then stored with AES-256-GCM. If the key is lost, ciphertext cannot be decrypted; see [Encryption](https://github.com/ResidualBlood/galleryvault/wiki/Encryption-EN).
+- `ENCRYPTION_KEY`: any sufficiently long random string (the key is derived with PBKDF2-SHA256; no fixed format). Cookies, bot token, and password hashes are then stored with AES-256-GCM. If the key is lost, ciphertext cannot be decrypted; see [Encryption](https://github.com/ResidualBlood/galleryvault/wiki/Encryption-EN).
 - `AUTH_SECRET`: session signing key. If unset, the first boot generates one and stores it in the database.
 - `PUID` / `PGID`: on NAS hosts, keeps downloaded files from being owned by root.
 - `TRUSTED_PROXIES`: reverse-proxy CIDRs, e.g. `127.0.0.1,192.168.1.0/24`.

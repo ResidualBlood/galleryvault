@@ -49,7 +49,7 @@ docker compose up -d
 ```
 
 1. 打开 `http://<主机IP>:8000`（API 绑定 `127.0.0.1:8001`，由前端反向代理）。
-2. 默认密码 **`p1a2s3s4`**。首次登录进入 `#/welcome`，必须修改密码。
+2. 默认密码 **`p1a2s3s4`**。登录后进入 `#/browse`；使用默认密码时登录页与设置页会提示修改密码（不强制跳转），首次配置向导需手动打开 `#/welcome`。
 3. 将已有画廊放入 `./library`，在画廊库中点击 **扫描库**。之后的下载写入 `./downloads`，不会写入 library。
 
 ### 目录
@@ -62,13 +62,13 @@ docker compose up -d
 | `./cache` | `/gv-cache` | 缩略图与封面缓存 |
 | `./archive` | `/archive` | 可选；compose 中默认注释。启用后在设置中填写 `archive_roots`（每行一个容器路径） |
 
-冷归档：取消注释 `- ./archive:/archive`，在设置中保存 `archive_roots`，然后到 **管理 → 冷库归档**（`#/archive`）执行打包。CBZ 文件名格式为 `gid-英文标题.cbz`。多盘分配与源目录清理见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。
+冷归档：取消注释 `- ./archive:/archive`，在设置中保存 `archive_roots`，然后到 **管理 → 冷库归档**（`#/archive`）执行打包。CBZ 落在 `cbz/{hh}/{ii}/` 两级分区下，文件名为 `{gid}-{标题}.cbz`（标题只清洗非法字符，不做英文转换，见 `backend/galleryvault/services/cold/paths.py` 的 `compute_cold_path`）。多盘分配与源目录清理见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。
 
 ### 环境变量
 
 在 `docker-compose.yml` 的 backend `environment` 中设置：
 
-- `ENCRYPTION_KEY`：任意足够长的随机字符串（不是 32 字节 Hex）。启用后 Cookie、bot token、密码哈希以 AES-256-GCM 存储。密钥丢失后密文无法解密，见 [加密](https://github.com/ResidualBlood/galleryvault/wiki/Encryption)。
+- `ENCRYPTION_KEY`：任意足够长的随机字符串（经 PBKDF2-SHA256 派生密钥，无固定格式要求）。启用后 Cookie、bot token、密码哈希以 AES-256-GCM 存储。密钥丢失后密文无法解密，见 [加密](https://github.com/ResidualBlood/galleryvault/wiki/Encryption)。
 - `AUTH_SECRET`：会话签名密钥。未设置时，首次启动会生成并写入数据库。
 - `PUID` / `PGID`：用于 NAS 环境，避免下载文件属主为 root。
 - `TRUSTED_PROXIES`：反向代理网段，例如 `127.0.0.1,192.168.1.0/24`。
