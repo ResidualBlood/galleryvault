@@ -20,4 +20,4 @@
 ## 相关
 
 - 发布/回滚顺序：[dev/release](../dev/release.md)。
-- 归档备份（冷库）与恢复语义：[库维护](../wiki/Manage.md#冷库归档)。
+- 归档备份（冷库）与恢复语义：[库维护](../wiki/Manage.md#冷库归档archive)。
