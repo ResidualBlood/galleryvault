@@ -31,7 +31,7 @@ update within 7 days.
 ## Security-relevant areas
 
 - Authentication & session handling (`POST /login`, cookies, `auth_secret`)
-- At-rest encryption (`ENCRYPTION_KEY`, `galleryvault/secrets.py`)
+- At-rest encryption (`ENCRYPTION_KEY`; key derivation in `galleryvault/secrets.py`)
 - Rate limiting and the nginx proxy config
 - Anything that handles or persists ExHentai cookies / Telegram tokens
 
@@ -39,5 +39,6 @@ update within 7 days.
 
 See the [wiki](https://github.com/ResidualBlood/galleryvault/wiki) for the
 public-deployment checklist: change the default password, enable TLS
-(`AUTH_COOKIE_SECURE=true`), keep the backend bound to `127.0.0.1`, set a strong
-PostgreSQL password, and store `ENCRYPTION_KEY` outside the database backup.
+(`AUTH_COOKIE_SECURE=true` — environment variable only; the Settings UI does
+not expose it), keep the backend bound to `127.0.0.1`, set a strong PostgreSQL
+password, and store `ENCRYPTION_KEY` outside the database backup.

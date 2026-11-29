@@ -1,12 +1,15 @@
 # API Reference
 
-> Interactive schema: `docs/openapi.json` (auto-exported via
-> `python scripts/export_openapi.py`, viewable with any OpenAPI viewer).
+> Machine-readable schema: `backend/docs/openapi.json` (auto-exported via
+> `python backend/scripts/export_openapi.py`). The complete endpoint index
+> (method / path / router) lives in `docs/api/README.md`; this page documents
+> authentication, semantics, error codes and examples, and is mirrored to the
+> wiki as `API.md`.
 
-All endpoints (except `/healthz`, `/login`, `/logout`) require an
-authenticated session cookie. Unauthenticated `/api/*` requests receive
-`401 {"detail":"Authentication required"}`. The SPA obtains the cookie via
-`POST /login`.
+All routes require an authenticated session cookie except `/healthz`, `GET` /
+`POST /login` and `POST /logout`. Unauthenticated `/api/*` requests receive
+`401 {"detail":"Authentication required"}`; other paths (including `/metrics`)
+are redirected (`303`) to `/login`. The SPA obtains the cookie via `POST /login`.
 
 - **Base URL**: `http://<host>:8001`
 - **Content-Type**: `application/json` (except `POST /login`, which is
@@ -20,21 +23,38 @@ authenticated session cookie. Unauthenticated `/api/*` requests receive
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
 | GET | `/healthz` | no | `{status: "ok"}` — liveness probe (used by the compose healthcheck). `503` when the database is unreachable. |
-| GET | `/metrics` | no | Prometheus-text request counters (`gv_http_requests_total`, `gv_http_errors_total`). Label values are escaped per the Prometheus text format (backslash, quote, newline). |
-| GET | `/api/auth/session` | yes | `{authenticated, auth_required, must_change_password}` or `401`. |
+| GET | `/metrics` | session | Prometheus-text request counters (`gv_http_requests_total`, `gv_http_errors_total`). Label values are escaped per the Prometheus text format (backslash, quote, newline). This is a non-`/api` path: an unauthenticated request gets `303` to `/login` (not `401`). |
+| GET | `/api/auth/session` | yes | `{authenticated, auth_required, must_change_password, cookie_health}` or `401`. |
 | GET | `/api/onboarding/status` | yes | `{password_default, exhentai_configured, library_count}` — setup progress for the first-run wizard. |
-| GET | `/login` | no | Returns the HTML login page. Redirects to `/` if already authenticated. |
+| GET | `/login` | no | Redirects (`303`) to `/`; the SPA serves the login form. |
 | POST | `/login` | no | Form field `password`. Success sets the session cookie and redirects (`303`) to `/`; failure redirects to `/login?error=1`. After 5 consecutive failures for the administrator account, exponential backoff applies (5s up to 15 min) and login returns `429` with a `Retry-After` header; a separate per-IP window allows 10 attempts per minute (`429` when exceeded). Counters are process-local. |
 | POST | `/logout` | no | Clears the session cookie, redirects to `/login`. |
 | POST | `/api/auth/change-password` | yes | JSON `{current, new}`. `403` if current is wrong; `204` on success. Persists the new hash in the DB so it survives restarts. |
 
 Login is **password-only**. `must_change_password` is `true` when login is
-required and no password hash is configured anywhere (the built-in default
-`p1a2s3s4` is in effect); the SPA shows a banner that links to Settings.
-Turning off login entirely is done by disabling `auth_required` in Settings (or
-`AUTH_REQUIRED=false` in the environment), which lets the API through without a
-session —
-in that mode `must_change_password` is always `false`.
+required and either no password hash is configured anywhere (the built-in
+default `p1a2s3s4` is in effect) or the configured password is still the
+default; the SPA flags it on the login and settings pages but does not force a
+redirect (`#/welcome` is opened manually). Turning off login entirely is done by
+disabling `auth_required` in Settings (or `AUTH_REQUIRED=false` in the
+environment), which lets the API through without a session — in that mode
+`must_change_password` is always `false`.
+
+### API tokens (companion scripts)
+
+A single companion-script token can be generated from Settings. It is accepted
+only through `Authorization: Bearer <token>` and only on the routes in
+`_BEARER_ALLOWED_ROUTES` (`app/middleware.py`): `GET /api/auth/session`,
+`GET /api/eh/status`, `GET /api/favorites/categories`, `POST /api/favorites/add`,
+`POST /api/favorites/remove`, `POST /api/downloads`, `GET /api/downloads`. Any
+other endpoint returns `403` when a Bearer token is used; token management itself
+requires the session cookie.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| POST | `/api/auth/api-token` | Generate or replace the single token. The plaintext is returned **once** as `{token}`. |
+| GET | `/api/auth/api-token` | `{configured, created_at}`; the token/hash is never returned. |
+| DELETE | `/api/auth/api-token` | Revoke the current token (`204`); a later Bearer request fails with `401`. |
 
 Example login (curl):
 
@@ -158,14 +178,35 @@ manual cleanup on the *Duplicate copies* page). All duplicates are recorded in
 `archive_roots` specifies multiple cold storage directories (multi-line string in Settings UI).
 When cold archiving is triggered, the archiver queries remaining free disk space across all
 configured roots via `statvfs` and automatically balances archives onto the mount point with the
-most available space. Cold CBZ archives strictly enforce English/ASCII canonical filenames
-(`gid-gallery.title.cbz`) to guarantee cross-filesystem and network backup compatibility.
+most available space. Cold CBZ archives land under a two-level hash partition
+(`cbz/{hh}/{ii}/{gid}-{safe_title}.cbz`, see `compute_cold_path` in
+`services/cold/paths.py`); the title is only sanitized (unsafe characters replaced), not
+transliterated.
 
 ## ExHentai search (discover)
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | GET | `/api/eh/search` | Live ExHentai listing. Query: `q`, `category` (`f_cats` 0–1023 or comma-separated names), `min_rating` (`f_srdd`), `next` (`gid-ts` cursor), `list` (`search` default / `popular` / `watched` / `toplist`), `tl` for toplist (11 yesterday / 12 month / 13 year / 15 all-time). Paths: `/`, `/popular`, `/watched`, `/toplist.php?tl=`. **Never** `page=N`. Response `{state, items, next, list, tl}`. `state` is `ok` / `empty` / `not_logged_in` / `no_exhentai_access` / `challenge` / `rate_limited`. A 302 through `remoteapi.php` is `challenge`, not cookie failure. Items include local badges from `galleries` + `favorite_items`. EH payload cached 90s (errors 15s) keyed by query+list+cursor. Download/favorite reuse `POST /api/downloads` and `POST /api/favorites/add`. |
+
+## Online reading (ExHentai, no local copy)
+
+Browsing a gallery without downloading it. Direct H@H URLs are the primary
+path; the image endpoint is a per-device server-side fallback. Except
+`GET /api/eh/status` (allowed with a Bearer token), these routes are
+session-cookie only. Invalid `gid`/`token` return `422`; upstream failures
+return `502`.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/eh/galleries/{gid}/{token}` | Online gallery detail, cached briefly. Returns `{state, gallery}`; `gallery` also carries local flags `in_library`, `gallery_id`, `favorited`, `favcat`, `download` when known. `state` is `ok`, `challenge`, `banned`, `auth` (not logged in), or `error`. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages` | Preview page listing. Query `p` (0-based page of the preview, default 0). Returns `{state, p, per_page, total, items: [{index, thumb}]}`; `total` is `null` when unknown, and `per_page` falls back to the cached first-page size. `state` uses the same values as the detail route. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages/{n}/resolve` | Resolve one 1-based page `n` to a direct H@H image URL. Query `retry` (0–2) retries through the alternate node. Returns `{state, page, url, width, height, expires_at}`. Errors use `{detail: {code}}`: `404 page_out_of_range`, `429 image_limit`, `502 upstream` / `host_not_allowed`, `503 banned` / `auth` / `challenge`. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages/{n}/image` | Server-side image proxy (fallback when the browser cannot reach image hosts). Serves bytes from a private disk cache with `ETag` and `Cache-Control: private`; supports `If-None-Match` → `304`. Shares the `online_reader_concurrency` limit with resolve. |
+| GET | `/api/eh/galleries/{gid}/{token}/progress` | Online reading progress; `404` when none is stored. |
+| PUT | `/api/eh/galleries/{gid}/{token}/progress` | Body `{page (1-based), total_pages?, title?, thumb?}`. Saves the cursor plus display metadata; `422` when `page > total_pages` or `thumb` points at a non-EH host. Oversized `title`/`thumb` values are dropped rather than failing the save. |
+| GET | `/api/eh/history` | Recently read online galleries (newest first). Query `page`, `page_size` (≤100). |
+| GET | `/api/eh/status` | Local state for up to 100 comma-separated `gids`. Returns `{items: [{gid, in_library, gallery_id, favorited, favcat, download_status}]}`; invalid or >100 gids return `422`. |
 
 ## Downloads
 
@@ -177,6 +218,7 @@ most available space. Cold CBZ archives strictly enforce English/ASCII canonical
 | POST | `/api/downloads/{task_id}/retry` | Re-queue a failed/cancelled/successful task (`{id, status:pending}`) and reset its retry counter. Returns `409` when another active task already exists for the same gid (`detail: "An active download already exists for this gid"`). A task that failed during import (`ingest_status=failed`) whose downloaded directory is still on disk is retried as `downloading` + `ingest_status=pending`: only the import runs again, with no network request and no GP spent. Otherwise the task goes back to `pending` with the ingest state cleared for a normal re-download. Transient failures re-queue automatically with exponential backoff up to `max_retries` (default 10); there is **no** automatic sweep that resurrects exhausted/failed tasks — recovery is manual retry (single or `/retry-all`). |
 | DELETE | `/api/downloads/{task_id}` | `204` – permanently remove a download task and its attempt log. |
 | POST | `/api/downloads/clear-success` | Remove every task with `status=success`. Returns `{deleted}`. Does not delete ingested gallery files. |
+| POST | `/api/downloads/retry-all` | Re-queue every failed/cancelled task and reset their retry counters. Returns `{retried_count, count, task_ids}`. |
 | POST | `/api/downloads/batch` | `202` — batch enqueue downloads. Body: `{items: [{gid, token, title?, mode?, quality?, max_pages?}], mode?, quality?, max_pages?}`. |
 
 ```bash
@@ -381,7 +423,8 @@ refresh is available via the button in Settings. Markdown icon syntax
 ## Errors
 
 - `400`/`422` – invalid input (validation).
-- `401` – authentication required (API routes).
+- `401` – authentication required (API routes), or an invalid/revoked Bearer token.
+- `403` – Bearer token used on a non-whitelisted endpoint, or a CSRF / cross-origin rejection.
 - `404` – resource not found.
 - `409` – conflict (e.g. download already queued, a batch/rebuild task is already running, or a favorites metadata sync is already running).
 - `428` – security-sensitive settings change without confirmation (see `POST /api/settings`).
