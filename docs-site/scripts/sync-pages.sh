@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Mirror the canonical docs (docs/wiki + backend docs/API.* / DEVELOPMENT.md)
-# into the VitePress source dir (docs-site/src), which is generated and
-# gitignored.  Run from the repository root (or anywhere).
+# Mirror the canonical docs (docs/wiki + backend docs/API.md / DEVELOPMENT.md)
+# into the VitePress root (docs-site), which is generated and gitignored.
+# Run from the repository root (or anywhere).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

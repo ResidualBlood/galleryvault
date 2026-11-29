@@ -1,10 +1,10 @@
 # Online Reading
 
-> [中文](Online-Reading) · English | Part of the [Usage](Usage-EN) series
+> [中文](Online-Reading.md) · English | Part of the [Usage](Usage-EN.md) series
 
 Browse ExHentai galleries online and read them while keeping server-side EH image usage at zero.
 
-## Online browsing (`#/online`)
+## Online browsing (#/online)
 
 The legacy link `#/discover` opens the same page.
 
@@ -17,7 +17,7 @@ The legacy link `#/discover` opens the same page.
 - **State messages**: no results, login required, human verification, banned IP, and exhausted image quota each get an inline explanation and a link to Settings; errors are never treated as an empty result and paged through.
 - **API fields**: each `GET /api/eh/search` result carries `tags[]` (each with `namespace` / `name` / `display`), `posted`, and `uploader` in addition to `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` and the local badges. All of them come from the same listing parse with no extra EH request; `tags[]` may be empty for the reason above.
 
-## Online detail (`#/online/g/<gid>/<token>`)
+## Online detail (#/online/g/<gid>/<token>)
 
 Cover and both titles, category / uploader / posted / pages / size / rating, then the action row (read · continue · favorite · download), namespace-grouped tags, and thumbnails.
 
@@ -39,7 +39,7 @@ The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “re
 - Resolved URLs are cached server-side for 10 minutes (the H@H signature lives 15 minutes); an expired or failed image is resolved again, and a failure is retried twice on another node.
 - Still failing: the page offers “use the server proxy on this device” and “open on the official page”; the reader never falls back silently.
 - Image quota exhausted (509 / 429): preloading pauses and shows quota usage; it resumes afterwards instead of retrying in a loop.
-- Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN).
+- Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN.md).
 
 ## Privacy and network
 
@@ -87,7 +87,7 @@ Mobile support is best-effort; desktop Tampermonkey / Violentmonkey is the suppo
 
 ## See also
 
-- Settings groups and the network catalog: [Settings](Settings-EN)
-- Online list and local library: [Library](Library-EN)
-- Reader layouts and shortcuts: [Gallery detail & reading](Reading-EN)
-- Download queue and archive: [Downloads](Downloads-EN)
+- Settings groups and the network catalog: [Settings](Settings-EN.md)
+- Online list and local library: [Library](Library-EN.md)
+- Reader layouts and shortcuts: [Gallery detail & reading](Reading-EN.md)
+- Download queue and archive: [Downloads](Downloads-EN.md)

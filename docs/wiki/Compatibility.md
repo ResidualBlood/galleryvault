@@ -1,6 +1,6 @@
 # 兼容性与格式规范
 
-> **中文** · [English](Compatibility-EN)
+> **中文** · [English](Compatibility-EN.md)
 
 GalleryVault 读取常见 Ehviewer 系客户端的导出目录与元数据，并支持 CBZ / CBR / 7z / PDF 与 OPDS。
 
@@ -52,7 +52,7 @@ GalleryVault 支持多层级挂载与灵活的资产组织。典型的目录拓�
 
 ## 元数据规范与样例
 
-### 1. `.ehviewer` 规范 (SpiderInfo)
+### 1. .ehviewer 规范 (SpiderInfo)
 
 源自 Hippo Seven / SXJ（`com.hippo.ehviewer.spider.SpiderInfo`），纯文本换行，无 CBOR。SXJ 与本项目下载**只写 VERSION2**（**不要**写成 `SpiderInfo VERSION2`）：
 
@@ -74,7 +74,7 @@ a1b2c3d4e5
 - **VERSION1（只读旧文件）**：没有 `VERSION1` 标记行，首行就是十六进制起始页；后面仍是上述 7 个字段，其中「每页预览数」那行物理存在但忽略。扫描器额外容忍误写的 `VERSION1` 首行；SXJ 自己不写、也读不好这种文件。
 - **再往后**：每行 `页索引 pToken`（空格分隔）。标题、分类、标签不在 `.ehviewer` 里，由目录名 / `.galleryvault.json` / gdata 补全。
 
-### 2. JHenTai `metadata` JSON 规范
+### 2. JHenTai metadata JSON 规范
 
 JHenTai **逐页下载**把元数据写在 `{gid} - {title}/metadata`（无扩展名）。外层包 `gallery` 对象，`tags` 是逗号分隔的 `namespace:key` 字符串，`images` 是 JSON 再编码后的**字符串**（不是数组）。图片名为 `{serial}.{ext}`，**从 0 起**：
 
@@ -96,7 +96,7 @@ JHenTai **逐页下载**把元数据写在 `{gid} - {title}/metadata`（无扩�
 
 扫描器读 `gallery.gid` / `token` / `title` / `category` / `uploader` / `publishTime` / `pageCount` / `tags`；页列表按目录图片自然序，不解析 `images`。归档下载解压目录是 `Archive - {gid} - {title}/` + 顶层 `ametadata`（无 `gallery` 包裹），**当前不识别**。
 
-### 3. `.galleryvault.json` Sidecar 规范
+### 3. .galleryvault.json Sidecar 规范
 
 `.galleryvault.json` 是 GalleryVault 的**离线单一真实数据源（SSOT）**。无论是下载落盘、冷归档打包，还是扫描对目录元数据的自动补齐，系统均统一写出相同结构且包含 15 个固定键的完整 JSON 文件（`version: 1`）。即使脱离数据库、在无网络连接或缺少 `.ehviewer` 时，扫描器仅凭 sidecar 即可完整还原画廊核心身份（gid / token）、标题、分类、画质、标签与逐页 pToken。
 
@@ -169,7 +169,7 @@ JHenTai **逐页下载**把元数据写在 `{gid} - {title}/metadata`（无扩�
      | 打包临时后缀缓冲 | 12 字节 | 用于中间状态文件 `.cbz.partial` |
      | 中间目录名 | 247 字节 | 适用于中间各级存储目录路径命名 |
      
-     生成或重命名 CBZ 归档包时，系统应用上述 UTF-8 字节级截断规则，避免底层文件系统触发 `[Errno 36] File name too long`。存量超长文件名可使用 [部署指南 → 运维工具与离线修复脚本速查](Deployment#运维工具与离线修复脚本速查) 中的脚本进行对齐修复。
+     生成或重命名 CBZ 归档包时，系统应用上述 UTF-8 字节级截断规则，避免底层文件系统触发 `[Errno 36] File name too long`。存量超长文件名可使用 [部署指南 → 运维工具与离线修复脚本速查](Deployment.md#运维工具与离线修复脚本速查) 中的脚本进行对齐修复。
 3. **无 GID 的本地画廊**：
    - 可正常被扫描入库，支持本地浏览、日漫/双页阅读、星级评价与加入本地书单。
    - 因缺少全局唯一标识，此类条目不参与在线更新对比、云端收藏夹同步与跨 GID 查重。

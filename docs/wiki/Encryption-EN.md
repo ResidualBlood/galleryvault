@@ -1,6 +1,6 @@
 # Encryption at Rest
 
-> [中文](Encryption) · **English**
+> [中文](Encryption.md) · **English**
 
 By default, sensitive values are stored in plaintext in the database. To enable encryption at rest, configure the `ENCRYPTION_KEY` environment variable on the backend service (a long random string):
 
@@ -34,7 +34,7 @@ Once `ENCRYPTION_KEY` is lost, existing ciphertext cannot be decrypted with a ne
 
 - **Administrator password reset**: Resetting `runtime_auth` restores the administrator password to the default `p1a2s3s4`, immediately invalidating active web sessions on all devices.
 - **Settings re-entry**: Encrypted cookies and Telegram bot tokens are cleared and must be re-entered in Settings after startup.
-- **Pre-encryption backup restore**: If you hold a **pre-encryption** database backup, restore it directly (see [Backup & Restore](Backup-EN#restore)) and configure a new key, without needing manual clearing commands.
+- **Pre-encryption backup restore**: If you hold a **pre-encryption** database backup, restore it directly (see [Backup & Restore](Backup-EN.md#restore)) and configure a new key, without needing manual clearing commands.
 
 ### Recovery Procedure
 

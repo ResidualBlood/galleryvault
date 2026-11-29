@@ -1,6 +1,6 @@
 # Compatibility and Scope
 
-> [中文](Compatibility) · **English**
+> [中文](Compatibility.md) · **English**
 
 GalleryVault reads export directories and metadata from common Ehviewer-family clients, plus CBZ / CBR / 7z / PDF and OPDS.
 
@@ -52,7 +52,7 @@ GalleryVault supports flexible multi-tier mounts. A standard directory topology 
 
 ## Metadata Specifications & Samples
 
-### 1. `.ehviewer` Specification (SpiderInfo)
+### 1. .ehviewer Specification (SpiderInfo)
 
 From Hippo Seven / SXJ (`com.hippo.ehviewer.spider.SpiderInfo`): plaintext lines, never CBOR. SXJ and this project's downloader **write VERSION2 only** (**not** `SpiderInfo VERSION2`):
 
@@ -74,7 +74,7 @@ a1b2c3d4e5
 - **VERSION1 (read-only legacy)**: no `VERSION1` marker; line 1 is the hex start page. The same 7 fields follow; the previews-per-page line is present but ignored. The scanner also accepts a mistaken `VERSION1` first line; SXJ neither writes nor correctly reads that form.
 - **Then**: one `index pToken` line per page. Titles, category, and tags are **not** in `.ehviewer`; they come from the folder name, `.galleryvault.json`, or gdata.
 
-### 2. JHenTai `metadata` JSON Specification
+### 2. JHenTai metadata JSON Specification
 
 JHenTai **page-by-page downloads** write `{gid} - {title}/metadata` (no extension). Fields live under a `gallery` object; `tags` is a comma-separated `namespace:key` string; `images` is a JSON-encoded **string**, not an array. Image files are `{serial}.{ext}` **starting at 0**:
 
@@ -96,7 +96,7 @@ JHenTai **page-by-page downloads** write `{gid} - {title}/metadata` (no extensio
 
 The scanner reads `gallery.gid` / `token` / `title` / `category` / `uploader` / `publishTime` / `pageCount` / `tags`; pages are the directory's images in natural order (`images` is not parsed). Archive unpack dirs are `Archive - {gid} - {title}/` plus a top-level `ametadata` file (no `gallery` wrapper) and are **not** recognized.
 
-### 3. `.galleryvault.json` Sidecar Specification
+### 3. .galleryvault.json Sidecar Specification
 
 `.galleryvault.json` serves as GalleryVault's **offline Single Source of Truth (SSOT)**. Whether during download persistence, cold archive packaging, or automatic metadata backfilling during library scans, the system uniformly writes a consistent JSON document containing 15 fixed keys (`version: 1`). Even in an offline environment without database access, active network connections, or `.ehviewer` files, scanners can completely reconstruct the gallery identity (`gid` / `token`), titles, category, image quality, tags, and page-level `p_tokens` solely from the sidecar.
 
@@ -169,7 +169,7 @@ Reader Compatibility & Scanner Backfill:
      | Staging Suffix Headroom | 12 bytes | Reserved for intermediate state file `.cbz.partial` |
      | Intermediate Directory Name | 247 bytes | Applies to directory paths across storage levels |
 
-     When generating or renaming CBZ archives, the system applies these UTF-8 byte boundary truncation rules to prevent filesystem `[Errno 36] File name too long` errors. Existing archives with overlong names can be repaired using the script detailed in [Deployment Guide → Offline Maintenance & Repair Utilities](Deployment-EN#offline-maintenance--repair-utilities).
+     When generating or renaming CBZ archives, the system applies these UTF-8 byte boundary truncation rules to prevent filesystem `[Errno 36] File name too long` errors. Existing archives with overlong names can be repaired using the script detailed in [Deployment Guide → Offline Maintenance & Repair Utilities](Deployment-EN.md#offline-maintenance--repair-utilities).
 3. **Galleries without a GID**:
    - Fully browsable and readable locally, with support for star ratings and custom reading lists.
    - Without a persistent GID, these entries cannot participate in cloud sync, re-upload update tracking, or cross-GID duplicate resolution.

@@ -1,10 +1,10 @@
 # Download Management
 
-> [中文](Downloads) · English | Part of the [Usage Guide](Usage-EN) series
+> [中文](Downloads.md) · English | Part of the [Usage Guide](Usage-EN.md) series
 
 Download queue, retries, and ExHentai's official zip archive channel.
 
-## Downloads (`#/downloads`)
+## Downloads (#/downloads)
 
 The download management view oversees queued, downloading, and historical tasks, providing quota monitoring, status filtering, and batch operations.
 
@@ -36,7 +36,7 @@ The toolbar action "Retry all tasks" clears backoff counters on pending, failed,
 ### Execution Control & Risk Safeguards
 
 - **Global Pause**: The system automatically triggers a global pause upon encountering ExHentai 302 anti-abuse verification challenges (`remoteapi.php`). The web interface toggle and Telegram `/pause` command control the same switch. When pause is active, background workers stop claiming new pages and suspend directory scans, while in-flight page transfers finish downloading. The pause state persists across container restarts. Each task counts 302 challenges independently without consuming its normal retry budget; once the limit is reached (default 5, environment variable `GV_MAX_CHALLENGE_PAUSES`), the task is marked failed with its remaining retry budget preserved, and can be recovered with a manual retry.
-- **Quota Monitoring**: The header displays cached GP balances and image limits (Image Limit, refreshed roughly every 30 minutes). When image limit consumption exceeds approximately 80%, a yellow warning banner appears on the top bar recommending pausing downloads to avoid triggering HTTP 509.
+- **Quota Monitoring**: The header displays cached GP balances and image limits (Image Limit, refreshed roughly every 30 minutes). When image limit consumption exceeds about 80%, the Image Limit row at the top of the Downloads page is highlighted; the online reader shows its own quota notice. There is no top-bar quota banner.
 
 ### Retry Mechanism & Integrity Verification
 

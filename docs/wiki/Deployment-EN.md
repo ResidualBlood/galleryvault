@@ -1,6 +1,6 @@
 # Deployment Guide
 
-> [中文](Deployment) · **English**
+> [中文](Deployment.md) · **English**
 
 How to deploy GalleryVault with Docker Compose, plus reverse proxy, storage, and permission notes.
 
@@ -95,10 +95,10 @@ To mount multiple storage pools on your NAS, use existing download directories a
 1. **Update Volumes**: Add paths under `backend.volumes` in `docker-compose.yml` and restart the backend: `docker compose up -d backend`.
 2. **Library Scan Roots**: Open *Settings → Library → Library roots*, enter the container paths (e.g. `/mnt/pool2`, one per line), save (confirm with the current administrator password), and click **Scan library**.
 3. **Cold Archive Roots (`archive_roots`) & Capacity Balancing**:
-   - In *Settings → Library → Cold archive roots*, enter multiple archive mount paths (one per line, e.g. `/archive1` and `/archive2`).
+   - In *Settings → Archive & cold storage → Cold storage roots*, enter multiple archive mount paths (one per line, e.g. `/archive1` and `/archive2`).
    - **Dynamic Space Balancing**: A cold archive task checks free space across configured roots via `statvfs` and writes to the root where available space ≥ estimated size × 1.2 and free space is greatest.
 4. **Naming Standards & Volume Limits**:
-   - Naming conventions, UTF-8 byte boundary truncation, and temporary suffix rules are detailed in [Compatibility and Scope → Graceful Degradation & Fallback](Compatibility-EN#graceful-degradation--fallback).
+   - Naming conventions, UTF-8 byte boundary truncation, and temporary suffix rules are detailed in [Compatibility and Scope → Graceful Degradation & Fallback](Compatibility-EN.md#graceful-degradation--fallback).
    - Single-volume threshold is **500 pages and 2GiB** (packaged as CBZ only when both limits are respected). Exceeding either limit results in a directory-based cold archive rather than a multi-volume CBZ.
 5. **Safe Source Purge (`purge-archived-sources`)**:
    - After galleries are archived to cold storage, click **Purge archived sources** in *Settings → Storage* (`POST /api/system/purge-archived-sources`).
@@ -208,7 +208,7 @@ The shipped `docker-compose.yml` already comments these backend env vars: `PUID`
 
 ## Tuning & Concurrency Safeguards
 
-### 1. Trusted Proxies (`TRUSTED_PROXIES`)
+### 1. Trusted Proxies (TRUSTED_PROXIES)
 To prevent spoofed `X-Forwarded-For` headers from bypassing brute-force login throttles, only loopback addresses are trusted by default. Behind an external reverse proxy, explicitly define your proxy network range:
 
 ```yaml
@@ -233,11 +233,37 @@ For high-concurrency background workers, mass gallery imports, and batch fetchin
 
 | Environment Variable / Key | Default | Description |
 | --- | --- | --- |
-| `database_pool_size` | `30` | SQLAlchemy connection pool base permanent connection capacity. |
-| `database_max_overflow` | `10` | Maximum temporary overflow connections allowed during concurrency bursts, automatically closed once returned. |
-| `database_pool_timeout` | `30` | Timeout (in seconds) to wait when acquiring an available connection from the pool. |
+| `database_pool_size` | `30` | API pool base permanent connection capacity. |
+| `database_max_overflow` | `10` | Maximum temporary overflow connections allowed during concurrency bursts; released connections are closed automatically. |
+| `database_pool_timeout` | `30` | Seconds to wait for an available API connection; when exhausted the endpoint returns `503 Database pool exhausted`. |
+| `database_statement_timeout_ms` | `30000` | Per-statement SQL limit on API connections (ms, `0` disables). PostgreSQL cancels overlong statements so a slow query cannot hold a connection indefinitely. |
+| `database_lock_timeout_ms` | `5000` | Per-statement row/table lock wait limit on API connections (ms, `0` disables); PostgreSQL aborts the statement on timeout. |
+| `database_idle_in_tx_timeout_ms` | `60000` | Idle-in-transaction limit on API connections (ms). PostgreSQL terminates sessions that opened a transaction but execute no statement, returning the connection. |
+| `worker_database_pool_size` | `5` | Permanent connections in the separate background-worker pool, isolated from the API pool so background jobs cannot starve HTTP requests. |
+| `worker_database_max_overflow` | `5` | Temporary overflow connections allowed for the worker pool. |
+| `worker_database_pool_timeout` | `30` | Seconds the worker pool waits for a connection. |
+| `worker_database_statement_timeout_ms` | `0` | Per-statement SQL limit for worker connections (ms). Unlimited by default: full scans, integrity checks, and archive unpacking are inherently long-running. |
+| `worker_database_lock_timeout_ms` | `10000` | Per-statement lock wait limit for worker connections (ms, `0` disables). |
+| `worker_database_idle_in_tx_timeout_ms` | `300000` | Idle-in-transaction limit for worker connections (ms, 5 minutes by default), reclaiming connections left hanging by mistake. |
+
+The `*_statement_timeout_ms` / `*_lock_timeout_ms` / `*_idle_in_tx_timeout_ms` values are delivered as PostgreSQL session settings through `connect_args={"server_settings": …}` when a connection is established, so they apply uniformly to every connection in that pool and need no per-query setup.
+
+Pool exhaustion (waiting beyond `*_pool_timeout`) is handled separately from a real database failure: exhaustion returns `503 {"detail": "Database pool exhausted"}`, increments the `gv_db_pool_exhausted_total` metric, and writes a dedicated log line so alerting can distinguish "capacity shortfall" from "database unavailable"; other database errors still return `503 Database is unavailable`.
 
 Working in tandem with dependency injection lifecycle management and Unit of Work (UoW) / transaction and network I/O isolation, database sessions are acquired only during active DB operations and released immediately, preventing large-scale batch tasks and slow network I/O from exhausting the pool.
+
+### 4. Migration Lock Wait Limit (`GALLERYVAULT_MIGRATION_LOCK_TIMEOUT`)
+
+The backend runs Alembic migrations automatically on every container start. To keep multiple replicas from racing on the same DDL batch, a migration first acquires a PostgreSQL session-level advisory lock (`pg_advisory_lock`). The wait limit for that lock is controlled by `GALLERYVAULT_MIGRATION_LOCK_TIMEOUT` in seconds, default `120`:
+
+```yaml
+    environment:
+      - GALLERYVAULT_MIGRATION_LOCK_TIMEOUT=120
+```
+
+- On timeout the migration process exits non-zero and prints a lock-timeout message; a restarted container queues again and never runs DDL without the lock.
+- Manual host troubleshooting can override it temporarily: `GALLERYVAULT_MIGRATION_LOCK_TIMEOUT=3 alembic upgrade head`.
+- Once the lock is held, the migration connection resets `statement_timeout` / `lock_timeout`, so long DDL is not interrupted by those values.
 
 ---
 
@@ -256,7 +282,7 @@ Alembic schema migrations execute automatically during backend container initial
 
 To clean up legacy issues from multi-device migrations (such as overlong filenames or stacked GID contamination), built-in Python maintenance scripts can be executed directly inside the backend container or on the host:
 
-### 1. Cold Archive & Local Directory Repair (`repair_cold_archives.py`)
+### 1. Cold Archive & Local Directory Repair (repair_cold_archives.py)
 - **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), queries upstream official GData APIs in chunks, and updates `.galleryvault.json` sidecar indexes. Successful renames also update the database `path_hash` and the affected `duplicate_records` paths/keys so duplicate tracking does not become stale.
 - **Parameters**:
   - `--archive-dir`: Target cold archive or gallery root directory path to scan and repair;
@@ -280,7 +306,7 @@ To clean up legacy issues from multi-device migrations (such as overlong filenam
     docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
     ```
 
-### 2. CBZ Filename 243-Byte Boundary Alignment (`repair_cbz_filenames.py`)
+### 2. CBZ Filename 243-Byte Boundary Alignment (repair_cbz_filenames.py)
 - **Function**: Scans target directories and truncates legacy CBZ filenames to 243 bytes, resolving filesystem boundary errors.
 - **Environment Requirement**: Located at repository root `scripts/repair_cbz_filenames.py`, **not packaged into the Docker container image**; must be run on the host.
 - **Parameters**:

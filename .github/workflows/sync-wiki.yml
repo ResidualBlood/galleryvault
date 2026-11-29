@@ -28,6 +28,8 @@ jobs:
 
       - name: Sync docs/wiki to wiki
         run: |
+          # Development.md is generated from backend/docs/DEVELOPMENT.md by
+          # sync-docs, so it is excluded here to avoid overwriting that page.
           rsync -a --delete \
             --exclude='.git' \
             --exclude='API.md' --exclude='Development.md' --exclude='openapi.json' \
