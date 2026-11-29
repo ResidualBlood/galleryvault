@@ -25,4 +25,4 @@
 
 ## 已裁决
 
-暂无（历史决策见 `docs/decisions/legacy-decisions.md`）。
+暂无（2026-09-14 及更早的历史决定见 `docs/decisions/legacy-decisions.md`）。

@@ -5,11 +5,11 @@
 ## 后端（`backend/`）
 
 - **lint/格式化**：`ruff`（见 `backend/pyproject.toml` 的 `[tool.ruff]`）；测试容器内 `ruff check galleryvault/`。
-- **类型与结构**：`.importlinter` 16 条契约，`test_p2_architecture` 钉死导入边界（领域包之间不得互相 import；见 HANDOFF 2026-11-15「导入契约收紧」）。
+- **类型与结构**：`.importlinter` 16 条契约，`test_p2_architecture` 钉死导入边界（领域包之间不得互相 import）。
 - **生产代码禁止引用 `app.main` 除装配外的符号**（AGENTS.md），避免 import 时连带 DB/worker 副作用。
 - **错误**：抛 `app/exceptions.py` 里的领域异常，不裸抛 `HTTPException`；错误体 `{detail, code}` 见 [models.md](../api/models.md)。
-- **写文件用原子写**：`services/fsutil` 共享一个原子 cache 写入器（commit 63f89af）。
-- **DB 会话**：只读路径用 `Depends(get_session)`；EH 网络前先释放 session（见 HANDOFF 2026-11-14「四个读写路径释放 session」）。
+- **写文件用原子写**：`backend/galleryvault/fsutil.py` 共享一个原子 cache 写入器（commit `63f89af`）。
+- **DB 会话**：只读路径用 `Depends(get_session)`；EH 网络请求前先释放 session，避免长事务占用连接。
 
 ## 前端（`frontend/`）
 
