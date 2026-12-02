@@ -8,7 +8,7 @@ alembic>=1.20.1,<2
 rarfile>=4.5,<5
 Pillow>=13.0.0,<14
 # At-rest encryption for sensitive settings (ENCRYPTION_KEY)
-cryptography>=50.0.1,<51
+cryptography>=50.0.2,<51
 py7zr>=1.1.4,<2
 pypdf>=6.21.2,<7
 ehviewer-parser>=0.1.0
