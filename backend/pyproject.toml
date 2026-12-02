@@ -12,10 +12,10 @@ dependencies = [
   "pydantic-settings>=2.16.3,<3",
   "SQLAlchemy[asyncio]>=2.1.6,<3",
   "asyncpg>=0.32.0,<1",
-  "httpx[socks]>=0.28.1,<1",
+  "httpx[socks]>=0.29.0,<1",
   "alembic>=1.20.1,<2",
   "rarfile>=4.5,<5",
-  "httpx>=0.28.1,<1",
+  "httpx>=0.29.0,<1",
   "Pillow>=13.0.0,<14",
   "cryptography>=50.0.1,<51",
   "py7zr>=1.1.4,<2",
@@ -26,7 +26,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=9.2.0,<10", "pytest-asyncio>=1.5.0,<2", "pytest-cov>=7.1.0,<8", "pytest-xdist>=3.8.0,<4", "ruff>=0.17.5,<1", "pre-commit>=4.7.0,<5", "import-linter>=2.16,<3"]
-socks = ["httpx[socks]>=0.28.1,<1"]
+socks = ["httpx[socks]>=0.29.0,<1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["galleryvault"]
