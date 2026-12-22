@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import BackgroundJob
+from .base import _chunked
 
 
 class BackgroundJobsRepository:
@@ -89,19 +90,17 @@ class BackgroundJobsRepository:
 
     async def release(self, job_type: str, held: Mapping[int, datetime]) -> None:
         """Make due the pending jobs still deferred to the time given in ``held``."""
-        if not held:
-            return
-        await self.session.execute(
-            update(BackgroundJob)
-            .where(
-                BackgroundJob.job_type == job_type,
-                tuple_(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).in_(
-                    list(held.items())
-                ),
-                BackgroundJob.status == "pending",
+        # Chunked: one statement takes at most 32767 bind arguments.
+        for chunk in _chunked(list(held.items())):
+            await self.session.execute(
+                update(BackgroundJob)
+                .where(
+                    BackgroundJob.job_type == job_type,
+                    tuple_(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).in_(chunk),
+                    BackgroundJob.status == "pending",
+                )
+                .values(next_attempt_at=None)
             )
-            .values(next_attempt_at=None)
-        )
 
     async def claim(
         self,

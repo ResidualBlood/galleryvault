@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -25,6 +26,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from galleryvault.app import lifespan
 from galleryvault.app.dependencies import get_task_manager
 from galleryvault.app.routers import tasks as tasks_router
+from galleryvault.app.routers.galleries import detail as gallery_detail
+from galleryvault.app.schemas import DownloadOriginalRequest
 from galleryvault.app.state import app_state
 from galleryvault.config import Settings, get_settings
 from galleryvault.db.models import BackgroundJob, DownloadAttempt, Gallery
@@ -816,7 +819,7 @@ async def test_lifting_a_pause_releases_the_work_it_held(
         await engine.dispose()
 
 
-@pytest.mark.parametrize("mode", ["ban", "gdata429"])
+@pytest.mark.parametrize("mode", ["ban", "gdata429", "covers"])
 async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
     mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -829,6 +832,8 @@ async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
             return 1
 
         async def metadata_map(self, _gids: object) -> dict:
+            if mode == "covers":  # complete: gdata is not asked
+                return {1: {"category": "Manga", "uploader": "u", "posted_at": 1}}
             return {1: {"category": "Manga"}}
 
         async def null_image_quality_gids(self, _gids: object) -> set:
@@ -853,21 +858,24 @@ async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
     async def nothing(*_args: object, **_kwargs: object) -> None:
         return None
 
-    async def outlast_the_pause(*_args: object, **_kwargs: object) -> None:
-        cooldown.clear()  # covers took longer than the pause
+    async def during_covers(*_args: object, **_kwargs: object) -> None:
+        if mode == "covers":
+            cooldown.start(cooldown.BANNED, 600)  # the cover fetch meets the ban
+        else:
+            cooldown.clear()  # covers took longer than the pause
 
     monkeypatch.setattr(favorites_worker, "_get_background_session_factory", lambda: Session)
     monkeypatch.setattr(favorites_worker, "GalleryRepository", Galleries)
     monkeypatch.setattr(favorites_worker, "FavoritesRepository", Favorites)
-    monkeypatch.setattr(favorites_worker, "remote_cover_data_batch", outlast_the_pause)
+    monkeypatch.setattr(favorites_worker, "remote_cover_data_batch", during_covers)
     monkeypatch.setattr(favorites_worker, "ensure_remote_cover", nothing)
     monkeypatch.setattr(favorites_worker, "_remote_cover_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(eh_metadata, "GalleryRepository", Galleries)
-    site = Site(mode)
+    site = Site("ok" if mode == "covers" else mode)
     async with site.client() as client:
         monkeypatch.setattr(app_state, "eh_client", client)
         await favorites_worker.favorite_size_sync(3)
-    assert site.hits["/api.php"] == 1, site.hits
+    assert site.hits["/api.php"] == (0 if mode == "covers" else 1), site.hits
     assert applied == []
     assert get_task_manager().task_history[0]["status"] == "failed"
 
@@ -1145,3 +1153,128 @@ async def test_prepare_on_a_retired_client_does_not_report_gone(
         monkeypatch.setattr(app_state, "eh_client", old)
         prepared = await download_prepare.prepare_galleries([(1, TOKEN)])
     assert [item.gone for item in prepared] == [False]
+
+
+async def _send_once_the_quota_ran_out(slots: asyncio.Semaphore, start) -> object:
+    """Queue ``start()`` behind full ``slots``, hit the quota, then free them."""
+    held = 0
+    while not slots.locked():
+        await slots.acquire()
+        held += 1
+    run = asyncio.ensure_future(start())
+    async with asyncio.timeout(5):
+        while not slots._waiters:
+            await asyncio.sleep(0.01)
+    cooldown.start(cooldown.QUOTA, 600)
+    for _ in range(held):
+        slots.release()
+    return await run
+
+
+async def test_queued_prepare_lookup_is_not_sent_after_the_quota_runs_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_state, "session_factory", None)
+    site = Site("ok")
+    async with site.client() as client:
+        monkeypatch.setattr(app_state, "eh_client", client)
+        prepared = await _send_once_the_quota_ran_out(
+            client._semaphore, lambda: download_prepare.prepare_galleries([(1, TOKEN)])
+        )
+    assert [item.gone for item in prepared] == [False]
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_queued_reader_image_is_not_sent_after_the_quota_runs_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def resolved(*_args: object, **_kwargs: object) -> dict:
+        return {"url": HATH}  # resolved (or cached) before the quota ran out
+
+    monkeypatch.setattr(online_image_cache, "resolve_online_page", resolved)
+    site = Site("ok")
+    async with site.client() as client:
+
+        @asynccontextmanager
+        async def client_context():
+            yield client
+
+        manager = SimpleNamespace(client_context=client_context)
+        settings = Settings(thumbnail_cache_dir=str(tmp_path / "thumbs"))
+        with pytest.raises(online_image_cache.OnlineResolveError) as caught:
+            await _send_once_the_quota_ran_out(
+                client._image_semaphore,
+                lambda: online_image_cache._download_and_store(manager, 1, TOKEN, 1, settings),
+            )
+    assert caught.value.code == "image_limit"
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_queued_original_preflight_is_not_sent_after_the_quota_runs_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = Site("ok")
+
+    async def same_session(session: object, **_kwargs: object) -> object:
+        return session
+
+    async def gallery_row(*_args: object, **_kwargs: object) -> tuple:
+        return SimpleNamespace(gid=1, token=TOKEN, title="T", title_jpn=None), None
+
+    async def nothing(*_args: object) -> None:
+        return None
+
+    async with site.client() as client:
+        helpers = {
+            "resolve_session": same_session,
+            "_invoke_gallery": gallery_row,
+            "get_eh_client": lambda: client,
+            "get_session": None,
+        }
+        monkeypatch.setattr(gallery_detail, "_gal", helpers.__getitem__)
+        monkeypatch.setattr(gallery_detail, "release_session", nothing)
+        with pytest.raises(HTTPException):
+            await _send_once_the_quota_ran_out(
+                client._semaphore,
+                lambda: gallery_detail.download_gallery_original(
+                    1, DownloadOriginalRequest(), session=FakeSession()
+                ),
+            )
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_releasing_many_held_jobs_stays_within_the_statement_limit() -> None:
+    """Real PostgreSQL; skipped on hosts where the test database is unreachable."""
+    try:
+        engine = create_async_engine(get_settings().database_url)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"Database connection unavailable: {exc}")
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    later = datetime.now(UTC) + timedelta(days=1)
+    gallery = Gallery(
+        title="T", storage_type="folder", storage_path=f"/nowhere/{uuid.uuid4().hex}",
+        path_hash=uuid.uuid4().hex, storage_signature="x",
+    )
+    try:
+        async with factory() as session, session.begin():
+            session.add(gallery)
+        async with factory() as session, session.begin():
+            repo = BackgroundJobsRepository(session)
+            await repo.requeue("tag-sync", gallery.id, next_attempt_at=later)
+            # More than 32767 bind arguments; the real job sits in the last chunk.
+            held = {2_000_000_000 + n: later for n in range(20_000)}
+            held[gallery.id] = later
+            await repo.release("tag-sync", held)
+        async with factory() as session:
+            due = await session.scalar(
+                select(BackgroundJob.next_attempt_at).where(
+                    BackgroundJob.gallery_id == gallery.id
+                )
+            )
+        assert due is None
+    finally:
+        async with factory() as session, session.begin():
+            await session.execute(delete(Gallery).where(Gallery.id == gallery.id))
+        await engine.dispose()

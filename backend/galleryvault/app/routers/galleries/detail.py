@@ -23,6 +23,7 @@ from ....db.session import safe_transaction
 from ....logging import log_extra
 from ....services.cold_archive import archive_one, run_unarchive
 from ....services.download_worker import notify_new_task
+from ....services.eh_client import eh_cooldown
 from ....services.tag_sync import GalleryGidMissing, GalleryNotFound, GalleryTokenMissing
 from ....services.tag_translation import translated_tag
 from ...dependencies import db_error, get_session, release_session
@@ -138,9 +139,10 @@ async def download_gallery_original(
         # request does not hold a pooled connection for the whole HTTP call.
         await release_session(session)
         try:
-            preview = await client.fetch_gallery(
-                gid, token, max_pages=1, resolve_urls=True
-            )
+            with eh_cooldown.needs_quota():
+                preview = await client.fetch_gallery(
+                    gid, token, max_pages=1, resolve_urls=True
+                )
         except Exception as exc:
             logger.warning(
                 "original availability check failed",

@@ -81,6 +81,12 @@ async def _local_gids(gids: list[int]) -> set[int]:
 
 async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
     """Resolve titles and follow replacement chains. Never raises on EH errors."""
+    # These lookups lead to a download: queued ones stop when the quota runs out.
+    with eh_cooldown.needs_quota():
+        return await _prepare(pairs)
+
+
+async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
     if not pairs:
         return []
     gids = [int(gid) for gid, _ in pairs]

@@ -7,7 +7,8 @@ quota.  Deadlines are wall-clock so they can be persisted across restarts.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
@@ -110,6 +111,23 @@ def check_guard() -> None:
     check = guard.get()
     if check is not None:
         check()
+
+
+@contextmanager
+def needs_quota() -> Iterator[None]:
+    """Requests sent within must also stop once the image quota runs out."""
+    outer = guard.get()
+
+    def _check() -> None:
+        raise_if_blocked(QUOTA)
+        if outer is not None:
+            outer()
+
+    token = guard.set(_check)
+    try:
+        yield
+    finally:
+        guard.reset(token)
 
 
 def banned_error(seconds: float | None = None) -> EhBannedError:
