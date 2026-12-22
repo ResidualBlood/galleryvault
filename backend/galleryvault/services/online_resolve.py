@@ -27,6 +27,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -245,6 +246,8 @@ async def _resolve_with_client(
 ) -> tuple[dict[str, Any], str | None]:
     # Refuse before the preview page, not only at the image resolve after it.
     eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
+    # Also for requests queued behind the one that runs out. Scoped to this task.
+    eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
     p_token = await _page_token(client, gid, token, page)
     viewer_url = _viewer_url(client, gid, p_token, page)
     showkey = ShowkeyState()

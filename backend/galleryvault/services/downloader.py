@@ -14,6 +14,7 @@ import struct
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -476,10 +477,13 @@ class Downloader:
     ) -> DownloadResult:
         if not await self.enqueue(task):
             raise RuntimeError("an active download already exists for this gid")
+        # Every request of a download spends quota, also one queued before it ran out.
+        guard = eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
         try:
             async with self.semaphore:
                 return await self._execute_with_retries(task, progress)
         finally:
+            eh_cooldown.guard.reset(guard)
             async with self._lock:
                 self._gids.discard(task.gid)
                 self._tasks.pop(task.gid, None)
@@ -643,6 +647,14 @@ class Downloader:
             pause_gate.clear()
 
         supports_skip_hath = _accepts_skip_hath(self.client)
+
+        def _refuse() -> None:
+            eh_cooldown.raise_if_blocked(eh_cooldown.QUOTA)
+            if stop_error is not None:
+                raise stop_error
+
+        # Page tasks inherit this, including the fallbacks inside resolve_page.
+        eh_cooldown.guard.set(_refuse)
 
         async def _download_page(index: int, page: GalleryPageData) -> None:
             nonlocal first_error
@@ -1027,6 +1039,9 @@ class Downloader:
             funds = getattr(info, "funds", None)
             if funds is None and hasattr(self.client, "fetch_gp_balance"):
                 funds = await self.client.fetch_gp_balance()
+            # The balance query swallows errors; a limit it hit must stop here,
+            # before the spend and before falling back to page-by-page.
+            eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
             if cost and funds is not None and funds < cost:
                 raise ArchiveNotRetryableError(
                     f"insufficient GP for archive download ({cost} GP needed, {funds} GP available)"
@@ -1037,8 +1052,6 @@ class Downloader:
             if not url:
                 raise ArchiveNotRetryableError("ExHentai archive is unavailable for this gallery")
             dltype = "org" if tier == "original" else "res"
-            # The balance query swallows errors; a limit it hit must stop the spend.
-            eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
             zip_url = await self.client.request_archive(url, dltype)
             state = {"quality": tier, "zip_url": zip_url}
             state_file.write_text(json.dumps(state), encoding="utf-8")

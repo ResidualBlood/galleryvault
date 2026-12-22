@@ -150,7 +150,8 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
         html_title: str | None = None
         html_title_jpn: str | None = None
 
-        if client is not None:
+        # While paused (ban or rate limit) do not probe gallery pages.
+        if client is not None and not eh_cooldown.remaining():
             if session_cm is not None:
                 try:
                     async with session_cm() as session:
@@ -215,13 +216,8 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
             nested.title_jpn = nested.title_jpn or title_jpn
             return nested
 
-        # A banned IP cannot look titles up; that says nothing about the gallery.
-        unknown = (
-            not title
-            and not title_jpn
-            and client is not None
-            and not eh_cooldown.remaining(eh_cooldown.BANNED)
-        )
+        # A paused client cannot look titles up; that says nothing about the gallery.
+        unknown = not title and not title_jpn and client is not None and not eh_cooldown.remaining()
         if is_expunged or html_gone or unknown:
             return PreparedGallery(
                 gid=gid,

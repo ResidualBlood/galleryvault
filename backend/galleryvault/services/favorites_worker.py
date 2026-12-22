@@ -24,7 +24,7 @@ from ..db.repository import (
 from ..db.session import safe_transaction
 from ..logging import log_extra
 from .download_worker import infer_image_quality, notify_new_task
-from .eh_client import EXHENTAI_API_CHUNK_SIZE
+from .eh_client import EXHENTAI_API_CHUNK_SIZE, eh_cooldown
 from .eh_metadata import refresh_gdata
 from .favorites import poll as _poll
 from .favorites.counts import (
@@ -359,7 +359,9 @@ async def favorite_size_sync(favcat: int) -> None:
             tracker.update(stage="apply")
             applied = 0
             for _ in range(100):
-                if tm.is_cancelled("metadata"):
+                # After a ban the cache may hold rows never fetched; stamping
+                # them synced would skip them for good.
+                if tm.is_cancelled("metadata") or eh_cooldown.remaining(eh_cooldown.BANNED):
                     break
                 async with session_factory() as session, session.begin():
                     gal = GalleryRepository(session)

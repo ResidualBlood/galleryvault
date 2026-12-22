@@ -436,8 +436,10 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
                 )
                 if not until:  # lifted by hand: held work need not wait it out
                     await DownloadRepository(session).release_parked(_PARKED_PREFIX)
+                    held = tuple(eh_cooldown.held_jobs)
+                    eh_cooldown.held_jobs.clear()
                     await BackgroundJobsRepository(session).release(
-                        BackgroundJobsRepository.JOB_TAG_SYNC
+                        BackgroundJobsRepository.JOB_TAG_SYNC, held
                     )
             if not until:
                 notify_new_task()
@@ -469,7 +471,7 @@ async def _park_for_cooldown(
     session_cm: Any, task: DownloadTask, exc: BaseException, exec_task: DownloadTask | None
 ) -> None:
     """Re-queue for after the ban/quota window without spending a retry."""
-    delay = eh_cooldown.remaining() or 1800
+    delay = eh_cooldown.remaining() or 60  # already over: retry soon
     kind = "IP 封禁" if isinstance(exc, EhBannedError) else "图片配额用尽"
     try:
         async with session_cm() as session, session.begin():

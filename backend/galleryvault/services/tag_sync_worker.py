@@ -268,7 +268,11 @@ def _is_public_site(url: str | None) -> bool:
 
 async def _hold_for_cooldown(gallery_id: int) -> None:
     """A ban or quota pause is not this gallery's fault: hold it until it ends."""
-    delay = eh_cooldown.remaining() or 1800
+    tm = app_state.task_manager
+    if tm:  # the batch must not be recorded as a success
+        tm.tag_sync_state["last_error"] = "ExHentai 暂停中，任务已改期"
+    eh_cooldown.held_jobs.add(gallery_id)
+    delay = eh_cooldown.remaining() or 60  # already over: retry soon
     await requeue_job(
         JOB_TAG_SYNC,
         gallery_id,
@@ -645,6 +649,7 @@ async def _tag_sync_worker() -> None:
             tag_sync_state["started_at"] = datetime.now(UTC).isoformat()
             tag_sync_state["completed_at"] = None
             tag_sync_state["history_recorded"] = False
+            tag_sync_state["last_error"] = None
 
         gallery_id, attempts = claimed[0]
         tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)

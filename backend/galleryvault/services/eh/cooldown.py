@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from typing import Any
 
 from ..eh_parsers import (
@@ -25,6 +26,11 @@ _DEFAULT_SECONDS = {BANNED: 3600.0, QUOTA: 1800.0}
 _MAX_SECONDS = 7 * 86400.0
 
 _until: dict[str, float] = {}
+# Set by work that must stop sending for its own reasons (a download that needs
+# quota or has failed); checked once a request holds its slot.
+guard: ContextVar[Callable[[], None] | None] = ContextVar("eh_request_guard", default=None)
+# Galleries whose tag sync job waits out a pause, so lifting it releases only these.
+held_jobs: set[int] = set()
 # ``(kind, until, fresh)``; ``until == 0`` means the pause was lifted by hand.
 _listener: Callable[[str, float, bool], None] | None = None
 
@@ -78,15 +84,15 @@ def clear(*kinds: str) -> None:
             _listener(kind, 0.0, False)
 
 
-def _banned_error() -> EhBannedError:
-    minutes = int(remaining(BANNED) // 60) + 1
+def banned_error(seconds: float | None = None) -> EhBannedError:
+    minutes = int((remaining(BANNED) if seconds is None else seconds) // 60) + 1
     return EhBannedError(f"ExHentai IP address is banned; paused for about {minutes} min")
 
 
 def raise_if_blocked(*kinds: str) -> None:
     """Refuse to send a request while one of ``kinds`` is paused."""
     if BANNED in kinds and remaining(BANNED):
-        raise _banned_error()
+        raise banned_error()
     if QUOTA in kinds and remaining(QUOTA):
         raise EhQuotaExceededError(
             "ExHentai image limit reached; paused", retry_after=remaining(QUOTA)
@@ -104,7 +110,7 @@ def error_for_body(body: str) -> EhClientError | None:
     if _is_ip_banned_page(head):
         seconds = parse_ban_seconds(head)
         start(BANNED, seconds + 60 if seconds else None)
-        return _banned_error()
+        return banned_error()
     if head.startswith("You have exceeded your image") or "reached the image limit" in head:
         return quota_hit("ExHentai image limit reached")
     if "requires GP" in head:

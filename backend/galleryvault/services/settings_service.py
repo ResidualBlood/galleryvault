@@ -344,6 +344,10 @@ async def refresh_services() -> None:
     if previous is not None and (
         getattr(previous, "socks5_proxy", None) or getattr(previous, "http_proxy", None)
     ) != (settings.socks5_proxy or settings.http_proxy):
+        # Work still holding the old client leaves through the banned IP.
+        session = getattr(old_client, "_session", None)
+        if session is not None:
+            session.banned_until = eh_cooldown.until(eh_cooldown.BANNED)
         eh_cooldown.clear()
 
     from ..app.state import sync_state

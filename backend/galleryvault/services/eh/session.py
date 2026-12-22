@@ -164,6 +164,8 @@ class EhSession:
         # ``EhClientManager`` waits for this to reach zero before closing a
         # retired client so a settings rebuild cannot kill a running download.
         self._stream_count = 0
+        # Set when this session is retired while its own exit IP is banned.
+        self.banned_until = 0.0
         if client is not None:
             self.client = client
         else:
@@ -232,12 +234,22 @@ class EhSession:
         """Number of long-lived transfers (image / cover / archive) still running."""
         return self._stream_count
 
+    def raise_if_blocked(self, *kinds: str) -> None:
+        """The process-wide pause, this session's own ban and the caller's guard."""
+        cooldown.raise_if_blocked(*kinds)
+        left = self.banned_until - time.time()
+        if left > 0:
+            raise cooldown.banned_error(left)
+        check = cooldown.guard.get()
+        if check is not None:
+            check()
+
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        cooldown.raise_if_blocked(cooldown.BANNED)
+        self.raise_if_blocked(cooldown.BANNED)
         t_wait_start = time.perf_counter()
         async with self._semaphore:
             # Callers queued behind the request that got banned must not send.
-            cooldown.raise_if_blocked(cooldown.BANNED)
+            self.raise_if_blocked(cooldown.BANNED)
             wait_elapsed = time.perf_counter() - t_wait_start
             observe_histogram("gv_ehclient_semaphore_wait_seconds", wait_elapsed, {"type": "page"})
             t_req_start = time.perf_counter()

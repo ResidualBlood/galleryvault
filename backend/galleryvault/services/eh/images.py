@@ -67,7 +67,7 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
                 {"type": "image" if use_image_budget else "page"},
             )
             if host in SITE_HOSTS:
-                cooldown.raise_if_blocked(cooldown.BANNED)
+                client._session.raise_if_blocked(cooldown.BANNED)
             cover_response = await client.client.get(
                 cover_url,
                 headers={"Referer": str(response.url)},
@@ -137,7 +137,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
             if _is_509_placeholder(url):
                 raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
             if host in SITE_HOSTS:
-                cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
+                client._session.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
             # ``image_download_timeout_seconds`` is an end-to-end deadline
             # for the whole image transfer, not just a per-chunk budget:
             # the httpx timeouts above only bound individual phases, so a
