@@ -165,7 +165,7 @@ class FakeArchiveClient:
         self, gid, token, max_pages=None, *, resolve_urls=True
     ) -> GalleryData:
         pages = [
-            GalleryPageData(i, f"https://exhentai.org/s/x/{gid}-{i + 1}", f"tok{i}")
+            GalleryPageData(i, f"https://exhentai.org/s/x/{gid}-{i}", f"tok{i}")
             for i in range(3)
         ]
         return GalleryData(

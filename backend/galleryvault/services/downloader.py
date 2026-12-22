@@ -45,8 +45,7 @@ logger = logging.getLogger(__name__)
 ProgressCallback = "callable[[int, int], object]"
 
 _ARCHIVE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
-# ``.archive_fallback`` content when only the unusable archive pages are fetched.
-_PARTIAL_ARCHIVE = "partial"
+_TOO_LARGE = "image is too large to verify"
 
 # Number of in-page attempts for a single image. NOTE: AGENTS.md documents
 # "页内重试 3 次" (3 in-page retries) but the shipped behaviour has always been
@@ -192,6 +191,38 @@ class DownloadClient(Protocol):
     ) -> int: ...
 
 
+class ArchiveBadPagesError(Exception):
+    """The archive holds pages that cannot be stored.
+
+    The task fails for the user to decide; there is no page-by-page fallback.
+    """
+
+
+def holds_paid_archive(temp: Path) -> bool:
+    """Whether a failed archive task left its paid link behind on purpose."""
+    try:
+        state = json.loads((temp / ".archive.json").read_text(encoding="utf-8"))
+        return state["retained"] is True
+    except (OSError, ValueError, LookupError, TypeError):
+        return False
+
+
+def _retain_link(state_file: Path, state: dict[str, object]) -> None:
+    """Keep the paid link through the startup sweep: a retry must not buy again."""
+    _write_page_atomic(state_file, json.dumps({**state, "retained": True}).encode())
+
+
+def _page_ranges(numbers: list[int]) -> str:
+    """``[2, 3, 4, 9]`` as ``2-4, 9``, so that any number of pages fits a message."""
+    spans: list[list[int]] = []
+    for number in numbers:
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+
+
 def follow_download_updates(mode: str | None) -> bool:
     """Page-by-page / archive / favorites follow replacement chains; not 'this copy'."""
     return not str(mode or "").startswith("gallery")
@@ -294,15 +325,6 @@ def _has_jpeg_end(data: bytes) -> bool:
     return b"\xff\xd9" in data[-1024:] or b"\xff\xd9" in data.rstrip(b"\x00")[-1024:]
 
 
-def partial_archive_pages(temp: Path) -> int:
-    """Gallery size if only unusable archive pages remain to be fetched, else 0."""
-    try:
-        kind, count = (temp / ".archive_fallback").read_text(encoding="utf-8").split()
-    except (OSError, ValueError):
-        return 0
-    return int(count) if kind == _PARTIAL_ARCHIVE and count.isdigit() else 0
-
-
 def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
     """Rename damaged old files that would shadow a freshly downloaded page.
 
@@ -316,7 +338,8 @@ def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
             and old.stem in stems
             and old.name not in fresh
             and old.is_file()
-            and _image_problem(old.read_bytes(), decode_small=True)
+            and (problem := _image_problem(old.read_bytes(), decode_small=True))
+            and not problem.startswith(_TOO_LARGE)
         ):
             aside = old.with_name(f"{old.name}.damaged")
             number = 1
@@ -335,11 +358,11 @@ def _is_avif(data: bytes) -> bool:
     return not brands.isdisjoint((b"avif", b"avis"))
 
 
-def _png_rows_complete(data: bytes) -> bool:
-    """Whether the ``IDAT`` stream holds every row the header promises.
+def _png_complete(data: bytes) -> bool:
+    """Whether the chunks are intact through ``IEND`` and ``IDAT`` holds every row.
 
-    Pillow accepts a stream that ends early, and refuses to open very large
-    images at all.
+    Pillow accepts a stream or a file that ends early, and refuses to open very
+    large images at all.
     """
     try:
         width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
@@ -357,20 +380,25 @@ def _png_rows_complete(data: bytes) -> bool:
                 missing += rows * (1 + (columns * bits + 7) // 8)
         inflater = zlib.decompressobj()
         position = 8
-        while position + 8 <= len(data):
+        while position + 12 <= len(data):
             length, kind = struct.unpack(">I4s", data[position : position + 8])
+            end = position + 8 + length
+            if data[end : end + 4] != zlib.crc32(data[position + 4 : end]).to_bytes(4, "big"):
+                return False
+            if kind == b"IEND":
+                return missing <= 0 and inflater.eof  # eof: checksum arrived and matched
             if kind == b"IDAT":
-                chunk = data[position + 8 : position + 8 + length]
+                chunk = data[position + 8 : end]
                 # Bounded output: a huge image must not be held in memory.
                 while output := inflater.decompress(chunk, 1 << 20):
                     missing -= len(output)
                     if missing < -(1 << 20):
                         return False  # far more data than the image holds
                     chunk = inflater.unconsumed_tail
-            position += 12 + length
+            position = end + 4
     except (struct.error, KeyError, zlib.error):
         return False
-    return missing <= 0 and inflater.eof  # eof: the checksum arrived and matched
+    return False
 
 
 def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
@@ -399,8 +427,8 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
                 return "image integrity check failed: WebP file is truncated (payload size mismatch)"
     # A small PNG with a real header is checked too; magic-only stubs are not.
     if large or decode_small or avif or data[12:16] == b"IHDR":
-        if data.startswith(b"\x89PNG") and not _png_rows_complete(data):
-            return "image integrity check failed: PNG pixel data is truncated"
+        if data.startswith(b"\x89PNG") and not _png_complete(data):
+            return "image integrity check failed: PNG file is truncated or corrupt"
         try:
             with truncated_images.strict():
                 with PILImage.open(io.BytesIO(data)) as image:
@@ -411,7 +439,7 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
         except PILImage.DecompressionBombError as exc:
             # Too large to decode. Only a PNG has had its pixels counted above.
             if not data.startswith(b"\x89PNG"):
-                return f"image integrity check failed: {exc}"
+                return f"{_TOO_LARGE}: {exc}"
         except Exception as exc:  # noqa: BLE001 - any decode error means unusable
             return f"image integrity check failed: {exc}"
     return None
@@ -453,18 +481,10 @@ def _verify_image_file(path: Path) -> bool:
 
     if size > 512:
         if head.startswith(b"\xff\xd8"):
-            try:
-                if b"\xff\xd9" not in tail and not _has_jpeg_end(path.read_bytes()):
-                    return False
-            except OSError:
+            if b"\xff\xd9" not in tail:
                 return False
         elif head.startswith(b"GIF"):
-            try:
-                if not tail.rstrip(b"\x00").endswith(b";") and not (
-                    path.read_bytes().rstrip(b"\x00").endswith(b";")
-                ):
-                    return False
-            except OSError:
+            if not tail.rstrip(b"\x00").endswith(b";"):
                 return False
         elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
             expected_len = struct.unpack("<I", head[4:8])[0] + 8
@@ -472,14 +492,12 @@ def _verify_image_file(path: Path) -> bool:
                 return False
 
     try:
-        with truncated_images.strict(), PILImage.open(path) as image:
+        with PILImage.open(path) as image:
             width, height = image.size
             if width <= 0 or height <= 0:
                 return False
             image.verify()
         return True
-    except PILImage.DecompressionBombError:
-        return head.startswith(b"\x89PNG") and _png_rows_complete(path.read_bytes())
     except PILImage.UnidentifiedImageError:
         pass
     except OSError:
@@ -490,20 +508,6 @@ def _verify_image_file(path: Path) -> bool:
     except Exception:  # noqa: BLE001 - any decode error means unusable
         return False
     return _is_valid_image_magic(head)
-
-
-def _order_pages(pages: list[GalleryPageData]) -> None:
-    """Put the listing in page-number order, because pages are saved by position."""
-    links = [re.search(r"/s/[^/]+/\d+-(\d+)", page.url) for page in pages]
-    if not all(links):
-        return
-    numbered = sorted(
-        ((int(link[1]), page) for link, page in zip(links, pages, strict=True)),
-        key=lambda pair: pair[0],
-    )
-    if [number for number, _ in numbered] != list(range(1, len(pages) + 1)):
-        raise ValueError("gallery listing is inconsistent: page links do not number 1 to N")
-    pages[:] = [page for _, page in numbered]
 
 
 def _write_page_atomic(dest: Path, data: bytes) -> None:
@@ -691,19 +695,6 @@ class Downloader:
     ) -> DownloadResult:
         if task.mode and "archive" in task.mode:
             temp = self.root / f".gv-{task.gid}"
-            settings = getattr(self.client, "settings", None)
-            page_fallback = getattr(settings, "archive_fallback_pages", True)
-            unfinished = partial_archive_pages(temp)
-            if unfinished and not page_fallback:
-                numbers = ", ".join(
-                    str(number)
-                    for number in range(1, unfinished + 1)
-                    if not any(temp.glob(f"{number:08d}.*"))
-                )
-                raise ArchiveNotRetryableError(
-                    f"archive has unusable pages: {numbers}; page fallback is disabled "
-                    "and the archive is not requested again"
-                )
             if (temp / ".archive_fallback").exists():
                 object.__setattr__(task, "archive_fallback", True)
                 logger.info(
@@ -718,7 +709,8 @@ class Downloader:
                 # insufficient GP, corrupt zip). When enabled, fall back to the
                 # page-by-page channel, which costs no GP and lets H@H carry the
                 # traffic, instead of failing the whole download.
-                if not page_fallback:
+                settings = getattr(self.client, "settings", None)
+                if not getattr(settings, "archive_fallback_pages", True):
                     raise
                 logger.info(
                     "archive download unavailable; falling back to page-by-page",
@@ -737,24 +729,16 @@ class Downloader:
         # Pass max_pages through to fetch_gallery so a sample download only
         # resolves the pages it actually needs (otherwise every page's URL is
         # fetched from ExHentai via showpage before the list is truncated).
-        temp = self.root / f".gv-{task.gid}"
-        archive_pages = partial_archive_pages(temp)
-        partial_archive = archive_pages > 0
-        # An archive always holds the whole gallery, so completing one does too.
-        max_pages = None if partial_archive else task.max_pages
         gallery = await self.client.fetch_gallery(
             task.gid,
             task.token,
-            max_pages=max_pages,
+            max_pages=task.max_pages,
             resolve_urls=False,
         )
         raise_if_replaced(task, gallery)
-        _order_pages(gallery.pages)
         pages = list(gallery.pages)
-        if max_pages is not None and max_pages > 0:
-            pages = pages[:max_pages]
-        if partial_archive and len(pages) != archive_pages:
-            raise ValueError(f"gallery listing is incomplete: {len(pages)} of {archive_pages} pages")
+        if task.max_pages is not None and task.max_pages > 0:
+            pages = pages[: task.max_pages]
         if progress is not None:
             await progress(0, len(pages))
         settings = getattr(self.client, "settings", None)
@@ -777,12 +761,8 @@ class Downloader:
                 gallery.title,
                 mode=getattr(settings, "download_title", None) or "japanese",
             )
+        temp = self.root / f".gv-{task.gid}"
         temp.mkdir(parents=True, exist_ok=True)
-        if partial_archive:
-            # A restart may have left these; they must not enter the gallery.
-            (temp / "archive.zip").unlink(missing_ok=True)
-            (temp / ".archive.json").unlink(missing_ok=True)
-            await asyncio.to_thread(shutil.rmtree, temp / "_unzip", True)
         # A shared showkey holder: resolve_page seeds/refreshes it from the
         # first viewer HTML and the lightweight showpage API reuses it, so a
         # gallery does not re-fetch its gallery metadata between pages.
@@ -852,10 +832,8 @@ class Downloader:
             # Resume support (Ehviewer / SXJ style): pages already on disk in the
             # temp dir OR the final target dir are skipped, so a retry only
             # fetches the pages that failed or were never written.
-            # After a partly bad archive, temp holds only checked pages (original
-            # members may be webp), and the old folder may hold the bad ones.
-            existing = _existing_page_file(temp, index, None if partial_archive else quality)
-            if existing is None and not partial_archive:
+            existing = _existing_page_file(temp, index, quality)
+            if existing is None:
                 existing = _existing_page_file(target, index, quality)
                 if existing is not None:
                     # Keep the page for the final atomic merge: copy the
@@ -922,10 +900,7 @@ class Downloader:
                                 data, content_type = await fetch_with_type(url)
                             else:
                                 data = await self.client.download_image(url)
-                            # A replacement for a bad archive page meets the same bar.
-                            problem = await asyncio.to_thread(
-                                _image_problem, data, decode_small=partial_archive
-                            )
+                            problem = await asyncio.to_thread(_image_problem, data)
                             if problem:
                                 raise ValueError(f"{problem} (url={url})")
                             extension = {
@@ -1147,7 +1122,6 @@ class Downloader:
             task.gid, task.token, resolve_urls=False
         )
         raise_if_replaced(task, gallery)
-        _order_pages(gallery.pages)  # before any GP is spent
         pages = list(gallery.pages)
         if progress is not None:
             await progress(0, len(pages))
@@ -1174,8 +1148,14 @@ class Downloader:
         # already spent): a retry resumes the zip without re-checking funds or
         # re-charging.  Only a fresh request needs the info page + funds gate.
         tier = "original" if quality == "original" else "resample"
-        # Off, a failed archive keeps its paid link so a retry does not buy again.
-        page_fallback = getattr(settings, "archive_fallback_pages", True)
+
+        def _discard_link() -> None:
+            # With no page fallback a retry has nothing but the paid link.
+            if getattr(settings, "archive_fallback_pages", True):
+                state_file.unlink(missing_ok=True)
+            else:
+                _retain_link(state_file, state)
+
         zip_url = state.get("zip_url")
         if zip_url and state.get("quality") != tier:
             # The user changed download_quality between attempts. Reusing the
@@ -1260,8 +1240,7 @@ class Downloader:
             await asyncio.to_thread(self._extract_zip, zip_path, unzip_dir)
         except Exception:
             zip_path.unlink(missing_ok=True)
-            if page_fallback:
-                state_file.unlink(missing_ok=True)
+            _discard_link()
             if unzip_dir.exists():
                 await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise
@@ -1279,49 +1258,37 @@ class Downloader:
         )
         if not images:
             zip_path.unlink(missing_ok=True)
-            if page_fallback:
-                state_file.unlink(missing_ok=True)
+            _discard_link()
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError("archive contained no images")
         if len(images) != len(pages):
             zip_path.unlink(missing_ok=True)
-            if page_fallback:
-                state_file.unlink(missing_ok=True)
+            _discard_link()
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError(
                 f"archive image count {len(images)} != gallery page count {len(pages)}"
             )
         bad = await asyncio.to_thread(_unusable_members, images)
-        fresh: set[str] = set()
-        for index, image in enumerate(images):
-            if index in bad:
-                continue
-            name = f"{index + 1:08d}{image.suffix.casefold() or '.jpg'}"
-            image.rename(temp / name)
-            fresh.add(name)
-        # Leftovers of earlier page attempts were never checked: they must be
-        # gone before the marker lets a restart trust what temp holds.
-        for stale in temp.glob("[0-9]" * 8 + ".*"):
-            if stale.name not in fresh:
-                stale.unlink(missing_ok=True)
-        # Marked before the zip goes: a restart then fetches pages, not the
-        # archive. Also with fallback off, so a retry does not buy it again.
         if bad:
-            _write_page_atomic(
-                temp / ".archive_fallback", f"{_PARTIAL_ARCHIVE} {len(pages)}".encode()
-            )
-        zip_path.unlink(missing_ok=True)
-        await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
-        if bad:
-            numbers = ", ".join(str(index + 1) for index in list(bad)[:20])
+            # Nothing is published: the task fails, and a retry downloads the
+            # zip again from the link already paid for.
+            _retain_link(state_file, state)
+            zip_path.unlink(missing_ok=True)
+            await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
+            numbers = _page_ranges([index + 1 for index in bad])
             logger.warning(
                 "archive has unusable pages",
                 extra=log_extra(
                     gid=task.gid, count=len(bad), pages=numbers, reason=next(iter(bad.values()))
                 ),
             )
-            state_file.unlink(missing_ok=True)
-            raise ArchiveNotRetryableError(f"archive has {len(bad)} unusable pages: {numbers}")
+            raise ArchiveBadPagesError(f"归档有 {len(bad)} 个坏页，未入库：第 {numbers} 页")
+        logger.info("archive pages checked", extra=log_extra(gid=task.gid, count=len(images)))
+        for index, image in enumerate(images):
+            extension = image.suffix.casefold() or ".jpg"
+            image.rename(temp / f"{index + 1:08d}{extension}")
+        zip_path.unlink(missing_ok=True)
+        await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
         # The archive state was consumed; drop it so it does not leak into the
         # final gallery folder (dotfiles are hidden but unnecessary).
         state_file.unlink(missing_ok=True)

@@ -96,9 +96,9 @@ When the archive channel cannot serve the gallery (selected tier unavailable, in
 
 ### Page Check
 
-Every extracted page is checked. Empty, non-image, truncated or undecodable pages are not ingested.
-- With fallback enabled, only the bad pages are fetched one by one; if that fails the task fails, and a retry fetches the missing pages without buying the archive again.
-- With fallback disabled, the task fails and lists the bad pages. A retry does not buy the archive again; enable fallback to fetch just those pages. Deleting or cancelling the task discards what was downloaded.
+Every extracted page is checked. Empty, non-image, truncated or undecodable pages are bad.
+- One bad page fails the whole task, which lists the bad page numbers (in the task list and the notification). Nothing from that archive is ingested, existing gallery files are left alone, and there is no automatic page-by-page download.
+- The paid archive link is kept: a manual retry downloads the archive again from it without spending GP while the link is valid. Changing the quality, or deleting or cancelling the task, discards it.
 
 ### Completion & Ingestion
 

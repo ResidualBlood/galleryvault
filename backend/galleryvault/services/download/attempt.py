@@ -20,6 +20,7 @@ from ...db.models import DownloadTask as DownloadTaskModel
 from ...db.repository import BackgroundJobsRepository, DownloadRepository
 from ...logging import bind_log_context, log_extra
 from ..downloader import (
+    ArchiveBadPagesError,
     ArchiveNotRetryableError,
     DownloadCancelledError,
     DownloadTask,
@@ -511,7 +512,8 @@ def _classify_error(exc: BaseException) -> dict[str, Any]:
         "auth_failure": "authenticat" in str(exc),
         "gone": gone,
         "not_retryable": isinstance(
-            exc, (ArchiveNotRetryableError, EhGpRequiredError, GalleryGoneError)
+            exc,
+            (ArchiveBadPagesError, ArchiveNotRetryableError, EhGpRequiredError, GalleryGoneError),
         )
         or gone,
         "message": GONE_DETAIL if gone else f"{type(exc).__name__}: {exc}",
@@ -692,7 +694,11 @@ async def _apply_retry_policy(
             await record_download_notification(
                 "fail",
                 task.title or str(task.gid),
-                GONE_DETAIL if info["gone"] else type(exc).__name__,
+                GONE_DETAIL
+                if info["gone"]
+                else str(exc)  # names the pages
+                if isinstance(exc, ArchiveBadPagesError)
+                else type(exc).__name__,
             )
     except SQLAlchemyError as db_exc:
         logger.error(
