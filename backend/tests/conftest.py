@@ -69,6 +69,16 @@ def _fast_asyncio_sleep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_eh_cooldown():
+    """A ban/quota pause is process-wide; keep it from leaking between tests."""
+    from galleryvault.services.eh_client import eh_cooldown
+
+    eh_cooldown.clear()
+    yield
+    eh_cooldown.clear()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_loaded_settings():
     """Clear the process-wide ``load_settings`` cache around every test.
 

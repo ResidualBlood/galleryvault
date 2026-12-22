@@ -41,6 +41,7 @@ from .eh_client import (
     GalleryPageData,
     ShowkeyState,
     _is_allowed_eh_host,
+    eh_cooldown,
 )
 
 logger = logging.getLogger(__name__)
@@ -283,6 +284,7 @@ async def _resolve_with_client(
     if not image_url:
         raise OnlineResolveError(502, "upstream")
     if _is_509_placeholder(image_url):
+        eh_cooldown.start(eh_cooldown.QUOTA)
         raise OnlineResolveError(429, "image_limit")
     host = (urlparse(image_url).hostname or "").lower()
     if not _is_allowed_eh_host(host, _base_url(client)):

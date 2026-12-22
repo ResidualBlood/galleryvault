@@ -11,7 +11,7 @@ from ..app.state import app_state
 from ..db.models import Gallery
 from ..db.repository import GalleryRepository
 from ..logging import log_extra
-from .eh_client import GalleryGoneError
+from .eh_client import GalleryGoneError, eh_cooldown
 from .eh_metadata import enrich_html_newer, refresh_gdata
 
 logger = logging.getLogger(__name__)
@@ -215,7 +215,14 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
             nested.title_jpn = nested.title_jpn or title_jpn
             return nested
 
-        if is_expunged or html_gone or (not title and not title_jpn and client is not None):
+        # A banned IP cannot look titles up; that says nothing about the gallery.
+        unknown = (
+            not title
+            and not title_jpn
+            and client is not None
+            and not eh_cooldown.remaining(eh_cooldown.BANNED)
+        )
+        if is_expunged or html_gone or unknown:
             return PreparedGallery(
                 gid=gid,
                 token=token,

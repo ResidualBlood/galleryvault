@@ -12,9 +12,17 @@ import httpx
 from ...logging import log_extra
 from ...observability import observe_histogram
 from ..eh_parsers import EhClientError, EhImageSlowError, GalleryGoneError, parse_gallery_url
+from . import cooldown
 from .session import _is_allowed_eh_host
 
 logger = logging.getLogger("galleryvault.services.eh_client")
+
+_SITE_HOSTS = {"exhentai.org", "e-hentai.org"}
+
+
+def _is_509_placeholder(url: str) -> bool:
+    return urlparse(url).path.rstrip("/").endswith(("/509.gif", "/509s.gif"))
+
 
 async def download_image(client, url: str) -> bytes:
     content, _ = await client.download_image_with_metadata(url)
@@ -125,8 +133,10 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
             # "509" placeholder instead of the real file. Ehviewer_CN_SXJ
             # detects it by URL suffix; without the check the placeholder
             # would be saved as a legit page.
-            if urlparse(url).path.rstrip("/").endswith(("/509.gif", "/509s.gif")):
-                raise EhImageSlowError("ExHentai rate limited (509 placeholder)")
+            if _is_509_placeholder(url):
+                raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
+            if host in _SITE_HOSTS:
+                cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
             # ``image_download_timeout_seconds`` is an end-to-end deadline
             # for the whole image transfer, not just a per-chunk budget:
             # the httpx timeouts above only bound individual phases, so a
@@ -164,11 +174,16 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             final_host != host
                             and not final_host.endswith("hath.network")
                             and not final_host.endswith(".ehgt.org")
-                            and final_host not in {"exhentai.org", "e-hentai.org"}
+                            and final_host not in _SITE_HOSTS
                         ):
                             raise EhClientError(
                                 "image download redirected to unexpected host: "
                                 f"{final_host}"
+                            )
+                        # ``fullimg`` may redirect to the placeholder GIF.
+                        if _is_509_placeholder(str(response.url)):
+                            raise cooldown.quota_hit(
+                                "ExHentai rate limited (509 placeholder)"
                             )
                         chunks: list[bytes] = []
                         total = 0
@@ -207,6 +222,12 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             .split(";")[0]
                             .strip()
                         )
+                        if content_type.lower().startswith("text/") and final_host in _SITE_HOSTS:
+                            refusal = cooldown.error_for_body(
+                                b"".join(chunks).decode(errors="ignore")
+                            )
+                            if refusal is not None:
+                                raise refusal
                         if not chunks or content_type.lower().startswith("text/"):
                             raise EhClientError("image response was not an image")
                         content_length = response.headers.get("content-length")

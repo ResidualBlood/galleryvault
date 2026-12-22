@@ -16,6 +16,7 @@ from ...db.session import safe_transaction
 from ...services import quota as quota_service
 from ...services import tasks as tasks_service
 from ...services.cold_archive import run_cold_archive, run_unarchive
+from ...services.eh_client import eh_cooldown
 from ...services.scan_worker import run_scan
 from ...services.settings_service import update_runtime_settings
 from ...services.tag_sync_worker import category_refresh_once, enqueue_tag_sync, jobs_count
@@ -85,6 +86,9 @@ async def set_pause(
     new_settings = settings.model_copy(update={"global_paused": paused})
     app_state.settings = new_settings
     update_runtime_settings({"global_paused": paused})
+    if not paused:
+        # "Resume" also overrides an automatic ban/quota pause.
+        eh_cooldown.clear()
     try:
         async with safe_transaction(session):
             await patch_settings(SettingsRepository(session), {"global_paused": paused})

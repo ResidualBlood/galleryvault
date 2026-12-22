@@ -17,7 +17,13 @@ from ..config import get_settings
 from ..db.models import Gallery
 from ..db.repository import BackgroundJobsRepository, GalleryRepository
 from ..logging import bind_log_context, log_extra
-from .eh_client import EhClientError, GalleryGoneError
+from .eh_client import (
+    EhBannedError,
+    EhClientError,
+    EhQuotaExceededError,
+    GalleryGoneError,
+    eh_cooldown,
+)
 from .eh_metadata import refresh_gdata
 from .tag_sync import TagSyncService
 from .tag_translation import load_translations, merge_translation_data
@@ -451,6 +457,15 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
             if streak >= 10 and current_interval > base_interval:
                 _sync_context["interval"] = max(base_interval, current_interval / 2)
             return True
+        except (EhBannedError, EhQuotaExceededError):
+            # Not this gallery's fault: hold it until the pause ends.
+            delay = eh_cooldown.remaining() or 1800
+            await requeue_job(
+                JOB_TAG_SYNC,
+                gallery_id,
+                next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
+            )
+            return None
         except GalleryGoneError as exc:
             # Confirm via gdata before reclassifying — see category_refresh_once.
             gid_for_confirm: int | None = None

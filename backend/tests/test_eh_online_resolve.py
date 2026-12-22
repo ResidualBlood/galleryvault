@@ -312,7 +312,8 @@ async def test_509_placeholder_is_429_and_never_cached() -> None:
     finally:
         await client.client.aclose()
 
-    assert upstream.showpage_pages == [2, 2]
+    # The second read hits the quota pause and does not reach ExHentai.
+    assert upstream.showpage_pages == [2]
 
 
 @pytest.mark.asyncio

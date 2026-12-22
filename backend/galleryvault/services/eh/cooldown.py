@@ -1,0 +1,110 @@
+"""Process-wide pause after an ExHentai IP ban or an exhausted image quota.
+
+``banned`` stops every site request; ``quota`` only stops work that spends image
+quota.  Deadlines are wall-clock so they can be persisted across restarts.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from ..eh_parsers import (
+    EhBannedError,
+    EhClientError,
+    EhGpRequiredError,
+    EhQuotaExceededError,
+    _is_ip_banned_page,
+    parse_ban_seconds,
+)
+
+BANNED = "banned"
+QUOTA = "quota"
+_DEFAULT_SECONDS = {BANNED: 3600.0, QUOTA: 1800.0}
+_MAX_SECONDS = 7 * 86400.0
+
+_until: dict[str, float] = {}
+# ``(kind, until, fresh)``; ``until == 0`` means the pause was lifted by hand.
+_listener: Callable[[str, float, bool], None] | None = None
+
+
+def set_listener(listener: Callable[[str, float, bool], None] | None) -> None:
+    global _listener
+    _listener = listener
+
+
+def setting_key(kind: str) -> str:
+    return f"eh_cooldown_{kind}_until"
+
+
+def remaining(*kinds: str) -> float:
+    """Seconds left on the longest of ``kinds`` (all kinds when omitted)."""
+    now = time.time()
+    return max([0.0, *(_until.get(k, 0.0) - now for k in kinds or _DEFAULT_SECONDS)])
+
+
+def start(kind: str, seconds: float | None = None) -> None:
+    """Begin or extend a pause; an existing later deadline is never shortened."""
+    now = time.time()
+    fresh = _until.get(kind, 0.0) <= now
+    until = now + min(seconds or _DEFAULT_SECONDS[kind], _MAX_SECONDS)
+    if until <= _until.get(kind, 0.0):
+        return
+    _until[kind] = until
+    if _listener is not None:
+        _listener(kind, until, fresh)
+
+
+def restore(persisted: Mapping[str, Any]) -> None:
+    """Reload deadlines saved before a restart."""
+    now = time.time()
+    for kind in _DEFAULT_SECONDS:
+        until = persisted.get(setting_key(kind))
+        if isinstance(until, (int, float)) and until > now:
+            _until[kind] = min(float(until), now + _MAX_SECONDS)
+
+
+def clear() -> None:
+    lifted = list(_until)
+    _until.clear()
+    if _listener is not None:
+        for kind in lifted:
+            _listener(kind, 0.0, False)
+
+
+def _banned_error() -> EhBannedError:
+    minutes = int(remaining(BANNED) // 60) + 1
+    return EhBannedError(f"ExHentai IP address is banned; paused for about {minutes} min")
+
+
+def raise_if_blocked(*kinds: str) -> None:
+    """Refuse to send a request while one of ``kinds`` is paused."""
+    if BANNED in kinds and remaining(BANNED):
+        raise _banned_error()
+    if QUOTA in kinds and remaining(QUOTA):
+        raise EhQuotaExceededError(
+            "ExHentai image limit reached; paused", retry_after=remaining(QUOTA)
+        )
+
+
+def quota_hit(message: str, retry_after: float | None = None) -> EhQuotaExceededError:
+    start(QUOTA, retry_after)
+    return EhQuotaExceededError(message, retry_after=retry_after)
+
+
+def error_for_body(body: str) -> EhClientError | None:
+    """Classify a plain-text refusal that ExHentai sends instead of content."""
+    head = (body or "").lstrip()[:600]
+    if _is_ip_banned_page(head):
+        seconds = parse_ban_seconds(head)
+        start(BANNED, seconds + 60 if seconds else None)
+        return _banned_error()
+    if head.startswith("You have exceeded your image") or "reached the image limit" in head:
+        return quota_hit("ExHentai image limit reached")
+    if "requires GP" in head:
+        return EhGpRequiredError(
+            "original download requires GP and the balance is insufficient; "
+            "retry later or download the resample"
+        )
+    return None

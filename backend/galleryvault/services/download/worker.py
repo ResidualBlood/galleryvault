@@ -12,6 +12,7 @@ from ...db.models import DownloadTask as DownloadTaskModel
 from ...db.repository import DownloadRepository
 from ...logging import log_extra
 from ..downloader import DownloadTask
+from ..eh_client import eh_cooldown
 from . import wake
 from .attempt import challenge_probe_loop, retry_backoff, run_download
 from .wake import notify_new_task, pool
@@ -76,6 +77,10 @@ async def _download_worker() -> None:
                         continue
                 except Exception:  # noqa: BLE001, S110
                     pass
+                # IP ban / image quota: claim nothing until the window ends.
+                if eh_cooldown.remaining():
+                    await asyncio.sleep(5)
+                    continue
                 row = None
                 poll_timeout = _WORKER_POLL_MAX_SECONDS
                 session_factory = wake._get_background_session_factory()

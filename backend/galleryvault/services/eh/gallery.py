@@ -45,6 +45,7 @@ from ..eh_parsers import (
     parse_newer_gallery,
     parse_online_gallery,
 )
+from . import cooldown
 from .session import EXHENTAI_API_CHUNK_SIZE, _quota_exceeded_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
@@ -79,6 +80,8 @@ async def check_login(client) -> tuple[str, str]:
     for _ in range(2):
         try:
             response = await client._request("GET", "/uconfig.php")
+        except EhBannedError as exc:
+            return "ip_banned", str(exc)
         except httpx.RequestError as exc:
             last_error = exc
             last_response = None
@@ -444,6 +447,8 @@ async def _resolve_gallery_pages(
             return await _resolve_page_html(href)
         try:
             info = await client._showpage(gid, page, p_token, showkey.value, absolute)
+        except (EhBannedError, EhQuotaExceededError):
+            raise
         except EhClientError:
             # API hiccup (stale showkey, throttled, changed markup): fall back
             # to the full HTML path, which re-seeds showkey if needed.
@@ -488,6 +493,7 @@ async def resolve_page(
     which H@H nodes reject with 403).  Prefers the lightweight showpage
     API when a showkey is known and falls back to full HTML otherwise.
     """
+    cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     if showkey is None:
         showkey = ShowkeyState()
     if skip_hath:
@@ -522,6 +528,8 @@ async def resolve_page(
             info = await client._showpage(
                 gid, page_num, p_token, showkey.value, absolute
             )
+        except (EhBannedError, EhQuotaExceededError):
+            raise
         except EhClientError:
             # Stale showkey / throttled API: fall back to HTML, which
             # re-seeds the showkey (same as fetch_gallery does).

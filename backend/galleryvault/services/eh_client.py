@@ -15,6 +15,7 @@ from typing import Any, Self
 
 from ..config import Settings
 from .eh import archive as _archive
+from .eh import cooldown as eh_cooldown
 from .eh import favorites as _favorites
 from .eh import gallery as _gallery
 from .eh import images as _images
@@ -74,6 +75,7 @@ from .eh_parsers import (  # noqa: F401 - re-exported for backwards compatibilit
     EhBannedError,
     EhChallengeError,
     EhClientError,
+    EhGpRequiredError,
     EhImageSlowError,
     EhParseError,
     EhQuotaExceededError,
@@ -124,6 +126,7 @@ from .eh_parsers import (  # noqa: F401 - re-exported for backwards compatibilit
     get_fixed_preview_thumb_url,
     normalize_jump,
     normalize_seek,
+    parse_ban_seconds,
     parse_favorite_note,
     parse_gallery_preview,
     parse_gallery_url,
@@ -167,6 +170,7 @@ __all__ = [
     "EhChallengeError",
     "EhClient",
     "EhClientError",
+    "EhGpRequiredError",
     "EhImageSlowError",
     "EhParseError",
     "EhQuotaExceededError",
@@ -186,9 +190,11 @@ __all__ = [
     "classify_search_body",
     "classify_search_response",
     "cookie_health_loop",
+    "eh_cooldown",
     "get_fixed_preview_thumb_url",
     "normalize_jump",
     "normalize_seek",
+    "parse_ban_seconds",
     "parse_favorite_note",
     "parse_gallery_preview",
     "parse_gallery_url",

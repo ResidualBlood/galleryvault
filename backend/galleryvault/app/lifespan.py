@@ -29,6 +29,7 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.api_token import lock_runtime_auth
+from ..services.eh_client import eh_cooldown
 from ..services.settings_service import (
     decrypt_user_settings,
     start_telegram_bot,
@@ -221,6 +222,7 @@ async def startup() -> None:
         if app_state.session_factory:
             async with app_state.session_factory() as session:
                 persisted = await SettingsRepository(session).get()
+            eh_cooldown.restore(persisted)
             update_runtime_settings(decrypt_user_settings(persisted))
     except Exception:  # noqa: BLE001
         logger.warning("user settings could not be loaded at startup")

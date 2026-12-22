@@ -24,7 +24,10 @@ from ..metadata.sidecar import write_galleryvault_json
 from ..scanners.ehviewer import natural_key, strip_gid_prefix
 from .eh_client import (
     ArchiveExpiredError,
+    EhBannedError,
+    EhGpRequiredError,
     EhImageSlowError,
+    EhQuotaExceededError,
     GalleryData,
     GalleryGoneError,
     GalleryPageData,
@@ -44,6 +47,9 @@ _ARCHIVE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
 # 5 rounds; the count is intentionally kept as-is and the documentation should
 # be updated to match (see P2-7 in the download-worker review).
 _PAGE_ATTEMPTS = 5
+
+# Errors every remaining page would hit too: stop asking the site.
+_STOP_ERRORS = (EhBannedError, EhGpRequiredError, EhQuotaExceededError)
 
 # Live speed/ETA stats are module-level (keyed by gid) instead of per-instance:
 # ``create_services``/settings reload builds a new ``Downloader`` while old
@@ -591,6 +597,7 @@ class Downloader:
         worker_semaphore = asyncio.Semaphore(self.page_concurrency)
         downloaded: set[int] = set()
         first_error: Exception | None = None
+        stop_error: Exception | None = None
         first_error_lock = asyncio.Lock()
         done_count = 0
         done_lock = asyncio.Lock()
@@ -671,6 +678,8 @@ class Downloader:
                         raise DownloadCancelledError("download was cancelled")
                     if _paused():
                         continue
+                    if stop_error is not None:
+                        return
                     last_error: Exception | None = None
                     current: GalleryPageData = page
                     # Lazy URL resolution + self-healing retries (mirrors
@@ -762,7 +771,7 @@ class Downloader:
                             await self._record_bytes(gallery.gid, len(data), 1)
                             last_error = None
                             break
-                        except DownloadCancelledError:
+                        except (DownloadCancelledError, *_STOP_ERRORS):
                             raise
                         except EhImageSlowError as exc:
                             err_msg = str(exc).lower()
@@ -789,12 +798,14 @@ class Downloader:
             await _report_progress()
 
         async def _worker(pair: tuple[int, object]) -> None:
-            nonlocal first_error
+            nonlocal first_error, stop_error
             index, page = pair
             try:
                 await _download_page(index, page)
             except DownloadCancelledError:
                 raise
+            except _STOP_ERRORS as exc:
+                stop_error = first_error = exc
             except Exception as exc:  # noqa: BLE001 - record and keep going
                 async with first_error_lock:
                     if first_error is None:

@@ -15,7 +15,7 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.downloader import Downloader
-from ..services.eh_client import EhClient
+from ..services.eh_client import EhClient, eh_cooldown
 from ..services.favorites import FavoritesService
 from ..services.favorites_worker import FavoriteDownloadQueue, FavoritesRepositoryProxy
 from ..services.telegram import TelegramNotifier
@@ -278,6 +278,14 @@ async def refresh_services() -> None:
             tg_task = spawn_task(_drain_telegram(old_telegram), "drain retired telegram")
             if tg_task is None:
                 _spawn_retired_task(_drain_telegram(old_telegram))
+
+    # A different proxy means a different IP: a ban on the old one no longer applies.
+    previous = getattr(old_client, "settings", None)
+    if previous is not None and (
+        getattr(previous, "http_proxy", None),
+        getattr(previous, "socks5_proxy", None),
+    ) != (settings.http_proxy, settings.socks5_proxy):
+        eh_cooldown.clear()
 
     # 2. Build new client and retire old EhClient gracefully
     client = EhClient(settings, max_concurrency=settings.exhentai_max_concurrency)
