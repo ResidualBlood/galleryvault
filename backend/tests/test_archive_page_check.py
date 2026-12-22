@@ -12,12 +12,16 @@ import random
 import shutil
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
+# The running app imports this, which makes Pillow tolerate truncated images.
+import galleryvault.services.thumbnails  # noqa: F401
+from galleryvault.app.lifespan import cleanup_partial_downloads
 from galleryvault.services.deletion import collapse_same_stem_pages
 from galleryvault.services.downloader import (
     ArchiveNotRetryableError,
@@ -67,7 +71,7 @@ class _Client:
 
     async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
         pages = [
-            GalleryPageData(i, f"https://exhentai.org/s/{i + 1}", f"tok{i}")
+            GalleryPageData(i, f"https://exhentai.org/s/tok{i}/{gid}-{i + 1}", f"tok{i}")
             for i in range(len(self.members))
         ]
         return GalleryData(int(gid), token, "Arc", pages)
@@ -98,7 +102,7 @@ class _Client:
         return page
 
     async def download_image(self, url: str) -> bytes:
-        self.fetched.append(int(url.rsplit("/", 1)[1]))
+        self.fetched.append(int(url.rsplit("-", 1)[1]))
         return self.page_data
 
 
@@ -363,3 +367,176 @@ async def test_zero_padded_jpeg_is_not_bad(tmp_path: Path) -> None:
 
     assert client.fetched == [2]
     assert _pages(tmp_path)["00000001.jpg"] == padded
+
+
+def _png(width: int, height: int, idat: bytes | None) -> bytes:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = struct.pack(">I", zlib.crc32(kind + body))
+        return struct.pack(">I", len(body)) + kind + body + crc
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+    if idat is not None:
+        data += chunk(b"IDAT", idat)
+    return data + chunk(b"tEXt", b"pad\x00" + b"x" * 600) + chunk(b"IEND", b"")
+
+
+_ROWS = b"".join(b"\x00" + random.Random(y).randbytes(64 * 3) for y in range(64))
+_TRUNCATED_PNGS = {
+    "stream-cut": _png(64, 64, zlib.compress(_ROWS)[:30]),
+    "rows-missing": _png(64, 64, zlib.compress(_ROWS[: len(_ROWS) // 2])),
+    "oversized-empty": _png(20000, 10000, None),
+    "oversized-short": _png(20000, 10000, zlib.compress(_ROWS)),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", _TRUNCATED_PNGS.values(), ids=_TRUNCATED_PNGS)
+async def test_truncated_png_member_is_rejected(tmp_path: Path, bad: bytes) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.png", bad)])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == [2]
+    assert _pages(tmp_path)["00000002.jpg"] == REFETCHED
+    assert ImageFile.LOAD_TRUNCATED_IMAGES  # thumbnails stay tolerant
+
+
+@pytest.mark.asyncio
+async def test_truncated_png_is_rejected_page_by_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_backoff(monkeypatch)
+    client = _Client([("1.jpg", GOOD)], page_data=_TRUNCATED_PNGS["stream-cut"])
+
+    with pytest.raises(ValueError, match="integrity check failed"):
+        await Downloader(client, tmp_path).execute(DownloadTask(1, "t", "title", id=1))
+    assert _pages(tmp_path) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interlace", [0, 1])
+@pytest.mark.parametrize("mode", ["1", "L", "P", "RGB", "RGBA", "I;16"])
+async def test_complete_png_variants_are_kept(tmp_path: Path, mode: str, interlace: int) -> None:
+    buffer = io.BytesIO()
+    Image.new(mode, (13, 11)).save(buffer, "PNG", interlace=interlace)
+    client = _Client([("1.png", buffer.getvalue())])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == []
+
+
+@pytest.mark.asyncio
+async def test_earlier_damaged_copy_is_not_overwritten(tmp_path: Path) -> None:
+    old = tmp_path / "1-Arc"
+    old.mkdir()
+    damaged = b"\xff\xd8\xff" + b"\x01" * 600 + b"\xff\xd9"
+    (old / "00000002.jpg").write_bytes(damaged)
+    (old / "00000002.jpg.damaged").write_bytes(b"first")
+    client = _Client([("1.jpg", GOOD), ("2.webp", _image("WEBP", 3))])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    kept = {p.read_bytes() for p in old.glob("*.damaged*")}
+    assert kept == {b"first", damaged}
+
+
+@pytest.mark.asyncio
+async def test_listing_with_a_repeated_page_does_not_fill_the_wrong_slot(tmp_path: Path) -> None:
+    class _Repeating(_Client):
+        calls = 0
+
+        async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
+            gallery = await super().fetch_gallery(gid, token, resolve_urls=resolve_urls)
+            self.calls += 1
+            if self.calls > 1:
+                gallery.pages[2] = GalleryPageData(2, "https://exhentai.org/s/other/1-2", "other")
+            return gallery
+
+    client = _Repeating([("1.jpg", GOOD), ("2.jpg", GOOD), ("3.jpg", b"")])
+
+    with pytest.raises(ValueError, match="listing is inconsistent"):
+        await Downloader(client, tmp_path).execute(_task())
+    assert client.fetched == []
+    assert _pages(tmp_path) == {}
+
+
+@pytest.mark.asyncio
+async def test_restart_does_not_trust_a_leftover_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp = tmp_path / ".gv-1"
+    temp.mkdir()
+    (temp / "00000002.jpg").write_bytes(b"\xff\xd8\xff" + b"\x01" * 600 + b"\xff\xd9")
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")])
+    real_rmtree = shutil.rmtree
+
+    def _die(path, *args, **kwargs):
+        if Path(path).name == "_unzip":
+            raise KeyboardInterrupt
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr("shutil.rmtree", _die)
+    with pytest.raises(BaseException):  # noqa: B017 - the simulated restart
+        await Downloader(client, tmp_path)._download_archive_once(_task())
+    monkeypatch.setattr("shutil.rmtree", real_rmtree)
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == [2]
+    assert _pages(tmp_path)["00000002.jpg"] == REFETCHED
+
+
+@pytest.mark.asyncio
+async def test_retry_with_fallback_disabled_does_not_buy_the_archive_again(
+    tmp_path: Path,
+) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")], fallback=False)
+
+    for _ in range(2):
+        with pytest.raises(ArchiveNotRetryableError, match="unusable pages: 2"):
+            await Downloader(client, tmp_path).execute(_task())
+
+    assert client.archive_requests == 1
+    assert client.fetched == []
+
+
+class _FailedTaskOnly:
+    """The startup sweep sees no pending or downloading task."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+    async def execute(self, stmt):
+        return []
+
+
+@pytest.mark.asyncio
+async def test_startup_sweep_keeps_an_unfinished_archive(tmp_path: Path) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")], fallback=False)
+    with pytest.raises(ArchiveNotRetryableError):
+        await Downloader(client, tmp_path).execute(_task())
+
+    await cleanup_partial_downloads(tmp_path, _FailedTaskOnly)
+
+    client.settings.archive_fallback_pages = True
+    await Downloader(client, tmp_path).execute(_task())
+    assert client.archive_requests == 1
+    assert client.fetched == [2]
+
+
+@pytest.mark.asyncio
+async def test_avif_with_mif1_major_brand_is_a_good_page(tmp_path: Path) -> None:
+    avif = bytearray(_image("AVIF"))
+    assert b"avif" in avif[16:32]
+    avif[8:12] = b"mif1"
+    client = _Client([("1.avif", bytes(avif))])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == []
+    assert _pages(tmp_path) == {"00000001.avif": bytes(avif)}

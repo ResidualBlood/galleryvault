@@ -12,15 +12,41 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageFile, ImageOps
 from PIL.Image import DecompressionBombError
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
-
 from .storage_usage import safe_stat_size, storage_tracker
+
+
+class _TruncationSwitch:
+    """Stands in for Pillow's ``LOAD_TRUNCATED_IMAGES``, which it reads as a bool.
+
+    Thumbnails stay tolerant; a thread inside :meth:`strict` does not.
+    """
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    def __bool__(self) -> bool:
+        return not getattr(self._local, "strict", False)
+
+    @contextmanager
+    def strict(self) -> Iterator[None]:
+        self._local.strict = True
+        try:
+            yield
+        finally:
+            self._local.strict = False
+
+
+truncated_images = _TruncationSwitch()
+ImageFile.LOAD_TRUNCATED_IMAGES = truncated_images
 
 logger = logging.getLogger(__name__)
 

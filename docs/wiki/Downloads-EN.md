@@ -94,6 +94,12 @@ When the archive channel cannot serve the gallery (selected tier unavailable, in
 - **Fallback Enabled (Default)**: Automatically falls back to page-by-page downloads over H@H nodes without deducting GP. The task state updates to fallback pages and displays the "Fallback pages" badge.
 - **Fallback Disabled**: When "Fall back to page-by-page if archive is unavailable" is turned off in Settings, failing archive tasks are marked failed directly without fallback, preserving automatic retry attempts.
 
+### Page Check
+
+Every extracted page is checked. Empty, non-image, truncated or undecodable pages are not ingested.
+- With fallback enabled, only the bad pages are fetched one by one; if that fails the task fails, and a retry fetches the missing pages without buying the archive again.
+- With fallback disabled, the task fails and lists the bad pages. A retry does not buy the archive again; enable fallback to fetch just those pages. Deleting or cancelling the task discards what was downloaded.
+
 ### Completion & Ingestion
 
 When an archive zip completes downloading, it executes the standard finalization pipeline: writes `.ehviewer` and `.galleryvault.json` metadata, sends notifications, ingests immediately into the database, and deletes superseded version files if the task was a gallery update.

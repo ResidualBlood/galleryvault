@@ -29,6 +29,7 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.api_token import lock_runtime_auth
+from ..services.downloader import partial_archive_pages
 from ..services.eh_client import eh_cooldown
 from ..services.settings_service import (
     decrypt_user_settings,
@@ -85,7 +86,9 @@ async def cleanup_partial_downloads(download_root: str | Path, session_factory: 
             gid_text = child.name[len(".gv-") :] if child.name.startswith(".gv-") else ""
             if gid_text.isdigit() and int(gid_text) in keep_gids:
                 continue
-            if child.is_dir():
+            # A failed archive waiting for a few pages was already paid for;
+            # deleting or cancelling its task still removes it.
+            if child.is_dir() and not partial_archive_pages(child):
                 from ..services.storage_usage import safe_stat_size, storage_tracker
 
                 sz = safe_stat_size(child)
