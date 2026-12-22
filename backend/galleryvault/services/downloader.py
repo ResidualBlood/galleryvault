@@ -199,17 +199,12 @@ class ArchiveBadPagesError(Exception):
 
 
 def holds_paid_archive(temp: Path) -> bool:
-    """Whether a failed archive task left its paid link behind on purpose."""
+    """Whether the temp dir still has the link of an archive that GP paid for."""
     try:
         state = json.loads((temp / ".archive.json").read_text(encoding="utf-8"))
-        return state["retained"] is True
+        return bool(state["zip_url"])
     except (OSError, ValueError, LookupError, TypeError):
         return False
-
-
-def _retain_link(state_file: Path, state: dict[str, object]) -> None:
-    """Keep the paid link through the startup sweep: a retry must not buy again."""
-    _write_page_atomic(state_file, json.dumps({**state, "retained": True}).encode())
 
 
 def _page_ranges(numbers: list[int]) -> str:
@@ -415,7 +410,7 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
     if not avif and not _is_valid_image_magic(data):
         return f"image response is invalid: unrecognized magic prefix {data[:16].hex()}"
     large = len(data) > 512
-    if large:
+    if large or decode_small:
         if data[:2] == b"\xff\xd8" and not _has_jpeg_end(data):
             return "image integrity check failed: JPEG file is truncated (missing EOI)"
         if data.startswith(b"GIF"):
@@ -1081,11 +1076,12 @@ class Downloader:
             and item.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
         ) if temp.is_dir() else ()
         if target.exists():
-            await asyncio.to_thread(_set_aside_damaged, target, new_files)
             # Merge into the existing directory (already-downloaded pages were
             # copied into temp during resume) instead of deleting it, so files
             # a previous run or the user left behind are preserved.
             await asyncio.to_thread(shutil.copytree, temp, target, dirs_exist_ok=True)
+            # Only after the copy: a failed publish leaves the old files as they were.
+            await asyncio.to_thread(_set_aside_damaged, target, new_files)
             await asyncio.to_thread(shutil.rmtree, temp)
         else:
             await asyncio.to_thread(shutil.move, str(temp), str(target))
@@ -1153,8 +1149,6 @@ class Downloader:
             # With no page fallback a retry has nothing but the paid link.
             if getattr(settings, "archive_fallback_pages", True):
                 state_file.unlink(missing_ok=True)
-            else:
-                _retain_link(state_file, state)
 
         zip_url = state.get("zip_url")
         if zip_url and state.get("quality") != tier:
@@ -1261,18 +1255,10 @@ class Downloader:
             _discard_link()
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError("archive contained no images")
-        if len(images) != len(pages):
-            zip_path.unlink(missing_ok=True)
-            _discard_link()
-            await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
-            raise ArchiveNotRetryableError(
-                f"archive image count {len(images)} != gallery page count {len(pages)}"
-            )
         bad = await asyncio.to_thread(_unusable_members, images)
         if bad:
             # Nothing is published: the task fails, and a retry downloads the
             # zip again from the link already paid for.
-            _retain_link(state_file, state)
             zip_path.unlink(missing_ok=True)
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             numbers = _page_ranges([index + 1 for index in bad])
@@ -1282,7 +1268,17 @@ class Downloader:
                     gid=task.gid, count=len(bad), pages=numbers, reason=next(iter(bad.values()))
                 ),
             )
-            raise ArchiveBadPagesError(f"归档有 {len(bad)} 个坏页，未入库：第 {numbers} 页")
+            message = f"归档有 {len(bad)} 个坏页，未入库：第 {numbers} 页"
+            if len(images) != len(pages):  # numbers follow the archive's order
+                message += f"（归档 {len(images)} 页，画廊 {len(pages)} 页）"
+            raise ArchiveBadPagesError(message)
+        if len(images) != len(pages):
+            zip_path.unlink(missing_ok=True)
+            _discard_link()
+            await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
+            raise ArchiveNotRetryableError(
+                f"archive image count {len(images)} != gallery page count {len(pages)}"
+            )
         logger.info("archive pages checked", extra=log_extra(gid=task.gid, count=len(images)))
         for index, image in enumerate(images):
             extension = image.suffix.casefold() or ".jpg"

@@ -454,3 +454,73 @@ async def test_avif_with_mif1_major_brand_is_a_good_page(tmp_path: Path) -> None
 
     assert client.fetched == []
     assert _pages(tmp_path) == {"00000001.avif": bytes(avif)}
+
+
+@pytest.mark.asyncio
+async def test_small_gif_without_its_trailer_is_a_bad_page(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    Image.new("P", (4, 4)).save(buffer, "GIF")
+    gif = buffer.getvalue()
+    assert len(gif) <= 512 and gif.endswith(b";")
+    client = _Client([("1.jpg", GOOD), ("2.gif", gif[:-1])])
+
+    with pytest.raises(Exception, match="第 2 页"):
+        await Downloader(client, tmp_path).execute(_task())
+
+
+@pytest.mark.asyncio
+async def test_short_archive_with_a_bad_page_does_not_fall_back(tmp_path: Path) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")])
+    listing = client.fetch_gallery
+
+    async def _three_pages(gid, token, max_pages=None, *, resolve_urls=True):
+        gallery = await listing(gid, token, resolve_urls=resolve_urls)
+        gallery.pages.append(GalleryPageData(2, f"https://exhentai.org/s/t/{gid}-3", "t"))
+        return gallery
+
+    client.fetch_gallery = _three_pages
+
+    with pytest.raises(Exception, match="第 2 页.*归档 2 页，画廊 3 页"):
+        await Downloader(client, tmp_path).execute(_task())
+    assert client.fetched == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_failed_transfer_keeps_the_paid_link_through_a_restart(
+    tmp_path: Path, fallback: bool
+) -> None:
+    client = _Client([("1.jpg", GOOD)], fallback=fallback)
+    transfer = client.download_archive
+
+    async def _refused(url: str, dest: Path, cb=None) -> int:
+        raise RuntimeError("authentication required")
+
+    client.download_archive = _refused
+    with pytest.raises(RuntimeError):
+        await Downloader(client, tmp_path)._download_archive_once(_task())
+    await cleanup_partial_downloads(tmp_path, _FailedTaskOnly)
+    client.download_archive = transfer
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.archive_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_publish_leaves_the_old_file_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = tmp_path / "1-Arc"
+    old.mkdir()
+    (old / "00000001.jpg").write_bytes(_fake_jpeg())
+    client = _Client([("1.webp", _image("WEBP"))])
+
+    def _disk_full(*_args: object, **_kwargs: object) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("galleryvault.services.downloader.shutil.copytree", _disk_full)
+
+    with pytest.raises(OSError):
+        await Downloader(client, tmp_path)._download_archive_once(_task())
+
+    assert [p.name for p in old.iterdir()] == ["00000001.jpg"]
