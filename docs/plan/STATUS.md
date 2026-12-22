@@ -5,7 +5,7 @@
 - 更新日期：2026-11-29
 - 当前分支 / HEAD：`dev`（文档巡检精简批次合入后，未 push）
 - 最近完成批次（来源 git log / CHANGELOG / 决策）：
-  - E 站风控：识别 IP 封禁并全局暂停、429/509 冷却、缺 GP 即停、带 `nw=1`（PR #54，`5e64360`，未打 tag；第 3 轮复核剩余 10 条经所有者豁免，另开修复）（2026-12-22）
+  - E 站风控：识别 IP 封禁并全局暂停、429/509 冷却、缺 GP 即停、带 `nw=1`（PR #54，`5e64360`，未打 tag；第 3 轮复核剩余 10 条经所有者豁免，已由 PR #55 `c130951` 修复；余三项只影响历史记录与恢复及时性，见 PR 描述）（2026-12-22）
   - 文档巡检精简：全仓文档对照代码校正、删空壳/手维护 yaml、wiki 前端开发页改名、CHANGELOG 压缩（2026-11-29，决策 `docs/decisions/2026-11-29-docs-single-source.md`）
   - 前端 modern-web-guidance 审查修复：模态迁原生 `<dialog>`、菜单键盘契约、Toast region/暂停/top layer、详情封面 fetchpriority（2026-11-27，决策 `docs/decisions/2026-11-27-native-dialog-overlays.md`）
   - Dependabot #44-#48 依赖下限合并（2026-11-27）
