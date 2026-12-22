@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ..app.exceptions import EhClientUnavailableError, EhQuotaExceededError
+from ..app.exceptions import EhClientUnavailableError
 from ..app.state import app_state
 from ..fsutil import write_atomic
 from .eh_client import (
@@ -35,6 +35,7 @@ from .eh_client import (
     EhBannedError,
     EhChallengeError,
     EhClientError,
+    EhQuotaExceededError,
     _is_allowed_eh_host,
 )
 from .online_resolve import (

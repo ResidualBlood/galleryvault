@@ -336,6 +336,9 @@ async def shutdown() -> None:
 
     with contextlib.suppress(Exception):
         await stop_download_workers()
+    from ..services.download.attempt import flush_cooldown
+
+    await flush_cooldown()
     if app_state.telegram is not None:
         if hasattr(app_state.telegram, "flush_summary") and callable(
             app_state.telegram.flush_summary

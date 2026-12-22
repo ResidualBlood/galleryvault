@@ -282,9 +282,8 @@ async def refresh_services() -> None:
     # A different proxy means a different IP: a ban on the old one no longer applies.
     previous = getattr(old_client, "settings", None)
     if previous is not None and (
-        getattr(previous, "http_proxy", None),
-        getattr(previous, "socks5_proxy", None),
-    ) != (settings.http_proxy, settings.socks5_proxy):
+        getattr(previous, "socks5_proxy", None) or getattr(previous, "http_proxy", None)
+    ) != (settings.socks5_proxy or settings.http_proxy):
         eh_cooldown.clear()
 
     # 2. Build new client and retire old EhClient gracefully

@@ -152,6 +152,7 @@ async def search_galleries(
             except Exception:  # noqa: BLE001, S110
                 pass
         if cookies:
+            cookies["nw"] = "1"  # this header replaces the client's cookie jar
             cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
             req_kwargs["headers"] = {"Cookie": cookie_str}
     try:

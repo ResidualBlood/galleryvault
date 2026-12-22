@@ -87,8 +87,9 @@ async def set_pause(
     app_state.settings = new_settings
     update_runtime_settings({"global_paused": paused})
     if not paused:
-        # "Resume" also overrides an automatic ban/quota pause.
-        eh_cooldown.clear()
+        # "Resume" also retries after a quota pause. An IP ban stays until it
+        # expires: requests sent during one only prolong it.
+        eh_cooldown.clear(eh_cooldown.QUOTA)
     try:
         async with safe_transaction(session):
             await patch_settings(SettingsRepository(session), {"global_paused": paused})

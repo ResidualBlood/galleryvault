@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import time as _time
+import weakref
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -397,6 +398,9 @@ async def challenge_probe_loop() -> None:
 
 
 _cooldown_publishers: set[asyncio.Task[None]] = set()
+_persist_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 
 _COOLDOWN_TITLES = {
     "banned": "ExHentai IP 被封禁，已暂停访问，到期自动恢复",
@@ -422,9 +426,13 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
             from ...db.repositories.settings import patch_settings
             from ...db.repository import SettingsRepository
 
-            async with session_factory() as session, session.begin():
+            lock = _persist_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+            # One write at a time, each of the deadline now in force, so that a
+            # slow earlier write cannot replace a later, longer one.
+            async with lock, session_factory() as session, session.begin():
                 await patch_settings(
-                    SettingsRepository(session), {eh_cooldown.setting_key(kind): until}
+                    SettingsRepository(session),
+                    {eh_cooldown.setting_key(kind): eh_cooldown.until(kind)},
                 )
         if fresh:
             title = _COOLDOWN_TITLES[kind]
@@ -438,6 +446,12 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
 
 
 eh_cooldown.set_listener(_on_cooldown)
+
+
+async def flush_cooldown(timeout: float = 5.0) -> None:
+    """Let pending deadline writes commit before the database engines go away."""
+    if _cooldown_publishers:
+        await asyncio.wait(set(_cooldown_publishers), timeout=timeout)
 
 
 async def _park_for_cooldown(

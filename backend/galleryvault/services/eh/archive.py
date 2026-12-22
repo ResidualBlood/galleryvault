@@ -25,7 +25,8 @@ from ..eh_parsers import (
     _parse_archive_info,
     _parse_archiver_download_url,
 )
-from .session import _is_allowed_eh_host
+from . import cooldown
+from .session import SITE_HOSTS, _is_allowed_eh_host, _site_limit_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
 
@@ -152,6 +153,8 @@ async def download_archive(
     host = (urlparse(url).hostname or "").lower()
     if not _is_allowed_eh_host(host, client.settings.exhentai_base_url):
         raise EhClientError(f"Disallowed host in archive URL: {host}")
+    if host in SITE_HOSTS:
+        cooldown.raise_if_blocked(cooldown.BANNED)
     await client._archive_semaphore.acquire()
     client._stream_count += 1
     try:
@@ -179,7 +182,7 @@ async def _stream_archive(
                     "ExHentai authentication is required or expired"
                 )
             if response.status_code in (429, 509):
-                raise EhClientError(
+                raise _site_limit_error(response) or EhClientError(
                     f"ExHentai rate limited (HTTP {response.status_code})"
                 )
             if response.status_code == 416:
@@ -195,13 +198,19 @@ async def _stream_archive(
                     )
                     dest.unlink(missing_ok=True)
                 raise EhClientError("ExHentai archive range is not satisfiable")
-            if response.status_code == 200:
-                if offset > 0:
-                    # Server ignored the Range header: restart from scratch.
-                    dest.unlink(missing_ok=True)
-                    offset = 0
-            elif response.status_code != 206:
+            if response.status_code not in (200, 206):
                 raise client._status_error(response)
+            # A ban or limit notice arrives as a 200 text page. Refuse it before
+            # touching the partial zip, which was already paid for with GP.
+            if response.headers.get("content-type", "").lower().startswith("text/"):
+                await response.aread()
+                raise cooldown.error_for_body(response.text) or EhClientError(
+                    "ExHentai archive download returned a page instead of a zip"
+                )
+            if response.status_code == 200 and offset > 0:
+                # Server ignored the Range header: restart from scratch.
+                dest.unlink(missing_ok=True)
+                offset = 0
             content_length = response.headers.get("content-length") or ""
             total = _content_range_total(
                 response.headers.get("content-range")

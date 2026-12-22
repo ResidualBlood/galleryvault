@@ -13,12 +13,9 @@ from ...logging import log_extra
 from ...observability import observe_histogram
 from ..eh_parsers import EhClientError, EhImageSlowError, GalleryGoneError, parse_gallery_url
 from . import cooldown
-from .session import _is_allowed_eh_host
+from .session import SITE_HOSTS, _is_allowed_eh_host, _site_limit_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
-
-_SITE_HOSTS = {"exhentai.org", "e-hentai.org"}
-
 
 def _is_509_placeholder(url: str) -> bool:
     return urlparse(url).path.rstrip("/").endswith(("/509.gif", "/509s.gif"))
@@ -135,7 +132,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
             # would be saved as a legit page.
             if _is_509_placeholder(url):
                 raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
-            if host in _SITE_HOSTS:
+            if host in SITE_HOSTS:
                 cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
             # ``image_download_timeout_seconds`` is an end-to-end deadline
             # for the whole image transfer, not just a per-chunk budget:
@@ -156,7 +153,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                         timeout=timeout,
                     ) as response:
                         if response.status_code in (429, 509):
-                            raise EhClientError(
+                            raise _site_limit_error(response) or EhClientError(
                                 f"ExHentai rate limited (HTTP {response.status_code})"
                             )
                         if response.status_code in (401, 403):
@@ -174,7 +171,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             final_host != host
                             and not final_host.endswith("hath.network")
                             and not final_host.endswith(".ehgt.org")
-                            and final_host not in _SITE_HOSTS
+                            and final_host not in SITE_HOSTS
                         ):
                             raise EhClientError(
                                 "image download redirected to unexpected host: "
@@ -222,7 +219,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             .split(";")[0]
                             .strip()
                         )
-                        if content_type.lower().startswith("text/") and final_host in _SITE_HOSTS:
+                        if content_type.lower().startswith("text/") and final_host in SITE_HOSTS:
                             refusal = cooldown.error_for_body(
                                 b"".join(chunks).decode(errors="ignore")
                             )

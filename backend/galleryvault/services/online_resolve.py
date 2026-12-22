@@ -243,6 +243,8 @@ async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
 async def _resolve_with_client(
     client: Any, gid: int, token: str, page: int, retry: int
 ) -> tuple[dict[str, Any], str | None]:
+    # Refuse before the preview page, not only at the image resolve after it.
+    eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
     p_token = await _page_token(client, gid, token, page)
     viewer_url = _viewer_url(client, gid, p_token, page)
     showkey = ShowkeyState()

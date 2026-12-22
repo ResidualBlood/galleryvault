@@ -98,6 +98,19 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
         return None
     return value if value >= 0 else None
 
+# Hosts of the site itself, as opposed to H@H nodes and thumbnail CDNs.
+SITE_HOSTS = frozenset({"exhentai.org", "e-hentai.org"})
+
+
+def _site_limit_error(response: httpx.Response) -> EhQuotaExceededError | None:
+    """For a 429/509 on a transfer: pause quota work if the site itself sent it."""
+    if (urlparse(str(response.url)).hostname or "").lower() not in SITE_HOSTS:
+        return None
+    return cooldown.quota_hit(
+        f"ExHentai rate limited (HTTP {response.status_code})", _retry_after_seconds(response)
+    )
+
+
 def _quota_exceeded_error(response: httpx.Response) -> EhQuotaExceededError:
     status = response.status_code
     return EhQuotaExceededError(

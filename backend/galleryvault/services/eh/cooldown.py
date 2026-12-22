@@ -65,11 +65,16 @@ def restore(persisted: Mapping[str, Any]) -> None:
             _until[kind] = min(float(until), now + _MAX_SECONDS)
 
 
-def clear() -> None:
-    lifted = list(_until)
-    _until.clear()
-    if _listener is not None:
-        for kind in lifted:
+def until(kind: str) -> float:
+    """The wall-clock deadline in force for ``kind``, 0 when there is none."""
+    return _until.get(kind, 0.0)
+
+
+def clear(*kinds: str) -> None:
+    """Lift ``kinds`` (all of them when omitted)."""
+    for kind in [k for k in kinds or tuple(_until) if k in _until]:
+        del _until[kind]
+        if _listener is not None:
             _listener(kind, 0.0, False)
 
 

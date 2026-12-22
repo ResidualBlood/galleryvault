@@ -690,6 +690,9 @@ class Downloader:
                     # backoff.  A persistent failure still escalates to the
                     # task-level retry so the gallery stays complete.
                     for attempt in range(_PAGE_ATTEMPTS):
+                        # Another page may have hit a ban or limit during the backoff.
+                        if stop_error is not None:
+                            return
                         try:
                             if supports_skip_hath:
                                 current = await self.client.resolve_page(
