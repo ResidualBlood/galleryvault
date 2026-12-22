@@ -142,6 +142,12 @@ async def test_seed_skips_galleries_without_page_rows(monkeypatch: pytest.Monkey
         def has_missing_pages(self, _gallery_id: int, _page_count: int) -> bool:
             return True
 
+        def missing_pages(self, _gallery_id: int, _page_count: int) -> list[int]:
+            return [0]
+
+        def cache_path(self, _gallery_id: int, _page_index: int) -> Path:
+            return Path("/nonexistent/thumb.jpg")
+
     async def _fake_jobs_count(_job_type: str) -> int:
         return 0
 
@@ -177,6 +183,12 @@ async def test_seed_enqueues_nothing_when_no_page_rows(
     class _FakeThumbService:
         def has_missing_pages(self, _gallery_id: int, _page_count: int) -> bool:
             return True
+
+        def missing_pages(self, _gallery_id: int, _page_count: int) -> list[int]:
+            return [0]
+
+        def cache_path(self, _gallery_id: int, _page_index: int) -> Path:
+            return Path("/nonexistent/thumb.jpg")
 
     async def _fake_jobs_count(_job_type: str) -> int:
         return 0

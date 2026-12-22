@@ -244,7 +244,7 @@ async def trigger_thumbnail_generation() -> dict[str, object]:
 
     async def _run_seed() -> None:
         try:
-            await seed_thumbnails()
+            await seed_thumbnails(retry_failed=True)
             queued = await jobs_count("thumb")
             tm.set_task_running("thumbs", bool(queued))
             if queued == 0 and not tm.thumb_state.get("history_recorded"):
