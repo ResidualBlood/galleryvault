@@ -38,6 +38,7 @@ class _TruncationSwitch:
 
     @contextmanager
     def strict(self) -> Iterator[None]:
+        ImageFile.LOAD_TRUNCATED_IMAGES = self  # whatever was assigned since
         self._local.strict = True
         try:
             yield

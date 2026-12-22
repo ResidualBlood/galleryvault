@@ -86,9 +86,10 @@ async def cleanup_partial_downloads(download_root: str | Path, session_factory: 
             gid_text = child.name[len(".gv-") :] if child.name.startswith(".gv-") else ""
             if gid_text.isdigit() and int(gid_text) in keep_gids:
                 continue
-            # A failed archive waiting for a few pages was already paid for;
-            # deleting or cancelling its task still removes it.
-            if child.is_dir() and not partial_archive_pages(child):
+            # A failed archive task may still hold what GP paid for (the link,
+            # or all but a few pages); deleting or cancelling it removes it.
+            paid = (child / ".archive.json").exists() or partial_archive_pages(child)
+            if child.is_dir() and not paid:
                 from ..services.storage_usage import safe_stat_size, storage_tracker
 
                 sz = safe_stat_size(child)

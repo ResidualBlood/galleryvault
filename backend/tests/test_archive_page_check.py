@@ -27,6 +27,8 @@ from galleryvault.services.downloader import (
     ArchiveNotRetryableError,
     Downloader,
     DownloadTask,
+    _image_problem,
+    _verify_image_file,
 )
 from galleryvault.services.eh_client import ArchiveInfo, GalleryData, GalleryPageData
 
@@ -540,3 +542,141 @@ async def test_avif_with_mif1_major_brand_is_a_good_page(tmp_path: Path) -> None
 
     assert client.fetched == []
     assert _pages(tmp_path) == {"00000001.avif": bytes(avif)}
+
+
+def _tiny_png(width: int, height: int, idat: bytes | None) -> bytes:
+    data = _png(width, height, idat)
+    pad = data.index(b"tEXt") - 4
+    return data[:pad] + data[-12:]
+
+
+_TINY_PNGS = {
+    "stream-cut": _tiny_png(1, 1, zlib.compress(b"\0" * 4)[:5]),
+    "oversized-empty": _tiny_png(20000, 10000, None),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", _TINY_PNGS.values(), ids=_TINY_PNGS)
+async def test_tiny_broken_png_is_rejected_page_by_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: bytes
+) -> None:
+    _skip_backoff(monkeypatch)
+    assert len(bad) <= 512
+    client = _Client([("1.jpg", GOOD)], page_data=bad)
+
+    with pytest.raises(ValueError, match="integrity check failed"):
+        await Downloader(client, tmp_path).execute(DownloadTask(1, "t", "title", id=1))
+
+
+def test_png_without_its_stream_checksum_is_rejected() -> None:
+    assert _image_problem(_tiny_png(1, 1, zlib.compress(b"\0" * 4)[:-4]), decode_small=True)
+    assert _image_problem(_tiny_png(1, 1, zlib.compress(b"\0" * 4)), decode_small=True) is None
+
+
+def test_strict_check_survives_the_flag_being_set_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
+    gif = _image("GIF")
+
+    assert _image_problem(gif[: len(gif) // 2] + b";")
+
+
+def test_oversized_image_that_cannot_be_verified_is_rejected() -> None:
+    start = GOOD.index(b"\xff\xc0") + 5
+    huge = GOOD[:start] + struct.pack(">HH", 20000, 20000) + GOOD[start + 4 :]
+
+    assert _image_problem(huge)
+
+
+def test_oversized_complete_png_is_accepted_and_resumed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    page = tmp_path / "00000001.png"
+    page.write_bytes(_image("PNG"))
+
+    assert _image_problem(page.read_bytes()) is None
+    assert _verify_image_file(page)
+
+
+def test_zero_padded_gif_is_resumed(tmp_path: Path) -> None:
+    page = tmp_path / "00000001.gif"
+    page.write_bytes(_image("GIF") + b"\x00" * 2048)
+
+    assert _verify_image_file(page)
+
+
+def test_avif_brand_far_into_the_box_is_recognised() -> None:
+    brands = b"mif1" + b"\x00" * 4 + b"mif1" * 80 + b"avif"
+    data = struct.pack(">I", len(brands) + 8) + b"ftyp" + brands + b"\x00" * 64
+
+    assert "magic" not in _image_problem(data)
+
+
+@pytest.mark.asyncio
+async def test_dangling_damaged_link_is_not_overwritten(tmp_path: Path) -> None:
+    old = tmp_path / "1-Arc"
+    old.mkdir()
+    (old / "00000002.jpg").write_bytes(b"\xff\xd8\xff" + b"\x01" * 600 + b"\xff\xd9")
+    (old / "00000002.jpg.damaged").symlink_to(tmp_path / "gone")
+    client = _Client([("1.jpg", GOOD), ("2.webp", _image("WEBP", 3))])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert (old / "00000002.jpg.damaged").is_symlink()
+
+
+class _Listing(_Client):
+    """Serves the gallery listing in the given page-number order."""
+
+    def __init__(self, numbers: list[int], *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.numbers = numbers
+
+    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
+        gallery = await super().fetch_gallery(gid, token, resolve_urls=resolve_urls)
+        gallery.pages[:] = [
+            GalleryPageData(i, f"https://exhentai.org/s/tok{n}/{gid}-{n}", f"tok{n}")
+            for i, n in enumerate(self.numbers)
+        ]
+        return gallery
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["archive", "gallery"])
+async def test_listing_missing_a_page_spends_nothing_and_saves_nothing(
+    tmp_path: Path, mode: str
+) -> None:
+    client = _Listing([1, 3], [("1.jpg", GOOD), ("2.jpg", GOOD), ("3.jpg", GOOD)])
+    task = DownloadTask(1, "t", "title", id=1, mode=mode, quality="resample")
+
+    with pytest.raises(ValueError, match="listing is inconsistent"):
+        await Downloader(client, tmp_path).execute(task)
+
+    assert client.archive_requests == 0
+    assert client.fetched == []
+
+
+@pytest.mark.asyncio
+async def test_listing_out_of_order_is_saved_by_page_number(tmp_path: Path) -> None:
+    client = _Listing([1, 3, 2], [("1.jpg", GOOD), ("2.jpg", GOOD), ("3.jpg", GOOD)])
+
+    await Downloader(client, tmp_path).execute(DownloadTask(1, "t", "title", id=1))
+
+    assert sorted(client.fetched) == [1, 2, 3]
+    saved = next(tmp_path.glob("1-*/.ehviewer")).read_text().split()
+    assert [line for line in saved if line.startswith("tok")] == ["tok1", "tok2", "tok3"]
+
+
+@pytest.mark.asyncio
+async def test_disabled_fallback_retry_after_a_page_count_mismatch(tmp_path: Path) -> None:
+    client = _Listing([1, 2, 3], [("1.jpg", GOOD), ("2.jpg", GOOD)], fallback=False)
+
+    for _ in range(2):
+        with pytest.raises(ArchiveNotRetryableError, match="page count"):
+            await Downloader(client, tmp_path).execute(_task())
+        await cleanup_partial_downloads(tmp_path, _FailedTaskOnly)
+
+    assert client.archive_requests == 1

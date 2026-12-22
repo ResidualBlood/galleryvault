@@ -320,7 +320,7 @@ def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
         ):
             aside = old.with_name(f"{old.name}.damaged")
             number = 1
-            while aside.exists():
+            while os.path.lexists(aside):
                 number += 1
                 aside = old.with_name(f"{old.name}.damaged{number}")
             old.replace(aside)
@@ -330,7 +330,7 @@ def _is_avif(data: bytes) -> bool:
     """Whether the ``ftyp`` box names AVIF as its major or a compatible brand."""
     if data[4:8] != b"ftyp":
         return False
-    end = min(int.from_bytes(data[:4], "big"), len(data), 256)
+    end = min(int.from_bytes(data[:4], "big"), len(data))
     brands = {data[8:12], *(data[i : i + 4] for i in range(16, end, 4))}
     return not brands.isdisjoint((b"avif", b"avis"))
 
@@ -364,13 +364,13 @@ def _png_rows_complete(data: bytes) -> bool:
                 # Bounded output: a huge image must not be held in memory.
                 while output := inflater.decompress(chunk, 1 << 20):
                     missing -= len(output)
-                    if missing <= 0:
-                        return True
+                    if missing < -(1 << 20):
+                        return False  # far more data than the image holds
                     chunk = inflater.unconsumed_tail
             position += 12 + length
     except (struct.error, KeyError, zlib.error):
         return False
-    return False
+    return missing <= 0 and inflater.eof  # eof: the checksum arrived and matched
 
 
 def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
@@ -397,7 +397,8 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
             expected_len = struct.unpack("<I", data[4:8])[0] + 8
             if len(data) < expected_len:
                 return "image integrity check failed: WebP file is truncated (payload size mismatch)"
-    if large or decode_small or avif:
+    # A small PNG with a real header is checked too; magic-only stubs are not.
+    if large or decode_small or avif or data[12:16] == b"IHDR":
         if data.startswith(b"\x89PNG") and not _png_rows_complete(data):
             return "image integrity check failed: PNG pixel data is truncated"
         try:
@@ -407,8 +408,10 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
                 # verify() does not read the bitstream of JPEG or WebP.
                 with PILImage.open(io.BytesIO(data)) as image:
                     image.load()
-        except PILImage.DecompressionBombError:
-            return None  # Too large to decode here; not a sign of damage.
+        except PILImage.DecompressionBombError as exc:
+            # Too large to decode. Only a PNG has had its pixels counted above.
+            if not data.startswith(b"\x89PNG"):
+                return f"image integrity check failed: {exc}"
         except Exception as exc:  # noqa: BLE001 - any decode error means unusable
             return f"image integrity check failed: {exc}"
     return None
@@ -456,7 +459,12 @@ def _verify_image_file(path: Path) -> bool:
             except OSError:
                 return False
         elif head.startswith(b"GIF"):
-            if not tail.rstrip(b"\x00").endswith(b";"):
+            try:
+                if not tail.rstrip(b"\x00").endswith(b";") and not (
+                    path.read_bytes().rstrip(b"\x00").endswith(b";")
+                ):
+                    return False
+            except OSError:
                 return False
         elif head.startswith(b"RIFF") and head[8:12] == b"WEBP":
             expected_len = struct.unpack("<I", head[4:8])[0] + 8
@@ -470,6 +478,8 @@ def _verify_image_file(path: Path) -> bool:
                 return False
             image.verify()
         return True
+    except PILImage.DecompressionBombError:
+        return head.startswith(b"\x89PNG") and _png_rows_complete(path.read_bytes())
     except PILImage.UnidentifiedImageError:
         pass
     except OSError:
@@ -480,6 +490,20 @@ def _verify_image_file(path: Path) -> bool:
     except Exception:  # noqa: BLE001 - any decode error means unusable
         return False
     return _is_valid_image_magic(head)
+
+
+def _order_pages(pages: list[GalleryPageData]) -> None:
+    """Put the listing in page-number order, because pages are saved by position."""
+    links = [re.search(r"/s/[^/]+/\d+-(\d+)", page.url) for page in pages]
+    if not all(links):
+        return
+    numbered = sorted(
+        ((int(link[1]), page) for link, page in zip(links, pages, strict=True)),
+        key=lambda pair: pair[0],
+    )
+    if [number for number, _ in numbered] != list(range(1, len(pages) + 1)):
+        raise ValueError("gallery listing is inconsistent: page links do not number 1 to N")
+    pages[:] = [page for _, page in numbered]
 
 
 def _write_page_atomic(dest: Path, data: bytes) -> None:
@@ -725,17 +749,12 @@ class Downloader:
             resolve_urls=False,
         )
         raise_if_replaced(task, gallery)
+        _order_pages(gallery.pages)
         pages = list(gallery.pages)
         if max_pages is not None and max_pages > 0:
             pages = pages[:max_pages]
         if partial_archive and len(pages) != archive_pages:
             raise ValueError(f"gallery listing is incomplete: {len(pages)} of {archive_pages} pages")
-        # Missing pages are fetched by position, so a repeated link would save
-        # one page under another's number.
-        if partial_archive and not all(
-            page.url.rstrip("/").endswith(f"-{number}") for number, page in enumerate(pages, 1)
-        ):
-            raise ValueError("gallery listing is inconsistent: page links are out of order")
         if progress is not None:
             await progress(0, len(pages))
         settings = getattr(self.client, "settings", None)
@@ -1128,6 +1147,7 @@ class Downloader:
             task.gid, task.token, resolve_urls=False
         )
         raise_if_replaced(task, gallery)
+        _order_pages(gallery.pages)  # before any GP is spent
         pages = list(gallery.pages)
         if progress is not None:
             await progress(0, len(pages))
@@ -1154,6 +1174,8 @@ class Downloader:
         # already spent): a retry resumes the zip without re-checking funds or
         # re-charging.  Only a fresh request needs the info page + funds gate.
         tier = "original" if quality == "original" else "resample"
+        # Off, a failed archive keeps its paid link so a retry does not buy again.
+        page_fallback = getattr(settings, "archive_fallback_pages", True)
         zip_url = state.get("zip_url")
         if zip_url and state.get("quality") != tier:
             # The user changed download_quality between attempts. Reusing the
@@ -1238,7 +1260,8 @@ class Downloader:
             await asyncio.to_thread(self._extract_zip, zip_path, unzip_dir)
         except Exception:
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            if page_fallback:
+                state_file.unlink(missing_ok=True)
             if unzip_dir.exists():
                 await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise
@@ -1256,12 +1279,14 @@ class Downloader:
         )
         if not images:
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            if page_fallback:
+                state_file.unlink(missing_ok=True)
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError("archive contained no images")
         if len(images) != len(pages):
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            if page_fallback:
+                state_file.unlink(missing_ok=True)
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError(
                 f"archive image count {len(images)} != gallery page count {len(pages)}"
