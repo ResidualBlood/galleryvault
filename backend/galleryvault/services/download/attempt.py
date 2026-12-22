@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from ...app.state import app_state
 from ...config import get_settings
 from ...db.models import DownloadTask as DownloadTaskModel
-from ...db.repository import DownloadRepository
+from ...db.repository import BackgroundJobsRepository, DownloadRepository
 from ...logging import bind_log_context, log_extra
 from ..downloader import (
     ArchiveNotRetryableError,
@@ -434,6 +434,13 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
                     SettingsRepository(session),
                     {eh_cooldown.setting_key(kind): eh_cooldown.until(kind)},
                 )
+                if not until:  # lifted by hand: held work need not wait it out
+                    await DownloadRepository(session).release_parked(_PARKED_PREFIX)
+                    await BackgroundJobsRepository(session).release(
+                        BackgroundJobsRepository.JOB_TAG_SYNC
+                    )
+            if not until:
+                notify_new_task()
         if fresh:
             title = _COOLDOWN_TITLES[kind]
             resume = datetime.fromtimestamp(until).astimezone().strftime("%m-%d %H:%M %Z")
@@ -454,6 +461,10 @@ async def flush_cooldown(timeout: float = 5.0) -> None:
         await asyncio.wait(set(_cooldown_publishers), timeout=timeout)
 
 
+# Marks tasks held by a pause, so that lifting it can release exactly those.
+_PARKED_PREFIX = "自动暂停：ExHentai"
+
+
 async def _park_for_cooldown(
     session_cm: Any, task: DownloadTask, exc: BaseException, exec_task: DownloadTask | None
 ) -> None:
@@ -467,7 +478,7 @@ async def _park_for_cooldown(
                 now = datetime.now(UTC)
                 row.status = "pending"
                 row.retry_at = now + timedelta(seconds=delay)
-                row.error_message = f"自动暂停：ExHentai {kind}，到期自动恢复"
+                row.error_message = f"{_PARKED_PREFIX} {kind}，到期自动恢复"
                 row.updated_at = now
                 _handle_archive_fallback(row, exec_task)
                 await DownloadRepository(session).record_attempt(

@@ -266,6 +266,16 @@ def _is_public_site(url: str | None) -> bool:
     return "e-hentai.org" in host or not host
 
 
+async def _hold_for_cooldown(gallery_id: int) -> None:
+    """A ban or quota pause is not this gallery's fault: hold it until it ends."""
+    delay = eh_cooldown.remaining() or 1800
+    await requeue_job(
+        JOB_TAG_SYNC,
+        gallery_id,
+        next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
+    )
+
+
 async def _confirm_gone(gid: int, token: str | None) -> bool | None:
     """Double-check a ``GalleryGoneError`` via gdata (``expunged``).
 
@@ -280,6 +290,8 @@ async def _confirm_gone(gid: int, token: str | None) -> bool | None:
         return None
     try:
         result = await client.fetch_gmetadata([(int(gid), str(token))])
+    except (EhBannedError, EhQuotaExceededError):
+        raise
     except Exception:  # noqa: BLE001 - transient, do not mark deleted
         return None
     entry = result.get(int(gid))
@@ -458,13 +470,7 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                 _sync_context["interval"] = max(base_interval, current_interval / 2)
             return True
         except (EhBannedError, EhQuotaExceededError):
-            # Not this gallery's fault: hold it until the pause ends.
-            delay = eh_cooldown.remaining() or 1800
-            await requeue_job(
-                JOB_TAG_SYNC,
-                gallery_id,
-                next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
-            )
+            await _hold_for_cooldown(gallery_id)
             return None
         except GalleryGoneError as exc:
             # Confirm via gdata before reclassifying — see category_refresh_once.
@@ -480,7 +486,11 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                 pass
             confirmed = None
             if gid_for_confirm is not None:
-                confirmed = await _confirm_gone(int(gid_for_confirm), token_for_confirm)
+                try:
+                    confirmed = await _confirm_gone(int(gid_for_confirm), token_for_confirm)
+                except (EhBannedError, EhQuotaExceededError):
+                    await _hold_for_cooldown(gallery_id)
+                    return None
             if confirmed is False:
                 # gdata says still alive → transient HTML gone, requeue for retry
                 logger.warning(

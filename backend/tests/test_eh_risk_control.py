@@ -9,20 +9,26 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from PIL import Image
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.app import lifespan
 from galleryvault.app.routers import tasks as tasks_router
 from galleryvault.app.state import app_state
-from galleryvault.config import Settings
+from galleryvault.config import Settings, get_settings
+from galleryvault.db.models import BackgroundJob, DownloadAttempt, Gallery
+from galleryvault.db.models import DownloadTask as DownloadTaskModel
+from galleryvault.db.repository import BackgroundJobsRepository
 from galleryvault.services import (
     download_prepare,
     eh_metadata,
@@ -38,6 +44,7 @@ from galleryvault.services.eh_client import (
     EhClient,
     EhClientError,
     EhGpRequiredError,
+    EhQuotaExceededError,
     GalleryGoneError,
 )
 from galleryvault.services.tag_sync import TagSyncService
@@ -59,12 +66,26 @@ Image.new("RGB", (64, 64), "red").save(_buffer, "GIF")
 GIF = _buffer.getvalue()
 
 
+class FakeSession:
+    """A session double: ``async with`` and ``.begin()`` do nothing."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+    def begin(self):
+        return self
+
+
 class Site:
     """A scripted ExHentai.
 
     ``mode``: ``ok``, ``ban``, ``down`` (HTTP 500), ``quota`` (509 placeholder),
     ``needgp``, ``redirect509``, ``limit429`` (/fullimg), ``gdata429``,
-    ``subpage429``.
+    ``subpage429``, ``gone`` (gallery 404, then gdata answers with the ban),
+    ``coverban``, ``exchange429``, ``limits429``, ``fav429``.
     """
 
     def __init__(self, mode: str) -> None:
@@ -86,6 +107,19 @@ class Site:
             return httpx.Response(200, text=BAN)
         if self.mode == "down":
             return httpx.Response(500)
+        if self.mode == "gone":
+            return httpx.Response(200, text=BAN) if path == "/api.php" else httpx.Response(404)
+        if (self.mode, path) in {
+            ("exchange429", "/exchange.php"),
+            ("limits429", "/home.php"),
+            ("fav429", "/gallerypopups.php"),
+        }:
+            return httpx.Response(429)
+        if self.mode == "coverban":
+            if path.startswith("/t/"):
+                return httpx.Response(200, text=BAN)
+            cover = "url(https://exhentai.org/t/c.jpg)"
+            return httpx.Response(200, text=f'<div id="gd1"><div style="background:{cover}">')
         image = PLACEHOLDER if self.mode == "quota" else HATH
         full = (
             '<a href="https://exhentai.org/fullimg/1/1/k/x.jpg">o</a>'
@@ -199,7 +233,7 @@ async def test_ban_pause_lasts_until_the_announced_expiry_then_lifts(
     async with site.client() as client:
         with pytest.raises(EhClientError):
             await client.fetch_gallery_metadata(1, TOKEN)
-        assert 3500 < cooldown.remaining("banned") <= 3700
+        assert 3640 < cooldown.remaining("banned") <= 3648
         later = cooldown.time.time() + 3700
         monkeypatch.setattr(cooldown.time, "time", lambda: later)
         site.mode = "ok"
@@ -214,16 +248,7 @@ async def test_banned_task_waits_for_expiry_without_spending_retries(
         max_retries=1, retry_at=None, finished_at=None, error_message=None, updated_at=None,
     )
 
-    class Session:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
-
-        def begin(self):
-            return self
-
+    class Session(FakeSession):
         async def get(self, *_args: object):
             return row
 
@@ -316,18 +341,8 @@ async def test_pause_survives_a_restart(monkeypatch: pytest.MonkeyPatch) -> None
     async def patch_settings(_repo: object, changes: dict, remove=()) -> None:
         saved.update(changes)
 
-    class Session:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
-
-        def begin(self):
-            return self
-
     monkeypatch.setattr("galleryvault.db.repositories.settings.patch_settings", patch_settings)
-    monkeypatch.setattr(attempt.wake, "_get_background_session_factory", lambda: Session)
+    monkeypatch.setattr(attempt.wake, "_get_background_session_factory", lambda: FakeSession)
     async with Site("ban").client() as client:
         with pytest.raises(EhClientError):
             await client.fetch_gallery_metadata(1, TOKEN)
@@ -463,32 +478,35 @@ async def test_resume_does_not_lift_an_ip_ban(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize(
-    ("changed", "lifted"),
+    ("changed", "builds", "lifted"),
     [
-        ({"http_proxy": "http://b:1"}, False),
-        ({"http_proxy": None}, False),
-        ({"socks5_proxy": "socks5://b:1"}, True),
+        ({"http_proxy": "http://b:1"}, True, False),
+        ({"http_proxy": None}, True, False),
+        ({"socks5_proxy": "socks5://b:1"}, True, True),
+        ({"socks5_proxy": "socks5://b:1"}, False, False),
     ],
 )
-async def test_only_a_new_effective_proxy_lifts_an_ip_ban(
-    monkeypatch: pytest.MonkeyPatch, changed: dict, lifted: bool
+async def test_only_an_installed_new_proxy_lifts_an_ip_ban(
+    monkeypatch: pytest.MonkeyPatch, changed: dict, builds: bool, lifted: bool
 ) -> None:
-    class Stop(Exception):
-        pass
-
-    def build(*_args: object, **_kwargs: object):
-        raise Stop
+    def build(settings: Settings, **_kwargs: object):
+        if not builds:
+            raise RuntimeError("cannot build a client for this proxy")
+        return SimpleNamespace(settings=settings)
 
     old = Settings(socks5_proxy="socks5://a:1").model_copy(update={"http_proxy": "http://a:1"})
     new = old.model_copy(update=changed)
     state = SimpleNamespace(
-        settings=new, eh_client=SimpleNamespace(settings=old), telegram=None
+        settings=new, eh_client=SimpleNamespace(settings=old), telegram=None, extra={}
     )
     monkeypatch.setattr(settings_service, "_get_app_state", lambda: state)
     monkeypatch.setattr(settings_service, "EhClient", build)
     cooldown.start(cooldown.BANNED, 600)
-    with pytest.raises(Stop):
+    if builds:
         await settings_service.refresh_services()
+    else:
+        with pytest.raises(RuntimeError):
+            await settings_service.refresh_services()
     assert (cooldown.remaining("banned") == 0) is lifted
 
 
@@ -499,18 +517,8 @@ def _capture_settings(monkeypatch: pytest.MonkeyPatch, delays: list[float]) -> d
         await asyncio.sleep(delays.pop(0) if delays else 0)
         saved.update(changes)
 
-    class Session:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
-
-        def begin(self):
-            return self
-
     monkeypatch.setattr("galleryvault.db.repositories.settings.patch_settings", patch_settings)
-    monkeypatch.setattr(attempt.wake, "_get_background_session_factory", lambda: Session)
+    monkeypatch.setattr(attempt.wake, "_get_background_session_factory", lambda: FakeSession)
     return saved
 
 
@@ -555,3 +563,216 @@ async def test_page_in_backoff_gives_up_once_the_task_is_stopped(tmp_path: Path)
         with pytest.raises(EhClientError):
             await Downloader(client, tmp_path).execute(DownloadTask(1, TOKEN, "T", id=1))
     assert resolved.count(0) == 1, resolved
+
+
+async def test_ban_while_confirming_a_gone_gallery_is_not_recorded_as_synced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writes: list[str] = []
+    requeued: list[object] = []
+
+    async def requeue(job_type: str, gallery_id: int, *, next_attempt_at=None) -> None:
+        requeued.append(next_attempt_at)
+
+    async def complete(*_args: object) -> None:
+        writes.append("complete")
+
+    class Repository:
+        def __init__(self, _session: object) -> None: ...
+
+        async def get_for_tag_sync(self, _gallery_id: int):
+            return SimpleNamespace(gid=1, token=TOKEN)
+
+        async def mark_tag_synced(self, *_args: object, **_kwargs: object) -> None:
+            writes.append("synced")
+
+        async def mark_tag_not_visible(self, *_args: object) -> None:
+            writes.append("not-visible")
+
+    async with Site("gone").client() as client:
+
+        class Service:
+            def __init__(self, *_args: object) -> None: ...
+
+            async def fetch_plan(self, _gallery_id: int):
+                return await client.fetch_gallery_metadata(1, TOKEN)
+
+        monkeypatch.setattr(tag_sync_worker, "TagSyncService", Service)
+        monkeypatch.setattr(tag_sync_worker, "GalleryRepository", Repository)
+        monkeypatch.setattr(tag_sync_worker, "requeue_job", requeue)
+        monkeypatch.setattr(tag_sync_worker, "complete_job", complete)
+        monkeypatch.setattr(app_state, "session_factory", FakeSession)
+        monkeypatch.setattr(app_state, "eh_client", client)
+        await tag_sync_worker._sync_one(1, attempts=99)
+    assert writes == []
+    assert len(requeued) == 1 and requeued[0] > datetime.now(UTC)
+
+
+async def test_ban_page_instead_of_a_cover_is_a_ban() -> None:
+    async with Site("coverban").client() as client:
+        with pytest.raises(EhClientError) as caught:
+            await client.fetch_gallery_cover(1, TOKEN)
+    assert type(caught.value).__name__ == "EhBannedError"
+    assert cooldown.remaining("banned") > 0
+
+
+async def test_queued_archive_transfer_is_not_sent_after_a_ban(tmp_path: Path) -> None:
+    site = Site("ok")
+    async with site.client() as client:
+        slots = client._archive_semaphore
+        await slots.acquire()
+        await slots.acquire()
+        queued = asyncio.ensure_future(
+            client.download_archive("https://exhentai.org/archive/1/k", tmp_path / "a.zip")
+        )
+        await asyncio.sleep(0)
+        cooldown.start(cooldown.BANNED, 600)
+        slots.release()
+        slots.release()
+        with pytest.raises(EhClientError) as caught:
+            await queued
+    assert type(caught.value).__name__ == "EhBannedError"
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_rate_limited_balance_query_never_spends_gp(tmp_path: Path) -> None:
+    site = Site("exchange429")
+    async with site.client() as client:
+
+        async def fetch_archive_info(_gid: int, _token: str):
+            url = "https://exhentai.org/archiver.php?gid=1"
+            return SimpleNamespace(
+                original_cost=100, resample_cost=100, funds=None,
+                original_url=url, resample_url=url,
+            )
+
+        client.fetch_archive_info = fetch_archive_info
+        task = DownloadTask(1, TOKEN, "T", id=1, mode="gallery_archive")
+        with pytest.raises(EhClientError) as caught:
+            await Downloader(client, tmp_path).execute(task)
+    assert type(caught.value).__name__ == "EhQuotaExceededError"
+    assert site.hits["/archiver.php"] == 0, site.hits
+
+
+async def test_rate_limited_image_limit_query_is_not_repeated() -> None:
+    site = Site("limits429")
+    async with site.client() as client:
+        assert await client.fetch_image_limits() is None
+    assert sum(site.hits.values()) == 1, site.hits
+
+
+async def test_quota_pause_refuses_to_resolve_images_but_still_browses() -> None:
+    site = Site("ok")
+    cooldown.start(cooldown.QUOTA, 600)
+    async with site.client() as client:
+        with pytest.raises(EhClientError) as caught:
+            await client.fetch_gallery(1, TOKEN, max_pages=1, resolve_urls=True)
+        assert type(caught.value).__name__ == "EhQuotaExceededError"
+        assert sum(site.hits.values()) == 0, site.hits
+        assert (await client.fetch_gallery(1, TOKEN, resolve_urls=False)).pages
+
+
+async def test_page_resolving_while_the_task_stops_is_not_downloaded(tmp_path: Path) -> None:
+    downloads: list[str] = []
+    async with Site("needgp").client() as client:
+        resolve = client.resolve_page
+
+        async def resolve_page(gid, page, *args, **kwargs):
+            resolved = await resolve(gid, page, *args, **kwargs)
+            if page.index:
+                await asyncio.sleep(0.05)  # still resolving when page 0 fails
+            return resolved
+
+        async def download_image_with_metadata(url: str):
+            downloads.append(url)
+            raise EhGpRequiredError("requires GP")
+
+        client.resolve_page = resolve_page
+        client.download_image_with_metadata = download_image_with_metadata
+        with pytest.raises(EhClientError):
+            await Downloader(client, tmp_path).execute(DownloadTask(1, TOKEN, "T", id=1))
+    assert len(downloads) == 1, downloads
+
+
+async def test_rate_limited_favorite_adds_stop_at_the_first_refusal() -> None:
+    site = Site("fav429")
+    async with site.client() as client:
+        assert await client.add_favorites([(1, TOKEN), (2, TOKEN), (3, TOKEN)], 0) == [1, 2, 3]
+    assert sum(site.hits.values()) == 1, site.hits
+
+
+async def test_rate_limited_gdata_stops_the_remaining_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def metadata_map(_gids: list[int]):
+        return {}
+
+    monkeypatch.setattr(
+        eh_metadata, "GalleryRepository", lambda _s: SimpleNamespace(metadata_map=metadata_map)
+    )
+    site = Site("gdata429")
+    async with site.client() as client:
+        await eh_metadata.refresh_gdata(
+            SimpleNamespace(), [(1, TOKEN), (2, TOKEN), (3, TOKEN)], client=client, batch_size=1
+        )
+    assert sum(site.hits.values()) == 1, site.hits
+
+
+async def test_lifting_a_pause_releases_the_work_it_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real PostgreSQL; skipped on hosts where the test database is unreachable."""
+    try:
+        engine = create_async_engine(get_settings().database_url)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"Database connection unavailable: {exc}")
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(attempt.wake, "_get_background_session_factory", lambda: factory)
+    gid = 8_300_000 + uuid.uuid4().int % 100_000
+    later = datetime.now(UTC) + timedelta(days=1)
+    rows: list[object] = []
+    try:
+        async with factory() as session, session.begin():
+            gallery_id = await session.scalar(select(Gallery.id).limit(1))
+            for offset in (0, 1):
+                rows.append(DownloadTaskModel(
+                    gid=gid + offset, token=TOKEN, status="downloading", max_retries=10
+                ))
+                session.add(rows[offset])
+        parked, backing_off = rows
+        cooldown.start(cooldown.QUOTA, 3600)
+        await attempt._apply_retry_policy(
+            factory,
+            DownloadTask(gid, TOKEN, "T", id=parked.id),
+            EhQuotaExceededError("limit"),
+        )
+        async with factory() as session, session.begin():
+            row = await session.get(DownloadTaskModel, backing_off.id)
+            row.status, row.retry_at, row.error_message = "pending", later, "node hiccup"
+            if gallery_id is not None:
+                await BackgroundJobsRepository(session).requeue(
+                    "tag-sync", gallery_id, next_attempt_at=later
+                )
+
+        cooldown.clear(cooldown.QUOTA)
+        await asyncio.gather(*attempt._cooldown_publishers)
+
+        async with factory() as session:
+            assert (await session.get(DownloadTaskModel, parked.id)).retry_at is None
+            assert (await session.get(DownloadTaskModel, backing_off.id)).retry_at == later
+            if gallery_id is not None:
+                due = await session.scalar(
+                    select(BackgroundJob.next_attempt_at).where(
+                        BackgroundJob.job_type == "tag-sync",
+                        BackgroundJob.gallery_id == gallery_id,
+                    )
+                )
+                assert due is None or due < later
+    finally:
+        async with factory() as session, session.begin():
+            ids = [row.id for row in rows]
+            await session.execute(delete(DownloadAttempt).where(DownloadAttempt.task_id.in_(ids)))
+            await session.execute(delete(DownloadTaskModel).where(DownloadTaskModel.id.in_(ids)))
+        await engine.dispose()

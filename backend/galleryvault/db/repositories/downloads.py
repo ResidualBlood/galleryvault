@@ -199,6 +199,17 @@ class DownloadRepository:
         )
         return bool(result.rowcount or 0)
 
+    async def release_parked(self, error_prefix: str) -> None:
+        """Make pending tasks whose message starts with ``error_prefix`` due now."""
+        await self.session.execute(
+            update(DownloadTask)
+            .where(
+                DownloadTask.status == "pending",
+                DownloadTask.error_message.startswith(error_prefix),
+            )
+            .values(retry_at=None)
+        )
+
     async def claim_pending(self) -> DownloadTask | None:
         now = datetime.now(UTC)
         # SKIP LOCKED is not supported on SQLite (tests) — omit locking there to avoid

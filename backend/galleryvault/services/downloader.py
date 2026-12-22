@@ -33,6 +33,7 @@ from .eh_client import (
     GalleryPageData,
     GalleryReplacedError,
     ShowkeyState,
+    eh_cooldown,
 )
 from .storage_usage import storage_tracker
 
@@ -705,6 +706,9 @@ class Downloader:
                                 current = await self.client.resolve_page(
                                     gallery.gid, current, showkey
                                 )
+                            # The task may have stopped while this one resolved.
+                            if stop_error is not None:
+                                return
                             url = self._resolve_image_url(current, quality)
                             content_type = ""
                             fetch_with_type = getattr(
@@ -1033,6 +1037,8 @@ class Downloader:
             if not url:
                 raise ArchiveNotRetryableError("ExHentai archive is unavailable for this gallery")
             dltype = "org" if tier == "original" else "res"
+            # The balance query swallows errors; a limit it hit must stop the spend.
+            eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
             zip_url = await self.client.request_archive(url, dltype)
             state = {"quality": tier, "zip_url": zip_url}
             state_file.write_text(json.dumps(state), encoding="utf-8")

@@ -87,6 +87,14 @@ class BackgroundJobsRepository:
                 next_attempt_at=next_attempt_at,
             )
 
+    async def release(self, job_type: str) -> None:
+        """Make deferred pending jobs of ``job_type`` due now."""
+        await self.session.execute(
+            update(BackgroundJob)
+            .where(BackgroundJob.job_type == job_type, BackgroundJob.status == "pending")
+            .values(next_attempt_at=None)
+        )
+
     async def claim(
         self,
         job_type: str,

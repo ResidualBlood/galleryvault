@@ -226,6 +226,9 @@ async def fetch_gallery(
 ) -> GalleryData:
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
+    if resolve_urls:
+        # Resolving pages spends image quota: refuse before asking for anything.
+        cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     base = f"/g/{int(gid)}/{token}/"
     response = await client._get(base)
     # ExHentai's remoteapi.php anti-bot challenge: the /g/ URL 302s through

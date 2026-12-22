@@ -22,7 +22,13 @@ from ..db.models import Gallery, GalleryMetadata
 from ..db.repositories.galleries import GalleryRepository
 from ..db.session import release_session, safe_transaction
 from ..logging import log_extra
-from .eh_client import EhChallengeError, EhClient, EhClientError, GalleryGoneError
+from .eh_client import (
+    EhChallengeError,
+    EhClient,
+    EhClientError,
+    EhQuotaExceededError,
+    GalleryGoneError,
+)
 
 if TYPE_CHECKING:
     from ..scanners.base import GalleryMeta
@@ -138,6 +144,8 @@ async def refresh_gdata(
                 "gdata batch failed during metadata resolution",
                 extra=log_extra(error=type(exc).__name__, count=len(chunk)),
             )
+            if isinstance(exc, EhQuotaExceededError):
+                break  # further batches would only deepen the limit
 
     if fetched:
         entries = [{"gid": gid, **meta} for gid, meta in fetched.items()]

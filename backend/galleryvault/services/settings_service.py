@@ -279,13 +279,6 @@ async def refresh_services() -> None:
             if tg_task is None:
                 _spawn_retired_task(_drain_telegram(old_telegram))
 
-    # A different proxy means a different IP: a ban on the old one no longer applies.
-    previous = getattr(old_client, "settings", None)
-    if previous is not None and (
-        getattr(previous, "socks5_proxy", None) or getattr(previous, "http_proxy", None)
-    ) != (settings.socks5_proxy or settings.http_proxy):
-        eh_cooldown.clear()
-
     # 2. Build new client and retire old EhClient gracefully
     client = EhClient(settings, max_concurrency=settings.exhentai_max_concurrency)
     client_mgr = getattr(app_st, "eh_client_manager", None)
@@ -344,6 +337,14 @@ async def refresh_services() -> None:
         ("favorites_service", favorites_service),
     ):
         setattr(app_st, key, obj)
+
+    # A different proxy means a different IP: a ban on the old one no longer
+    # applies. Only once the new client is in place, or the old IP is still used.
+    previous = getattr(old_client, "settings", None)
+    if previous is not None and (
+        getattr(previous, "socks5_proxy", None) or getattr(previous, "http_proxy", None)
+    ) != (settings.socks5_proxy or settings.http_proxy):
+        eh_cooldown.clear()
 
     from ..app.state import sync_state
 

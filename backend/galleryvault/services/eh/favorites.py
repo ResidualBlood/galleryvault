@@ -11,6 +11,7 @@ import httpx
 from ...logging import log_extra
 from ..eh_parsers import (
     EhClientError,
+    EhQuotaExceededError,
     FavoriteData,
     FavoriteItems,
     _favorites_next_url,
@@ -371,7 +372,7 @@ async def add_favorites(
                 failed.append(gid)
                 finished.add(gid)
                 msg = str(exc).lower()
-                if "authentication" in msg or "expired" in msg:
+                if isinstance(exc, EhQuotaExceededError) or "authentication" in msg or "expired" in msg:
                     failed.extend(g for g, _ in items[i + 1 :])
                     break
             except Exception as exc:  # noqa: BLE001

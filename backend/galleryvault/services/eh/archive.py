@@ -18,7 +18,9 @@ from ..eh_parsers import (
     IMAGE_LIMIT_SIMPLE_RE,
     ArchiveExpiredError,
     ArchiveInfo,
+    EhBannedError,
     EhClientError,
+    EhQuotaExceededError,
     _content_range_total,
     _is_auth_failure_page,
     _is_ip_banned_page,
@@ -87,6 +89,8 @@ async def fetch_image_limits(client) -> dict[str, int] | None:
     for path in ("/home.php", "/"):
         try:
             response = await client._get(path)
+        except (EhBannedError, EhQuotaExceededError):
+            return None
         except EhClientError:
             continue
         body = response.text
@@ -153,11 +157,12 @@ async def download_archive(
     host = (urlparse(url).hostname or "").lower()
     if not _is_allowed_eh_host(host, client.settings.exhentai_base_url):
         raise EhClientError(f"Disallowed host in archive URL: {host}")
-    if host in SITE_HOSTS:
-        cooldown.raise_if_blocked(cooldown.BANNED)
     await client._archive_semaphore.acquire()
     client._stream_count += 1
     try:
+        # Checked after the wait: a ban may have started while queued.
+        if host in SITE_HOSTS:
+            cooldown.raise_if_blocked(cooldown.BANNED)
         return await client._stream_archive(url, dest, cb)
     finally:
         client._stream_count -= 1

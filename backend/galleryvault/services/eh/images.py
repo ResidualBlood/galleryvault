@@ -13,7 +13,7 @@ from ...logging import log_extra
 from ...observability import observe_histogram
 from ..eh_parsers import EhClientError, EhImageSlowError, GalleryGoneError, parse_gallery_url
 from . import cooldown
-from .session import SITE_HOSTS, _is_allowed_eh_host, _site_limit_error
+from .session import SITE_HOSTS, EhSession, _is_allowed_eh_host, _site_limit_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
 
@@ -66,13 +66,17 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
                 wait_elapsed,
                 {"type": "image" if use_image_budget else "page"},
             )
-            client._session.ensure_redirect_hook()
+            if host in SITE_HOSTS:
+                cooldown.raise_if_blocked(cooldown.BANNED)
             cover_response = await client.client.get(
                 cover_url,
                 headers={"Referer": str(response.url)},
                 timeout=httpx.Timeout(120.0, read=30.0),
                 follow_redirects=True,
             )
+            # A ban notice is short enough to pass for "no cover" below.
+            if (urlparse(str(cover_response.url)).hostname or "").lower() in SITE_HOSTS:
+                EhSession._check_limits(cover_response)
     finally:
         client._stream_count -= 1
     for redirect_resp in getattr(cover_response, "history", []):
