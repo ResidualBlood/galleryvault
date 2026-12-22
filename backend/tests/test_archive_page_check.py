@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import random
+import shutil
 import struct
 import zipfile
 from pathlib import Path
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from galleryvault.services.deletion import collapse_same_stem_pages
 from galleryvault.services.downloader import (
     ArchiveNotRetryableError,
     Downloader,
@@ -100,6 +102,15 @@ class _Client:
         return self.page_data
 
 
+def _skip_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_sleep = asyncio.sleep
+
+    async def _no_wait(_seconds: float) -> None:
+        await real_sleep(0)  # still yield: the pause watcher loops on sleep
+
+    monkeypatch.setattr("galleryvault.services.downloader.asyncio.sleep", _no_wait)
+
+
 def _task(quality: str = "resample") -> DownloadTask:
     return DownloadTask(1, "t", "title", id=1, mode="archive", quality=quality)
 
@@ -150,12 +161,7 @@ async def test_clean_archive_fetches_no_pages(tmp_path: Path) -> None:
 async def test_page_that_cannot_be_refetched_fails_the_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_sleep = asyncio.sleep
-
-    async def _no_wait(_seconds: float) -> None:
-        await real_sleep(0)  # still yield: the pause watcher loops on sleep
-
-    monkeypatch.setattr("galleryvault.services.downloader.asyncio.sleep", _no_wait)
+    _skip_backoff(monkeypatch)
     client = _Client([("1.jpg", GOOD), ("2.webp", b"")], page_data=_damaged_webp())
 
     with pytest.raises(ValueError, match="integrity check failed"):
@@ -220,3 +226,140 @@ async def test_page_limit_does_not_drop_a_bad_archive_page(tmp_path: Path) -> No
     assert client.fetched == [3]
     assert result.pages == 3
     assert sorted(_pages(tmp_path)) == ["00000001.jpg", "00000002.jpg", "00000003.jpg"]
+
+
+def _avif_header_only() -> bytes:
+    return b"\x00\x00\x00\x20ftypavif" + b"\x00" * 24
+
+
+@pytest.mark.asyncio
+async def test_avif_header_without_image_is_rejected(tmp_path: Path) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.avif", _avif_header_only())])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == [2]
+    assert sorted(_pages(tmp_path)) == ["00000001.jpg", "00000002.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_small_fake_replacement_is_not_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_backoff(monkeypatch)
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")], page_data=b"\xff\xd8\xff" + b"\x00" * 64)
+
+    with pytest.raises(ValueError, match="integrity check failed"):
+        await Downloader(client, tmp_path).execute(_task())
+    assert _pages(tmp_path) == {}
+
+
+@pytest.mark.asyncio
+async def test_damaged_old_original_does_not_shadow_the_new_page(tmp_path: Path) -> None:
+    old = tmp_path / "1-Arc"
+    old.mkdir()
+    damaged = b"\xff\xd8\xff" + b"\x01" * 600 + b"\xff\xd9"
+    (old / "00000002.jpg").write_bytes(damaged)
+    webp = _image("WEBP", 3)
+    client = _Client([("1.jpg", GOOD), ("2.webp", webp)])
+
+    await Downloader(client, tmp_path).execute(_task())
+    collapse_same_stem_pages(old)
+
+    assert (old / "00000002.webp").read_bytes() == webp
+    assert not (old / "00000002.jpg").exists()
+    assert (old / "00000002.jpg.damaged").read_bytes() == damaged
+
+
+@pytest.mark.asyncio
+async def test_incomplete_listing_does_not_publish_a_short_gallery(tmp_path: Path) -> None:
+    class _Truncating(_Client):
+        calls = 0
+
+        async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
+            gallery = await super().fetch_gallery(gid, token, resolve_urls=resolve_urls)
+            self.calls += 1
+            if self.calls > 1:
+                del gallery.pages[2:]
+            return gallery
+
+    client = _Truncating([("1.jpg", GOOD), ("2.jpg", GOOD), ("3.jpg", b"")])
+
+    with pytest.raises(ValueError, match="listing is incomplete"):
+        await Downloader(client, tmp_path).execute(_task())
+    assert _pages(tmp_path) == {}
+
+
+@pytest.mark.asyncio
+async def test_member_with_bad_crc_is_one_bad_page(tmp_path: Path) -> None:
+    class _BadCrc(_Client):
+        async def download_archive(self, url: str, dest: Path, cb=None) -> int:
+            await super().download_archive(url, dest, cb)
+            dest.write_bytes(dest.read_bytes().replace(b"A" * 64, b"B" * 64))
+            return dest.stat().st_size
+
+    client = _BadCrc([("1.jpg", GOOD), ("2.jpg", b"A" * 64)])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.archive_requests == 1
+    assert client.fetched == [2]
+
+
+@pytest.mark.asyncio
+async def test_restart_while_cleaning_up_does_not_download_the_archive_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")])
+    real_rmtree = shutil.rmtree
+
+    def _die(path, *args, **kwargs):
+        if Path(path).name == "_unzip":
+            raise KeyboardInterrupt
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr("shutil.rmtree", _die)
+    downloads: list[str] = []
+    original = client.download_archive
+
+    async def _counted(url: str, dest: Path, cb=None) -> int:
+        downloads.append(url)
+        return await original(url, dest, cb)
+
+    client.download_archive = _counted
+    with pytest.raises(BaseException):  # noqa: B017 - the simulated restart
+        await Downloader(client, tmp_path)._download_archive_once(_task())
+    monkeypatch.setattr("shutil.rmtree", real_rmtree)
+
+    result = await Downloader(client, tmp_path).execute(_task())
+
+    assert len(downloads) == 1
+    assert client.fetched == [2]
+    assert not (result.path / "_unzip").exists()
+
+
+@pytest.mark.asyncio
+async def test_turning_fallback_off_stops_page_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_backoff(monkeypatch)
+    client = _Client([("1.jpg", GOOD), ("2.jpg", b"")], page_data=b"")
+    with pytest.raises(ValueError, match="0 bytes"):
+        await Downloader(client, tmp_path).execute(_task())
+
+    client.settings.archive_fallback_pages = False
+    client.fetched.clear()
+    with pytest.raises(ArchiveNotRetryableError, match="unusable pages: 2"):
+        await Downloader(client, tmp_path).execute(_task())
+    assert client.fetched == []
+
+
+@pytest.mark.asyncio
+async def test_zero_padded_jpeg_is_not_bad(tmp_path: Path) -> None:
+    padded = GOOD + b"\x00" * 2048
+    client = _Client([("1.jpg", padded), ("2.jpg", b"")])
+
+    await Downloader(client, tmp_path).execute(_task())
+
+    assert client.fetched == [2]
+    assert _pages(tmp_path)["00000001.jpg"] == padded

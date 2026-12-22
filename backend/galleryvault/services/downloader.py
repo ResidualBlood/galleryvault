@@ -287,6 +287,38 @@ def _is_valid_image_magic(data: bytes) -> bool:
     return window.startswith(IMAGE_MAGIC_PREFIXES)
 
 
+def _has_jpeg_end(data: bytes) -> bool:
+    """Whether the end-of-image marker closes the file, ignoring zero padding."""
+    return b"\xff\xd9" in data[-1024:] or b"\xff\xd9" in data.rstrip(b"\x00")[-1024:]
+
+
+def _partial_archive_pages(temp: Path) -> int:
+    """Gallery size if only unusable archive pages remain to be fetched, else 0."""
+    try:
+        kind, count = (temp / ".archive_fallback").read_text(encoding="utf-8").split()
+    except (OSError, ValueError):
+        return 0
+    return int(count) if kind == _PARTIAL_ARCHIVE and count.isdigit() else 0
+
+
+def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
+    """Rename damaged old files that would shadow a freshly downloaded page.
+
+    Ingest keeps one file per page number and prefers the original formats, so
+    a damaged ``.jpg`` would otherwise win over the new ``.webp``.
+    """
+    stems = {Path(name).stem for name in fresh}
+    for old in target.iterdir():
+        if (
+            old.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
+            and old.stem in stems
+            and old.name not in fresh
+            and old.is_file()
+            and _image_problem(old.read_bytes(), decode_small=True)
+        ):
+            old.replace(old.with_name(f"{old.name}.damaged"))
+
+
 def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
     """Why ``data`` cannot be stored as a page image, or ``None`` if it can.
 
@@ -295,15 +327,14 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
     """
     if not data:
         return "image response is invalid: 0 bytes received"
-    if data[4:12] in (b"ftypavif", b"ftypavis"):
-        return None  # Pillow may lack AVIF support, so it cannot judge these.
+    avif = data[4:12] in (b"ftypavif", b"ftypavis")
     if data[:20].lstrip().lower().startswith((b"<html", b"<!doctype")):
         return "image response is invalid: html response detected"
-    if not _is_valid_image_magic(data):
+    if not avif and not _is_valid_image_magic(data):
         return f"image response is invalid: unrecognized magic prefix {data[:16].hex()}"
     large = len(data) > 512
     if large:
-        if data[:2] == b"\xff\xd8" and b"\xff\xd9" not in data[-1024:]:
+        if data[:2] == b"\xff\xd8" and not _has_jpeg_end(data):
             return "image integrity check failed: JPEG file is truncated (missing EOI)"
         if data.startswith(b"GIF"):
             if not data.rstrip(b"\x00").endswith(b";"):
@@ -312,7 +343,7 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
             expected_len = struct.unpack("<I", data[4:8])[0] + 8
             if len(data) < expected_len:
                 return "image integrity check failed: WebP file is truncated (payload size mismatch)"
-    if large or decode_small:
+    if large or decode_small or avif:
         try:
             with PILImage.open(io.BytesIO(data)) as image:
                 image.verify()
@@ -362,7 +393,10 @@ def _verify_image_file(path: Path) -> bool:
 
     if size > 512:
         if head.startswith(b"\xff\xd8"):
-            if b"\xff\xd9" not in tail:
+            try:
+                if b"\xff\xd9" not in tail and not _has_jpeg_end(path.read_bytes()):
+                    return False
+            except OSError:
                 return False
         elif head.startswith(b"GIF"):
             if not tail.rstrip(b"\x00").endswith(b";"):
@@ -576,7 +610,11 @@ class Downloader:
     ) -> DownloadResult:
         if task.mode and "archive" in task.mode:
             temp = self.root / f".gv-{task.gid}"
-            if (temp / ".archive_fallback").exists():
+            settings = getattr(self.client, "settings", None)
+            page_fallback = getattr(settings, "archive_fallback_pages", True)
+            if (temp / ".archive_fallback").exists() and (
+                page_fallback or not _partial_archive_pages(temp)
+            ):
                 object.__setattr__(task, "archive_fallback", True)
                 logger.info(
                     "archive fallback marker found; continuing page-by-page",
@@ -590,8 +628,7 @@ class Downloader:
                 # insufficient GP, corrupt zip). When enabled, fall back to the
                 # page-by-page channel, which costs no GP and lets H@H carry the
                 # traffic, instead of failing the whole download.
-                settings = getattr(self.client, "settings", None)
-                if not getattr(settings, "archive_fallback_pages", True):
+                if not page_fallback:
                     raise
                 logger.info(
                     "archive download unavailable; falling back to page-by-page",
@@ -611,8 +648,8 @@ class Downloader:
         # resolves the pages it actually needs (otherwise every page's URL is
         # fetched from ExHentai via showpage before the list is truncated).
         temp = self.root / f".gv-{task.gid}"
-        marker = temp / ".archive_fallback"
-        partial_archive = marker.is_file() and marker.read_bytes() == _PARTIAL_ARCHIVE.encode()
+        archive_pages = _partial_archive_pages(temp)
+        partial_archive = archive_pages > 0
         # An archive always holds the whole gallery, so completing one does too.
         max_pages = None if partial_archive else task.max_pages
         gallery = await self.client.fetch_gallery(
@@ -625,6 +662,8 @@ class Downloader:
         pages = list(gallery.pages)
         if max_pages is not None and max_pages > 0:
             pages = pages[:max_pages]
+        if partial_archive and len(pages) != archive_pages:
+            raise ValueError(f"gallery listing is incomplete: {len(pages)} of {archive_pages} pages")
         if progress is not None:
             await progress(0, len(pages))
         settings = getattr(self.client, "settings", None)
@@ -648,6 +687,11 @@ class Downloader:
                 mode=getattr(settings, "download_title", None) or "japanese",
             )
         temp.mkdir(parents=True, exist_ok=True)
+        if partial_archive:
+            # A restart may have left these; they must not enter the gallery.
+            (temp / "archive.zip").unlink(missing_ok=True)
+            (temp / ".archive.json").unlink(missing_ok=True)
+            await asyncio.to_thread(shutil.rmtree, temp / "_unzip", True)
         # A shared showkey holder: resolve_page seeds/refreshes it from the
         # first viewer HTML and the lightweight showpage API reuses it, so a
         # gallery does not re-fetch its gallery metadata between pages.
@@ -787,7 +831,10 @@ class Downloader:
                                 data, content_type = await fetch_with_type(url)
                             else:
                                 data = await self.client.download_image(url)
-                            problem = await asyncio.to_thread(_image_problem, data)
+                            # A replacement for a bad archive page meets the same bar.
+                            problem = await asyncio.to_thread(
+                                _image_problem, data, decode_small=partial_archive
+                            )
                             if problem:
                                 raise ValueError(f"{problem} (url={url})")
                             extension = {
@@ -968,6 +1015,7 @@ class Downloader:
             and item.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
         ) if temp.is_dir() else ()
         if target.exists():
+            await asyncio.to_thread(_set_aside_damaged, target, new_files)
             # Merge into the existing directory (already-downloaded pages were
             # copied into temp during resume) instead of deleting it, so files
             # a previous run or the user left behind are preserved.
@@ -1152,6 +1200,11 @@ class Downloader:
                 continue
             extension = image.suffix.casefold() or ".jpg"
             image.rename(temp / f"{index + 1:08d}{extension}")
+        # Marked before the zip goes: a restart then fetches pages, not the archive.
+        if bad and getattr(settings, "archive_fallback_pages", True):
+            (temp / ".archive_fallback").write_text(
+                f"{_PARTIAL_ARCHIVE} {len(pages)}", encoding="utf-8"
+            )
         zip_path.unlink(missing_ok=True)
         await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
         if bad:
@@ -1165,9 +1218,6 @@ class Downloader:
             for index in bad:
                 for stale in temp.glob(f"{index + 1:08d}.*"):
                     stale.unlink(missing_ok=True)
-            # The page channel then fetches just these; without it the task fails.
-            if getattr(settings, "archive_fallback_pages", True):
-                (temp / ".archive_fallback").write_text(_PARTIAL_ARCHIVE, encoding="utf-8")
             state_file.unlink(missing_ok=True)
             raise ArchiveNotRetryableError(f"archive has {len(bad)} unusable pages: {numbers}")
         # The archive state was consumed; drop it so it does not leak into the
@@ -1181,6 +1231,7 @@ class Downloader:
         """Extract an archive zip into ``dest`` safely without Zip Slip or Symlink escape."""
         import shutil
         import zipfile
+        import zlib
 
         from ..scanners.archive import _is_symlink, _is_unsafe_path
 
@@ -1206,8 +1257,13 @@ class Downloader:
                     target.mkdir(parents=True, exist_ok=True)
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(member, "r") as src, open(target, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    try:
+                        with archive.open(member, "r") as src, open(target, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                    except (zipfile.BadZipFile, zlib.error, EOFError):
+                        # One broken member is one bad page, not a reason to buy the
+                        # archive again; the page check rejects the empty file.
+                        target.write_bytes(b"")
 
     @staticmethod
     def _resolve_image_url(page, quality: str) -> str:
