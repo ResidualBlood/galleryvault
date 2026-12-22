@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 
 from galleryvault.services.downloader import (
     ArchiveNotRetryableError,
@@ -137,6 +138,12 @@ def test_parse_archive_info_unavailable_tier() -> None:
     assert "or=key" in (info.original_url or "")
 
 
+def _real_image(kind: str) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buffer, kind)
+    return buffer.getvalue()
+
+
 def _make_zip(images: list[tuple[str, bytes]]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -184,9 +191,9 @@ class FakeArchiveClient:
     async def download_archive(self, url: str, dest: Path, cb=None) -> int:
         data = _make_zip(
             [
-                ("b.jpg", b"\xff\xd8\xffb"),
-                ("a.png", b"\x89PNG a"),
-                ("c.gif", b"GIF89a c"),
+                ("b.jpg", _real_image("JPEG")),
+                ("a.png", _real_image("PNG")),
+                ("c.gif", _real_image("GIF")),
             ]
         )
         dest.write_bytes(data)

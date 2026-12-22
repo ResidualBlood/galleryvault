@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 ProgressCallback = "callable[[int, int], object]"
 
 _ARCHIVE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
+# ``.archive_fallback`` content when only the unusable archive pages are fetched.
+_PARTIAL_ARCHIVE = "partial"
 
 # Number of in-page attempts for a single image. NOTE: AGENTS.md documents
 # "页内重试 3 次" (3 in-page retries) but the shipped behaviour has always been
@@ -283,6 +285,55 @@ def _is_valid_image_magic(data: bytes) -> bool:
     if window == b"\x00" * 20:
         return False
     return window.startswith(IMAGE_MAGIC_PREFIXES)
+
+
+def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
+    """Why ``data`` cannot be stored as a page image, or ``None`` if it can.
+
+    Payloads of 512 bytes or less only get the magic check unless
+    ``decode_small`` is set.
+    """
+    if not data:
+        return "image response is invalid: 0 bytes received"
+    if data[4:12] in (b"ftypavif", b"ftypavis"):
+        return None  # Pillow may lack AVIF support, so it cannot judge these.
+    if data[:20].lstrip().lower().startswith((b"<html", b"<!doctype")):
+        return "image response is invalid: html response detected"
+    if not _is_valid_image_magic(data):
+        return f"image response is invalid: unrecognized magic prefix {data[:16].hex()}"
+    large = len(data) > 512
+    if large:
+        if data[:2] == b"\xff\xd8" and b"\xff\xd9" not in data[-1024:]:
+            return "image integrity check failed: JPEG file is truncated (missing EOI)"
+        if data.startswith(b"GIF"):
+            if not data.rstrip(b"\x00").endswith(b";"):
+                return "image integrity check failed: GIF file is truncated (missing trailer)"
+        elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            expected_len = struct.unpack("<I", data[4:8])[0] + 8
+            if len(data) < expected_len:
+                return "image integrity check failed: WebP file is truncated (payload size mismatch)"
+    if large or decode_small:
+        try:
+            with PILImage.open(io.BytesIO(data)) as image:
+                image.verify()
+            # verify() does not read the bitstream of JPEG or WebP.
+            with PILImage.open(io.BytesIO(data)) as image:
+                image.load()
+        except PILImage.DecompressionBombError:
+            return None  # Too large to decode here; not a sign of damage.
+        except Exception as exc:  # noqa: BLE001 - any decode error means unusable
+            return f"image integrity check failed: {exc}"
+    return None
+
+
+def _unusable_members(images: list[Path]) -> dict[int, str]:
+    """Extracted archive members that must not be ingested, by page index."""
+    bad: dict[int, str] = {}
+    for index, image in enumerate(images):
+        problem = _image_problem(image.read_bytes(), decode_small=True)
+        if problem:
+            bad[index] = problem
+    return bad
 
 
 def _verify_image_file(path: Path) -> bool:
@@ -559,16 +610,21 @@ class Downloader:
         # Pass max_pages through to fetch_gallery so a sample download only
         # resolves the pages it actually needs (otherwise every page's URL is
         # fetched from ExHentai via showpage before the list is truncated).
+        temp = self.root / f".gv-{task.gid}"
+        marker = temp / ".archive_fallback"
+        partial_archive = marker.is_file() and marker.read_bytes() == _PARTIAL_ARCHIVE.encode()
+        # An archive always holds the whole gallery, so completing one does too.
+        max_pages = None if partial_archive else task.max_pages
         gallery = await self.client.fetch_gallery(
             task.gid,
             task.token,
-            max_pages=task.max_pages,
+            max_pages=max_pages,
             resolve_urls=False,
         )
         raise_if_replaced(task, gallery)
         pages = list(gallery.pages)
-        if task.max_pages is not None and task.max_pages > 0:
-            pages = pages[: task.max_pages]
+        if max_pages is not None and max_pages > 0:
+            pages = pages[:max_pages]
         if progress is not None:
             await progress(0, len(pages))
         settings = getattr(self.client, "settings", None)
@@ -591,7 +647,6 @@ class Downloader:
                 gallery.title,
                 mode=getattr(settings, "download_title", None) or "japanese",
             )
-        temp = self.root / f".gv-{task.gid}"
         temp.mkdir(parents=True, exist_ok=True)
         # A shared showkey holder: resolve_page seeds/refreshes it from the
         # first viewer HTML and the lightweight showpage API reuses it, so a
@@ -662,8 +717,10 @@ class Downloader:
             # Resume support (Ehviewer / SXJ style): pages already on disk in the
             # temp dir OR the final target dir are skipped, so a retry only
             # fetches the pages that failed or were never written.
-            existing = _existing_page_file(temp, index, quality)
-            if existing is None:
+            # After a partly bad archive, temp holds only checked pages (original
+            # members may be webp), and the old folder may hold the bad ones.
+            existing = _existing_page_file(temp, index, None if partial_archive else quality)
+            if existing is None and not partial_archive:
                 existing = _existing_page_file(target, index, quality)
                 if existing is not None:
                     # Keep the page for the final atomic merge: copy the
@@ -730,42 +787,9 @@ class Downloader:
                                 data, content_type = await fetch_with_type(url)
                             else:
                                 data = await self.client.download_image(url)
-                            if not data:
-                                raise ValueError(
-                                    f"image response is invalid: 0 bytes received (url={url})"
-                                )
-                            if data[:20].lstrip().lower().startswith(
-                                (b"<html", b"<!doctype")
-                            ):
-                                raise ValueError(
-                                    f"image response is invalid: html response detected (url={url})"
-                                )
-                            if not _is_valid_image_magic(data):
-                                raise ValueError(
-                                    f"image response is invalid: unrecognized magic prefix {data[:16].hex()} (url={url})"
-                                )
-                            if len(data) > 512:
-                                if data[:2] == b"\xff\xd8" and b"\xff\xd9" not in data[-1024:]:
-                                    raise ValueError(
-                                        "image integrity check failed: JPEG file is truncated (missing EOI)"
-                                    )
-                                if data.startswith(b"GIF"):
-                                    if not data.rstrip(b"\x00").endswith(b";"):
-                                        raise ValueError(
-                                            "image integrity check failed: GIF file is truncated (missing trailer)"
-                                        )
-                                elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-                                    expected_len = struct.unpack("<I", data[4:8])[0] + 8
-                                    if len(data) < expected_len:
-                                        raise ValueError(
-                                            "image integrity check failed: WebP file is truncated (payload size mismatch)"
-                                        )
-                                try:
-                                    PILImage.open(io.BytesIO(data)).verify()
-                                except Exception as exc:
-                                    raise ValueError(
-                                        f"image integrity check failed: {exc}"
-                                    ) from exc
+                            problem = await asyncio.to_thread(_image_problem, data)
+                            if problem:
+                                raise ValueError(f"{problem} (url={url})")
                             extension = {
                                 "image/jpeg": ".jpg",
                                 "image/png": ".png",
@@ -1122,11 +1146,30 @@ class Downloader:
             raise ArchiveNotRetryableError(
                 f"archive image count {len(images)} != gallery page count {len(pages)}"
             )
+        bad = await asyncio.to_thread(_unusable_members, images)
         for index, image in enumerate(images):
+            if index in bad:
+                continue
             extension = image.suffix.casefold() or ".jpg"
             image.rename(temp / f"{index + 1:08d}{extension}")
         zip_path.unlink(missing_ok=True)
         await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
+        if bad:
+            numbers = ", ".join(str(index + 1) for index in list(bad)[:20])
+            logger.warning(
+                "archive has unusable pages",
+                extra=log_extra(
+                    gid=task.gid, count=len(bad), pages=numbers, reason=next(iter(bad.values()))
+                ),
+            )
+            for index in bad:
+                for stale in temp.glob(f"{index + 1:08d}.*"):
+                    stale.unlink(missing_ok=True)
+            # The page channel then fetches just these; without it the task fails.
+            if getattr(settings, "archive_fallback_pages", True):
+                (temp / ".archive_fallback").write_text(_PARTIAL_ARCHIVE, encoding="utf-8")
+            state_file.unlink(missing_ok=True)
+            raise ArchiveNotRetryableError(f"archive has {len(bad)} unusable pages: {numbers}")
         # The archive state was consumed; drop it so it does not leak into the
         # final gallery folder (dotfiles are hidden but unnecessary).
         state_file.unlink(missing_ok=True)
