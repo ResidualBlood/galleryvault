@@ -145,8 +145,8 @@ async def test_seed_skips_galleries_without_page_rows(monkeypatch: pytest.Monkey
         def missing_pages(self, _gallery_id: int, _page_count: int) -> list[int]:
             return [0]
 
-        def cache_path(self, _gallery_id: int, _page_index: int) -> Path:
-            return Path("/nonexistent/thumb.jpg")
+        def failure_path(self, _gallery_id: int, _page_index: int) -> Path:
+            return Path("/nonexistent/0.failed")
 
     async def _fake_jobs_count(_job_type: str) -> int:
         return 0
@@ -187,8 +187,8 @@ async def test_seed_enqueues_nothing_when_no_page_rows(
         def missing_pages(self, _gallery_id: int, _page_count: int) -> list[int]:
             return [0]
 
-        def cache_path(self, _gallery_id: int, _page_index: int) -> Path:
-            return Path("/nonexistent/thumb.jpg")
+        def failure_path(self, _gallery_id: int, _page_index: int) -> Path:
+            return Path("/nonexistent/0.failed")
 
     async def _fake_jobs_count(_job_type: str) -> int:
         return 0
@@ -218,5 +218,5 @@ async def test_thumbnail_gallery_skips_missing_page_rows(
     monkeypatch.setattr(thumbnail_worker, "_thumb_service", lambda: _FakeThumbService())
 
     caplog.set_level(logging.DEBUG, logger="galleryvault.services.thumbnail_worker")
-    assert await thumbnail_worker.thumbnail_gallery(42) == (0, 0)
+    assert await thumbnail_worker.thumbnail_gallery(42) == (0, 0, 0)
     assert any("no page rows" in record.getMessage() for record in caplog.records)

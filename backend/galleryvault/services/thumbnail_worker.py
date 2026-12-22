@@ -7,6 +7,8 @@ import logging
 import os
 import shutil
 import time as _time
+import zipfile
+import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -80,39 +82,52 @@ def _meta(gallery: Gallery, pages: list[GalleryPage]) -> GalleryMeta:
     )
 
 
-def _touch_placeholder(path: Path, read_at: float) -> None:
-    """Remember an undecodable page, dated by when its source was read."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(exist_ok=True)
-    os.utime(path, (read_at, read_at))
-
-
-def _known_bad(placeholder: Path, storage_path: str, member_name: str) -> bool:
-    """Whether a page already failed to decode and its source is unchanged."""
+def _source_signature(storage_path: str, member_name: str) -> bytes | None:
+    """Identity of a page's source file, or ``None`` when it cannot be read."""
     try:
-        marker = placeholder.stat()
         source = Path(storage_path)
         if source.is_dir():
             source = source / member_name
-        current = source.stat()
+        stat = source.stat()
     except OSError:
-        return False
-    return marker.st_size == 0 and max(current.st_mtime, current.st_ctime) <= marker.st_mtime
+        return None
+    version = f"{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
+    return os.fsencode(f"{source}\0{member_name}\0{version}")
 
 
-async def thumbnail_gallery(gallery_id: int) -> tuple[int, int]:
+def _read_marker(marker: Path) -> bytes | None:
+    try:
+        return marker.read_bytes()
+    except OSError:
+        return None
+
+
+def _write_marker(marker: Path, signature: bytes) -> None:
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_bytes(signature)
+
+
+def _inspect_source(marker: Path, storage_path: str, member_name: str) -> tuple[bytes | None, bool]:
+    """Return the source signature and whether this exact source already failed."""
+    signature = _source_signature(storage_path, member_name)
+    return signature, signature is not None and _read_marker(marker) == signature
+
+
+async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
+    """Generate missing thumbnails; return ``(generated, failed, retryable)``."""
     session_factory = _get_background_session_factory()
     if not session_factory:
-        return 0, 0
+        return 0, 0, 0
     generated = 0
     failed_pages = 0
+    retryable = 0
     tm = app_state.task_manager
     thumb_state = tm.thumb_state if tm else {}
 
     async with session_factory() as session:
         row = await session.get(Gallery, gallery_id)
         if row is None or not row.page_count:
-            return 0, 0
+            return 0, 0, 0
         pages = list(
             await session.scalars(
                 select(GalleryPage)
@@ -129,18 +144,24 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int]:
             "thumbnail gallery has no page rows; skipping",
             extra=log_extra(gallery_id=gallery_id, page_count=row.page_count),
         )
-        return 0, 0
+        return 0, 0, 0
     if not row.storage_path:
-        return 0, 0
+        return 0, 0, 0
     scanner = registry.for_path(Path(row.storage_path))
     if scanner is None:
-        return 0, 0
+        return 0, 0, 0
     meta = _meta(row, pages)
     for page in pages:
         if service.cached(gallery_id, page.page_index) is not None:
             continue
+        marker = service.failure_path(gallery_id, page.page_index)
+        # Taken before reading, so a source replaced mid-read is tried again.
+        signature, known_bad = await run_in_threadpool(
+            _inspect_source, marker, row.storage_path, page.member_name or ""
+        )
+        if known_bad:
+            continue
         stream = None
-        read_at = _time.time()
         try:
             stream = await run_in_threadpool(
                 scanner.open_page,
@@ -150,7 +171,15 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int]:
             data = await run_in_threadpool(stream.read)
             await run_in_threadpool(service.get_or_create, gallery_id, page.page_index, data)
             generated += 1
-        except (ThumbnailError, OSError, EOFError, KeyError, ValueError) as exc:
+        except (
+            ThumbnailError,
+            OSError,
+            EOFError,
+            KeyError,
+            ValueError,
+            zipfile.BadZipFile,
+            zlib.error,
+        ) as exc:
             failed_pages += 1
             thumb_state["last_error"] = f"{type(exc).__name__}: {exc}"
             logger.warning(
@@ -161,16 +190,16 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int]:
                     error=f"{type(exc).__name__}: {exc}",
                 ),
             )
-            # Only a decode failure is permanent; read errors may clear up.
-            if isinstance(exc, ThumbnailError):
+            # Corrupt content stays corrupt until the source changes; read
+            # errors may clear up on their own.
+            permanent = isinstance(exc, (ThumbnailError, zipfile.BadZipFile, zlib.error))
+            if permanent and signature is not None:
                 try:
-                    await run_in_threadpool(
-                        _touch_placeholder,
-                        service.cache_path(gallery_id, page.page_index),
-                        read_at,
-                    )
+                    await run_in_threadpool(_write_marker, marker, signature)
                 except OSError:
-                    pass
+                    retryable += 1
+            else:
+                retryable += 1
         finally:
             if stream is not None:
                 try:
@@ -178,7 +207,7 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int]:
                 except OSError:
                     pass
         await asyncio.sleep(0.01)
-    return generated, failed_pages
+    return generated, failed_pages, retryable
 
 
 async def _galleries_with_page_rows(session: Any, gallery_ids: list[int]) -> set[int]:
@@ -198,15 +227,19 @@ async def _only_known_bad(
     session_factory: Any, service: ThumbnailService, gallery_id: int, page_count: int
 ) -> bool:
     """Whether every page still missing a thumbnail is known to be undecodable."""
-    def _attempted_only() -> list[int] | None:
-        # Cheap pre-check: never-attempted pages have no placeholder file.
-        found = service.missing_pages(gallery_id, page_count)
-        if all(service.cache_path(gallery_id, i).exists() for i in found):
-            return found
-        return None
 
-    missing = await asyncio.to_thread(_attempted_only)
-    if missing is None:
+    def _marked() -> dict[int, bytes] | None:
+        markers: dict[int, bytes] = {}
+        for index in service.missing_pages(gallery_id, page_count):
+            # Stop at the first never-failed page: no database query needed.
+            content = _read_marker(service.failure_path(gallery_id, index))
+            if content is None:
+                return None
+            markers[index] = content
+        return markers
+
+    markers = await asyncio.to_thread(_marked)
+    if markers is None:
         return False
     async with session_factory() as session:
         row = await session.get(Gallery, gallery_id)
@@ -216,16 +249,15 @@ async def _only_known_bad(
             await session.scalars(
                 select(GalleryPage).where(
                     GalleryPage.gallery_id == gallery_id,
-                    GalleryPage.page_index.in_(missing),
+                    GalleryPage.page_index.in_(list(markers)),
                 )
             )
         )
     names = {p.page_index: p.member_name or "" for p in pages}
     return await asyncio.to_thread(
         lambda: all(
-            i in names
-            and _known_bad(service.cache_path(gallery_id, i), row.storage_path, names[i])
-            for i in missing
+            index in names and _source_signature(row.storage_path, names[index]) == content
+            for index, content in markers.items()
         )
     )
 
@@ -233,8 +265,8 @@ async def _only_known_bad(
 async def seed_thumbnails(*, retry_failed: bool = False) -> None:
     """Queue galleries with missing thumbnails.
 
-    Pages that could not be decoded are left alone until their source changes,
-    unless ``retry_failed`` is set (a manual request).
+    Pages that could not be decoded are left alone until their source changes.
+    ``retry_failed`` (a manual request) forgets those failures first.
     """
     session_factory = _get_background_session_factory()
     if not session_factory:
@@ -268,7 +300,11 @@ async def seed_thumbnails(*, retry_failed: bool = False) -> None:
                 with_pages = await _galleries_with_page_rows(session, chunk)
             chunk_with_pages = [gid for gid in chunk if gid in with_pages]
             skipped_without_pages += len(chunk) - len(chunk_with_pages)
-            if not retry_failed:
+            if retry_failed:
+                await asyncio.to_thread(
+                    lambda ids: [service.clear_failures(gid) for gid in ids], chunk_with_pages
+                )
+            else:
                 chunk_with_pages = [
                     gid
                     for gid in chunk_with_pages
@@ -310,6 +346,8 @@ async def thumbnail_worker_loop() -> None:
     thumb_state = tm.thumb_state if tm else {}
     thumb_state["running"] = True
     last_activity = [_time.monotonic()]
+    in_flight = [0]
+    counted_run: list[str | None] = [None]
 
     try:
         async with session_factory() as session, session.begin():
@@ -330,11 +368,15 @@ async def thumbnail_worker_loop() -> None:
             claimed = await claim_jobs(JOB_THUMB, 1)
             if not claimed:
                 if (
-                    _time.monotonic() - last_activity[0] >= _THUMB_IDLE_SECONDS
+                    not in_flight[0]
+                    and _time.monotonic() - last_activity[0] >= _THUMB_IDLE_SECONDS
                     and thumb_state.get("running")
                 ):
+                    queued = await jobs_count(JOB_THUMB)
+                    if in_flight[0]:
+                        continue
                     thumb_state["completed_at"] = datetime.now(UTC).isoformat()
-                    thumb_state["queued"] = await jobs_count(JOB_THUMB)
+                    thumb_state["queued"] = queued
                     thumb_state["running"] = False
                     if thumb_state.get("started_at") and not thumb_state.get("history_recorded"):
                         thumb_state["history_recorded"] = True
@@ -363,18 +405,19 @@ async def thumbnail_worker_loop() -> None:
                 thumb_state["started_at"] = datetime.now(UTC).isoformat()
                 thumb_state["completed_at"] = None
                 thumb_state["history_recorded"] = False
-            if thumb_state.get("counted_run") != thumb_state["started_at"]:
-                thumb_state.update(
-                    counted_run=thumb_state["started_at"], processed=0, succeeded=0, failed=0
-                )
+            if counted_run[0] != thumb_state["started_at"]:
+                counted_run[0] = thumb_state["started_at"]
+                thumb_state.update(processed=0, succeeded=0, failed=0)
 
             gallery_id, attempts = claimed[0]
-            thumb_state["queued"] = await jobs_count(JOB_THUMB)
+            # The run must not be recorded while this gallery is still running.
+            in_flight[0] += 1
             try:
-                _generated, failed_pages = await thumbnail_gallery(gallery_id)
+                thumb_state["queued"] = await jobs_count(JOB_THUMB)
+                _generated, failed_pages, retryable = await thumbnail_gallery(gallery_id)
                 if failed_pages:
                     thumb_state["failed"] = thumb_state.get("failed", 0) + 1
-                    if attempts < 3:
+                    if retryable and attempts < 3:
                         delay = min(300, 10 * (2 ** max(0, attempts - 1)))
                         next_retry = datetime.now(UTC) + timedelta(seconds=delay)
                         await requeue_job(JOB_THUMB, gallery_id, next_attempt_at=next_retry)
@@ -386,12 +429,19 @@ async def thumbnail_worker_loop() -> None:
             except Exception as exc:  # noqa: BLE001
                 thumb_state["failed"] = thumb_state.get("failed", 0) + 1
                 thumb_state["last_error"] = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "thumbnail gallery failed",
+                    extra=log_extra(gallery_id=gallery_id, error=f"{type(exc).__name__}: {exc}"),
+                )
                 if attempts < 3:
                     delay = min(300, 10 * (2 ** max(0, attempts - 1)))
                     next_retry = datetime.now(UTC) + timedelta(seconds=delay)
                     await requeue_job(JOB_THUMB, gallery_id, next_attempt_at=next_retry)
                 else:
                     await complete_job(JOB_THUMB, gallery_id)
+            finally:
+                in_flight[0] -= 1
+                last_activity[0] = _time.monotonic()
             thumb_state["processed"] = (
                 thumb_state.get("succeeded", 0) + thumb_state.get("failed", 0)
             )

@@ -64,6 +64,17 @@ class ThumbnailService:
     def cache_path(self, gallery_id: int, page_index: int) -> Path:
         return self.root / str(gallery_id) / f"{page_index}.jpg"
 
+    def failure_path(self, gallery_id: int, page_index: int) -> Path:
+        """Marker recording which source version of a page failed to decode."""
+        return self.cache_path(gallery_id, page_index).with_suffix(".failed")
+
+    def clear_failures(self, gallery_id: int) -> None:
+        for marker in (self.root / str(gallery_id)).glob("*.failed"):
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                continue
+
     def cached(self, gallery_id: int, page_index: int) -> Path | None:
         path = self.cache_path(gallery_id, page_index)
         try:
@@ -117,11 +128,10 @@ class ThumbnailService:
         return [i for i in range(page_count) if self.cached(gallery_id, i) is None]
 
     def has_missing_pages(self, gallery_id: int, page_count: int) -> bool:
-        """Whether any page still lacks a real (non-placeholder) thumbnail.
+        """Whether any page still lacks a real thumbnail.
 
-        Zero-byte placeholder files written by the thumbnail worker after a
-        failed page must not be treated as cached: otherwise the page would
-        never be retried, even after the source file is fixed.
+        Zero-byte files left by earlier versions after a failed page do not
+        count as cached.
         """
         return bool(self.missing_pages(gallery_id, page_count))
 

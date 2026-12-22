@@ -241,7 +241,9 @@ class ArchiveScanner(GalleryScanner):
 
 
 _ZIP_CACHE_MAX = 16
-_zip_cache: OrderedDict[str, tuple[zipfile.ZipFile, float, float, threading.RLock]] = OrderedDict()
+_zip_cache: OrderedDict[
+    str, tuple[zipfile.ZipFile, tuple[int, int, int, int], float, threading.RLock]
+] = OrderedDict()
 _zip_cache_lock = threading.RLock()
 
 
@@ -293,16 +295,18 @@ def _get_cached_zip(
     _cleanup_stale_zips()
     resolved = Path(path).resolve()
     key = f"{resolved}\0{metadata_encoding or ''}"
-    current_mtime = resolved.stat().st_mtime
+    stat = resolved.stat()
+    # mtime alone misses a replacement that preserves it.
+    current_version = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
     now = time.monotonic()
 
     to_close: list[tuple[zipfile.ZipFile, threading.RLock]] = []
     with _zip_cache_lock:
         entry = _zip_cache.get(key)
         if entry is not None:
-            zf, cached_mtime, _, file_lock = entry
-            if cached_mtime == current_mtime:
-                _zip_cache[key] = (zf, cached_mtime, now, file_lock)
+            zf, cached_version, _, file_lock = entry
+            if cached_version == current_version:
+                _zip_cache[key] = (zf, cached_version, now, file_lock)
                 _zip_cache.move_to_end(key)
                 return zf, file_lock
             del _zip_cache[key]
@@ -310,7 +314,7 @@ def _get_cached_zip(
 
         new_zf = zipfile.ZipFile(resolved, metadata_encoding=metadata_encoding)
         new_lock = threading.RLock()
-        _zip_cache[key] = (new_zf, current_mtime, now, new_lock)
+        _zip_cache[key] = (new_zf, current_version, now, new_lock)
         _zip_cache.move_to_end(key)
 
         while len(_zip_cache) > _ZIP_CACHE_MAX:
