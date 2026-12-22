@@ -42,6 +42,8 @@ _TAG_SYNC_IDLE_SECONDS = 5.0
 
 _worker_tasks: list[asyncio.Task] = []
 _target_tag_sync_concurrency: int = 4
+# Jobs being synced right now; the batch is not over while any remains.
+_in_flight = 0
 _sync_event: asyncio.Event | None = None
 
 
@@ -271,13 +273,10 @@ async def _hold_for_cooldown(gallery_id: int) -> None:
     tm = app_state.task_manager
     if tm:  # the batch must not be recorded as a success
         tm.tag_sync_state["last_error"] = "ExHentai 暂停中，任务已改期"
-    eh_cooldown.held_jobs.add(gallery_id)
     delay = eh_cooldown.remaining() or 60  # already over: retry soon
-    await requeue_job(
-        JOB_TAG_SYNC,
-        gallery_id,
-        next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
-    )
+    until = datetime.now(UTC) + timedelta(seconds=delay)
+    eh_cooldown.held_jobs[gallery_id] = until
+    await requeue_job(JOB_TAG_SYNC, gallery_id, next_attempt_at=until)
 
 
 async def _confirm_gone(gid: int, token: str | None) -> bool | None:
@@ -589,7 +588,7 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
 
 
 async def _tag_sync_worker() -> None:
-    global _worker_tasks
+    global _worker_tasks, _in_flight
     while True:
         current_task = asyncio.current_task()
         _worker_tasks = [t for t in _worker_tasks if not t.done()]
@@ -618,6 +617,7 @@ async def _tag_sync_worker() -> None:
         if not claimed:
             if (
                 tag_sync_state.get("running")
+                and not _in_flight  # another worker's job may still fail the batch
                 and _time.monotonic() - float(_sync_context.get("last_activity", 0.0)) >= _TAG_SYNC_IDLE_SECONDS
             ):
                 tag_sync_state["running"] = False
@@ -652,11 +652,16 @@ async def _tag_sync_worker() -> None:
             tag_sync_state["last_error"] = None
 
         gallery_id, attempts = claimed[0]
-        tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
-        await _sync_one(gallery_id, attempts)
-        tag_sync_state["processed"] = (
-            int(tag_sync_state.get("succeeded", 0)) + int(tag_sync_state.get("failed", 0))
-        )
+        _in_flight += 1
+        try:
+            tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
+            await _sync_one(gallery_id, attempts)
+            tag_sync_state["processed"] = (
+                int(tag_sync_state.get("succeeded", 0)) + int(tag_sync_state.get("failed", 0))
+            )
+        finally:
+            _in_flight -= 1
+            _sync_context["last_activity"] = _time.monotonic()
         tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
         await asyncio.sleep(float(_sync_context.get("interval", 1.5)))
 

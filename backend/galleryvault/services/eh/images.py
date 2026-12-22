@@ -138,6 +138,8 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                 raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
             if host in SITE_HOSTS:
                 client._session.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
+            else:  # not the banned site, but a stopped download must not go on
+                cooldown.check_guard()
             # ``image_download_timeout_seconds`` is an end-to-end deadline
             # for the whole image transfer, not just a per-chunk budget:
             # the httpx timeouts above only bound individual phases, so a

@@ -164,8 +164,7 @@ class EhSession:
         # ``EhClientManager`` waits for this to reach zero before closing a
         # retired client so a settings rebuild cannot kill a running download.
         self._stream_count = 0
-        # Set when this session is retired while its own exit IP is banned.
-        self.banned_until = 0.0
+        self.exit = cooldown.exit_of(self.settings)
         if client is not None:
             self.client = client
         else:
@@ -235,14 +234,12 @@ class EhSession:
         return self._stream_count
 
     def raise_if_blocked(self, *kinds: str) -> None:
-        """The process-wide pause, this session's own ban and the caller's guard."""
+        """The process-wide pause, a ban on this session's exit, the caller's guard."""
         cooldown.raise_if_blocked(*kinds)
-        left = self.banned_until - time.time()
+        left = cooldown.exit_bans.get(self.exit, 0.0) - time.time()
         if left > 0:
             raise cooldown.banned_error(left)
-        check = cooldown.guard.get()
-        if check is not None:
-            check()
+        cooldown.check_guard()
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         self.raise_if_blocked(cooldown.BANNED)

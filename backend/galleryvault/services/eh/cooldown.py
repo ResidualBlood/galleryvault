@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
+from datetime import datetime
 from typing import Any
 
 from ..eh_parsers import (
@@ -29,8 +30,12 @@ _until: dict[str, float] = {}
 # Set by work that must stop sending for its own reasons (a download that needs
 # quota or has failed); checked once a request holds its slot.
 guard: ContextVar[Callable[[], None] | None] = ContextVar("eh_request_guard", default=None)
-# Galleries whose tag sync job waits out a pause, so lifting it releases only these.
-held_jobs: set[int] = set()
+# Galleries whose tag sync job waits out a pause, with the time it was put off
+# to, so that lifting the pause releases only those still waiting for it.
+held_jobs: dict[int, datetime] = {}
+# Bans of proxy exits switched away from: clients built before the switch still
+# leave through them.
+exit_bans: dict[str, float] = {}
 # ``(kind, until, fresh)``; ``until == 0`` means the pause was lifted by hand.
 _listener: Callable[[str, float, bool], None] | None = None
 
@@ -82,6 +87,29 @@ def clear(*kinds: str) -> None:
         del _until[kind]
         if _listener is not None:
             _listener(kind, 0.0, False)
+
+
+def exit_of(settings: Any) -> str:
+    """The proxy ``settings`` leave through, ``""`` when connecting directly."""
+    proxy = getattr(settings, "socks5_proxy", None) or getattr(settings, "http_proxy", None)
+    return str(proxy or "")
+
+
+def switch_exit(old: str, new: str) -> None:
+    """The proxy changed: pauses belong to the exit they were met on."""
+    now = time.time()
+    if _until.get(BANNED, 0.0) > now:
+        exit_bans[old] = _until[BANNED]
+    clear()
+    left = exit_bans.get(new, 0.0) - now
+    if left > 0:
+        start(BANNED, left)
+
+
+def check_guard() -> None:
+    check = guard.get()
+    if check is not None:
+        check()
 
 
 def banned_error(seconds: float | None = None) -> EhBannedError:

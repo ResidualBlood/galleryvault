@@ -11,7 +11,7 @@ from ..app.state import app_state
 from ..db.models import Gallery
 from ..db.repository import GalleryRepository
 from ..logging import log_extra
-from .eh_client import GalleryGoneError, eh_cooldown
+from .eh_client import EhBannedError, EhQuotaExceededError, GalleryGoneError, eh_cooldown
 from .eh_metadata import enrich_html_newer, refresh_gdata
 
 logger = logging.getLogger(__name__)
@@ -87,12 +87,23 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
     cache = await _cached_map(gids)
     client = app_state.eh_client
     session_cm = app_state.session_factory
+    # Lookups refused by a ban or rate limit: nothing is learned about a gallery.
+    blocked: list[Exception] = []
+
+    def _paused() -> bool:
+        return bool(blocked or eh_cooldown.remaining())
+
+    def _note_pause(exc: Exception) -> None:
+        if isinstance(exc, (EhBannedError, EhQuotaExceededError)):
+            blocked.append(exc)
 
     # 1. Batch refresh missing or cold gdata into cache and persist to DB
-    if session_cm is not None:
+    if _paused():
+        pass
+    elif session_cm is not None:
         try:
             async with session_cm() as session:
-                refreshed = await refresh_gdata(session, pairs, client=client)
+                refreshed = await refresh_gdata(session, pairs, client=client, blocked=blocked)
                 cache.update(refreshed)
         except Exception as exc:  # noqa: BLE001
             logger.info(
@@ -104,6 +115,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
             fetched = await client.fetch_gmetadata(pairs)
             cache.update(fetched)
         except Exception as exc:  # noqa: BLE001
+            _note_pause(exc)
             logger.info(
                 "download prepare gmetadata fallback failed",
                 extra=log_extra(error=type(exc).__name__),
@@ -151,7 +163,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
         html_title_jpn: str | None = None
 
         # While paused (ban or rate limit) do not probe gallery pages.
-        if client is not None and not eh_cooldown.remaining():
+        if client is not None and not _paused():
             if session_cm is not None:
                 try:
                     async with session_cm() as session:
@@ -159,6 +171,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
                 except GalleryGoneError:
                     html_gone = True
                 except Exception as exc:  # noqa: BLE001
+                    _note_pause(exc)
                     logger.info(
                         "download prepare enrich_html_newer failed",
                         extra=log_extra(gid=gid, error=type(exc).__name__),
@@ -178,6 +191,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
                     except GalleryGoneError:
                         html_gone = True
                     except Exception as exc:  # noqa: BLE001
+                        _note_pause(exc)
                         logger.info(
                             "download prepare html fetch failed",
                             extra=log_extra(gid=gid, error=type(exc).__name__),
@@ -189,12 +203,12 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
         # If replaced by newer gallery: follow chain
         if newer_pair is not None:
             new_gid, new_token = newer_pair
-            if new_gid not in cache:
+            if new_gid not in cache and not _paused():
                 if session_cm is not None:
                     try:
                         async with session_cm() as session:
                             new_refreshed = await refresh_gdata(
-                                session, [(new_gid, new_token)], client=client
+                                session, [(new_gid, new_token)], client=client, blocked=blocked
                             )
                             cache.update(new_refreshed)
                     except Exception as exc:  # noqa: BLE001
@@ -204,6 +218,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
                         fetched = await client.fetch_gmetadata([(new_gid, new_token)])
                         cache.update(fetched)
                     except Exception as exc:  # noqa: BLE001
+                        _note_pause(exc)
                         logger.debug("download prepare chain fetch failed: %s", exc)
 
             nested = await _resolve_one(
@@ -217,7 +232,7 @@ async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGaller
             return nested
 
         # A paused client cannot look titles up; that says nothing about the gallery.
-        unknown = not title and not title_jpn and client is not None and not eh_cooldown.remaining()
+        unknown = not title and not title_jpn and client is not None and not _paused()
         if is_expunged or html_gone or unknown:
             return PreparedGallery(
                 gid=gid,

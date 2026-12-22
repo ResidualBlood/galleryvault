@@ -436,11 +436,13 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
                 )
                 if not until:  # lifted by hand: held work need not wait it out
                     await DownloadRepository(session).release_parked(_PARKED_PREFIX)
-                    held = tuple(eh_cooldown.held_jobs)
-                    eh_cooldown.held_jobs.clear()
-                    await BackgroundJobsRepository(session).release(
-                        BackgroundJobsRepository.JOB_TAG_SYNC, held
-                    )
+                    # Tag jobs need the site, which a remaining ban still closes.
+                    if not eh_cooldown.remaining(eh_cooldown.BANNED):
+                        held = dict(eh_cooldown.held_jobs)
+                        eh_cooldown.held_jobs.clear()
+                        await BackgroundJobsRepository(session).release(
+                            BackgroundJobsRepository.JOB_TAG_SYNC, held
+                        )
             if not until:
                 notify_new_task()
         if fresh:

@@ -163,6 +163,8 @@ async def download_archive(
         # Checked after the wait: a ban may have started while queued.
         if host in SITE_HOSTS:
             client._session.raise_if_blocked(cooldown.BANNED)
+        else:
+            cooldown.check_guard()
         return await client._stream_archive(url, dest, cb)
     finally:
         client._stream_count -= 1

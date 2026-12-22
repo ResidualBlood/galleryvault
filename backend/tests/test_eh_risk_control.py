@@ -23,6 +23,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.app import lifespan
+from galleryvault.app.dependencies import get_task_manager
 from galleryvault.app.routers import tasks as tasks_router
 from galleryvault.app.state import app_state
 from galleryvault.config import Settings, get_settings
@@ -752,19 +753,24 @@ async def test_lifting_a_pause_releases_the_work_it_held(
             title="T", storage_type="folder", storage_path=f"/nowhere/{gid + n}",
             path_hash=uuid.uuid4().hex, storage_signature="x",
         )
-        for n in (0, 1)
+        for n in (0, 1, 2)
     ]
     try:
         async with factory() as session, session.begin():
             session.add_all([*tasks, *galleries])
         parked, backing_off = tasks
-        held, deferred = (g.id for g in galleries)
+        held, deferred, moved_on = (g.id for g in galleries)
         cooldown.start(cooldown.QUOTA, 3600)
         await attempt._apply_retry_policy(
             factory, DownloadTask(gid, TOKEN, "T", id=parked.id), EhQuotaExceededError("limit")
         )
         await tag_sync_worker._hold_for_cooldown(held)
+        await tag_sync_worker._hold_for_cooldown(moved_on)
         async with factory() as session, session.begin():
+            # Its pause ran out and something else put it off since.
+            await BackgroundJobsRepository(session).requeue(
+                "tag-sync", moved_on, next_attempt_at=later
+            )
             row = await session.get(DownloadTaskModel, backing_off.id)
             row.status, row.retry_at, row.error_message = "pending", later, "node hiccup"
             await BackgroundJobsRepository(session).requeue(
@@ -774,18 +780,30 @@ async def test_lifting_a_pause_releases_the_work_it_held(
         cooldown.clear(cooldown.QUOTA)
         await asyncio.gather(*attempt._cooldown_publishers)
 
+        async def due_times() -> dict:
+            async with factory() as session:
+                rows = await session.execute(
+                    select(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).where(
+                        BackgroundJob.gallery_id.in_([held, deferred, moved_on])
+                    )
+                )
+                return dict(rows.all())
+
         async with factory() as session:
             assert (await session.get(DownloadTaskModel, parked.id)).retry_at is None
             assert (await session.get(DownloadTaskModel, backing_off.id)).retry_at == later
-            due = dict(
-                (await session.execute(
-                    select(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).where(
-                        BackgroundJob.gallery_id.in_([held, deferred])
-                    )
-                )).all()
-            )
+        due = await due_times()
         assert due[held] is None
         assert due[deferred] == later
+        assert due[moved_on] == later
+
+        # Lifting the quota pause does not open the site while the IP is banned.
+        cooldown.start(cooldown.BANNED, 600)
+        await tag_sync_worker._hold_for_cooldown(held)
+        cooldown.start(cooldown.QUOTA, 600)
+        cooldown.clear(cooldown.QUOTA)
+        await asyncio.gather(*attempt._cooldown_publishers)
+        assert (await due_times())[held] is not None
     finally:
         async with factory() as session, session.begin():
             ids = [row.id for row in tasks]
@@ -798,8 +816,9 @@ async def test_lifting_a_pause_releases_the_work_it_held(
         await engine.dispose()
 
 
+@pytest.mark.parametrize("mode", ["ban", "gdata429"])
 async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     applied: list[object] = []
 
@@ -834,23 +853,28 @@ async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
     async def nothing(*_args: object, **_kwargs: object) -> None:
         return None
 
+    async def outlast_the_pause(*_args: object, **_kwargs: object) -> None:
+        cooldown.clear()  # covers took longer than the pause
+
     monkeypatch.setattr(favorites_worker, "_get_background_session_factory", lambda: Session)
     monkeypatch.setattr(favorites_worker, "GalleryRepository", Galleries)
     monkeypatch.setattr(favorites_worker, "FavoritesRepository", Favorites)
-    monkeypatch.setattr(favorites_worker, "remote_cover_data_batch", nothing)
+    monkeypatch.setattr(favorites_worker, "remote_cover_data_batch", outlast_the_pause)
     monkeypatch.setattr(favorites_worker, "ensure_remote_cover", nothing)
     monkeypatch.setattr(favorites_worker, "_remote_cover_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(eh_metadata, "GalleryRepository", Galleries)
-    site = Site("ban")
+    site = Site(mode)
     async with site.client() as client:
         monkeypatch.setattr(app_state, "eh_client", client)
         await favorites_worker.favorite_size_sync(3)
     assert site.hits["/api.php"] == 1, site.hits
     assert applied == []
+    assert get_task_manager().task_history[0]["status"] == "failed"
 
 
+@pytest.mark.parametrize("workers", [1, 4])
 async def test_tag_sync_batch_held_by_a_ban_is_not_recorded_as_success(
-    monkeypatch: pytest.MonkeyPatch,
+    workers: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded: list[str] = []
     claims = [[(1, 0)]]
@@ -863,7 +887,6 @@ async def test_tag_sync_batch_held_by_a_ban_is_not_recorded_as_success(
 
     def record_task(_name, _started, _completed, status, **_kwargs: object) -> None:
         recorded.append(status)
-        raise asyncio.CancelledError
 
     state: dict[str, object] = {}
     manager = SimpleNamespace(
@@ -878,6 +901,7 @@ async def test_tag_sync_batch_held_by_a_ban_is_not_recorded_as_success(
             def __init__(self, *_args: object) -> None: ...
 
             async def fetch_plan(self, _gallery_id: int):
+                await asyncio.sleep(0.05)  # the ban page takes a while to arrive
                 return await client.fetch_gallery_metadata(1, TOKEN)
 
         monkeypatch.setattr(tag_sync_worker, "TagSyncService", Service)
@@ -889,10 +913,19 @@ async def test_tag_sync_batch_held_by_a_ban_is_not_recorded_as_success(
         monkeypatch.setattr(app_state, "task_manager", manager)
         monkeypatch.setattr(app_state, "session_factory", FakeSession)
         monkeypatch.setitem(tag_sync_worker._sync_context, "interval", 0.0)
-        worker = asyncio.ensure_future(tag_sync_worker._tag_sync_worker())
-        monkeypatch.setattr(tag_sync_worker, "_worker_tasks", [worker])
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(worker, 5)
+        monkeypatch.setattr(tag_sync_worker, "_target_tag_sync_concurrency", workers)
+        running = [
+            asyncio.ensure_future(tag_sync_worker._tag_sync_worker()) for _ in range(workers)
+        ]
+        monkeypatch.setattr(tag_sync_worker, "_worker_tasks", list(running))
+        try:
+            async with asyncio.timeout(5):
+                while "last_error" not in state or not state["last_error"] or not recorded:
+                    await asyncio.sleep(0.01)
+        finally:
+            for worker in running:
+                worker.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
     assert recorded == ["failed"]
 
 
@@ -900,7 +933,8 @@ async def test_client_retired_by_a_proxy_switch_stays_banned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     site = Site("ok")
-    async with site.client(socks5_proxy="") as old:
+    async with site.client(socks5_proxy="") as older, site.client(socks5_proxy="") as old:
+        # ``older`` was retired by an earlier save that kept the proxy.
         new = old.settings.model_copy(update={"socks5_proxy": "socks5://b:1"})
         state = SimpleNamespace(
             settings=new, eh_client=old, telegram=None, extra={},
@@ -910,9 +944,14 @@ async def test_client_retired_by_a_proxy_switch_stays_banned(
         cooldown.start(cooldown.BANNED, 600)
         await settings_service.refresh_services()
         assert cooldown.remaining() == 0  # the new exit IP is free to go
-        with pytest.raises(EhClientError) as caught:
-            await old.fetch_gallery_metadata(1, TOKEN)
-    assert type(caught.value).__name__ == "EhBannedError"
+        for client in (older, old):
+            with pytest.raises(EhClientError) as caught:
+                await client.fetch_gallery_metadata(1, TOKEN)
+            assert type(caught.value).__name__ == "EhBannedError"
+
+        state.settings, state.eh_client = old.settings, SimpleNamespace(settings=new)
+        await settings_service.refresh_services()
+        assert cooldown.remaining(cooldown.BANNED) > 0  # back on the banned IP
     assert sum(site.hits.values()) == 0, site.hits
 
 
@@ -1015,3 +1054,94 @@ async def test_failure_arriving_after_the_pause_ended_retries_soon(
     await tag_sync_worker._hold_for_cooldown(1)
     soon = datetime.now(UTC) + timedelta(seconds=120)
     assert row.retry_at < soon and requeued[0] < soon
+
+
+async def test_queued_image_transfer_is_not_sent_after_the_quota_runs_out(
+    tmp_path: Path,
+) -> None:
+    site = Site("ok")
+    async with site.client() as client:
+        slots, held = client._image_semaphore, 0
+        while not slots.locked():  # other work holds every image slot
+            await slots.acquire()
+            held += 1
+        run = asyncio.ensure_future(
+            Downloader(client, tmp_path).execute(DownloadTask(1, TOKEN, "T", id=1))
+        )
+        async with asyncio.timeout(5):
+            while not slots._waiters:
+                await asyncio.sleep(0.01)
+        cooldown.start(cooldown.QUOTA, 600)
+        for _ in range(held):
+            slots.release()
+        with pytest.raises(EhClientError) as caught:
+            await run
+    assert type(caught.value).__name__ == "EhQuotaExceededError"
+    assert site.hits["/x.jpg"] == 0, site.hits
+
+
+async def test_queued_hath_archive_is_not_sent_for_a_stopped_download(tmp_path: Path) -> None:
+    site = Site("ok")
+    cooldown.guard.set(lambda: cooldown.raise_if_blocked(cooldown.QUOTA))
+    async with site.client() as client:
+        cooldown.start(cooldown.QUOTA, 600)
+        with pytest.raises(EhClientError) as caught:
+            await client.download_archive(
+                "https://node.hath.network/archive/1/k", tmp_path / "a.zip"
+            )
+    assert type(caught.value).__name__ == "EhQuotaExceededError"
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_unavailable_archive_after_a_rate_limit_does_not_fall_back(
+    tmp_path: Path,
+) -> None:
+    site = Site("exchange429")
+    enumerated: list[int] = []  # gallery page requests made before the balance query
+    async with site.client() as client:
+
+        async def fetch_archive_info(_gid: int, _token: str):
+            enumerated.append(site.hits["/g"])
+            return SimpleNamespace(
+                original_cost=100, resample_cost=100, funds=None,
+                original_url=None, resample_url=None,
+            )
+
+        client.fetch_archive_info = fetch_archive_info
+        task = DownloadTask(1, TOKEN, "T", id=1, mode="gallery_archive")
+        with pytest.raises(EhClientError) as caught:
+            await Downloader(client, tmp_path).execute(task)
+    assert type(caught.value).__name__ == "EhQuotaExceededError"
+    assert [site.hits["/g"]] == enumerated, site.hits  # no page-by-page fallback
+
+
+async def test_prepare_during_a_quota_pause_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_state, "session_factory", None)
+    site = Site("ok")
+    cooldown.start(cooldown.QUOTA, 600)
+    async with site.client() as client:
+        monkeypatch.setattr(app_state, "eh_client", client)
+        prepared = await download_prepare.prepare_galleries([(1, TOKEN)])
+    assert [item.gone for item in prepared] == [False]
+    assert sum(site.hits.values()) == 0, site.hits
+
+
+async def test_prepare_on_a_retired_client_does_not_report_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_state, "session_factory", None)
+    site = Site("ok")
+    async with site.client(socks5_proxy="") as old:
+        new = old.settings.model_copy(update={"socks5_proxy": "socks5://b:1"})
+        state = SimpleNamespace(
+            settings=new, eh_client=old, telegram=None, extra={},
+            eh_client_manager=SimpleNamespace(update_client=lambda _client: None),
+        )
+        monkeypatch.setattr(settings_service, "_get_app_state", lambda: state)
+        cooldown.start(cooldown.BANNED, 600)
+        await settings_service.refresh_services()  # the proxy changes mid-request
+        monkeypatch.setattr(app_state, "eh_client", old)
+        prepared = await download_prepare.prepare_galleries([(1, TOKEN)])
+    assert [item.gone for item in prepared] == [False]

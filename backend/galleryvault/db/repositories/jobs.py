@@ -1,7 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,13 +87,17 @@ class BackgroundJobsRepository:
                 next_attempt_at=next_attempt_at,
             )
 
-    async def release(self, job_type: str, gallery_ids: Sequence[int]) -> None:
-        """Make the deferred pending jobs of ``gallery_ids`` due now."""
+    async def release(self, job_type: str, held: Mapping[int, datetime]) -> None:
+        """Make due the pending jobs still deferred to the time given in ``held``."""
+        if not held:
+            return
         await self.session.execute(
             update(BackgroundJob)
             .where(
                 BackgroundJob.job_type == job_type,
-                BackgroundJob.gallery_id.in_(gallery_ids),
+                tuple_(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).in_(
+                    list(held.items())
+                ),
                 BackgroundJob.status == "pending",
             )
             .values(next_attempt_at=None)

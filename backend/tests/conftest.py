@@ -73,9 +73,14 @@ def _no_eh_cooldown():
     """A ban/quota pause is process-wide; keep it from leaking between tests."""
     from galleryvault.services.eh_client import eh_cooldown
 
-    eh_cooldown.clear()
+    def reset() -> None:
+        eh_cooldown.clear()
+        eh_cooldown.held_jobs.clear()
+        eh_cooldown.exit_bans.clear()
+
+    reset()
     yield
-    eh_cooldown.clear()
+    reset()
 
 
 @pytest.fixture(autouse=True)
