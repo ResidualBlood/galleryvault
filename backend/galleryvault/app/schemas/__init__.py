@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from ...config import DEDUP_ENGINES
 from ...services.duplicate_resolver import DUPLICATE_POLICIES
 from ...services.eh_client import parse_gallery_url
 
@@ -315,6 +316,8 @@ class SettingsRequest(BaseModel):
     tag_sync_concurrency: int | None = Field(default=None, ge=1, le=32)
     generate_thumbnails: bool | None = None
     duplicate_policy: str | None = None
+    dedup_worker_enabled: bool | None = None
+    dedup_engine: str | None = None
     auth_required: bool | None = None
     trusted_proxies: list[str] | None = None
     tag_translation_update_interval_minutes: int | None = Field(default=None, ge=0)
@@ -357,6 +360,8 @@ class SettingsRequest(BaseModel):
             raise ValueError(
                 f"duplicate_policy must be one of {', '.join(DUPLICATE_POLICIES)}"
             )
+        if self.dedup_engine is not None and self.dedup_engine not in DEDUP_ENGINES:
+            raise ValueError(f"dedup_engine must be one of {', '.join(DEDUP_ENGINES)}")
         return self
 
 

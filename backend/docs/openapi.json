@@ -9459,6 +9459,28 @@
             ],
             "title": "Duplicate Policy"
           },
+          "dedup_worker_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Worker Enabled"
+          },
+          "dedup_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedup Engine"
+          },
           "auth_required": {
             "anyOf": [
               {

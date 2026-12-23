@@ -11,6 +11,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 logger = logging.getLogger(__name__)
 
 
+DEDUP_ENGINES = ("title", "content")
+
+
 class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://galleryvault:galleryvault@db:5432/galleryvault"
@@ -132,6 +135,9 @@ class Settings(BaseSettings):
     # stay continuous), ``external`` opens the ExHentai page in a new tab.
     favorites_cloud_open: str = "app"
     duplicate_policy: str = "keep_first"
+    # Content-based duplicates (docs/specs/dedup-series.md §7.1).
+    dedup_worker_enabled: bool = False
+    dedup_engine: str = "title"
     global_paused: bool = False
     model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
 
@@ -214,6 +220,8 @@ class Settings(BaseSettings):
 
         if self.duplicate_policy not in DUPLICATE_POLICIES:
             raise ValueError(f"duplicate_policy must be one of {', '.join(DUPLICATE_POLICIES)}")
+        if self.dedup_engine not in DEDUP_ENGINES:
+            raise ValueError(f"dedup_engine must be one of {', '.join(DEDUP_ENGINES)}")
         return self
 
     @classmethod
@@ -351,6 +359,8 @@ EDITABLE_SETTINGS = {
     "generate_thumbnails",
     "thumbnail_workers",
     "duplicate_policy",
+    "dedup_worker_enabled",
+    "dedup_engine",
     "trusted_proxies",
     "global_paused",
     "online_reader_concurrency",
