@@ -27,12 +27,57 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((done / total) * 100));
 });
 
+const canSwitch = computed(
+  () => Boolean(status.value) && (status.value?.blockers.length ?? 0) === 0,
+);
+
+const workerCrashed = computed(() => {
+  const current = status.value;
+  if (!current?.worker_enabled || !current.worker) return false;
+  return (
+    current.worker.failures > 0 || (!current.worker.alive && Boolean(current.worker.retry_at))
+  );
+});
+
 const workerText = computed(() => {
   if (!status.value) return "";
   if (!status.value.worker_enabled) return t("settings.dedup.workerOff");
+  const worker = status.value.worker;
+  if (worker && !worker.alive && worker.failures > 0) return t("settings.dedup.workerCrashed");
+  if (worker && !worker.alive) return t("settings.dedup.workerStarting");
   return status.value.progress.running
     ? t("settings.dedup.workerRunning")
     : t("settings.dedup.workerIdle");
+});
+
+function formatStamp(raw: string | null | undefined, withSeconds = false): string {
+  if (!raw) return "";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat(locale.value, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(withSeconds ? { second: "2-digit" } : {}),
+    hour12: false,
+  }).format(date);
+}
+
+const workerCrashMessage = computed(() => {
+  const worker = status.value?.worker;
+  if (!workerCrashed.value || !worker) return "";
+  const failures = Math.max(1, worker.failures);
+  const lastError = (worker.last_error ?? "").trim();
+  const retryAt = formatStamp(worker.retry_at, true);
+  if (retryAt) {
+    return lastError
+      ? t("settings.dedup.workerCrashRetryWithError", { failures, error: lastError, retryAt })
+      : t("settings.dedup.workerCrashRetry", { failures, retryAt });
+  }
+  return lastError
+    ? t("settings.dedup.workerCrashRestartedWithError", { failures, error: lastError })
+    : t("settings.dedup.workerCrashRestarted", { failures });
 });
 
 const verifyStatusText = computed(() => {
@@ -42,18 +87,8 @@ const verifyStatusText = computed(() => {
 });
 
 const verifyCompletedText = computed(() => {
-  const raw = status.value?.verify.completed_at;
-  if (!raw) return "";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "";
-  const formatted = new Intl.DateTimeFormat(locale.value, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-  return t("settings.dedup.verifyCompletedAt", { time: formatted });
+  const formatted = formatStamp(status.value?.verify.completed_at);
+  return formatted ? t("settings.dedup.verifyCompletedAt", { time: formatted }) : "";
 });
 
 function blockerMessage(code: string): string {
@@ -167,21 +202,30 @@ defineExpose({ refresh });
         </div>
         <div class="dedup-panel__kv">
           <dt>{{ t("settings.dedup.workerLabel") }}</dt>
-          <dd data-testid="dedup-engine-worker">{{ workerText }}</dd>
+          <dd
+            :class="{
+              'dedup-panel__err': Boolean(
+                status.worker_enabled && status.worker && !status.worker.alive && status.worker.failures > 0,
+              ),
+            }"
+            data-testid="dedup-engine-worker"
+          >
+            {{ workerText }}
+          </dd>
         </div>
         <div class="dedup-panel__kv">
           <dt>{{ t("settings.dedup.readyLabel") }}</dt>
           <dd
-            :class="status.ready ? 'dedup-panel__ok' : 'dedup-panel__warn'"
+            :class="canSwitch ? 'dedup-panel__ok' : 'dedup-panel__warn'"
             data-testid="dedup-engine-ready"
           >
             <Icon
-              :name="status.ready ? 'status-success' : 'status-warning'"
+              :name="canSwitch ? 'status-success' : 'status-warning'"
               size="sm"
               aria-hidden="true"
             />
             <span>
-              {{ status.ready ? t("settings.dedup.readyYes") : t("settings.dedup.readyNo") }}
+              {{ canSwitch ? t("settings.dedup.readyYes") : t("settings.dedup.readyNo") }}
             </span>
           </dd>
         </div>
@@ -192,6 +236,17 @@ defineExpose({ refresh });
           </dd>
         </div>
       </dl>
+
+      <!-- Worker subprocess crash summary -->
+      <p
+        v-if="workerCrashMessage"
+        class="dedup-panel__crash"
+        role="alert"
+        data-testid="dedup-worker-crash"
+      >
+        <Icon name="status-error" size="sm" aria-hidden="true" />
+        <span>{{ workerCrashMessage }}</span>
+      </p>
 
       <!-- Backfill progress -->
       <div class="dedup-panel__block" data-testid="dedup-engine-progress">
@@ -392,12 +447,28 @@ defineExpose({ refresh });
   font: var(--gv-type-body-medium);
 }
 
-.dedup-panel__ok {
+.dedup-panel__kv .dedup-panel__ok {
   color: var(--gv-color-success);
 }
 
-.dedup-panel__warn {
+.dedup-panel__kv .dedup-panel__warn {
   color: var(--gv-color-warning);
+}
+
+.dedup-panel__kv .dedup-panel__err {
+  color: var(--gv-color-error);
+}
+
+.dedup-panel__crash {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gv-space-2);
+  margin: 0;
+  padding: var(--gv-space-3);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-error-container);
+  color: var(--gv-color-on-error-container);
+  font: var(--gv-type-body-small);
 }
 
 .dedup-panel__block {

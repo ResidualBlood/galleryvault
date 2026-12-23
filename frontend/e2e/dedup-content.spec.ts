@@ -9,6 +9,7 @@ import {
   dedupDeleteEp,
   dedupEngineEp,
   dedupVerifyEp,
+  duplicateThumbEp,
   favoriteDuplicatesStatusEp,
   libraryDuplicatesEp,
   resolveDuplicateEp,
@@ -53,6 +54,9 @@ function pathMatcher(pattern: string): RegExp {
 }
 
 const RE_THUMB = pathMatcher(galleryThumbEp.path);
+const RE_DUP_THUMB = new RegExp(
+  `^${duplicateThumbEp.path.replace("{key}", "[^/]+").replace(/[.*+?^${}()|[\]\\]/g, (m) => (m === "[" || m === "]" || m === "^" || m === "+" ? m : `\\${m}`))}$`,
+);
 const RE_RESOLVE = pathMatcher(resolveDuplicateEp.path);
 const RE_SERIES_DELETE = pathMatcher(deleteSeriesEp.path);
 const RE_TOMBSTONE_DELETE = pathMatcher(deleteSeriesTombstoneEp.path);
@@ -154,8 +158,10 @@ interface ContentMockState {
     | "fail_cloud_removed_local_changed"
     | "timeout";
   dismissShouldConflict: boolean;
+  sameGidSameFileOnce: boolean;
   sameGidNotContainedOnce: boolean;
   sameGidBusyOnce: boolean;
+  workerCrashed: boolean;
   stale: boolean;
 }
 
@@ -172,8 +178,10 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
     settingsPosts: [],
     deleteMode: "ok",
     dismissShouldConflict: false,
+    sameGidSameFileOnce: false,
     sameGidNotContainedOnce: true,
     sameGidBusyOnce: false,
+    workerCrashed: false,
     stale: true,
   };
 
@@ -222,6 +230,10 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
           storage_type: "cbz",
           favorited: true,
           role: "keeper",
+          tags: [
+            { namespace: "artist", name: "studio_north", display: "studio_north" },
+            { namespace: "language", name: "chinese", display: "中文" },
+          ],
         },
         {
           gid: 50002,
@@ -233,6 +245,9 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
           storage_type: "cbz",
           favorited: true,
           role: "redundant",
+          tags: [
+            { namespace: "artist", name: "studio_north", display: "studio_north" },
+          ],
         },
         {
           gid: 50003,
@@ -518,6 +533,12 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
       by_kind: {},
     },
     imported: true,
+    worker: {
+      alive: true,
+      failures: 0,
+      last_error: null as string | null,
+      retry_at: null as string | null,
+    },
   };
 
   type AnyMockGroup = {
@@ -572,7 +593,7 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
         await json(route, { paused: false });
         return;
       }
-      if (method === "GET" && RE_THUMB.test(path)) {
+      if (method === "GET" && (RE_THUMB.test(path) || RE_DUP_THUMB.test(path))) {
         await route.fulfill({
           status: 200,
           contentType: "image/svg+xml",
@@ -868,6 +889,21 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
           );
           return;
         }
+        if (state.sameGidSameFileOnce && body?.delete_others) {
+          state.sameGidSameFileOnce = false;
+          await json(
+            route,
+            {
+              detail: {
+                code: "same_file",
+                message: "Deleting these could harm the copy to keep",
+                copies: [{ path: "/library/synthetic-77001-part.cbz" }],
+              },
+            },
+            409,
+          );
+          return;
+        }
         if (state.sameGidNotContainedOnce && body?.delete_others && !body?.confirm_not_contained) {
           state.sameGidNotContainedOnce = false;
           await json(
@@ -950,7 +986,7 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
       }
       if (path === saveSettingsEp.path && method === "POST") {
         state.settingsPosts.push(body ?? {});
-        if (body?.dedup_engine === "content" && !engineState.ready) {
+        if (body?.dedup_engine === "content" && engineState.blockers.length > 0) {
           await json(
             route,
             {
@@ -983,7 +1019,15 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
       }
 
       if (path === dedupEngineEp.path && method === "GET") {
-        await json(route, engineState);
+        const worker = state.workerCrashed
+          ? {
+              alive: false,
+              failures: 2,
+              last_error: "exit code 1",
+              retry_at: "2030-01-02T03:04:05Z",
+            }
+          : engineState.worker;
+        await json(route, { ...engineState, worker });
         return;
       }
       if (path === dedupVerifyEp.path && method === "POST") {
@@ -1048,7 +1092,7 @@ async function dismissToasts(page: Page): Promise<void> {
   const count = await buttons.count();
   for (let i = 0; i < count; i += 1) {
     if (await buttons.nth(i).isVisible()) {
-      await buttons.nth(i).click().catch(() => {});
+      await buttons.nth(i).click({ force: true, timeout: 500 }).catch(() => {});
     }
   }
   await page.waitForTimeout(150);
@@ -1241,10 +1285,31 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page).toHaveURL(/#\/duplicates$/);
     await expect(page.getByTestId("duplicates-view")).toBeVisible();
 
-    // Same-GID page: suggestion shown + 409 not_contained second confirmation
+    // Same-GID page: suggestion shown + 409 same_file (no force delete, list intact) + 409 not_contained
     await expect(page.getByTestId("duplicates-suggestion-77001")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-keep-copy-full")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-redundant-copy-part")).toBeVisible();
+
+    state.sameGidSameFileOnce = true;
+    await dismissToasts(page);
+    await page.getByTestId("duplicates-keep-delete-copy-full").click();
+    await page.getByTestId("duplicates-confirm").getByTestId("confirm-accept").click();
+    const sameFileDialog = page.getByTestId("duplicates-same-file-dialog");
+    await expect(sameFileDialog).toBeVisible();
+    await expect(sameFileDialog).toContainText("软链、硬链接或目录嵌套");
+    await expect(sameFileDialog.getByTestId("duplicates-same-file-paths")).toContainText(
+      "/library/synthetic-77001-part.cbz",
+    );
+    await expect(sameFileDialog.getByTestId("confirm-accept")).toHaveCount(0);
+    await expect(page.getByTestId("duplicates-group-77001")).toBeVisible();
+    mkdirSync(SHOT_DIR, { recursive: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setTheme(page, "dark");
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(SHOT_DIR, "same-gid-same-file-1280.png") });
+    await sameFileDialog.getByTestId("duplicates-same-file-close").click();
+    await expect(sameFileDialog).toBeHidden();
+    await expect(page.getByTestId("duplicates-group-77001")).toBeVisible();
 
     await page.getByTestId("duplicates-keep-delete-copy-full").click();
     await page.getByTestId("duplicates-confirm").getByTestId("confirm-accept").click();
@@ -1427,6 +1492,21 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await page.getByTestId("dedup-engine-verify").click();
     await expect.poll(() => state.verifyCalls).toBe(1);
     await expect(page.getByTestId("dedup-verify-status")).toContainText("核对通过");
+
+    // Worker crash one-sentence notice + clean screenshot
+    await page.getByRole("button", { name: "放弃改动" }).click();
+    state.workerCrashed = true;
+    await page.getByTestId("dedup-engine-refresh").click();
+    await expect(page.getByTestId("dedup-engine-worker")).toContainText("异常退出");
+    await expect(page.getByTestId("dedup-worker-crash")).toBeVisible();
+    await expect(page.getByTestId("dedup-worker-crash")).toContainText("2 次");
+    await expect(page.getByTestId("dedup-worker-crash")).toContainText("exit code 1");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setTheme(page, "dark");
+    await dismissToasts(page);
+    await page.getByTestId("dedup-engine-panel").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(SHOT_DIR, "settings-worker-crash-1280.png") });
 
     expect(csp).toEqual([]);
     const unexpectedConsole = errors.consoleErrors.filter(

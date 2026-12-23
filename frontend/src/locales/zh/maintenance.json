@@ -175,7 +175,8 @@
       "notContainedBody": "实时校验发现以下副本含有所选保留本中没有的页面。继续删除将永久丢失这些页面：",
       "notContainedItem": "{path}（缺 {n} 页）",
       "notContainedConfirm": "仍要删除",
-      "keeperUnreadable": "所选保留副本无法读取或文件损坏，为保安全已取消删除。"
+      "keeperUnreadable": "所选保留副本无法读取或文件损坏，为保安全已取消删除。",
+      "sameFileTitle": "无法删除其他副本"
     },
     "favorites": {
       "eyebrow": "FAVORITES",

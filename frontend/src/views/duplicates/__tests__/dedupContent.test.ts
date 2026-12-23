@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -9,7 +10,9 @@ import {
   executeDedupDeletes,
   fetchCrossGidDuplicates,
   fetchDedupEngine,
+  fetchLibraryDuplicates,
   planDedupDeleteBatches,
+  resolveLibraryDuplicate,
   submitDedupDecision,
   type DedupDeleteTarget,
 } from "@/api/duplicates";
@@ -20,6 +23,7 @@ import {
   linkEvidenceLabel,
 } from "@/views/duplicates/components/dedupContentHelpers";
 import CrossGidView from "@/views/duplicates/CrossGidView.vue";
+import DuplicatesView from "@/views/duplicates/DuplicatesView.vue";
 import DedupEnginePanel from "@/views/settings/DedupEnginePanel.vue";
 import { ensureMaintenanceMessages } from "@/views/updates/i18n";
 import { ensureSettingsMessages } from "@/views/settings/messages";
@@ -30,6 +34,8 @@ vi.mock("@/api/duplicates", async (importOriginal) => {
   return {
     ...actual,
     fetchCrossGidDuplicates: vi.fn(),
+    fetchLibraryDuplicates: vi.fn(),
+    resolveLibraryDuplicate: vi.fn(),
     submitDedupDecision: vi.fn(),
     revokeDedupDecision: vi.fn(),
     deleteDuplicateBatch: vi.fn(),
@@ -298,6 +304,8 @@ describe("CrossGidView in content engine", () => {
     ],
   };
 
+  let activeWrapper: ReturnType<typeof mount> | null = null;
+
   async function mountCrossGid(initialPath = "/duplicates/cross-gid") {
     const router = createRouter({
       history: createMemoryHistory(),
@@ -321,6 +329,7 @@ describe("CrossGidView in content engine", () => {
       attachTo: document.body,
       global: { plugins: [pinia, router, i18n] },
     });
+    activeWrapper = wrapper;
     await flushPromises();
     return { wrapper, router };
   }
@@ -333,6 +342,8 @@ describe("CrossGidView in content engine", () => {
   });
 
   afterEach(() => {
+    activeWrapper?.unmount();
+    activeWrapper = null;
     document.body.innerHTML = "";
   });
 
@@ -444,6 +455,12 @@ describe("DedupEnginePanel plain-language status", () => {
         by_kind: {},
       },
       imported: true,
+      worker: {
+        alive: true,
+        failures: 0,
+        last_error: null,
+        retry_at: null,
+      },
     });
 
     const wrapper = mount(DedupEnginePanel, {
@@ -464,5 +481,185 @@ describe("DedupEnginePanel plain-language status", () => {
     expect(wrapper.get('[data-testid="dedup-engine-skipped-authors"]').text()).toContain(
       "synthetic_collective",
     );
+    expect(wrapper.find('[data-testid="dedup-worker-crash"]').exists()).toBe(false);
+  });
+
+  it("renders a one-sentence worker crash notice and derives switch readiness from blockers", async () => {
+    vi.mocked(fetchDedupEngine).mockResolvedValue({
+      engine: "title",
+      worker_enabled: true,
+      ready: true,
+      blockers: ["verify_missing"],
+      progress: {
+        galleries: 200,
+        fingerprints: 200,
+        fingerprints_stale: 0,
+        links_stale: 0,
+        errors: 0,
+        errors_retrying: 0,
+        look_complete: 200,
+        running: false,
+      },
+      nomination: {
+        author_block_limit: 1000,
+        skipped_galleries: 0,
+        skipped_authors: [],
+      },
+      verify: {
+        status: "none",
+        completed_at: null,
+        deletable_checked: 0,
+        deletable_failed: 0,
+        dismissed_groups: 0,
+        dismissed_pairs_missing: 0,
+        links: { deletable: 0, version: 0, review: 0 },
+        by_kind: {},
+      },
+      imported: true,
+      worker: {
+        alive: false,
+        failures: 3,
+        last_error: "exit code 1",
+        retry_at: "2030-01-02T03:04:05Z",
+      },
+    });
+
+    const wrapper = mount(DedupEnginePanel, {
+      global: { plugins: [createPinia(), i18n] },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="dedup-engine-worker"]').text()).toContain("异常退出");
+    const crash = wrapper.get('[data-testid="dedup-worker-crash"]').text();
+    expect(crash).toContain("3 次");
+    expect(crash).toContain("exit code 1");
+    expect(crash).toContain("自动重启");
+    // Even though ready=true, blockers is non-empty so switch readiness must stay false
+    expect(wrapper.get('[data-testid="dedup-engine-ready"]').text()).toContain("暂不能切换");
+  });
+});
+
+describe("DuplicatesView same_file 409 handling", () => {
+  const SAME_GID_GROUP = {
+    gid: 77001,
+    status: "open",
+    policy: "keep_first",
+    winner_path: "/library/synthetic-keeper.cbz",
+    suggestion: {
+      keep_path: "/library/synthetic-keeper.cbz",
+      redundant_paths: ["/library/synthetic-symlink.cbz"],
+      reason: "identical",
+    },
+    copies: [
+      {
+        path: "/library/synthetic-keeper.cbz",
+        key: "copy-keeper",
+        gallery_id: 701,
+        storage_type: "cbz",
+        title: "Synthetic Same-GID Keeper",
+        display_title: "Synthetic Same-GID Keeper",
+        page_count: 30,
+        file_size: 120 * 1024 * 1024,
+        is_current: true,
+      },
+      {
+        path: "/library/synthetic-symlink.cbz",
+        key: "copy-symlink",
+        gallery_id: null,
+        storage_type: "cbz",
+        title: "Synthetic Same-GID Symlink Copy",
+        display_title: "Synthetic Same-GID Symlink Copy",
+        page_count: 30,
+        file_size: 120 * 1024 * 1024,
+        is_current: false,
+      },
+    ],
+  };
+
+  let activeWrapper: ReturnType<typeof mount> | null = null;
+
+  async function mountDuplicates() {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/duplicates", name: "duplicates", component: Stub },
+        { path: "/duplicates/favorites", name: "favorites-manage", component: Stub },
+        { path: "/duplicates/cross-gid", name: "duplicates-cross-gid", component: Stub },
+        { path: "/recycle", name: "recycle", component: Stub },
+        { path: "/integrity", name: "integrity", component: Stub },
+        { path: "/archive", name: "archive", component: Stub },
+        { path: "/gallery/:id", name: "gallery", component: Stub },
+      ],
+    });
+    await router.push("/duplicates");
+    await router.isReady();
+    const pinia = createPinia();
+    const wrapper = mount(DuplicatesView, {
+      attachTo: document.body,
+      global: { plugins: [pinia, router, i18n] },
+    });
+    activeWrapper = wrapper;
+    await flushPromises();
+    return wrapper;
+  }
+
+  beforeEach(() => {
+    vi.mocked(fetchLibraryDuplicates).mockReset();
+    vi.mocked(resolveLibraryDuplicate).mockReset();
+    i18n.global.locale.value = "zh";
+  });
+
+  afterEach(() => {
+    activeWrapper?.unmount();
+    activeWrapper = null;
+    document.body.innerHTML = "";
+  });
+
+  it("shows same_file reason and paths without a force-delete action and keeps the list intact", async () => {
+    vi.mocked(fetchLibraryDuplicates).mockResolvedValue({
+      groups: [SAME_GID_GROUP],
+      count: 1,
+    });
+    vi.mocked(resolveLibraryDuplicate).mockRejectedValue(
+      new ApiError("Deleting these could harm the copy to keep", {
+        status: 409,
+        detail: {
+          code: "same_file",
+          message: "Deleting these could harm the copy to keep",
+          copies: [{ path: "/library/synthetic-symlink.cbz" }],
+        },
+      }),
+    );
+
+    const wrapper = await mountDuplicates();
+    expect(wrapper.find('[data-testid="duplicates-group-77001"]').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="duplicates-keep-delete-copy-keeper"]').trigger("click");
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')?.click();
+    await flushPromises();
+
+    const sameFileDialog = document.querySelector('[data-testid="duplicates-same-file-dialog"]');
+    expect(sameFileDialog).not.toBeNull();
+    expect(sameFileDialog?.textContent).toContain("软链、硬链接或目录嵌套");
+    expect(
+      sameFileDialog?.querySelector('[data-testid="duplicates-same-file-paths"]')?.textContent,
+    ).toContain("/library/synthetic-symlink.cbz");
+    // Must NOT offer "仍要删除" / force confirm button
+    expect(sameFileDialog?.querySelector('[data-testid="confirm-accept"]')).toBeNull();
+    expect(sameFileDialog?.textContent).not.toContain("仍要删除");
+    expect(document.querySelector('[data-testid="duplicates-not-contained-dialog"]')).toBeNull();
+
+    // List stays intact, not treated as deleted
+    expect(wrapper.find('[data-testid="duplicates-group-77001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="duplicates-copy-copy-keeper"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="duplicates-copy-copy-symlink"]').exists()).toBe(true);
+
+    // English copy uses the existing English same_file reason
+    i18n.global.locale.value = "en";
+    await nextTick();
+    await flushPromises();
+    expect(sameFileDialog?.textContent).toContain("symlink, hardlink, or nested directory");
+    expect(sameFileDialog?.textContent).not.toContain("Delete anyway");
   });
 });

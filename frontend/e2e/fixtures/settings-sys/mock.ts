@@ -339,6 +339,12 @@ export async function mockSettingsBackend(
           by_kind: {},
         },
         imported: true,
+        worker: {
+          alive: Boolean(settings.dedup_worker_enabled),
+          failures: 0,
+          last_error: null,
+          retry_at: null,
+        },
       });
       return;
     }
