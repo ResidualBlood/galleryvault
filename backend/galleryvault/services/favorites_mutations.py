@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +25,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from ..app.exceptions import ConflictError, DatabaseError, ValidationError
 from ..db.session import release_session, safe_transaction
 from ..logging import log_extra
+from .deletion import local_delete_lock
 from .eh_client import FavoriteData
 
 __all__ = [
@@ -351,6 +353,26 @@ async def move_favorites(
 
 
 async def remove_favorites(
+    body: Any,
+    *,
+    session: Any,
+    eh_client_mgr: Any,
+    settings: Any,
+    deps: MutationDeps,
+) -> dict[str, Any]:
+    """Remove favorites, holding the delete lock when local files go with them.
+
+    The lock is taken before the cloud call: giving up after the cloud removal
+    would leave the gallery unfavorited but not deleted (dedup-series.md §13.4).
+    """
+    deletes = bool(body.delete_local or body.delete_files)
+    async with local_delete_lock() if deletes else nullcontext():
+        return await _remove_favorites(
+            body, session=session, eh_client_mgr=eh_client_mgr, settings=settings, deps=deps
+        )
+
+
+async def _remove_favorites(
     body: Any,
     *,
     session: Any,

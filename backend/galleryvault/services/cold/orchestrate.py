@@ -25,6 +25,7 @@ from ...db.repositories.base import path_hash
 from ...logging import log_extra
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key, parse_spider_info
 from ...storage_paths import is_under_cold, resolve_archive_roots
+from ..deletion import LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs
 from .pack import (
     ColdAlreadyArchivedError,
@@ -143,6 +144,79 @@ async def _get_gallery_lock(gallery_id: int) -> asyncio.Lock:
 
 
 _active_gids: set[int] = set()
+
+
+_SOURCE_LOCK_ATTEMPTS = 3
+_SOURCE_LOCK_RETRY_S = 30
+# Source -> (gallery id, cold copy) for removals that never got the delete lock.
+_pending_source_removals: dict[Path, tuple[int, Path]] = {}
+
+
+async def retry_pending_source_removals(
+    session_factory: Callable[[], AsyncSession],
+) -> None:
+    for source_path, (gallery_id, dest_path) in list(_pending_source_removals.items()):
+        if await _remove_archived_source(gallery_id, source_path, dest_path, session_factory):
+            _pending_source_removals.pop(source_path, None)
+
+
+async def _remove_archived_source(
+    gallery_id: int,
+    source_path: Path,
+    dest_path: Path,
+    session_factory: Callable[[], AsyncSession],
+) -> bool:
+    """Delete the SSD source under the delete lock; False if the lock was not to be had."""
+    try:
+        async with local_delete_lock() as lock:
+            # The wait may have been long: a restore or another deletion may have run.
+            async with session_factory() as session:
+                gallery = await session.get(Gallery, gallery_id)
+                source_in_use = await session.scalar(
+                    select(Gallery.id).where(Gallery.storage_path == str(source_path)).limit(1)
+                )
+            if gallery is None or gallery.storage_path != str(dest_path) or source_in_use:
+                logger.warning(
+                    "SSD source %s kept: the gallery no longer points at %s",
+                    source_path,
+                    dest_path,
+                )
+            elif may_delete_copy(dest_path, source_path):
+                await lock.ensure_held()
+                _delete_archived_source(source_path, dest_path)
+            elif source_path.resolve() != dest_path.resolve():
+                logger.warning(
+                    "Refusing to delete SSD source %s after archive: cold copy %s "
+                    "cannot be verified to cover it",
+                    source_path,
+                    dest_path,
+                )
+    except (LocalDeleteBusy, LocalDeleteLockLost):
+        return False
+    return True
+
+
+def _delete_archived_source(source_path: Path, dest_path: Path) -> None:
+    try:
+        from ..storage_usage import safe_stat_size, storage_tracker
+
+        settings = app_state.settings or get_settings()
+        try:
+            dl_root = Path(settings.download_root).resolve()
+            is_dl = source_path.resolve().is_relative_to(dl_root)
+        except (AttributeError, ValueError, TypeError, OSError):
+            is_dl = False
+        sz = safe_stat_size(source_path) if is_dl else 0
+
+        if source_path.is_dir():
+            shutil.rmtree(source_path, ignore_errors=True)
+        elif source_path.is_file():
+            source_path.unlink(missing_ok=True)
+        if is_dl and sz > 0 and not source_path.exists():
+            storage_tracker.record_download_delta(-sz)
+        logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
+    except OSError as exc:
+        logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
 
 
 async def _do_archive_locked(
@@ -394,33 +468,17 @@ async def _do_archive_locked(
 
     # DB 更新提交成功后，按设置决定是否删除 SSD 源
     if delete_source:
-        if may_delete_copy(dest_path, source_path):
-            try:
-                from ..storage_usage import safe_stat_size, storage_tracker
-
-                settings = app_state.settings or get_settings()
-                try:
-                    dl_root = Path(settings.download_root).resolve()
-                    is_dl = source_path.resolve().is_relative_to(dl_root)
-                except (AttributeError, ValueError, TypeError, OSError):
-                    is_dl = False
-                sz = safe_stat_size(source_path) if is_dl else 0
-
-                if source_path.is_dir():
-                    shutil.rmtree(source_path, ignore_errors=True)
-                elif source_path.is_file():
-                    source_path.unlink(missing_ok=True)
-                if is_dl and sz > 0 and not source_path.exists():
-                    storage_tracker.record_download_delta(-sz)
-                logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
-            except OSError as exc:
-                logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
-        elif source_path.resolve() != dest_path.resolve():
+        await retry_pending_source_removals(session_factory)
+        for attempt in range(1, _SOURCE_LOCK_ATTEMPTS + 1):
+            if await _remove_archived_source(gallery_id, source_path, dest_path, session_factory):
+                break
+            if attempt < _SOURCE_LOCK_ATTEMPTS:
+                await asyncio.sleep(_SOURCE_LOCK_RETRY_S)
+        else:
+            _pending_source_removals[source_path] = (gallery_id, dest_path)
             logger.warning(
-                "Refusing to delete SSD source %s after archive: cold copy %s "
-                "cannot be verified to cover it",
+                "SSD source %s kept: the delete lock stayed busy; retried at the next archive",
                 source_path,
-                dest_path,
             )
 
     return dest_path
@@ -921,6 +979,7 @@ async def run_cold_archive(
 
     if getattr(settings, "archive_delete_source", True):
         try:
+            await retry_pending_source_removals(sf)
             purged = await purge_archived_sources_internal(session_factory=sf)
             if purged > 0:
                 logger.info("Auto-purged %d leftover archived source directories", purged)

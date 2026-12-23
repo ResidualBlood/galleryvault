@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from ..config import get_settings
 from ..logging import log_extra
 from ..observability import measure_duration
 from ..scanners.ehviewer import IMAGE_EXTENSIONS
@@ -15,11 +23,118 @@ from .duplicate_groups import remove_group_copies
 from .storage_usage import safe_stat_size, storage_tracker
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
     from ..db.models import Gallery
 
 logger = logging.getLogger(__name__)
+
+# docs/specs/dedup-series.md §13.4
+DEDUP_DELETE_LOCK_TIMEOUT_S = 30
+DEDUP_DELETE_LOCK_POLL_S = 0.25
+_LOCK_KEY = 0x6776_6465_6C65_7465
+# The holder sits idle while whole archives are verified.
+_LOCK_SERVER_SETTINGS = {"idle_session_timeout": "0"}
+
+
+class LocalDeleteBusy(Exception):
+    """Another deletion held the lock for longer than the wait allows."""
+
+
+class LocalDeleteLockLost(Exception):
+    """The lock is no longer held, so nothing more may be deleted under it."""
+
+
+class DeleteLock:
+    """One held instance of the delete lock, living on its own connection."""
+
+    def __init__(self, connection: AsyncConnection) -> None:
+        self._connection = connection
+        self.released = False
+        self.lost = False
+
+    async def ensure_held(self) -> None:
+        """Ask the server whether this connection still owns the lock."""
+        if self.released or self.lost:
+            raise LocalDeleteLockLost
+        try:
+            held = await self._connection.scalar(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted "
+                    "AND pid = pg_backend_pid() AND objsubid = 1 "
+                    "AND classid::bigint = :high AND objid::bigint = :low"
+                ),
+                {"high": _LOCK_KEY >> 32, "low": _LOCK_KEY & 0xFFFFFFFF},
+            )
+        except Exception as exc:
+            self.lost = True
+            raise LocalDeleteLockLost from exc
+        if not held:
+            self.lost = True
+            raise LocalDeleteLockLost
+
+    async def _release(self) -> None:
+        self.released = True
+        try:
+            await self._connection.execute(
+                text("SELECT pg_advisory_unlock(:key)"), {"key": _LOCK_KEY}
+            )
+        except Exception as exc:  # noqa: BLE001 - closing the session frees it anyway
+            logger.warning("delete lock unlock failed", extra=log_extra(error=str(exc)))
+
+
+# Keyed by the owning task: a child task copies the context but holds nothing.
+_held: ContextVar[tuple[asyncio.Task[Any] | None, DeleteLock] | None] = ContextVar(
+    "gv_local_delete_lock", default=None
+)
+
+
+def _lock_engine() -> AsyncEngine:
+    from ..app.state import app_state
+
+    url = app_state.engine.url if app_state.engine is not None else get_settings().database_url
+    return create_async_engine(
+        url,
+        poolclass=NullPool,
+        isolation_level="AUTOCOMMIT",
+        connect_args={"server_settings": dict(_LOCK_SERVER_SETTINGS)},
+    )
+
+
+@asynccontextmanager
+async def local_delete_lock(
+    *, timeout: float = DEDUP_DELETE_LOCK_TIMEOUT_S
+) -> AsyncIterator[DeleteLock]:
+    """Serialize local deletions across the process and its database (§13.4).
+
+    Re-entrant within one task.  Raises :class:`LocalDeleteBusy` after ``timeout``.
+    """
+    task = asyncio.current_task()
+    holder = _held.get()
+    if holder is not None and holder[0] is task and not holder[1].released:
+        yield holder[1]
+        return
+
+    engine = _lock_engine()
+    try:
+        async with engine.connect() as connection:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while not await connection.scalar(
+                text("SELECT pg_try_advisory_lock(:key)"), {"key": _LOCK_KEY}
+            ):
+                if loop.time() >= deadline:
+                    raise LocalDeleteBusy
+                await asyncio.sleep(DEDUP_DELETE_LOCK_POLL_S)
+            lock = DeleteLock(connection)
+            token = _held.set((task, lock))
+            try:
+                yield lock
+            finally:
+                _held.reset(token)
+                await lock._release()
+    finally:
+        await engine.dispose()
 
 
 def in_scan_roots(path: Path, roots: list[str]) -> bool:
@@ -257,7 +372,34 @@ async def delete_galleries_local(
     Phase 3: Perform disk I/O outside of the DB write transaction; log failures.
     Phase 4: Finalize multi-copy staged items if any copy failed disk deletion.
     """
-    from contextlib import asynccontextmanager
+    async with local_delete_lock() as lock:
+        return await _delete_galleries_locked(
+            lock,
+            gallery_ids,
+            galleries,
+            session=session,
+            session_factory=session_factory,
+            scan_roots=scan_roots,
+            delete_files=delete_files,
+            delete_all_copies=delete_all_copies,
+            delete_fn=delete_fn,
+            trash=trash,
+        )
+
+
+async def _delete_galleries_locked(
+    lock: DeleteLock,
+    gallery_ids: list[int] | list[Gallery] | AsyncSession,
+    galleries: list[Gallery] | list[int] | None,
+    *,
+    session: AsyncSession | None,
+    session_factory: Callable[[], Any] | None,
+    scan_roots: list[str] | None,
+    delete_files: bool,
+    delete_all_copies: bool,
+    delete_fn: Callable[[Path], bool] | None,
+    trash: bool | None,
+) -> list[dict]:
     from datetime import UTC, datetime
 
     from sqlalchemy import select
@@ -445,6 +587,14 @@ async def delete_galleries_local(
 
             for target in targets:
                 if str(target) in failed_paths:
+                    continue
+                try:
+                    await lock.ensure_held()
+                except LocalDeleteLockLost:
+                    logger.error(
+                        "delete lock lost; file kept", extra=log_extra(path=str(target))
+                    )
+                    failed_paths.append(str(target))
                     continue
                 try:
                     if _deleter(target):
