@@ -102,7 +102,24 @@
     },
     "filterLabel": "按状态筛选",
     "emptyBody": "检测会遍历收藏夹中的画廊，找出在 ExHentai 换了新 gid 的本地副本。",
-    "listCount": "显示 {n} / 共 {total} 条"
+    "listCount": "显示 {n} / 共 {total} 条",
+    "errors": {
+      "rawToggle": "查看原始信息",
+      "ambiguousSummary": "匹配到 {n} 本本地画廊，无法自动替换",
+      "ambiguousGuidance": "请核对新旧 GID 与标题后点击「仍要更新此条」或忽略。",
+      "parseSummary": "站点页面解析失败",
+      "parseGuidance": "请检查 E-Hentai Cookie 状态或稍后重试。",
+      "finalizeSummary": "新版入库收尾失败（将自动重试）",
+      "finalizeGuidance": "请确认磁盘空间与目录权限正常，或手动点击重试。",
+      "rateLimitSummary": "触发 E-Hentai 限流或临时封禁",
+      "rateLimitGuidance": "请等待冷却后再重试，避免短时间频繁请求。",
+      "networkSummary": "网络连接超时或中断",
+      "networkGuidance": "请检查网络或代理连通性后重试。",
+      "goneSummary": "目标画廊已被删除或不可访问",
+      "goneGuidance": "可勾选后忽略或删除此更新记录。",
+      "genericSummary": "更新处理失败",
+      "genericGuidance": "可展开查看原始信息并尝试重试。"
+    }
   },
   "duplicates": {
     "persisted": "上次扫描结果已持久化，重启后仍保留；需要最新数据时请重新扫描。",

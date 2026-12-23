@@ -35,6 +35,7 @@ import { formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
 import GalleryThumb from "@/views/updates/components/GalleryThumb.vue";
 import ConfirmDialog from "@/views/updates/components/ConfirmDialog.vue";
+import { formatUpdateError } from "@/views/updates/errorFormat";
 import { ensureMaintenanceMessages } from "@/views/updates/i18n";
 
 ensureMaintenanceMessages();
@@ -111,6 +112,10 @@ const pageSizeChoices = computed(() => {
   const values = new Set<number>([settings.pageSize, 24, 48, 96]);
   return [...values].filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
 });
+
+function localizedError(message: string) {
+  return formatUpdateError(message, t);
+}
 
 function statusLabel(value: string): string {
   const key = `maintenance.updates.state.${value}`;
@@ -578,9 +583,23 @@ onBeforeUnmount(() => poller.stop());
                 >
                   {{ t("maintenance.updates.action.retry") }}
                 </Button>
-                <p v-if="item.error_message" class="updates__row-error">
-                  {{ item.error_message }}
-                </p>
+                <div
+                  v-if="item.error_message"
+                  class="updates__row-error-box"
+                  :title="item.error_message"
+                  data-testid="updates-row-error"
+                >
+                  <p class="updates__row-error">
+                    {{ localizedError(item.error_message).summary }}
+                  </p>
+                  <p class="updates__row-guidance">
+                    {{ localizedError(item.error_message).guidance }}
+                  </p>
+                  <details class="updates__row-raw">
+                    <summary>{{ t("maintenance.updates.errors.rawToggle") }}</summary>
+                    <code>{{ localizedError(item.error_message).raw }}</code>
+                  </details>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -868,11 +887,48 @@ onBeforeUnmount(() => poller.stop());
   margin-inline-start: var(--gv-space-1);
 }
 
+.updates__row-error-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--gv-space-1);
+  max-width: 280px;
+  white-space: normal;
+}
+
 .updates__row-error {
-  margin: var(--gv-space-1) 0 0;
+  margin: 0;
   color: var(--gv-color-error);
+  font: var(--gv-type-label-small);
+  white-space: normal;
+}
+
+.updates__row-guidance {
+  margin: 0;
+  color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
   white-space: normal;
+}
+
+.updates__row-raw {
+  margin-top: 2px;
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-small);
+}
+
+.updates__row-raw summary {
+  cursor: pointer;
+  color: var(--gv-color-primary-text);
+}
+
+.updates__row-raw code {
+  display: block;
+  margin-top: var(--gv-space-1);
+  padding: var(--gv-space-1) var(--gv-space-2);
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-surface-container-low);
+  color: var(--gv-color-on-surface-variant);
+  word-break: break-all;
 }
 
 .updates__footer {

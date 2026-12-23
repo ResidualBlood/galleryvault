@@ -102,7 +102,24 @@
     },
     "filterLabel": "Filter by status",
     "emptyBody": "Scanning walks your watched galleries and finds local copies that were re-uploaded with a new gid on ExHentai.",
-    "listCount": "Showing {n} of {total}"
+    "listCount": "Showing {n} of {total}",
+    "errors": {
+      "rawToggle": "Raw details",
+      "ambiguousSummary": "Matched {n} local galleries; cannot auto-replace",
+      "ambiguousGuidance": "Verify the old/new GID and title, then click \"Update this row anyway\" or ignore.",
+      "parseSummary": "Site page parse failed",
+      "parseGuidance": "Check your E-Hentai cookie status and try again.",
+      "finalizeSummary": "Finalize step failed (will retry automatically)",
+      "finalizeGuidance": "Check disk space and permissions, or click retry.",
+      "rateLimitSummary": "E-Hentai rate limit or temporary ban",
+      "rateLimitGuidance": "Wait for the cooldown before retrying.",
+      "networkSummary": "Network timeout or connection error",
+      "networkGuidance": "Check network or proxy connectivity and retry.",
+      "goneSummary": "Target gallery was removed or is unavailable",
+      "goneGuidance": "You can ignore or delete this update record.",
+      "genericSummary": "Update failed",
+      "genericGuidance": "Expand raw details and try again."
+    }
   },
   "duplicates": {
     "persisted": "The last scan result is persisted and survives a restart; rescan when you need fresh data.",
