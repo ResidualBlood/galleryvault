@@ -285,7 +285,7 @@ async def list_series_tombstones(
         {
             "id": t.id,
             "match_key": t.match_key,
-            "member_gallery_ids": list(t.member_gallery_ids),
+            "member_gids": list(t.member_gids),
             "deleted_at": t.deleted_at.isoformat(),
         }
         for t in rows

@@ -15,8 +15,10 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.app.routers.series import (
+    SeriesCloudItemsRequest,
     SeriesCreateRequest,
     SeriesItemsRequest,
+    add_series_cloud_items,
     add_series_items,
     create_series,
     delete_series,
@@ -117,6 +119,7 @@ def stored(series_id: int, members: dict[int, str], **kw) -> StoredSeries:
         name_manual=kw.get("name_manual", False),
         members=members,
         cloud=kw.get("cloud", set()),
+        manual_cloud=kw.get("manual_cloud", set()),
     )
 
 
@@ -126,6 +129,10 @@ def placed(plan) -> dict[int | None, list[int]]:
 
 def clusters_of(*feats):
     return cluster_series(feats)[0]
+
+
+def cloud_feat(gid: int, title: str) -> GalleryFeatures:
+    return GalleryFeatures(None, gid=gid, title=title, is_local=False)
 
 
 def test_a_manual_member_pins_only_itself() -> None:
@@ -147,14 +154,14 @@ def test_a_manual_member_pins_only_itself() -> None:
     assert plan.kept_manual == 1
 
 
-def test_a_removed_member_stays_out_of_that_series_only() -> None:
+def test_a_removed_gid_stays_out_of_that_series_only() -> None:
     clusters = clusters_of(harbor(1, 1), harbor(2, 2), harbor(3, 3))
     series = stored(7, {1: "auto", 2: "auto"})
 
-    plan = plan_series(clusters, [series], SeriesDecisions(removed={(7, 3)}))
+    plan = plan_series(clusters, [series], SeriesDecisions(removed={(7, 1003)}))
     assert placed(plan) == {7: [1, 2]}
 
-    elsewhere = plan_series(clusters, [series], SeriesDecisions(removed={(99, 3)}))
+    elsewhere = plan_series(clusters, [series], SeriesDecisions(removed={(99, 1003)}))
     assert placed(elsewhere) == {7: [1, 2, 3]}
 
 
@@ -165,7 +172,7 @@ def test_a_series_emptied_by_hand_is_kept_so_the_removals_survive() -> None:
     emptied = stored(7, {})
 
     plan = plan_series(
-        clusters, [emptied], SeriesDecisions(removed={(7, 1), (7, 2)})
+        clusters, [emptied], SeriesDecisions(removed={(7, 1001), (7, 1002)})
     )
 
     assert plan.drop == []
@@ -174,51 +181,30 @@ def test_a_series_emptied_by_hand_is_kept_so_the_removals_survive() -> None:
 
 
 @pytest.mark.parametrize(
-    ("key", "members"),
+    ("kw", "members_", "decisions"),
     [
-        ("s::alpha::quietharbor", frozenset()),
-        ("s::alpha::renamed", frozenset({1, 2, 3})),
+        ({"name_manual": True}, {1: "auto", 2: "auto"}, SeriesDecisions()),
+        ({}, {1: "auto", 2: "auto", 9: "manual"}, SeriesDecisions()),
+        ({}, {1: "auto", 2: "auto"}, SeriesDecisions(removed={(7, 1003)})),
     ],
-    ids=["same key", "subset of the deleted members"],
+    ids=["renamed", "holds a manual member", "holds a removal"],
 )
-def test_a_deleted_series_is_not_rebuilt(key, members) -> None:
-    clusters = clusters_of(harbor(1, 1), harbor(2, 2))
-
-    plan = plan_series(clusters, [], SeriesDecisions(tombstones=[(key, members)]))
-
-    assert plan.writes == []
-    assert plan.skipped_tombstoned == 1
-
-
-def test_an_unrelated_tombstone_does_not_block_a_cloud_only_series() -> None:
-    cloud = [
-        GalleryFeatures(
-            None, gid=gid, title=f"[Alpha] Quiet Harbor {gid}", is_local=False
-        )
-        for gid in (1, 2)
-    ]
-
-    plan = plan_series(
-        cluster_series(cloud)[0],
-        [],
-        SeriesDecisions(tombstones=[("s::beta::other", frozenset({5, 6}))]),
-    )
-
-    assert [w.cloud for w in plan.writes] == [[1, 2]]
-
-
-def test_a_renamed_series_that_disperses_keeps_its_key_and_members() -> None:
-    renamed = stored(7, {1: "auto", 2: "auto"}, name="My Name", name_manual=True)
-
-    plan = plan_series([], [renamed], SeriesDecisions())
+def test_a_series_the_user_touched_keeps_key_and_members(kw, members_, decisions) -> None:
+    plan = plan_series([], [stored(7, members_, **kw)], decisions)
 
     assert plan.drop == []
-    assert [(w.series_id, w.match_key, w.name, w.local) for w in plan.writes] == [
-        (7, "s::alpha::quietharbor", None, [1, 2])
+    assert [(w.series_id, w.match_key, w.local) for w in plan.writes] == [
+        (7, "s::alpha::quietharbor", [1, 2])
     ]
 
 
-def test_a_dispersed_renamed_series_gives_up_members_placed_elsewhere() -> None:
+def test_an_untouched_series_that_disperses_is_dropped() -> None:
+    plan = plan_series([], [stored(7, {1: "auto", 2: "auto"})], SeriesDecisions())
+
+    assert (plan.writes, plan.drop) == ([], [7])
+
+
+def test_a_dispersed_touched_series_gives_up_members_placed_elsewhere() -> None:
     renamed = stored(7, {1: "auto", 5: "auto"}, name_manual=True, match_key="s::x::gone")
     clusters = clusters_of(harbor(1, 1), harbor(2, 2), harbor(3, 3))
     other = stored(8, {2: "auto", 3: "auto"})
@@ -228,12 +214,101 @@ def test_a_dispersed_renamed_series_gives_up_members_placed_elsewhere() -> None:
     assert placed(plan) == {8: [1, 2, 3], 7: [5]}
 
 
-def test_cloud_exclusions_are_respected() -> None:
-    cloud = GalleryFeatures(None, gid=55, title="[Alpha] Quiet Harbor 3", is_local=False)
-    clusters = clusters_of(harbor(1, 1), harbor(2, 2), cloud)
+def test_a_touched_series_keeps_its_members_over_a_namesake_cluster() -> None:
+    renamed = stored(7, {8: "auto", 9: "auto"}, name_manual=True)
+
+    plan = plan_series(clusters_of(harbor(1, 1), harbor(2, 2)), [renamed], SeriesDecisions())
+
+    assert [(w.series_id, w.match_key, w.local) for w in plan.writes] == [
+        (None, "s::alpha::quietharbor::2", [1, 2]),
+        (7, "s::alpha::quietharbor", [8, 9]),
+    ]
+
+
+def test_equal_overlap_goes_to_the_lowest_series_id() -> None:
+    clusters = clusters_of(harbor(1, 1), harbor(2, 2))
 
     plan = plan_series(
-        clusters, [stored(7, {1: "auto"})], SeriesDecisions(cloud_excluded={(7, 55)})
+        clusters,
+        [stored(8, {2: "auto"}, name_manual=True), stored(7, {1: "auto"})],
+        SeriesDecisions(),
+    )
+
+    assert placed(plan)[7] == [1, 2]
+
+
+def test_a_manual_cloud_member_stays_put_and_is_not_offered_elsewhere() -> None:
+    clusters = clusters_of(
+        harbor(1, 1), harbor(2, 2), cloud_feat(55, "[Alpha] Quiet Harbor 3")
+    )
+    holder = stored(8, {}, match_key="s::beta::other", manual_cloud={55})
+
+    plan = plan_series(clusters, [stored(7, {1: "auto"}), holder], SeriesDecisions())
+
+    assert [(w.series_id, w.cloud) for w in plan.writes if w.cloud] == []
+    assert plan.drop == []
+    assert plan.kept_manual == 1
+
+
+def test_a_downloaded_cloud_member_still_counts_for_its_series() -> None:
+    plan = plan_series(
+        clusters_of(harbor(1, 1), harbor(2, 2)),
+        [stored(7, {}, match_key="s::alpha::oldkey", cloud={1001, 1002})],
+        SeriesDecisions(),
+    )
+
+    assert placed(plan) == {7: [1, 2]}
+
+
+@pytest.mark.parametrize(
+    ("key", "gids", "blocked"),
+    [
+        ("s::alpha::quietharbor", {1001}, True),
+        ("s::alpha::quietharbor::2", {1001}, True),
+        ("s::alpha::renamed", {1001, 1002}, True),
+        ("s::alpha::renamed", {1001}, False),
+        ("s::alpha::quietharbor", {5001, 5002}, False),
+        ("s::alpha::quietharbor", set(), False),
+    ],
+    ids=[
+        "same key, shares a member",
+        "same key behind a collision suffix",
+        "mostly deleted members",
+        "new key, a third of the members",
+        "same key, no member in common",
+        "empty tombstone",
+    ],
+)
+def test_tombstones_block_by_members(key, gids, blocked) -> None:
+    clusters = clusters_of(harbor(1, 1), harbor(2, 2), harbor(3, 3))
+
+    plan = plan_series(
+        clusters, [], SeriesDecisions(tombstones=[(key, frozenset(gids))])
+    )
+
+    assert (plan.writes == []) is blocked
+    assert plan.skipped_tombstoned == int(blocked)
+
+
+def test_a_tombstone_does_not_block_an_unrelated_cloud_only_series() -> None:
+    cloud = [cloud_feat(gid, f"[Alpha] Quiet Harbor {gid}") for gid in (1, 2)]
+
+    plan = plan_series(
+        cluster_series(cloud)[0],
+        [],
+        SeriesDecisions(tombstones=[("s::alpha::quietharbor", frozenset({5, 6}))]),
+    )
+
+    assert [w.cloud for w in plan.writes] == [[1, 2]]
+
+
+def test_a_removed_cloud_member_is_not_offered_again() -> None:
+    clusters = clusters_of(
+        harbor(1, 1), harbor(2, 2), cloud_feat(55, "[Alpha] Quiet Harbor 3")
+    )
+
+    plan = plan_series(
+        clusters, [stored(7, {1: "auto"})], SeriesDecisions(removed={(7, 55)})
     )
 
     assert [w.cloud for w in plan.writes] == [[]]
@@ -372,12 +447,12 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
             name_manual=True,
         )
         # Hand-made series holding galleries that would otherwise cluster, plus
-        # a cloud member that has since been downloaded.
+        # a cloud member.
         hand_made = await add_series(
             factory, "My Shelf", None, {g[6]: "manual", g[9]: "manual"}, name_manual=True
         )
         async with factory() as session, session.begin():
-            session.add(SeriesCloudItem(series_id=hand_made, gid=1001))
+            session.add(SeriesCloudItem(series_id=hand_made, gid=7001))
             session.add(SeriesExclusion(gallery_id=g[8]))
         before = await snapshot(factory)
 
@@ -462,10 +537,13 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
         stats = await rebuild_series_groups(factory)
         assert await snapshot(factory) == {}
         assert stats["skipped_tombstoned"] == 1
+        g |= await add_galleries(factory, {4: "[Alpha] Quiet Harbor 4"})
+        await rebuild_series_groups(factory)
+        assert await snapshot(factory) == {}
 
         listed = await call(factory, list_series_tombstones)
-        assert [(t["match_key"], t["member_gallery_ids"]) for t in listed] == [
-            ("s::alpha::quietharbor", [g[1], g[2], g[3]])
+        assert [(t["match_key"], t["member_gids"]) for t in listed] == [
+            ("s::alpha::quietharbor", [1001, 1002, 1003])
         ]
         assert listed[0]["deleted_at"]
         undone = await call(factory, delete_series_tombstone, listed[0]["id"])
@@ -663,6 +741,118 @@ async def test_cloud_members_and_key_reuse() -> None:
         assert state["[Alpha] Quiet Harbor"][1] == "s::alpha::quietharbor"
         assert state["[Alpha] Quiet Harbor"][3] == [2]
         assert stats["created"] == 0 and stats["merged"] == 2
+
+
+async def favourite(factory, *gids: int, title: str = "[Alpha] Quiet Harbor") -> None:
+    async with factory() as session, session.begin():
+        session.add_all(
+            FavoriteItem(
+                gid=gid, favcat=0, title=f"{title} {gid}", url=f"u{gid}", token="t"
+            )
+            for gid in gids
+        )
+
+
+async def cloud_rows(factory) -> set[tuple[int, int, str]]:
+    async with factory() as session:
+        rows = (await session.scalars(select(SeriesCloudItem))).all()
+    return {(r.series_id, r.gid, r.source) for r in rows}
+
+
+@pytest.mark.asyncio
+async def test_hand_added_cloud_members_survive_and_follow_the_download() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await favourite(factory, 2001, title="Amber Meadow")
+        # Two namesakes: without the shelf's claim on 2002 they would cluster.
+        await favourite(factory, 2002, 2003, title="[Gamma] Paper Lantern")
+        await rebuild_series_groups(factory)
+        auto = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        shelf = (await call(factory, create_series, SeriesCreateRequest(name="Shelf")))["id"]
+        for series_id, gid in ((auto, 2001), (shelf, 2002)):
+            await call(
+                factory, add_series_cloud_items, series_id, SeriesCloudItemsRequest(gids=[gid])
+            )
+
+        # The pair clustered before one of them was put on the shelf.
+        stats = await rebuild_series_groups(factory)
+        assert stats["kept_manual"] == 1
+        assert await cloud_rows(factory) == {(auto, 2001, "manual"), (shelf, 2002, "manual")}
+        async with factory() as session:
+            page = await list_series(
+                page=1, page_size=25, show_all=1, tags_limit=None, session=session
+            )
+        assert {
+            (item["id"], m["gid"]): m["source"]
+            for item in page["items"]
+            for m in item["galleries"]
+        } == {(auto, 1001): "auto", (auto, 1002): "auto", (auto, 2001): "manual", (shelf, 2002): "manual"}
+
+        # Both get downloaded; the next rebuild turns them into local members.
+        g |= await add_galleries(factory, {1001: "Downloaded One", 1002: "Downloaded Two"})
+        await rebuild_series_groups(factory)
+
+        assert await cloud_rows(factory) == set()
+        state = await snapshot(factory)
+        assert state["[Alpha] Quiet Harbor"][2] == {
+            g[1]: "auto",
+            g[2]: "auto",
+            g[1001]: "manual",
+        }
+        assert state["Shelf"][2] == {g[1002]: "manual"}
+
+
+@pytest.mark.asyncio
+async def test_a_cloud_member_that_cannot_be_converted_is_left_alone() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(factory, {1001: "Downloaded", 1002: "File Gone"})
+        first = await add_series(factory, "First", None, {g[1001]: "manual"})
+        second = await add_series(factory, "Second", None, {})
+        async with factory() as session, session.begin():
+            (await session.get(Gallery, g[1002])).expunged = True
+            session.add_all(
+                [
+                    SeriesCloudItem(series_id=first, gid=2001, source="manual"),
+                    SeriesCloudItem(series_id=second, gid=2001, source="manual"),
+                    SeriesCloudItem(series_id=second, gid=2002, source="manual"),
+                ]
+            )
+
+        await rebuild_series_groups(factory)
+
+        # The gallery can sit in one series: the other keeps its cloud entry, and
+        # a row whose files are gone is not a local gallery to convert to.
+        assert await cloud_rows(factory) == {(second, 2001, "manual"), (second, 2002, "manual")}
+        assert (await snapshot(factory))["First"][2] == {g[1001]: "manual"}
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_series_leaves_its_namesakes_alone() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        await favourite(factory, 3)
+        await rebuild_series_groups(factory)
+        await call(factory, delete_series, series_id)
+        listed = await call(factory, list_series_tombstones)
+        assert listed[0]["member_gids"] == [3, 1001, 1002]
+
+        # Same key, none of the same works.
+        async with factory() as session, session.begin():
+            for gallery_id in g.values():
+                (await session.get(Gallery, gallery_id)).trashed = True
+            await session.execute(text("DELETE FROM favorite_items"))
+        h = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (8, 9)}
+        )
+        await rebuild_series_groups(factory)
+
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(h.values())
 
 
 @pytest.mark.asyncio

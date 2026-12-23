@@ -305,7 +305,7 @@ async def test_series_repository_statements_on_the_database() -> None:
             }
 
             assert await repo.remove_items(row.id, [g[1], 999_999]) == 1
-            assert await repo.get_item_removals() == {(row.id, g[1])}
+            assert await repo.get_removals() == {(row.id, 1001)}
             assert (await session.scalars(select(SeriesExclusion))).all() == []
             assert [c.id for c in await repo.get_rebuild_candidate_galleries()] == [
                 g[1],
@@ -635,19 +635,20 @@ async def test_series_repository_cloud_methods_on_the_database() -> None:
                 FavoriteItem(
                     gid=gid, favcat=0, title=f"Favourite {gid}", url=f"u{gid}", token="t"
                 )
-                for gid in (1001, 2002)
+                for gid in (1001, 2002, 3003)
             )
             repo = SeriesRepository(session)
             row = await repo.create("Cloud", match_key="s::konata::lucky")
 
-            assert await repo.add_cloud_items(row.id, [2002, 1001, 1001]) == 2
-            assert await repo.add_cloud_items(row.id, [2002]) == 1
-            assert await repo.get_auto_series_cloud_gids([row.id]) == {
-                row.id: {1001, 2002}
+            await repo.insert_cloud_items([{"series_id": row.id, "gid": 1001}])
+            assert (await repo.add_cloud_items_flow(row.id, [2002]))["added_cloud"] == 1
+            assert await repo.get_auto_series_cloud([row.id]) == {
+                row.id: {1001: "auto", 2002: "manual"}
             }
-            # gid 1001 has a local gallery, so the rebuild only sees it as local.
+            # gid 1001 has a local gallery, so the rebuild only sees it as local;
+            # 2002 was added by hand, so it stays with its series.
             candidates = await repo.get_rebuild_candidate_cloud_items()
-            assert [c["gid"] for c in candidates] == [2002]
+            assert [c["gid"] for c in candidates] == [3003]
 
 
 @pytest.mark.asyncio

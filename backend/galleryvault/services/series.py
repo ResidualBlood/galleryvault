@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
@@ -499,18 +499,18 @@ class StoredSeries:
     name_manual: bool
     #: gallery id -> "auto" | "manual"
     members: dict[int, str] = field(default_factory=dict)
+    #: gids of automatic and of hand-added cloud members
     cloud: set[int] = field(default_factory=set)
+    manual_cloud: set[int] = field(default_factory=set)
 
 
 @dataclass
 class SeriesDecisions:
     """What the user decided by hand (docs/specs/dedup-series.md §6.2)."""
 
-    #: (series id, gallery id) taken out of that series
+    #: (series id, gid) taken out of that series
     removed: set[tuple[int, int]] = field(default_factory=set)
-    #: (series id, gid) cloud items taken out of that series
-    cloud_excluded: set[tuple[int, int]] = field(default_factory=set)
-    #: (match key, member gallery ids) of deleted automatic series
+    #: (match key, member gids) of deleted automatic series
     tombstones: list[tuple[str, frozenset[int]]] = field(default_factory=list)
 
 
@@ -534,32 +534,65 @@ class SeriesPlan:
     skipped_tombstoned: int = 0
 
 
+# The suffix a rebuild adds when two series would get the same key.
+_KEY_SUFFIX_RE = re.compile(r"^(s::.*::.*)::\d+$")
+
+
+def _tombstoned(
+    key: str, gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
+) -> bool:
+    """Whether a cluster is a deleted series come back (§6.2)."""
+    base = _KEY_SUFFIX_RE.sub(r"\1", key)
+    return any(
+        (shared := len(gids & gone))
+        and (_KEY_SUFFIX_RE.sub(r"\1", old_key) == base or 2 * shared > len(gids))
+        for old_key, gone in tombstones
+    )
+
+
 def plan_series(
     clusters: list[list[GalleryFeatures]],
     stored: list[StoredSeries],
     decisions: SeriesDecisions,
+    local_by_gid: Mapping[int, int] | None = None,
 ) -> SeriesPlan:
     """Reconcile fresh clusters with the stored automatic series.
 
     Hand-made series are not passed in, so nothing here can touch them.
+    ``local_by_gid`` names the library gallery of each gid the rebuild may
+    place, clustered or not.
     """
     stored = sorted(stored, key=lambda s: s.id)
+    local_by_gid = local_by_gid or {}
     # A hand-added member is fixed where it is and says nothing about where the
     # rest of its cluster belongs.
     pinned = {g for s in stored for g, source in s.members.items() if source == "manual"}
+    pinned_cloud = {gid for s in stored for gid in s.manual_cloud}
     auto = {s.id: s.members.keys() - pinned for s in stored}
     removed: dict[int, set[int]] = defaultdict(set)
-    for series_id, gallery_id in decisions.removed:
-        removed[series_id].add(gallery_id)
-    local_ids = [
-        {f.local_id for f in members if f.local_id is not None} - pinned
+    for series_id, gid in decisions.removed:
+        removed[series_id].add(gid)
+
+    gids = [{f.gid for f in members if f.gid is not None} for members in clusters]
+    #: per cluster, gallery id -> gid of the members free to be placed
+    local = [
+        {
+            f.local_id: f.gid
+            for f in members
+            if f.local_id is not None and f.local_id not in pinned
+        }
         for members in clusters
     ]
-    cloud_gids = [
+    cloud = [
         {f.gid for f in members if f.local_id is None and f.gid is not None}
+        - pinned_cloud
         for members in clusters
     ]
     keys = [compute_cluster_match_key(members) for members in clusters]
+
+    def overlap(i: int, s: StoredSeries) -> int:
+        # Cloud members are matched by gid so a downloaded one still counts.
+        return len(local[i].keys() & auto[s.id]) + len(gids[i] & s.cloud)
 
     #: cluster index -> series id
     target: dict[int, int] = {}
@@ -570,100 +603,96 @@ def plan_series(
             target[i] = series_id
             taken.add(series_id)
 
-    # The largest overlap of automatic members, then the same match key.
     overlaps = sorted(
-        (-overlap, not s.name_manual, s.id, i)
+        (-count, s.id, i)
         for i in range(len(clusters))
         for s in stored
-        if (overlap := len(local_ids[i] & auto[s.id]) + len(cloud_gids[i] & s.cloud))
+        if (count := overlap(i, s))
     )
-    for *_, series_id, i in overlaps:
+    for _, series_id, i in overlaps:
         claim(i, series_id)
-    for i in range(len(clusters)):
-        for s in stored:
-            if s.match_key == keys[i]:
-                claim(i, s.id)
-    # A series emptied by hand still owns the galleries taken out of it.
-    for i in range(len(clusters)):
-        for s in stored:
-            if not s.members and local_ids[i] and local_ids[i] <= removed[s.id]:
-                claim(i, s.id)
 
-    plan = SeriesPlan(kept_manual=len(pinned))
-    assigned: dict[int, list[int]] = defaultdict(list)
-    for i in sorted(target):
-        assigned[target[i]].append(i)
+    #: series the user renamed, added to or removed from are never dropped
+    touched = {
+        s.id
+        for s in stored
+        if s.name_manual
+        or removed[s.id]
+        or s.manual_cloud
+        or "manual" in s.members.values()
+    }
+    plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
+    skipped: set[int] = set()
+    for i in range(len(clusters)):
+        if i in target:
+            continue
+        if _tombstoned(keys[i], gids[i], decisions.tombstones):
+            skipped.add(i)
+            continue
+        for s in stored:
+            # A touched series that still has members of its own is not handed
+            # an unrelated namesake, which would push those members out.
+            if s.match_key == keys[i] and not (s.id in touched and (auto[s.id] or s.cloud)):
+                claim(i, s.id)
+    plan.skipped_tombstoned = len(skipped)
+    cluster_of = {series_id: i for i, series_id in target.items()}
 
-    #: (order of first cluster, write, match key still to be made unique)
-    pending: list[tuple[int, SeriesWrite, str]] = []
+    #: (order of the cluster, write); match keys are made unique afterwards
+    pending: list[tuple[int, SeriesWrite]] = []
     used_keys: set[str] = set()
-    #: renamed series nothing claims; they keep what no other series takes
     dispersed: list[StoredSeries] = []
     for s in stored:
-        found = assigned.get(s.id, [])
-        local = sorted({g for i in found for g in local_ids[i]} - removed[s.id])
-        cloud = sorted(
-            gid
-            for gid in {g for i in found for g in cloud_gids[i]}
-            if (s.id, gid) not in decisions.cloud_excluded
-        )
-        # Dropping the row would cascade the removal records away.
-        holds_decisions = bool(removed[s.id]) or "manual" in s.members.values()
-        if found and (local or cloud):
-            primary = max(
-                found,
-                key=lambda i: len(local_ids[i] & auto[s.id]) + len(cloud_gids[i] & s.cloud),
-            )
-            name = None if s.name_manual else determine_group_name(clusters[primary])
-            write = SeriesWrite(s.id, keys[primary], name, local, cloud)
-            pending.append((primary, write, keys[primary]))
-        elif s.name_manual:
+        i = cluster_of.get(s.id)
+        if i is not None:
+            members = sorted(g for g, gid in local[i].items() if gid not in removed[s.id])
+            members_cloud = sorted(cloud[i] - removed[s.id])
+            if members or members_cloud:
+                name = None if s.name_manual else determine_group_name(clusters[i])
+                write = SeriesWrite(s.id, keys[i], name, members, members_cloud)
+                pending.append((i, write))
+                continue
+        if s.id in touched:
             dispersed.append(s)
-            used_keys.add(s.match_key)
-        elif holds_decisions:
-            plan.writes.append(SeriesWrite(s.id, s.match_key, None))
             used_keys.add(s.match_key)
         else:
             plan.drop.append(s.id)
 
     for i, members in enumerate(clusters):
-        if i in target:
-            continue
-        # Cloud items have no gallery id, so only local members can prove a
-        # cluster is part of a deleted series.
-        if any(
-            keys[i] == key or (local_ids[i] and local_ids[i] <= gone)
-            for key, gone in decisions.tombstones
-        ):
-            plan.skipped_tombstoned += 1
-            continue
-        if len(local_ids[i]) + len(cloud_gids[i]) < 2:
+        if i in target or i in skipped or len(local[i]) + len(cloud[i]) < 2:
             continue
         write = SeriesWrite(
-            None,
-            keys[i],
-            determine_group_name(members),
-            sorted(local_ids[i]),
-            sorted(cloud_gids[i]),
+            None, keys[i], determine_group_name(members), sorted(local[i]), sorted(cloud[i])
         )
-        pending.append((i, write, keys[i]))
+        pending.append((i, write))
 
-    for _, write, base_key in sorted(pending, key=lambda item: item[0]):
-        suffix = 2
+    for _, write in sorted(pending, key=lambda item: item[0]):
+        base_key, suffix = write.match_key, 2
         while write.match_key in used_keys:
             write.match_key = f"{base_key}::{suffix}"
             suffix += 1
         used_keys.add(write.match_key)
         plan.writes.append(write)
 
+    # A touched series whose cluster is gone keeps the members nothing else took.
     placed_local = {g for w in plan.writes for g in w.local}
     placed_cloud = {gid for w in plan.writes for gid in w.cloud}
     for s in dispersed:
-        local = sorted(auto[s.id] - placed_local - removed[s.id])
-        cloud = sorted(
-            gid for gid in s.cloud - placed_cloud if (s.id, gid) not in decisions.cloud_excluded
+        members = set(auto[s.id])
+        members_cloud = set()
+        for gid in s.cloud - placed_cloud - pinned_cloud - removed[s.id]:
+            if gid in local_by_gid:
+                members.add(local_by_gid[gid])
+            else:
+                members_cloud.add(gid)
+        plan.writes.append(
+            SeriesWrite(
+                s.id,
+                s.match_key,
+                None,
+                sorted(members - placed_local - pinned),
+                sorted(members_cloud),
+            )
         )
-        plan.writes.append(SeriesWrite(s.id, s.match_key, None, local, cloud))
     return plan
 
 
@@ -730,23 +759,23 @@ async def rebuild_series_groups(
         async with session_factory() as session:
             repo = SeriesRepository(session)
             await repo.lock_for_rebuild()
+            await repo.convert_downloaded_cloud_members()
             stored = await _load_auto_series(repo)
             decisions = SeriesDecisions(
-                removed=await repo.get_item_removals(),
-                cloud_excluded={
-                    (series_id, gid)
-                    for series_id, gids in (await repo.get_series_cloud_exclusions()).items()
-                    for gid in gids
-                },
+                removed=await repo.get_removals(),
                 tombstones=[
-                    (t.match_key, frozenset(t.member_gallery_ids))
+                    (t.match_key, frozenset(t.member_gids))
                     for t in await repo.list_tombstones()
                 ],
             )
-            clusters, blocked = cluster_series(
-                await _load_features(repo), await repo.get_version_pairs()
-            )
-            plan = plan_series(clusters, stored, decisions)
+            features = await _load_features(repo)
+            clusters, blocked = cluster_series(features, await repo.get_version_pairs())
+            local_by_gid = {
+                f.gid: f.local_id
+                for f in features
+                if f.local_id is not None and f.gid is not None
+            }
+            plan = plan_series(clusters, stored, decisions, local_by_gid)
             created, merged = await _apply_plan(repo, plan, [s.id for s in stored])
             await session.commit()
 
@@ -774,7 +803,7 @@ async def _load_auto_series(repo: SeriesRepository) -> list[StoredSeries]:
     rows = await repo.get_auto_series()
     series_ids = [s.id for s in rows]
     members = await repo.get_auto_series_members(series_ids)
-    cloud = await repo.get_auto_series_cloud_gids(series_ids)
+    cloud = await repo.get_auto_series_cloud(series_ids)
     return [
         StoredSeries(
             id=s.id,
@@ -782,7 +811,8 @@ async def _load_auto_series(repo: SeriesRepository) -> list[StoredSeries]:
             name=s.name,
             name_manual=s.name_manual,
             members=members.get(s.id, {}),
-            cloud=cloud.get(s.id, set()),
+            cloud={g for g, src in cloud.get(s.id, {}).items() if src != "manual"},
+            manual_cloud={g for g, src in cloud.get(s.id, {}).items() if src == "manual"},
         )
         for s in rows
     ]
