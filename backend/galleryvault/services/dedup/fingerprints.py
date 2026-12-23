@@ -7,6 +7,7 @@ their directory, folders file by file.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -16,7 +17,8 @@ import time
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -62,6 +64,26 @@ _CHUNK = 1 << 20
 DEDUP_ERROR_RETRY_SECONDS = 3600
 #: ``error`` values that are tried again; ``no_pages`` only changes with a scan.
 _RETRIED_ERRORS = ("missing", "unreadable", "unscanned")
+
+_AfterGallery = Callable[[float], Awaitable[None]]
+_after_gallery: ContextVar[_AfterGallery | None] = ContextVar("dedup_after_gallery", default=None)
+
+
+@contextlib.contextmanager
+def paced(after_gallery: _AfterGallery) -> Iterator[None]:
+    """Await ``after_gallery(seconds it took)`` between galleries (§5.5 duty cycle)."""
+    token = _after_gallery.set(after_gallery)
+    try:
+        yield
+    finally:
+        _after_gallery.reset(token)
+
+
+async def gallery_done(started: float) -> None:
+    """Call between galleries, outside any session; ``started`` is ``time.monotonic()``."""
+    if hook := _after_gallery.get():
+        await hook(time.monotonic() - started)
+
 
 _LOOK_BYTES = 32
 #: A page without a look is stored as zeros, so a look that hashes to zero (a
@@ -774,6 +796,7 @@ async def _refresh_each(
     for gallery_id in gallery_ids:
         if limit is not None and done >= limit:
             break
+        started = time.monotonic()
         try:
             done += await _refresh_one(
                 session_factory, gallery_id, thumbs=thumbs, chains=chains, checksums=checksums
@@ -783,6 +806,7 @@ async def _refresh_each(
             if isinstance(exc, DBAPIError) and exc.connection_invalidated:
                 raise
             logger.exception("Fingerprint failed", extra=log_extra(gallery_id=gallery_id))
+        await gallery_done(started)
     return done
 
 
