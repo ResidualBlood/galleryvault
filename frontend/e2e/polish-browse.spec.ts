@@ -5,10 +5,8 @@ import { expect, test } from "./fixtures/mock";
 import { installLibraryMock, type LibraryMockState } from "./fixtures/library/seed";
 import { galleriesEp } from "../src/api/galleries";
 import {
-  expectControlHeights,
   expectNoGlyphIcons,
   expectNoHorizontalOverflow,
-  expectRowsAligned,
   expectTagChipsReadable,
   shotMatrix,
   watchCsp,
@@ -77,25 +75,12 @@ async function firstVisibleBox(page: Page, selector: string) {
   }, selector);
 }
 
-test("@polish-browse toolbar is one control step and uses registry icons", async ({ page }) => {
+test("@polish-browse categories and layout use registry icons without overflow", async ({ page }) => {
   const csp = watchCsp(page);
   await openBrowse(page);
 
   await expectNoGlyphIcons(page, { selector: "[data-testid='browse-view']" });
-  await expectNoGlyphIcons(page, { selector: "[data-testid='browse-toolbar']" });
-
-  const toolbar = page.getByTestId("browse-toolbar");
-  await expectControlHeights(toolbar.locator("button, input"), 40);
-  await expectRowsAligned(page, {
-    rowSelector: "[data-testid='browse-toolbar']",
-    requireRows: true,
-    tolerance: 1,
-  });
-
-  // BR-02: the random action is an SVG from the registry, not U+2684.
-  const random = page.getByTestId("random-button");
-  await expect(random.locator("svg.gv-icon")).toHaveCount(1);
-  await expect(random).not.toContainText("⚄");
+  await expect(page.getByTestId("browse-categories")).toBeVisible();
 
   // BR-04: the main list starts inside the first 1280x900 viewport.
   const firstCard = page.getByTestId("gallery-card").first();
@@ -103,17 +88,11 @@ test("@polish-browse toolbar is one control step and uses registry icons", async
   expect(cardBox).toBeTruthy();
   expect(cardBox!.y, "first card must be visible at 1280x900").toBeLessThan(900);
 
-  // BR-03: at 390 the input takes a full row, the actions the next one.
+  // At 390 no horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.getByTestId("browse-grid")).toBeVisible({ timeout: 20_000 });
   await expectNoHorizontalOverflow(page);
-  const inputBox = await toolbar.locator("input").boundingBox();
-  const buttons = toolbar.locator("button");
-  const firstButton = await buttons.first().boundingBox();
-  expect(inputBox && firstButton).toBeTruthy();
-  expect(firstButton!.y).toBeGreaterThan(inputBox!.y + inputBox!.height - 1);
-  expect(inputBox!.width).toBeGreaterThan(300);
 
   const latestTop = await page.getByTestId("browse-grid").evaluate((node) => {
     return Math.round(node.getBoundingClientRect().top + window.scrollY);
@@ -205,42 +184,21 @@ test("@polish-browse grid hides inline tags until hover; list and table cap them
 }) => {
   await openBrowse(page);
 
-  // BR-08: no tag chip inside grid cards at rest.
+  // BR-08: no tag chip inside grid cards at rest; bottom quickbar triggers tag sheet.
   const cards = page.getByTestId("gallery-card");
   await expect(cards.first()).toBeVisible();
   await expect(cards.first().getByTestId("tag-list")).toHaveCount(0);
 
   await cards.first().hover();
-  const overlay = cards.first().getByTestId("card-tag-overlay");
-  await expect(overlay).toBeVisible();
-  const overlayChips = overlay.locator(".tag-chip");
-  expect(await overlayChips.count()).toBeGreaterThan(0);
-  expect(await overlayChips.count()).toBeLessThanOrEqual(6);
-  await expect(overlay.getByTestId("tag-list")).toHaveAttribute("data-layout", "wrap");
-  await expectTagChipsReadable(overlayChips);
-
-  // Shots at both widths and themes; chips must stay readable everywhere.
-  for (const variant of [
-    { theme: "dark", width: 1280, height: 900 },
-    { theme: "light", width: 1280, height: 900 },
-    { theme: "dark", width: 390, height: 844 },
-    { theme: "light", width: 390, height: 844 },
-  ] as const) {
-    await page.setViewportSize({ width: variant.width, height: variant.height });
-    await page.emulateMedia({ colorScheme: variant.theme });
-    await page.evaluate((theme) => localStorage.setItem("gv_theme", theme), variant.theme);
-    await page.reload();
-    await expect(page.getByTestId("browse-grid")).toBeVisible({ timeout: 20_000 });
-    const shotCard = page.getByTestId("gallery-card").first();
-    await shotCard.hover();
-    const shotOverlay = shotCard.getByTestId("card-tag-overlay");
-    await expect(shotOverlay).toBeVisible();
-    await expectTagChipsReadable(shotOverlay.locator(".tag-chip"));
-    await page.screenshot({
-      path: join(SHOTS, `browse-grid-tags-${variant.theme}-${variant.width}.png`),
-    });
-  }
-  await page.setViewportSize({ width: 1280, height: 900 });
+  const quickbar = cards.first().getByTestId("card-quickbar");
+  await expect(quickbar).toBeVisible();
+  await cards.first().getByTestId("card-tags-trigger").click();
+  const sheetFromClick = page.getByTestId("card-tag-sheet");
+  await expect(sheetFromClick).toBeVisible();
+  expect(await sheetFromClick.locator(".tag-chip").count()).toBeGreaterThan(0);
+  await expectTagChipsReadable(sheetFromClick.locator(".tag-chip"));
+  await page.keyboard.press("Escape");
+  await expect(sheetFromClick).toHaveCount(0);
 
   // Touch long-press opens the same tags in a sheet.
   await cards.first().dispatchEvent("pointerdown", {

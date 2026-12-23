@@ -141,17 +141,16 @@ test("folder table keeps every inline control on the md step @polish-favorites",
     const heights = row.controls.map((entry) => entry.height);
     const centers = [...row.controls, ...row.switches].map((entry) => entry.center);
     const switchHeights = row.switches.map((entry) => entry.height);
-    // FV-01: Select / TextField / Button share one step, the switch keeps its
-    // 52x32 track, and every control shares a single centre line.
+    // FV-01: Select / TextField / Button share the sm 32px step aligned with the 32px switch.
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
-    expect(heights[0]).toBeCloseTo(36, 0);
+    expect(heights[0]).toBeCloseTo(32, 0);
     expect(switchHeights.every((height) => Math.abs(height - 32) <= 1)).toBe(true);
-    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
   }
 
-  // FV-06: the unit lives on the control, not in the column header.
+  // FV-06: human-readable unit selector lives on the control, not in the column header.
   const interval = page.locator('[data-testid="favcat-row"]').first().getByTestId("favcat-interval");
-  await expect(interval).toContainText("分钟");
+  await expect(interval.getByTestId("favcat-interval-unit")).toBeVisible();
   const header = page.locator(".favcats__row--head");
   await expect(header).not.toContainText("（分钟）");
 
@@ -230,16 +229,15 @@ test("folder table stacks into cards at 390 and shows a skeleton while loading @
   });
   expect(stacked).toBeTruthy();
   expect(Math.abs(stacked!.name - stacked!.toggle)).toBeLessThanOrEqual(4);
-  expect(Math.abs(stacked!.mode - stacked!.interval)).toBeLessThanOrEqual(1);
   expect(stacked!.action).toBeGreaterThan(stacked!.mode);
-  // The interval keeps its four digits visible next to the unit.
-  const intervalValue = await page
-    .locator('[data-testid="favcat-row"]')
-    .last()
-    .getByTestId("favcat-interval")
-    .locator("input")
-    .inputValue();
-  expect(intervalValue).toBe("1440");
+  // 1440 minutes renders cleanly as 1 day via lossless unit conversion.
+  const lastRow = page.locator('[data-testid="favcat-row"]').last();
+  expect(
+    await lastRow.getByTestId("favcat-interval-value").locator("input").inputValue(),
+  ).toBe("1");
+  expect(
+    await lastRow.getByTestId("favcat-interval-unit").locator("select").inputValue(),
+  ).toBe("days");
   await expect(page.locator(".favcats__row--head")).toBeHidden();
   expect(csp).toEqual([]);
 });

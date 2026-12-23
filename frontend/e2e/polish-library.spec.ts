@@ -246,18 +246,19 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
     .not.toContain("female:");
 });
 
-test("@polish-library grid tags stay in a hover overlay (LB-12)", async ({ page }) => {
+test("@polish-library grid tags open via bottom quickbar trigger without covering artwork (LB-12)", async ({ page }) => {
   await openLibrary(page, { total: 12 });
   const card = page.getByTestId("gallery-card").first();
   await expect(card).toBeVisible();
   await expect(card.getByTestId("tag-list")).toHaveCount(0);
 
   await card.hover();
-  const overlay = card.getByTestId("card-tag-overlay");
-  await expect(overlay).toBeVisible();
-  expect(await overlay.locator(".tag-chip").count()).toBeGreaterThan(0);
-  await expect(overlay.getByTestId("tag-list")).toHaveAttribute("data-layout", "wrap");
-  await expectTagChipsReadable(overlay.locator(".tag-chip"));
+  await expect(card.getByTestId("card-quickbar")).toBeVisible();
+  await card.getByTestId("card-tags-trigger").click();
+  const sheet = page.getByTestId("card-tag-sheet");
+  await expect(sheet).toBeVisible();
+  expect(await sheet.locator(".tag-chip").count()).toBeGreaterThan(0);
+  await expectTagChipsReadable(sheet.locator(".tag-chip"));
 });
 
 test("@polish-library card corners never overlap and actions stay off the title", async ({
