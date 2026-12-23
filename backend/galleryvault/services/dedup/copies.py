@@ -32,7 +32,6 @@ from .fingerprints import (
 from .regenerable import MAX_READ, is_regenerable
 
 __all__ = [
-    "REVIEWABLE_TYPES",
     "CopiesReview",
     "CopyReading",
     "missing_from",
@@ -43,12 +42,28 @@ __all__ = [
     "shares_files",
     "suggest_deletion",
     "unaccounted_files",
+    "unsupported",
 ]
 
 logger = logging.getLogger(__name__)
 
-# The formats whose whole content can be accounted for (§13.1); any other is refused.
-REVIEWABLE_TYPES = ZIP_TYPES | FOLDER_TYPES
+COMMENT_LABEL = "压缩包注释"
+
+
+def unsupported(path: Path, storage_type: str) -> str | None:
+    """Why such a copy is never reviewed (§13.1), in words for the user; else ``None``."""
+    if storage_type not in ZIP_TYPES | FOLDER_TYPES:
+        return "格式不支持"
+    if storage_type in ZIP_TYPES:
+        try:
+            with path.open("rb") as handle:
+                end = zipfile._EndRecData(handle)  # type: ignore[attr-defined]
+        except (OSError, zipfile.BadZipFile):
+            return None  # not a matter of format: reading it will fail and say so
+        signature = zipfile._ECD_SIGNATURE  # type: ignore[attr-defined]
+        if end and end[signature] == zipfile.stringEndArchive64:  # type: ignore[attr-defined]
+            return "压缩包过大，暂不支持"  # ZIP64
+    return None
 
 
 def _walk(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
@@ -69,8 +84,10 @@ def _stamp(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     )
 
 
-def _check_zip(path: Path, *, keeper: bool) -> None:
-    """The directory read must be the one ending the file and must account for all of it.
+def _check_zip(path: Path, *, keeper: bool) -> frozenset[tuple[str, bytes]]:
+    """Return the comments, as (member name or "" for the archive, comment).
+
+    The directory read must be the one ending the file and must account for all of it.
 
     ``zipfile`` also lists a truncated file that happens to end in a stored inner zip,
     or one with bytes appended after its directory.  A keeper is read in full as well.
@@ -92,6 +109,8 @@ def _check_zip(path: Path, *, keeper: bool) -> None:
             raise ValueError("the zip directory does not account for the whole file")
         if keeper and (bad := archive.testzip()) is not None:
             raise ValueError(f"checksum mismatch in {bad}")
+        comments = [("", archive.comment), *((m.filename, m.comment) for m in members)]
+    return frozenset((name, comment) for name, comment in comments if comment)
 
 
 @dataclass(frozen=True)
@@ -105,6 +124,8 @@ class CopyReading:
     files: tuple[tuple[str, int], ...]
     #: Every provable key the copy holds, for when it is the keeper.
     held: frozenset[int]
+    #: The ZIP comments (ComicBookInfo tags live in one); no file holds them.
+    comments: frozenset[tuple[str, bytes]]
     stamp: tuple[tuple[str, int, int, int, int], ...]
 
     def unchanged(self) -> bool:
@@ -153,13 +174,12 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
     A keeper is also read in full against its checksums, because it is about to be the
     only copy; folders need nothing extra, their keys come from every byte.
     """
-    if storage_type not in REVIEWABLE_TYPES:
+    if unsupported(path, storage_type):
         return None
     try:
         # Taken first, so a change made while reading is noticed afterwards.
         stamp = _stamp(path)
-        if storage_type in ZIP_TYPES:
-            _check_zip(path, keeper=keeper)
+        comments = _check_zip(path, keeper=keeper) if storage_type in ZIP_TYPES else frozenset()
         listing = _listing(path, storage_type) if storage_type in ZIP_TYPES else {}
         keys = _keys(path, storage_type, listing)
         names = _page_names(path, storage_type, listing)
@@ -181,12 +201,17 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
     except Exception as exc:  # noqa: BLE001 - whatever cannot be read proves nothing
         logger.warning("Cannot read copy", extra=log_extra(path=str(path), error=str(exc)))
         return None
-    return CopyReading(path, pages, files, frozenset(keys.values()) - {0}, stamp)
+    held = frozenset(keys.values()) - {0}
+    return CopyReading(path, pages, files, held, comments, stamp)
 
 
 def unaccounted_files(keeper: CopyReading, doomed: CopyReading) -> tuple[str, ...]:
-    """Files of ``doomed``, other than pages, holding something ``keeper`` does not."""
-    return tuple(sorted(name for name, key in doomed.files if key not in keeper.held))
+    """Files of ``doomed``, other than pages, holding something ``keeper`` does not.
+
+    Lost comments are named first, under :data:`COMMENT_LABEL`.
+    """
+    lost = [COMMENT_LABEL] if doomed.comments - keeper.comments else []
+    return (*lost, *sorted(name for name, key in doomed.files if key not in keeper.held))
 
 
 def missing_pages(keeper: CopyReading, doomed: CopyReading) -> int:

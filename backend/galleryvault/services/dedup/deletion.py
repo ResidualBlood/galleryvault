@@ -33,12 +33,12 @@ from ..deletion import (
 )
 from ..favorites_mutations import MutationDeps, remove_favorites
 from .copies import (
-    REVIEWABLE_TYPES,
     CopyReading,
     missing_pages,
     read_copy,
     shares_files,
     unaccounted_files,
+    unsupported,
 )
 
 logger = logging.getLogger(__name__)
@@ -180,8 +180,8 @@ async def _delete_one(
     if await _has_other_copies(session_factory, gid, doomed.path):
         return "rejected", "has_copies", None
     for local, reason in ((keeper, "keeper_unreadable"), (doomed, "gallery_unreadable")):
-        if local.storage_type not in REVIEWABLE_TYPES:
-            return "rejected", reason, {"message": "格式不支持"}
+        if message := await asyncio.to_thread(unsupported, local.path, local.storage_type):
+            return "rejected", reason, {"message": message}
 
     if keeper not in keepers:
         keepers[keeper] = await asyncio.to_thread(

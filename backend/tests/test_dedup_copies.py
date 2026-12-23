@@ -26,6 +26,8 @@ from galleryvault.services.dedup.copies import (
     review_copies,
     shares_files,
     suggest_deletion,
+    unaccounted_files,
+    unsupported,
 )
 from galleryvault.services.duplicate_resolver import Copy, resolve_group
 
@@ -284,6 +286,55 @@ def test_other_formats_are_never_read(tmp_path: Path, storage_type) -> None:
     pages = folder(tmp_path / "v", PAGES)
     assert read_copy(pages, storage_type, keeper=False) is None
     assert read_copy(pages, storage_type, keeper=True) is None
+
+
+def add_comment(path: Path, where: str, comment: bytes = b"made-up words") -> Path:
+    """Rewrite ``path`` with a comment on the archive (``""``) or on the member ``where``."""
+    with zipfile.ZipFile(path) as old:
+        entries = [(info, old.read(info)) for info in old.infolist()]
+    with zipfile.ZipFile(path, "w") as new:
+        for info, data in entries:
+            if info.filename == where:
+                info.comment = comment
+            new.writestr(info, data)
+        if not where:
+            new.comment = comment
+    return path
+
+
+@pytest.mark.parametrize("where", ["", "001.jpg"])
+def test_zip_comments_must_be_in_the_keeper_at_the_same_place(tmp_path: Path, where) -> None:
+    doomed = add_comment(cbz(tmp_path / "v.cbz", PAGES, {"a.txt": b"mine"}), where)
+    keeper = cbz(tmp_path / "k.cbz", PAGES, {"a.txt": b"mine"})
+    gone = read_copy(doomed, "cbz", keeper=False)
+    # Named ahead of the files, so a long list cannot push it out of sight.
+    assert unaccounted_files(read_copy(folder(tmp_path / "f", PAGES), "folder", keeper=True), gone) == (
+        "压缩包注释",
+        "a.txt",
+    )
+    assert unproven(keeper, doomed) == 1
+    assert unproven(add_comment(keeper, "002.jpg" if where else "001.jpg"), doomed) == 1
+    assert unproven(add_comment(keeper, where, b"other words"), doomed) == 1
+    assert unproven(add_comment(keeper, where), doomed) == 0
+
+
+def zip64(path: Path) -> Path:
+    """A small archive with the ZIP64 end records that only a very large one needs."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
+        return cbz(path, PAGES)
+
+
+def test_zip64_is_refused_as_too_large(tmp_path: Path) -> None:
+    path = zip64(tmp_path / "v.cbz")
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None and len(archive.namelist()) == 3
+    assert unsupported(path, "cbz") == "压缩包过大，暂不支持"
+    assert unsupported(cbz(tmp_path / "k.cbz", PAGES), "cbz") is None
+    # Whatever cannot be opened is left for the read to report.
+    assert unsupported(tmp_path, "cbz") is None
+    assert read_copy(path, "cbz", keeper=False) is None
+    assert read_copy(path, "cbz", keeper=True) is None
 
 
 def appended(raw: bytes) -> bytes:

@@ -682,8 +682,8 @@
 | `deleted` | null | 复核通过，已删 |
 | `rejected` | `gallery_missing` | 要删的画廊已不在库里或已回收（含重复提交：上一次已经删了） |
 | `rejected` | `keeper_missing` | 保留者不在库里、已回收或文件不存在 |
-| `rejected` | `keeper_unreadable` | 保留者打不开或内容校验失败；格式不支持时 `detail.message` 为「格式不支持」（13.1） |
-| `rejected` | `gallery_unreadable` | 要删的画廊读不出页面清单；格式不支持时同上 |
+| `rejected` | `keeper_unreadable` | 保留者打不开或内容校验失败；格式不支持或 ZIP64 时 `detail.message` 写明原因（13.1） |
+| `rejected` | `gallery_unreadable` | 要删的画廊读不出页面清单；格式不支持或 ZIP64 时同上 |
 | `rejected` | `not_contained` | 保留者不包含要删的那份的页面；`detail.missing_pages` 给出缺的页数 |
 | `rejected` | `extra_files` | 页面都在，但要删的那份有保留者没有的其他内容（13.1）；`detail.files` 列出文件名，最多 5 个 |
 | `rejected` | `same_file` | 保留者依赖要删的文件（软链、嵌套、硬链接），删了会连带丢失 |
@@ -790,6 +790,7 @@
 | 跨 GID 删除时连带删同 GID 的其他副本 | 那些副本没有被复核过；有其他副本时整条拒绝，`delete_all_copies` 固定为 false（13.1） |
 | 给所有删、改本地文件的路径加删除锁 | 下载入库的同 gid 替换、下载器合并不加；加了要改下载的主流程。保证范围和后果见 13.4 |
 | 查重删除支持 RAR/CBR、7z、PDF | 证明不了清单完整（RAR 头损坏时静默截断），生产库只有 cbz 和文件夹（13.1） |
+| 查重删除支持 ZIP64 | 现有库的 cbz 没有超过 2 GiB 的（更大的画廊是文件夹），不为它另写结尾记录检查（13.1） |
 | 识别各客户端的元数据、缩略图、系统文件和额外封面 | 猜格式会把用户写的内容当成可再生；只豁免本项目自己写的三种（13.1） |
 | 冷归档按内容证明冷副本、按附加文件保留源 | 冷归档自身的问题另开事项处理；本批只让它的删除取锁（13.4） |
 | 删除时转移阅读历史、在线阅读进度、自动系列归属 | 前两者按时间和页号记录，并到另一个画廊上没有明确含义；自动归属重建时会重新算（13.5） |
@@ -1111,8 +1112,11 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
    `.ehviewer`（下载器写的格式，阅读起始页为 0）、`ComicInfo.xml`（只有 `Title`、`PageCount`、`Writer`、`Genre`、`Web`，
    没有属性、嵌套、注释或另排的版式）。只改字段值、格式不变的手工修改认不出来。
    其余文件一律不猜，客户端的元数据、缩略图、系统文件都要 K 里有相同内容；额外的 `cover.*` 就是一页。
+   ZIP 的归档注释和成员注释（ComicBookInfo 标签就写在归档注释里）非空时同样算 V 的内容：K 在归档上、
+   或同名成员上有相同注释才放行，否则 `extra_files`，名字写「压缩包注释」。
 
 能复核的只有 ZIP/CBZ 和文件夹，V 或 K 是别的格式时按读不出拒绝，`detail.message` 为「格式不支持」。
+ZIP64（超过约 2 GiB 或 65535 个成员时才会用到）不支持，同样按读不出拒绝，`detail.message` 为「压缩包过大，暂不支持」。
 ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录一致、第一个成员从偏移 0 开始（否则 `zipfile`
 会把截断或尾部追加过的文件当成完整的）；出现同名成员也按读不出处理。
 5. 再查一次 K 仍是有效本地画廊（复核可能持续很久，其间 K 可能进了回收站或被版本更新换掉）→ 否则 `keeper_missing`。
@@ -1188,7 +1192,7 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 | 本地列表 | V 所在的每个列表都加上 K（现有的 `local_list_items_transfer_stmt`，已经在的不重复） |
 | 手动系列归属 | V 的 `series_items` 行是 `source='manual'` 时转给 K：K 没有成员行或只有 `auto` 行时写入，K 已有 `manual` 行时留 K 的。冲突规则与现有的 `series_items_transfer_stmt` 相同，只是不带 V 的 `auto` 行 |
 | 评分 | K 的 `local_rating` 为空时取 V 的 |
-| 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注且其中不含 V 的备注时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍 |
+| 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注、且其中没有与 V 的备注逐行完全相同的连续段时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍；按整行比较，「好看」不算已包含在「不好看，删」里 |
 | 自建标签 | `local` 命名空间的标签取两者的并集：V 有而 K 没有的加给 K |
 | 阅读进度 | 只在两者的页面序列逐页相同（顺序也相同）且 K 没有进度行时，把 V 的进度给 K（现有的 `reading_progress_transfer_stmt`）。否则页号对不上，不转 |
 

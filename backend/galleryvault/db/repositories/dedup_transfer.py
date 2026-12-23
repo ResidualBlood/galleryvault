@@ -25,7 +25,9 @@ def merged_note(kept: str | None, gone: str | None) -> str | None:
         return kept
     if not kept:
         return gone
-    return kept if gone in kept else f"{kept}\n{gone}"
+    # Whole lines only: "好看" is not already said by "不好看，删".
+    held, new = ("\n".join(["", *note.splitlines(), ""]) for note in (kept, gone))
+    return kept if new in held else f"{kept}\n{gone}"
 
 
 def local_tags_transfer_stmt(

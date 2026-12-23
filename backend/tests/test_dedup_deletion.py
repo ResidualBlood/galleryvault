@@ -17,6 +17,7 @@ import httpx
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
+from test_dedup_copies import add_comment, zip64
 from test_local_delete_lock import (  # noqa: F401 - fixtures
     _Cloud,
     _terminate_lock_holder,
@@ -42,6 +43,7 @@ from galleryvault.db.models import (
     SeriesItem,
     Tag,
 )
+from galleryvault.db.repositories import dedup_transfer
 from galleryvault.db.repository import FavoritesRepository
 from galleryvault.services import deletion as local_deletion
 from galleryvault.services.dedup import deletion
@@ -210,6 +212,46 @@ async def test_formats_that_cannot_be_accounted_for_are_refused(world, storage_t
         assert (result.status, result.reason) == ("rejected", f"{reason}_unreadable")
         assert result.detail == {"message": "格式不支持"}
     await assert_kept(world, other, good)
+
+
+async def test_zip64_is_refused_as_too_large_not_as_damaged(world) -> None:
+    path = zip64(world.library / "made-up-large.cbz")
+    other = await world.gallery(PAGES, path=path)
+    good = await world.gallery(PAGES)
+    for v, k, reason in ((other, good, "gallery"), (good, other, "keeper")):
+        (result,) = await run(world, (v, k))
+        assert (result.status, result.reason) == ("rejected", f"{reason}_unreadable")
+        assert result.detail == {"message": "压缩包过大，暂不支持"}
+    await assert_kept(world, other, good)
+
+
+@pytest.mark.parametrize("where", ["", "001.jpg"], ids=["archive", "member"])
+async def test_a_zip_comment_the_keeper_lacks_stops_the_deletion(world, where) -> None:
+    doomed, keeper = await pair(world)
+    add_comment(doomed.path, where)
+    (result,) = await run(world, (doomed, keeper))
+    assert (result.status, result.reason) == ("rejected", "extra_files")
+    assert result.detail == {"files": ["压缩包注释"]}
+    await assert_kept(world, doomed, keeper)
+
+    add_comment(keeper.path, where)
+    assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
+    assert not doomed.path.exists() and keeper.path.exists()
+
+
+@pytest.mark.parametrize(
+    ("mine", "theirs", "merged"),
+    [
+        ("不好看，删", "好看", "不好看，删\n好看"),
+        ("收藏\n好看", "好看", "收藏\n好看"),
+        ("收藏\r\n好看", "好看\n", "收藏\r\n好看"),
+        ("x\na\nb", "a\nb", "x\na\nb"),
+        ("b\na", "a\nb", "b\na\na\nb"),
+    ],
+)
+def test_a_note_is_already_there_only_line_for_line(mine, theirs, merged) -> None:
+    assert dedup_transfer.merged_note(mine, theirs) == merged
+    assert dedup_transfer.merged_note(merged, theirs) == merged
 
 
 async def test_other_same_gid_copies_block_the_deletion(world, monkeypatch) -> None:
