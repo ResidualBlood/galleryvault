@@ -491,7 +491,16 @@ class DownloadRepository:
             return []
 
         now = datetime.now(UTC)
-        downloading_subquery = select(DownloadTask.gid).where(DownloadTask.status == "downloading")
+        # Exclude any gid that already holds an active slot (`downloading`, or
+        # also `pending` when `pending` rows are not being updated in place) so
+        # flipping a failed/cancelled row back to active never collides with
+        # the partial unique index ``idx_download_tasks_active_gid``.
+        active_excluded_statuses = (
+            ("downloading",) if "pending" in target_statuses else ("downloading", "pending")
+        )
+        active_subquery = select(DownloadTask.gid).where(
+            DownloadTask.status.in_(active_excluded_statuses)
+        )
         stmt = (
             select(
                 DownloadTask.id,
@@ -502,7 +511,7 @@ class DownloadRepository:
             )
             .where(
                 DownloadTask.status.in_(target_statuses),
-                DownloadTask.gid.not_in(downloading_subquery),
+                DownloadTask.gid.not_in(active_subquery),
             )
             .order_by(DownloadTask.id.desc())
         )
