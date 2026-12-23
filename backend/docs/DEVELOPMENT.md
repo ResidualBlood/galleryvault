@@ -237,7 +237,7 @@ downloads and extracted archives (magic, truncation, PNG chunk CRCs and row
 count, strict decode that ignores `LOAD_TRUNCATED_IMAGES`; first frame only for
 animations). An archive with any unusable member raises `ArchiveBadPagesError`
 and publishes nothing. After a successful publish, damaged older files with the
-same page number are renamed `*.damaged`.
+same base name are renamed `*.damaged`.
 
 ## Favorites
 

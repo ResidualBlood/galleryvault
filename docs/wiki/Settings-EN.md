@@ -78,7 +78,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Library roots | `library_roots` | One path per line; defaults to `/library` and `/downloads`. A trailing slash does not affect deduplication; a scan root itself is never a valid deletion target. Read-only warnings are exposed via `library_root_warnings`. |
 | Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer`, plus manual selection); the duplicates page links here. |
-| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and not re-queued (a placeholder is shown) until its source file changes; “Generate now” forgets those records and retries every missing page. |
+| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and the background task does not re-queue it (the thumbnail fails to load in the UI) until its source file changes; “Generate now” forgets those records and retries every missing page. |
 | Cloud item open mode | `favorites_cloud_open` | Where an un-downloaded cloud item in Favorites opens: `app` (default, in-app online detail) or `external` (new browser tab). |
 | Archives and documents | `.7z` / `.pdf` | `.7z` indexes images only and decompresses pages in memory (128 MB per page); `.pdf` extracts embedded images and skips images over 128 MB or failed extractions. |
 
@@ -113,7 +113,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Delete source after archiving | `archive_delete_source` | Off by default. |
 | Cold archive limits | Fixed | A single volume holds **500 pages and 2 GiB** (AND); beyond that a cold directory is created instead of one CBZ. CBZ path `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz` with `.galleryvault.json` inside. Entry point: **Manage → Cold archive** (`#/archive`). |
 | Archive quality | `archive_quality` | Default quality tier for official archive downloads. |
-| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. When off, the task fails and keeps the paid link; bad archive pages never fall back. |
+| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. When off there is no per-page fallback (see [Downloads](Downloads-EN#re-packaging) for what happens to the paid link); bad archive pages never fall back. |
 | Purge leftovers | Storage action | Removes leftover files from archived source directories, skipping pending / downloading tasks. |
 
 ### 9. Tags

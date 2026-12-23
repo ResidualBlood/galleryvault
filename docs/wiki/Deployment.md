@@ -283,7 +283,14 @@ docker compose up -d
 
 Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更新数据库表结构与索引。升级前建议执行常规数据库备份以防异常。
 
-回退到旧版本镜像时，若两个版本之间有数据库迁移，需先用新版本镜像执行 `alembic downgrade <旧版本的修订号>`，或恢复升级前的数据库备份。
+回退到旧版本镜像时，若两个版本之间有数据库迁移，优先恢复升级前的数据库备份。也可以先用新版本镜像降级数据库，再换回旧镜像（镜像默认入口会先执行升级，必须覆盖入口）：
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修订号>
+```
+
+例如 1.14.0 回退到 1.13.x 时修订号是 `0041_backfill_gallery_uploader`。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
 
 ---
 

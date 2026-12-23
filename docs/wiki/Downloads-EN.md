@@ -35,13 +35,13 @@ The task list refreshes automatically every 2 seconds and supports filtering by 
 
 The toolbar action "Retry all tasks" clears backoff counters on pending, failed, and cancelled tasks and immediately re-enqueues them. "Clear all successful" prompts with a confirmation dialog showing the affected count, then purges all successful task records from the list. Bulk and destructive buttons are disabled while their request is in flight to prevent double submission.
 
-Tasks held back by an IP ban or an exhausted image quota stay pending with an error message beginning "自动暂停：ExHentai" (auto-paused); no retry is spent.
+A running task that hits an IP ban or an exhausted image quota goes back to pending (tasks already queued are simply not claimed) with an error message beginning "自动暂停：ExHentai" (auto-paused); no retry is spent.
 
 ### Execution Control & Risk Safeguards
 
 - **Global Pause**: The system automatically triggers a global pause upon encountering ExHentai 302 anti-abuse verification challenges (`remoteapi.php`). The web interface toggle and Telegram `/pause` command control the same switch. When pause is active, background workers stop claiming new pages and suspend directory scans, while in-flight page transfers finish downloading. The pause state persists across container restarts. Each task counts 302 challenges independently without consuming its normal retry budget; once the limit is reached (default 5, environment variable `GV_MAX_CHALLENGE_PAUSES`), the task is marked failed with its remaining retry budget preserved, and can be recovered with a manual retry.
-- **IP Ban Pause**: After a ban page every site request stops until the announced expiry (1 hour if it cannot be parsed): downloads claim no tasks, tag sync is rescheduled, favorite metadata is not applied, and online browsing and reading report the ban. Work resumes by itself. It does not touch the manual pause switch and "resume" does not lift it. Only switching the proxy actually in use (a new exit IP) lifts it early; switching back to an exit whose ban has not expired pauses again until the original expiry.
-- **Image Quota Pause**: When the image quota is exhausted (429/509, the 509 placeholder or an exceeded-limit notice), downloads and online image fetching pause (for the server's `Retry-After`, otherwise 30 minutes) and resume by themselves; to retry early, press Pause and then Resume on the Downloads page (Telegram `/resume` does not lift a quota pause).
+- **IP Ban Pause**: After a ban page every site request stops until the announced expiry (plus one minute, at most 7 days; 1 hour if it cannot be parsed): downloads claim no tasks, tag sync is rescheduled, favorite metadata is not applied, and online browsing and reading report the ban. Work resumes by itself. It does not touch the manual pause switch and "resume" does not lift it. Only switching the proxy actually in use (a new exit IP) lifts it early; as long as the backend has not restarted, switching back to an exit whose ban has not expired pauses again until the original expiry.
+- **Image Quota Pause**: When the image quota is exhausted (429/509, the 509 placeholder or an exceeded-limit notice), downloads and online image fetching pause (for the server's `Retry-After` when given in seconds, otherwise 30 minutes) and resume by themselves; to retry early, press Pause and then Resume on the Downloads page (Telegram `/resume` does not lift a quota pause).
 - **Persistence and Notification**: Both deadlines are stored in the database and survive container restarts. Entering a pause raises one in-app notification (also sent to Telegram when configured).
 - **Quota Monitoring**: The header displays cached GP balances and image limits (Image Limit, refreshed roughly every 30 minutes). When image limit consumption exceeds about 80%, the Image Limit row at the top of the Downloads page is highlighted; the online reader shows its own quota notice. There is no top-bar quota banner.
 
@@ -115,7 +115,7 @@ Every extracted page is checked. Empty, non-image, truncated or undecodable page
 
 - One bad page fails the whole task, which lists the bad page numbers (in the task list and the notification). Nothing from that archive is ingested, existing gallery files are left alone, and there is no automatic page-by-page download or retry.
 - The paid archive link is kept: a manual retry downloads the archive again from it without spending GP while the link is valid. Changing the quality, or deleting or cancelling the task, discards it.
-- After the new pages are published, older damaged files with the same page number but a different name are renamed `*.damaged` (then `.damaged2`, …; nothing is overwritten). Delete them by hand once you no longer need them.
+- After the new pages are published, older damaged files with the same base name but a different extension (for example `00000001.jpg` and `00000001.webp`) are renamed `*.damaged` (then `.damaged2`, …; nothing is overwritten). Delete them by hand once you no longer need them.
 - Pages above the decoder's pixel limit: PNG is verified structurally, other formats count as bad.
 
 ### Completion & Ingestion

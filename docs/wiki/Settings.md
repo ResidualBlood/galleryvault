@@ -78,7 +78,7 @@
 | :--- | :--- | :--- |
 | 库根目录 | `library_roots` | 路径列表，每行一个。默认 `/library` 与 `/downloads`；路径末尾斜杠不影响去重；扫描根目录本身永远不是合法的删除目标。只读警告由 `library_root_warnings` 展示。 |
 | 重复画廊策略 | `duplicate_policy` | 同 GID 多副本的默认保留规则（`keep_first` / `prefer_more_pages` / `prefer_newer`，以及手动指定）；查重页提供入口。 |
-| 缩略图生成 | `generate_thumbnails` | 自动生成开关与「立即生成」操作，显示实时状态；worker 数由 `THUMBNAIL_WORKERS` 控制（1–16，默认 4）。解不开的页记下失败后不再自动重排（显示占位图），源文件变化后才重试；「立即生成」会清除失败记录并重试全部缺失页。 |
+| 缩略图生成 | `generate_thumbnails` | 自动生成开关与「立即生成」操作，显示实时状态；worker 数由 `THUMBNAIL_WORKERS` 控制（1–16，默认 4）。解不开的页记下失败后后台任务不再自动重排（页面上该缩略图加载失败），源文件变化后才重试；「立即生成」会清除失败记录并重试全部缺失页。 |
 | 云端条目打开方式 | `favorites_cloud_open` | 收藏夹中未下载的云端条目点击后去向：`app`（默认，应用内在线详情）或 `external`（站外新标签）。 |
 | 压缩包与文档 | `.7z` / `.pdf` | 识别 `.7z`（只收图，阅读时内存解压，单页上限 128MB）与 `.pdf`（抽取内嵌图片，单图超过 128MB 或抽取失败则跳过）。 |
 
@@ -113,7 +113,7 @@
 | 归档后删除源 | `archive_delete_source` | 默认关闭。 |
 | 冷归档规格 | 限制规格 | 单卷上限 **500 页且 2GiB**（取 AND），超限生成冷目录而非单卷 CBZ；CBZ 路径 `{cold}/cbz/{hh}/{ii}/{gid}-{DB 英文标题}.cbz`，内含 `.galleryvault.json`。操作入口在 **管理 → 冷库归档**（`#/archive`）。 |
 | 归档画质 | `archive_quality` | 官方整包归档的默认画质档位。 |
-| 归档降级为逐页 | `archive_fallback_pages` | 默认开启；归档通道不可用时转逐页下载，不扣 GP。关闭后任务直接失败并保留已购链接；归档坏页不触发降级。 |
+| 归档降级为逐页 | `archive_fallback_pages` | 默认开启；归档通道不可用时转逐页下载，不扣 GP。关闭后不转逐页下载，已购链接的去留见 [下载管理](Downloads#重新打包)；归档坏页不触发降级。 |
 | 清理残留 | 存储操作 | 清理已归档源目录残留文件，自动跳过 pending / downloading 任务。 |
 
 ### 9. 标签

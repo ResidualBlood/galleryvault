@@ -277,7 +277,14 @@ docker compose up -d
 
 Alembic schema migrations execute automatically during backend container initialization to update database schemas and indexes. Performing a routine database backup prior to major upgrades is recommended.
 
-To roll back to an older image when database migrations lie between the two versions, first run `alembic downgrade <revision of the old version>` with the newer image, or restore the pre-upgrade database backup.
+To roll back to an older image when database migrations lie between the two versions, prefer restoring the pre-upgrade database backup. Alternatively downgrade the database with the newer image before switching back (the image's default entrypoint upgrades first, so override it):
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <revision of the old version>
+```
+
+For example, rolling back from 1.14.0 to 1.13.x uses `0041_backfill_gallery_uploader`. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
 
 ---
 
