@@ -6,8 +6,11 @@ Every file read or compared here is created by the test under ``tmp_path``.
 from __future__ import annotations
 
 import os
+import struct
 import uuid
+import warnings
 import zipfile
+import zlib
 from pathlib import Path
 
 import py7zr
@@ -17,6 +20,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.config import get_settings
 from galleryvault.db.repository import GalleryRepository
+from galleryvault.metadata.sidecar import build_galleryvault_json
+from galleryvault.services.cold.paths import build_comic_info_xml
 from galleryvault.services.dedup.copies import (
     missing_from,
     read_copy,
@@ -166,17 +171,148 @@ def test_files_below_a_folder_copy_are_never_proven(tmp_path: Path) -> None:
     assert unproven(keeper, doomed) == 1
 
 
+APPLEDOUBLE = b"\x00\x05\x16\x07" + bytes(8)
+REGENERABLE = {
+    ".galleryvault.json": build_galleryvault_json(gid=100001, token="abc", title="made-up"),
+    ".ehviewer": b"VERSION2\n00000000\n100001\nabc\n1\n1\n20\n3\n",
+    "metadata": b'{"gallery": {"gid": 100001, "pageCount": 3}}',
+    ".metadata": b'{"gallery": {"gid": 100001}}',
+    "metadata.json": b'{"title": "made-up"}',
+    "ComicInfo.xml": build_comic_info_xml("made-up", 3, ["artist:nobody"], web="x"),
+    "galleryinfo.txt": b"Title:       made-up\nUpload Time: 2000-01-01 00:00\n",
+    ".DS_Store": b"\x00\x00\x00\x01Bud1" + bytes(8),
+    "Thumbs.db": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(8),
+    "desktop.ini": b"[.ShellClassInfo]\r\nIconResource=x\r\n",
+    ".thumb": b"\xff\xd8\xff\xe0thumb",
+    "._001.jpg": APPLEDOUBLE,
+    "__MACOSX/._002.jpg": APPLEDOUBLE,
+    ".download-manifest.json": b'{"gid": 100001, "missing": [1]}',
+}
+
+
+def comic(body: str) -> bytes:
+    return f"<ComicInfo><Title>t</Title>{body}</ComicInfo>".encode()
+
+
 @pytest.mark.parametrize("build", [cbz, folder])
-def test_bookkeeping_files_do_not_block(tmp_path: Path, build) -> None:
-    bookkeeping = {
-        ".galleryvault.json": b"{}",
-        ".ehviewer": b"x",
-        "ComicInfo.xml": b"<ComicInfo/>",
-        ".DS_Store": b"x",
-        "download.log": b"x",
-    }
+@pytest.mark.parametrize("name", REGENERABLE)
+def test_regenerable_files_do_not_block(tmp_path: Path, build, name) -> None:
     keeper = cbz(tmp_path / "k.cbz", PAGES)
-    assert unproven(keeper, build(tmp_path / ("v.cbz" if build is cbz else "v"), PAGES, bookkeeping)) == 0
+    doomed = build(tmp_path / ("v.cbz" if build is cbz else "v"), PAGES, {name: REGENERABLE[name]})
+    assert unproven(keeper, doomed) == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("ComicInfo.xml", comic("<Review>loved it</Review>")),
+        ("ComicInfo.xml", comic("<Notes>lent to a friend</Notes>")),
+        ("ComicInfo.xml", comic('<Pages><Page Image="1" Bookmark="here"/></Pages>')),
+        ("review.log", b"my own words"),
+        ("._001.jpg", b"not an AppleDouble header"),
+        ("._elsewhere", APPLEDOUBLE),
+        ("__MACOSX/diary.txt", b"my own words"),
+        ("metadata", b"my own words"),
+        ("metadata.json", b'{"title": "t", "note": "mine"}'),
+        (".galleryvault.json", b'{"gid": 1, "my_note": "mine"}'),
+        (".ehviewer", b"my own words"),
+        (".thumb", b"not an image"),
+        (".download-manifest.json", b'{"gid": 1, "my_note": "mine"}'),
+        ("metadata", b'{"my": "own words"}'),
+        (".DS_Store", b"my own words"),
+        ("Thumbs.db", b"my own words"),
+    ],
+)
+@pytest.mark.parametrize("build", [cbz, folder])
+def test_what_only_looks_like_bookkeeping_blocks(tmp_path: Path, build, name, content) -> None:
+    keeper = cbz(tmp_path / "k.cbz", PAGES)
+    doomed = build(tmp_path / ("v.cbz" if build is cbz else "v"), PAGES, {name: content})
+    assert unproven(keeper, doomed) == 1
+    if build is cbz or "/" not in name:  # below a folder copy nothing is ever proven
+        assert unproven(cbz(tmp_path / "k2.cbz", PAGES, {name: content}), doomed) == 0
+
+
+def test_user_comicinfo_fields_count_only_when_the_keeper_lacks_them(tmp_path: Path) -> None:
+    keeper = cbz(tmp_path / "k.cbz", PAGES, {"ComicInfo.xml": comic("<Notes>n</Notes>")})
+    other_title = b"<ComicInfo><Title>renamed</Title><Notes>n</Notes></ComicInfo>"
+    assert unproven(keeper, cbz(tmp_path / "v.cbz", PAGES, {"ComicInfo.xml": other_title})) == 0
+
+
+def client_folder(path: Path, pages: dict[str, bytes], declared: int | None) -> Path:
+    path.mkdir()
+    for name, data in pages.items():
+        (path / name).write_bytes(data)
+    if declared is not None:
+        meta = f'{{"gallery": {{"gid": 100001, "pageCount": {declared}}}}}'
+        (path / "metadata").write_text(meta)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("pages", "declared", "allowed"),
+    [
+        # An extra thumbnail: the client says 3 pages and all 3 are there besides it.
+        ({"001.jpg": PAGES[0], "002.jpg": PAGES[1], "003.jpg": PAGES[2]}, 3, True),
+        # The cover is page 1 of 3: without it only two are left.
+        ({"002.jpg": PAGES[1], "003.jpg": PAGES[2]}, 3, False),
+        ({"001.jpg": PAGES[0], "002.jpg": PAGES[1], "003.jpg": PAGES[2]}, None, False),
+    ],
+)
+def test_a_cover_is_ignored_only_when_it_is_provably_extra(
+    tmp_path: Path, pages, declared, allowed
+) -> None:
+    keeper = cbz(tmp_path / "k.cbz", PAGES)
+    doomed = client_folder(tmp_path / "v", {**pages, "cover.jpg": b"thumbnail"}, declared)
+    assert (unproven(keeper, doomed) == 0) is allowed
+
+
+def rar4(path: Path, members: list[tuple[str, bytes]]) -> Path:
+    """A minimal stored RAR 4 archive; no packer is available to the tests."""
+
+    def block(kind: int, flags: int, body: bytes) -> bytes:
+        head = struct.pack("<BHH", kind, flags, 7 + len(body)) + body
+        return struct.pack("<H", zlib.crc32(head) & 0xFFFF) + head
+
+    out = b"Rar!\x1a\x07\x00" + block(0x73, 0, bytes(6))
+    for name, data in members:
+        size, crc = len(data), zlib.crc32(data)
+        head = struct.pack("<LLBLLBBHL", size, size, 3, crc, 0x21, 29, 0x30, len(name), 0o100644)
+        out += block(0x74, 0x8000, head + name.encode()) + data
+    path.write_bytes(out)
+    return path
+
+
+def seven_zip(path: Path, members: list[tuple[str, bytes]]) -> Path:
+    with py7zr.SevenZipFile(path, "w") as archive:
+        for name, data in members:
+            archive.writestr(data, name)
+    return path
+
+
+def zipped(path: Path, members: list[tuple[str, bytes]]) -> Path:
+    with warnings.catch_warnings(), zipfile.ZipFile(path, "w") as archive:
+        warnings.simplefilter("ignore")
+        for name, data in members:
+            archive.writestr(name, data)
+    return path
+
+
+@pytest.mark.parametrize(("suffix", "build"), [("cbz", zipped), ("rar", rar4), ("7z", seven_zip)])
+def test_members_sharing_a_name_make_a_copy_unreadable(tmp_path: Path, suffix, build) -> None:
+    fine = build(tmp_path / f"a.{suffix}", [("001.jpg", b"one"), ("002.jpg", b"two")])
+    assert read_copy(fine, suffix, keeper=True) is not None
+    twice = build(tmp_path / f"b.{suffix}", [("001.jpg", b"one"), ("001.jpg", b"two")])
+    assert read_copy(twice, suffix, keeper=False) is None
+    assert read_copy(twice, suffix, keeper=True) is None
+
+
+def test_a_rar_that_cannot_be_parsed_to_the_end_is_unreadable(tmp_path: Path) -> None:
+    path = rar4(tmp_path / "v.rar", [("001.jpg", b"one"), ("002.jpg", b"two")])
+    raw = bytearray(path.read_bytes())
+    raw[raw.index(b"002.jpg")] ^= 1
+    path.write_bytes(bytes(raw))
+    # rarfile's default would list the first page only and call that the whole archive.
+    assert read_copy(path, "rar", keeper=False) is None
 
 
 @pytest.mark.parametrize("suffix", ["cbz", "7z"])

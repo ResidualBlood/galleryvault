@@ -438,8 +438,13 @@ async def _remove_favorites(
                     )
                     for r in results:
                         failed_deletions.extend(r.get("failed_paths", []))
-    except SQLAlchemyError as exc:
-        raise _db_error(exc) from exc
+    except Exception as exc:
+        error = _db_error(exc) if isinstance(exc, SQLAlchemyError) else exc
+        # The cloud has answered already: a caller must not report this as the cloud failing.
+        error.cloud_removed = successful_gids
+        if error is exc:
+            raise
+        raise error from exc
 
     return {
         "gids": gids,

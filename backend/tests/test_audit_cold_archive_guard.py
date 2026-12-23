@@ -34,7 +34,7 @@ def _write_cbz(path: Path, page_count: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
         for idx in range(page_count):
-            zf.writestr(f"{idx + 1:04d}.jpg", b"cold")
+            zf.writestr(f"{idx + 1:04d}.jpg", b"page")
         zf.writestr("ComicInfo.xml", b"<xml/>")
 
 

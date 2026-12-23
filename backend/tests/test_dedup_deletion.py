@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from test_local_delete_lock import (  # noqa: F401 - fixtures
     _Cloud,
     _terminate_lock_holder,
@@ -41,6 +42,7 @@ from galleryvault.db.models import (
     SeriesItem,
     Tag,
 )
+from galleryvault.db.repository import FavoritesRepository
 from galleryvault.services import deletion as local_deletion
 from galleryvault.services.dedup import deletion
 from galleryvault.services.dedup.deletion import InvalidDeleteRequest, delete_redundant
@@ -239,8 +241,19 @@ async def test_extra_content_in_the_doomed_copy_is_refused(world) -> None:
     doomed, keeper = await pair(world)
     with zipfile.ZipFile(doomed.path, "a") as archive:
         archive.writestr("extra.mp4", b"not a page, not in the keeper")
-    assert outcome(await run(world, (doomed, keeper))) == [("rejected", "not_contained")]
+    (result,) = await run(world, (doomed, keeper))
+    assert outcome([result]) == [("rejected", "extra_files")]
+    assert result.detail == {"files": ["extra.mp4"]}
     await assert_kept(world, doomed, keeper)
+
+
+async def test_only_five_extra_files_are_named(world) -> None:
+    doomed, keeper = await pair(world)
+    with zipfile.ZipFile(doomed.path, "a") as archive:
+        for index in range(7):
+            archive.writestr(f"note{index}.txt", f"mine {index}")
+    (result,) = await run(world, (doomed, keeper))
+    assert result.detail == {"files": [f"note{i}.txt" for i in range(5)]}
 
 
 # --- changes while the review is running -----------------------------------
@@ -638,21 +651,94 @@ async def test_failed_transfer_keeps_the_doomed_copy_and_moves_nothing(
     assert (data["rating"], data["note"], data["lists"]) == (None, None, set())
 
 
-async def test_retry_after_a_failed_delete_does_not_repeat_the_note(world, monkeypatch) -> None:
+@pytest.fixture
+def read_only(world):
+    """A library in which nothing can be removed, as after a permission or disk fault."""
+    yield world.library.chmod
+    world.library.chmod(0o700)
+
+
+async def test_failed_file_removal_can_be_retried_as_is(world, read_only) -> None:
     doomed, keeper = await pair(world)
     await change_row(world, doomed, local_note="theirs")
     await change_row(world, keeper, local_note="mine")
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(local_deletion, "delete_local_copy", lambda *_: False)
-        (result,) = await run(world, (doomed, keeper))
+    read_only(0o500)
+    (result,) = await run(world, (doomed, keeper))
     assert outcome([result]) == [("failed", "delete_failed")]
-    assert result.detail == {"failed_paths": [str(doomed.path)]}
-    assert doomed.path.exists()
+    assert result.detail == {"files": "kept", "failed_paths": [str(doomed.path)]}
+    await assert_kept(world, doomed, keeper)
 
-    # The existing delete leaves a failed row in the recycle bin; restore it and retry.
-    await change_row(world, doomed, trashed=False, trashed_at=None)
+    read_only(0o700)
     assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
     assert (await user_data(world, keeper))["note"] == "mine\ntheirs"
+
+
+async def test_partial_removal_names_what_is_left(world, monkeypatch) -> None:
+    doomed = await world.gallery(PAGES, kind="folder")
+    keeper = await world.gallery(PAGES)
+
+    def one_then_fail(path, **_):
+        (Path(path) / "001.jpg").unlink()
+        raise OSError("disk fault")
+
+    monkeypatch.setattr(local_deletion.shutil, "rmtree", one_then_fail)
+    (result,) = await run(world, (doomed, keeper))
+    assert outcome([result]) == [("failed", "delete_failed")]
+    assert result.detail["files"] == "partial"
+    assert result.detail["remaining"] == ["002.jpg", "003.jpg"]
+    assert (await world.row(doomed.id)).trashed
+
+
+@pytest.mark.parametrize("step", ["favorite_sync", "transfer"])
+async def test_failures_after_the_cloud_removal_say_what_was_done(
+    world, monkeypatch, step
+) -> None:
+    async def fail(*_args, **_kwargs):
+        raise OperationalError("update", {}, Exception("database went away"))
+
+    cloud = _Cloud()
+    monkeypatch.setattr(dependencies, "get_eh_client_manager", lambda: cloud)
+    if step == "transfer":
+        monkeypatch.setattr(deletion.dedup_transfer, "transfer_to_keeper", fail)
+    else:
+        monkeypatch.setattr(FavoritesRepository, "remove_gids", fail)
+    doomed, keeper = await pair(world)
+    await _favorite(world, doomed)
+    (result,) = await run(world, (doomed, keeper), remove_favorite=True)
+    reason = "transfer_failed" if step == "transfer" else "favorite_sync_failed"
+    assert outcome([result]) == [("failed", reason)]
+    assert result.detail == {"cloud_removed": True, "favorite_synced": step == "transfer"}
+    assert cloud.removed == [doomed.gid]
+    await assert_kept(world, doomed, keeper)
+
+
+async def test_progress_stays_behind_when_the_page_order_differs(world) -> None:
+    doomed, keeper = await pair(world, keeper_pages=list(reversed(PAGES)))
+    async with world.factory() as session, session.begin():
+        session.add(ReadingProgress(gallery_id=doomed.id, current_page=1, total_pages=3))
+    assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
+    async with world.factory() as session:
+        assert await session.get(ReadingProgress, keeper.id) is None
+
+
+@pytest.mark.parametrize(
+    ("where", "blocks"),
+    [("gone", False), ("unmounted", True), ("outside", True)],
+)
+async def test_a_copy_that_is_confirmed_gone_no_longer_blocks(
+    world, tmp_path, where, blocks
+) -> None:
+    doomed, keeper = await pair(world)
+    (world.library / "mount-point").mkdir()
+    second = {
+        "gone": world.library / "removed.cbz",
+        # An unmounted disk leaves an empty mount point and reports "not found" too.
+        "unmounted": world.library / "mount-point" / "shelf" / "copy.cbz",
+        "outside": tmp_path / "not-a-root" / "copy.cbz",
+    }[where]
+    async with recorded_copy(world, doomed, second):
+        expected = ("rejected", "has_copies") if blocks else ("deleted", None)
+        assert outcome(await run(world, (doomed, keeper))) == [expected]
 
 
 # --- the route ---------------------------------------------------------------

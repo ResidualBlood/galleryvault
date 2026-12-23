@@ -1856,7 +1856,7 @@ async def test_archive_one_adopts_existing_cold_destination_and_unlocks(tmp_path
     dest = compute_cold_path(cold_root, is_cbz=True, gid=201, title="Existing Cold Gallery")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest, "w") as zf:
-        zf.writestr("0001.jpg", b"page1_cold")
+        zf.writestr("0001.jpg", b"page1")
         zf.writestr("ComicInfo.xml", b"<xml/>")
 
     class FakeGallery:

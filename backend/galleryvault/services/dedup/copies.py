@@ -13,13 +13,13 @@ import os
 import stat
 import zipfile
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import py7zr
 import rarfile
-from gallery_dedup import contains, page_key, resolve_copies
+from gallery_dedup import contains, resolve_copies
 
 from ...logging import log_extra
 from .fingerprints import (
@@ -30,51 +30,25 @@ from .fingerprints import (
     _entry_key,
     _file_key,
     _listing,
+    _page_names,
     read_page_keys,
 )
+from .regenerable import MAX_READ, comic_notes, extra_cover, is_regenerable
 
 __all__ = [
     "CopiesReview",
     "CopyReading",
     "missing_from",
+    "missing_pages",
     "read_copy",
     "read_page_keys",
     "review_copies",
     "shares_files",
     "suggest_deletion",
+    "unaccounted_files",
 ]
 
 logger = logging.getLogger(__name__)
-
-# Written by GalleryVault, other downloaders or the operating system; losing them loses
-# no content.
-_BOOKKEEPING_NAMES = frozenset(
-    {
-        ".download-manifest.json",
-        ".ds_store",
-        ".ehviewer",
-        ".galleryvault.json",
-        ".nomedia",
-        ".thumb",
-        "comicinfo.xml",
-        "desktop.ini",
-        "galleryinfo.txt",
-        "metadata",
-        "thumbs.db",
-    }
-)
-
-
-def _is_bookkeeping(name: str) -> bool:
-    parts = name.replace("\\", "/").split("/")
-    base = parts[-1].casefold()
-    return (
-        "__MACOSX" in parts
-        or base.startswith("._")
-        or base.endswith(".log")
-        or base in _BOOKKEEPING_NAMES
-    )
-
 
 def _walk(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
     """``path`` and everything under it, without following symlinks."""
@@ -91,41 +65,6 @@ def _stamp(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
             (str(item), info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode)
             for item, info in _walk(path)
         )
-    )
-
-
-def _content_keys(path: Path, storage_type: str, *, every_entry: bool) -> tuple[int, ...]:
-    """A ``page_key`` for every file the copy holds that is worth keeping; 0 = unprovable.
-
-    ``every_entry`` is for the copy about to be deleted: a zip can hold two members of
-    one name, of which only the last is readable and therefore only that one is kept.
-    """
-    if storage_type in FOLDER_TYPES:
-        keys = []
-        for item, info in _walk(path):
-            name = item.relative_to(path).as_posix()
-            # A symlink is a pointer, not data.
-            if stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                continue
-            if not info.st_size or _is_bookkeeping(name):
-                continue
-            # Folder galleries are flat; anything deeper is not this gallery's page.
-            keys.append(_file_key(path, name) if item.parent == path else 0)
-        return tuple(keys)
-    if storage_type in ZIP_TYPES:
-        with zipfile.ZipFile(path) as archive:
-            infos = archive.infolist()
-        if not every_entry:
-            infos = list({info.filename: info for info in infos}.values())
-        return tuple(
-            page_key(info.CRC, info.file_size) if info.CRC else 0
-            for info in infos
-            if info.file_size and not _is_bookkeeping(info.filename)
-        )
-    return tuple(
-        _entry_key(entry)
-        for name, entry in _listing(path, storage_type).items()
-        if entry[0] and not _is_bookkeeping(name)
     )
 
 
@@ -154,8 +93,17 @@ class CopyReading:
     """One copy as it was on disk when read."""
 
     path: Path
+    #: Page keys in reading order, as a scan records them.
     pages: tuple[int, ...]
-    content: tuple[int, ...]
+    #: The pages whose loss would matter: ``pages`` without an extra cover.
+    required: tuple[int, ...]
+    #: (name, key) of every other file that must survive somewhere; key 0 = unprovable.
+    files: tuple[tuple[str, int], ...]
+    #: Every provable key the copy holds, for when it is the keeper.
+    held: frozenset[int]
+    #: What people added to its ComicInfo.xml files, and the names of those files.
+    notes: frozenset[tuple[str, str]]
+    noted_in: tuple[str, ...]
     stamp: tuple[tuple[str, int, int, int, int], ...]
 
     def unchanged(self) -> bool:
@@ -163,6 +111,44 @@ class CopyReading:
             return _stamp(self.path) == self.stamp
         except OSError:
             return False
+
+
+def _keys(path: Path, storage_type: str, listing: dict) -> dict[str, int]:
+    """``page_key`` of every non-empty file the copy holds, by name."""
+    if storage_type in ARCHIVE_TYPES:
+        return {name: _entry_key(entry) for name, entry in listing.items() if entry[0]}
+    keys = {}
+    for item, info in _walk(path):
+        name = item.relative_to(path).as_posix()
+        # A symlink is a pointer, not data.
+        if stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or not info.st_size:
+            continue
+        # Folder galleries are flat; anything deeper is not this gallery's page.
+        keys[name] = _file_key(path, name) if item.parent == path else 0
+    return keys
+
+
+def _reader(path: Path, storage_type: str, listing: dict) -> Callable[[str], bytes | None]:
+    """Bytes of a small file in the copy, to see what it really is."""
+
+    def read(name: str) -> bytes | None:
+        try:
+            if storage_type in FOLDER_TYPES:
+                item = path / name
+                return item.read_bytes() if item.stat().st_size <= MAX_READ else None
+            if listing[name][0] > MAX_READ:
+                return None
+            if storage_type in ZIP_TYPES:
+                with zipfile.ZipFile(path) as archive:
+                    return archive.read(name)
+            if storage_type in RAR_TYPES:
+                with rarfile.RarFile(path, errors="strict") as archive:
+                    return archive.read(name)
+        except Exception:  # noqa: BLE001 - what cannot be read is not recognised
+            return None
+        return None  # 7z members are not extracted, so they must be in the keeper
+
+    return read
 
 
 def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | None:
@@ -176,20 +162,65 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
         stamp = _stamp(path)
         if keeper:
             _verify(path, storage_type)
-        pages = read_page_keys(path, storage_type)
-        if pages is None:
+        listing = _listing(path, storage_type) if storage_type in ARCHIVE_TYPES else {}
+        keys = _keys(path, storage_type, listing)
+        names = _page_names(path, storage_type, listing)
+        # A folder page can be a symlink, which ``keys`` leaves out.
+        pages = tuple(
+            keys[name] if name in keys else _file_key(path, name) if not listing else 0
+            for name in names
+        )
+        if not any(pages):
             return None
-        content = _content_keys(path, storage_type, every_entry=not keeper)
+        read = _reader(path, storage_type, listing)
+        cover = None if keeper else extra_cover(names, keys, read)
+        files: list[tuple[str, int]] = []
+        notes: set[tuple[str, str]] = set()
+        noted_in: list[str] = []
+        for name, key in keys.items():
+            if name in names:
+                continue
+            if name.split("/")[-1].casefold() == "comicinfo.xml":
+                added = comic_notes(read(name))
+                if added is not None:
+                    notes |= added
+                    noted_in += [name] if added else []
+                    continue
+            if keeper or not is_regenerable(name, keys, read):
+                files.append((name, key))
     except MemoryError:
         raise
     except Exception as exc:  # noqa: BLE001 - whatever cannot be read proves nothing
         logger.warning("Cannot read copy", extra=log_extra(path=str(path), error=str(exc)))
         return None
-    return CopyReading(path, pages, content, stamp)
+    required = tuple(key for name, key in zip(names, pages, strict=True) if name != cover)
+    return CopyReading(
+        path,
+        pages,
+        required,
+        tuple(files),
+        frozenset(keys.values()) - {0},
+        frozenset(notes),
+        tuple(noted_in),
+        stamp,
+    )
 
 
-def _unproven(have: Sequence[int], need: Sequence[int]) -> int:
-    return need.count(0) + sum((Counter(key for key in need if key) - Counter(have)).values())
+def unaccounted_files(keeper: CopyReading, doomed: CopyReading) -> tuple[str, ...]:
+    """Files of ``doomed``, other than pages, holding something ``keeper`` does not."""
+    lost = [name for name, key in doomed.files if key not in keeper.held]
+    if doomed.notes - keeper.notes:
+        lost += doomed.noted_in
+    return tuple(sorted(lost))
+
+
+def missing_pages(keeper: CopyReading, doomed: CopyReading) -> int:
+    """How many pages of ``doomed`` are not shown to be in ``keeper``."""
+    need = doomed.required
+    if contains(keeper.pages, need):
+        return 0
+    lacking = Counter(key for key in need if key) - Counter(keeper.pages)
+    return max(1, need.count(0) + sum(lacking.values()))
 
 
 def missing_from(keeper: CopyReading, doomed: CopyReading) -> int:
@@ -197,9 +228,7 @@ def missing_from(keeper: CopyReading, doomed: CopyReading) -> int:
 
     0 is the only answer that allows deleting ``doomed``.
     """
-    if not contains(keeper.pages, doomed.pages):
-        return max(1, _unproven(keeper.pages, doomed.pages))
-    return _unproven(keeper.content, doomed.content)
+    return missing_pages(keeper, doomed) or len(unaccounted_files(keeper, doomed))
 
 
 def shares_files(keeper: Path, doomed: Path) -> bool:

@@ -362,6 +362,9 @@ async def gallery_updates_finalize_loop() -> None:
                 updating = await repo_cls(session).downloading()
             for row in updating:
                 if row.download_task_id is None:
+                    # The new version was already here (nothing to download) and finishing
+                    # failed; finalize itself checks that it is still usable.
+                    await finalize_gallery_update(row)
                     continue
                 async with session_cm() as session:
                     task = await session.get(DownloadTaskModel, row.download_task_id)
