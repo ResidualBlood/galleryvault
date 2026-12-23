@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
@@ -404,12 +404,10 @@ def _order(feature: GalleryFeatures) -> tuple[int, int]:
 def cluster_series(
     features: Iterable[GalleryFeatures],
     version_pairs: Iterable[tuple[int, int]] = (),
-    manual: Collection[int] = (),
 ) -> tuple[list[list[GalleryFeatures]], int]:
     """Group features into series (docs/specs/dedup-series.md §3.6).
 
-    ``version_pairs`` are gid pairs that are versions of each other.  ``manual``
-    are the ids of hand-added members, whose authors the gate ignores.  Returns
+    ``version_pairs`` are gid pairs that are versions of each other.  Returns
     the clusters of two or more, members and clusters in a stable order, and
     the number of scoring edges the author gate refused.
     """
@@ -431,7 +429,7 @@ def cluster_series(
         candidate_pairs.update(combinations(keys, 2))
 
     uf = UnionFind(by_key)
-    blocked = _join(uf, by_key, candidate_pairs, manual)
+    blocked = _join(uf, by_key, candidate_pairs)
     _attach_versions(feats, uf, version_pairs)
 
     clusters: dict[str, list[GalleryFeatures]] = defaultdict(list)
@@ -446,21 +444,19 @@ def _join(
     uf: UnionFind,
     by_key: Mapping[str, GalleryFeatures],
     candidate_pairs: Iterable[tuple[str, str]],
-    manual: Collection[int],
 ) -> int:
     """Join scoring edges into clusters that never mix conflicting authors.
 
     The gate holds for whole clusters, not just the two ends of an edge, so a
     gallery without authors cannot bridge two authors (§3.6 rule 1).  Edges
-    between authored galleries go first; then each authorless gallery goes where
-    its strongest edge leads, ties settled by gallery order.  Returns the number
-    of edges refused.
+    between authored galleries go first, then those from an authorless gallery
+    to an authored one, so it goes where its own strongest match leads; edges
+    among the authorless come last.  Ties are settled by gallery order.
+    Returns the number of edges refused.
     """
     #: cluster root -> one member per distinct set of authors and circles
     authored: dict[str, dict[tuple, GalleryFeatures]] = {
-        key: {(frozenset(f.artists), frozenset(f.groups)): f}
-        if f.artists and f.local_id not in manual
-        else {}
+        key: {(frozenset(f.artists), frozenset(f.groups)): f} if f.artists else {}
         for key, f in by_key.items()
     }
     edges = []
@@ -468,7 +464,7 @@ def _join(
         a, b = by_key[u], by_key[v]
         score, can_edge = calculate_series_score(a, b)
         if can_edge:
-            authorless = not (authored[u] and authored[v])
+            authorless = (not a.artists) + (not b.artists)
             edges.append((authorless, -score, _order(a), _order(b), u, v))
 
     refused = 0
@@ -805,8 +801,11 @@ async def rebuild_series_groups(
             repo = SeriesRepository(session)
             features = await _load_features(repo)
             version_pairs = await repo.get_version_pairs()
-            manual = _hand_added(await _load_auto_series(repo), features)
-        clusters, blocked = cluster_series(features, version_pairs, manual)
+            by_hand = _hand_added(await _load_auto_series(repo), features)
+        # Hand-added members stay where they are and take no part in clustering:
+        # they are not scored, joined or named from (§6.2).
+        features = [f for f in features if f.local_id not in by_hand]
+        clusters, blocked = cluster_series(features, version_pairs)
 
         async with session_factory() as session:
             repo = SeriesRepository(session)
@@ -868,8 +867,9 @@ async def _drop_outdated(
 ) -> tuple[list[list[GalleryFeatures]], dict[int, int]]:
     """Take out what was deleted or placed by hand since the library was read.
 
-    Also narrows the stored members to galleries that are still there.  Returns
-    the clusters and the library gallery of each gid stored as a cloud member.
+    Also narrows the stored members to galleries that are still there, and the
+    stored cloud members to favourites and library galleries.  Returns the
+    clusters and the library gallery of each gid stored as a cloud member.
     """
     listed = {gid for s in stored for gid in s.cloud}
     found = {
@@ -885,8 +885,12 @@ async def _drop_outdated(
         sorted(held & (clustered | set(found.values())))
     )
     held_cloud = await repo.get_held_cloud_gids()
+    local_by_gid = {gid: local for gid, local in found.items() if local in placeable}
+    cloud_only = {f.gid for f in features if f.local_id is None}
     for series in stored:
         series.members = {g: src for g, src in series.members.items() if g in held}
+        # One no longer favourited would otherwise linger as a bare gid.
+        series.cloud &= cloud_only | local_by_gid.keys()
     kept = [
         [
             f
@@ -895,7 +899,6 @@ async def _drop_outdated(
         ]
         for members in clusters
     ]
-    local_by_gid = {gid: local for gid, local in found.items() if local in placeable}
     return [members for members in kept if len(members) >= 2], local_by_gid
 
 

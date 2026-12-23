@@ -467,7 +467,7 @@ class SeriesRepository(BaseRepository[Series]):
                 .on_conflict_do_nothing(index_elements=["series_id", "gid"])
             )
             # Nothing to key the record on: exclude the gallery row itself.
-            await self.session.execute(
+            excluded = await self.session.scalars(
                 pg_insert(SeriesExclusion)
                 .from_select(
                     ["gallery_id"],
@@ -476,7 +476,12 @@ class SeriesRepository(BaseRepository[Series]):
                     ),
                 )
                 .on_conflict_do_nothing(index_elements=["gallery_id"])
+                .returning(SeriesExclusion.gallery_id)
             )
+            if excluded.all():
+                # The exclusion does not name the series, so the series row has
+                # to say it was touched, or a rebuild may drop it (§6.2).
+                row.name_manual = True
         await self.session.flush()
         return len(removed)
 

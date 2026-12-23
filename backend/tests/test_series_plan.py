@@ -1154,3 +1154,120 @@ async def test_a_manual_member_does_not_decide_where_the_others_go(
         assert state["Shelf"][2][g[1]] == "manual"
         await rebuild_series_groups(factory)
         assert await snapshot(factory) == state
+
+
+async def add_tags(factory, tags: dict[int, list[tuple[str, str]]]) -> None:
+    async with factory() as session, session.begin():
+        rows: dict[tuple[str, str], Tag] = {}
+        for gallery_id, pairs in tags.items():
+            for namespace, name in pairs:
+                if (namespace, name) not in rows:
+                    row = Tag(namespace=namespace, name=name)
+                    session.add(row)
+                    await session.flush()
+                    rows[namespace, name] = row
+                session.add(
+                    GalleryTag(gallery_id=gallery_id, tag_id=rows[namespace, name].id)
+                )
+
+
+@pytest.mark.asyncio
+async def test_a_manual_member_does_not_join_two_series() -> None:
+    """The hand-added gallery matches both series, which do not match each other."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Alpha] Quiet Harbor 1",
+                2: "[Alpha] Quiet Harbor 2",
+                3: "[Beta] Quiet Harbor Extra 1",
+                4: "[Beta] Quiet Harbor Extra 2",
+                5: "[Beta] Quiet Harbor",
+                6: "[Gamma] Paper Lantern 1",
+                7: "[Gamma] Paper Lantern 2",
+            },
+        )
+        circle, parody = ("group", "harbor club"), ("parody", "made up show")
+        await add_tags(
+            factory,
+            {
+                g[1]: [circle, parody],
+                g[2]: [circle, parody],
+                g[3]: [circle],
+                g[4]: [circle],
+                g[5]: [circle, parody],
+            },
+        )
+        await add_series(
+            factory, "One", "s::alpha::quietharbor", {g[1]: "auto", g[2]: "auto"}
+        )
+        await add_series(
+            factory, "Two", "s::beta::quietharborextra", {g[3]: "auto", g[4]: "auto"}
+        )
+        await add_series(
+            factory,
+            "Three",
+            "s::gamma::paperlantern",
+            {g[6]: "auto", g[7]: "auto", g[5]: "manual"},
+        )
+
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+
+        assert sorted(sorted(row[2]) for row in state.values()) == sorted(
+            sorted(g[n] for n in series) for series in ([1, 2], [3, 4], [5, 6, 7])
+        )
+        # Nor does it name the series it was put in, or give it its key.
+        assert state["[Gamma] Paper Lantern"][1] == "s::gamma::paperlantern"
+
+
+@pytest.mark.asyncio
+async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
+    """Two members: what is left no longer clusters, yet the user touched it."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await drop_gids(factory, g[2])
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        body = SeriesItemsRequest(gallery_ids=[g[2]])
+
+        await call(factory, remove_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+        assert [(row[0], set(row[2])) for row in state.values()] == [(series_id, {g[1]})]
+
+        await call(factory, add_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+        assert state["[Alpha] Quiet Harbor"][0] == series_id
+        assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("renamed", [False, True], ids=["untouched", "renamed"])
+async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
+    renamed: bool,
+) -> None:
+    """What a favourite removed while a rebuild was running can leave behind."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(factory, {1: "[Alpha] Quiet Harbor 1"})
+        await favourite(factory, 2002, title="[Beta] Silver Orchard")
+        series_id = await add_series(
+            factory,
+            "Shelf",
+            "s::alpha::gone",
+            {g[1]: "auto"},
+            name_manual=renamed,
+        )
+        async with factory() as session, session.begin():
+            session.add_all(
+                SeriesCloudItem(series_id=series_id, gid=gid) for gid in (2001, 2002)
+            )
+
+        await rebuild_series_groups(factory)
+
+        # The one still favourited stays with a series the user touched.
+        expected = {(series_id, 2002, "auto")} if renamed else set()
+        assert await cloud_rows(factory) == expected

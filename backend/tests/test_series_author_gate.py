@@ -1,7 +1,7 @@
 """Series author gate (docs/specs/dedup-series.md §3.6 rule 1, assertion 9)."""
 
 import random
-from itertools import combinations
+from itertools import combinations, permutations
 
 from galleryvault.db.models import Gallery
 from galleryvault.services.series import (
@@ -156,19 +156,19 @@ def test_a_collaboration_does_not_join_its_two_authors() -> None:
     assert ids(cluster_series(feats)[0]) == [[1, 2]]
 
 
-def test_a_manual_member_is_neither_held_to_the_gate_nor_counted_by_it() -> None:
-    a = feat(1, "[Alpha] Quiet Harbor 1", PARODY)
-    b = feat(2, "[Beta] Quiet Harbor 2", PARODY)
-    clusters, blocked = cluster_series([a, b], manual={1})
-    assert (ids(clusters), blocked) == ([[1, 2]], 0)
-
-    hand_added = feat(1, "[Gamma] Quiet Harbor 1", PARODY)
-    others = [
-        feat(2, "Quiet Harbor 2", PARODY),
-        feat(3, "[Alpha] Quiet Harbor 3", PARODY),
+def test_each_gallery_without_authors_follows_its_own_best_evidence() -> None:
+    """The two without authors match each other best, but each has a stronger
+    case for one author than the other has."""
+    series_tag = ("other", "multi-work series")
+    feats = [
+        feat(1, "[Alpha] Quiet Harbor 1", CIRCLE),
+        feat(2, "Quiet Harbor 2", [series_tag, *CIRCLE]),
+        feat(3, "Quiet Harbor 3", [series_tag, *PARODY]),
+        feat(4, "[Beta] Quiet Harbor 4", PARODY),
     ]
-    assert ids(cluster_series([hand_added, *others])[0]) == [[1, 2]]
-    assert ids(cluster_series([hand_added, *others], manual={1})[0]) == [[1, 2, 3]]
+
+    for order in permutations(feats):
+        assert ids(cluster_series(order)[0]) == [[1, 2], [3, 4]]
 
 
 def _random_library(rng: random.Random) -> list[GalleryFeatures]:
@@ -178,6 +178,7 @@ def _random_library(rng: random.Random) -> list[GalleryFeatures]:
         PARODY,
         [*CIRCLE, *PARODY],
         [("artist", "alpha"), ("artist", "beta"), *PARODY],
+        [("other", "multi-work series"), *CIRCLE],
     ]
     return [
         feat(
@@ -205,3 +206,24 @@ def test_no_series_mixes_different_authors_whatever_the_input_order() -> None:
         # Still so with a book fewer.
         fewer = shuffled[1:]
         assert ids(cluster_series(fewer)[0]) == ids(cluster_series(fewer[::-1])[0])
+
+
+def test_a_gallery_without_authors_ends_up_with_its_best_authored_match() -> None:
+    rng = random.Random(63)
+    for _ in range(300):
+        books = _random_library(rng)
+        home = {
+            f.local_id: n
+            for n, members in enumerate(cluster_series(books)[0])
+            for f in members
+        }
+        for book in (b for b in books if not b.artists):
+            matches = [
+                (-score, other.local_id)
+                for other in books
+                if other.artists
+                for score, can_edge in [calculate_series_score(book, other)]
+                if can_edge
+            ]
+            if matches:
+                assert home[book.local_id] == home[min(matches)[1]]
