@@ -1,9 +1,13 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from test_dedup_decisions import CROSS, TITLE, api
+from test_dedup_links import Book, pages
 
 from galleryvault.app.routers import duplicates
 from galleryvault.app.routers.duplicates import (
@@ -14,6 +18,9 @@ from galleryvault.app.routers.duplicates import (
     resolve_duplicate,
     restore_duplicate,
 )
+from galleryvault.db.models import Gallery, GalleryFingerprint, TaskRun
+
+__all__ = ["api"]
 
 
 @pytest.mark.asyncio
@@ -187,7 +194,17 @@ async def test_cross_gid_ready_from_scan_marker_without_groups(monkeypatch):
     monkeypatch.setattr(duplicates, "kind_scanned", scanned)
 
     res = await list_cross_gid_groups(session=SimpleNamespace())
-    assert res == {"ready": True, "count": 0, "groups": []}
+    assert res == {
+        "ready": True,
+        "count": 0,
+        "groups": [],
+        "engine": "title",
+        "total_groups": 0,
+        "page": 1,
+        "page_size": None,
+        "counts": None,
+        "stale": False,
+    }
 
 
 @pytest.mark.asyncio
@@ -424,4 +441,211 @@ def test_duplicate_status_route_rejects_unknown(monkeypatch):
         )
         assert resp.status_code == 404, resp.text
         assert resp.json()["detail"] == "duplicate group not found"
+
+
+# -- content engine lists (spec §8.1, §8.3) -------------------------------------
+
+REFRESH = f"{CROSS}/refresh"
+
+#: One pair for each shape a group can take.
+MIXED = (
+    Book(10, pages("a", 12)),
+    Book(11, pages("a", 12)),
+    Book(20, (*pages("c", 19), "c-one")),
+    Book(21, (*pages("c", 19), "c-two")),
+    Book(30, pages("b", 8), authors=("kite",)),
+    Book(31, pages("b", 30), authors=("kite",)),
+    Book(40, title=TITLE),
+    Book(41, title=f"{TITLE} [Digital]"),
+    Book(50, pages("d", 10)),
+    Book(51, pages("d", 10), look=pages("d-unseen", 10), exact=False),
+)
+
+LINK_FIELDS = {
+    "gid_a",
+    "gid_b",
+    "tier",
+    "kind",
+    "redundant_gid",
+    "inside_gid",
+    "shared",
+    "a_in_b",
+    "b_in_a",
+    "looks_matched",
+    "coverage",
+    "decision",
+}
+
+
+async def _mixed(api) -> None:
+    await api.fill(books=MIXED, clouds=())
+    await api.settle()
+    async with api.factory() as session, session.begin():
+        await session.execute(update(Gallery).values(page_count=12))
+    api.use("content")
+
+
+def _by_first_gid(body) -> dict[int, dict]:
+    return {min(item["gid"] for item in group["items"]): group for group in body["groups"]}
+
+
+async def test_content_groups_have_the_contract_shape(api) -> None:
+    await _mixed(api)
+
+    body = await api.get(CROSS)
+
+    assert (body["engine"], body["page"], body["page_size"], body["stale"]) == (
+        "content",
+        1,
+        None,
+        False,
+    )
+    assert body["count"] == body["total_groups"] == 5
+    assert body["counts"] == {"deletable": 2, "version": 1, "review": 2}
+    # deletable, then version, then review with the stronger evidence first
+    assert [group["tier"] for group in body["groups"]] == [
+        "deletable",
+        "deletable",
+        "version",
+        "review",
+        "review",
+    ]
+    assert [group["kind"] for group in body["groups"][3:]] == ["size_match", "title"]
+
+    groups = _by_first_gid(body)
+    same = groups[10]
+    assert (same["id"], same["status"], same["whole_gid"], same["part_gids"]) == (
+        None,
+        "open",
+        None,
+        [],
+    )
+    assert same["items"][0]["gid"] == same["keeper_gid"]
+    assert same["redundant_gids"] == [item["gid"] for item in same["items"][1:]]
+    assert [item["role"] for item in same["items"]] == ["keeper", "redundant"]
+    assert set(same["links"][0]) == LINK_FIELDS
+    assert same["links"][0]["decision"] is None
+    item = same["items"][0]
+    assert item["cover_url"] == f"/api/galleries/{item['gallery_id']}/thumb/0"
+    assert item["cover_data"] is None
+    assert item["display_title"] == f"Invented Volume Number {item['gid']}"
+    assert "storage_path" not in item
+
+    contained = groups[30]
+    assert (contained["keeper_gid"], contained["redundant_gids"]) == (31, [30])
+    assert [item["gid"] for item in contained["items"]] == [31, 30]
+
+    version = groups[20]
+    assert (version["keeper_gid"], version["redundant_gids"]) == (None, [])
+    assert [item["role"] for item in version["items"]] == ["member", "member"]
+
+
+async def test_content_groups_filter_search_and_page(api) -> None:
+    await _mixed(api)
+
+    review = await api.get(CROSS, tier="review")
+    assert [group["kind"] for group in review["groups"]] == ["size_match", "title"]
+    assert review["total_groups"] == 2
+    # the totals per tier do not follow the filter
+    assert review["counts"] == {"deletable": 2, "version": 1, "review": 2}
+
+    second = await api.get(CROSS, tier="review", page=2, page_size=1)
+    assert (second["count"], second["total_groups"], second["page"], second["page_size"]) == (
+        1,
+        2,
+        2,
+        1,
+    )
+    assert second["groups"][0]["kind"] == "title"
+
+    found = await api.get(CROSS, q="lantern keeper")
+    assert [group["kind"] for group in found["groups"]] == ["title"]
+    assert found["total_groups"] == 1
+
+    past = await api.get(CROSS, page=9, page_size=5)
+    assert (past["groups"], past["total_groups"]) == ([], 5)
+
+    for params in ({"page": 0}, {"page_size": 201}, {"tier": "other"}):
+        assert (await api.http.get(CROSS, params=params)).status_code == 422
+
+
+async def test_content_is_ready_after_one_finished_computation(api) -> None:
+    await _mixed(api)
+    assert (await api.get(CROSS))["ready"] is False
+
+    async with api.factory() as session, session.begin():
+        session.add(TaskRun(name="dedup-compute", run_id="made-up", status="success"))
+
+    assert (await api.get(CROSS))["ready"] is True
+
+
+async def test_refresh_marks_every_relation_stale(api) -> None:
+    await _mixed(api)
+
+    api.use("content", worker=False)
+    refused = await api.post(REFRESH, status=409)
+    assert refused["detail"]["code"] == "worker_disabled"
+
+    api.use("content")
+    body = await api.post(REFRESH, status=202)
+    assert (body["engine"], body["stale"]) == ("content", True)
+    async with api.factory() as session:
+        rows = (await session.scalars(select(GalleryFingerprint))).all()
+    assert rows
+    assert all(row.links_revision != row.revision for row in rows)
+
+    again = await api.post(REFRESH, status=409)
+    assert again["detail"]["code"] == "task_running"
+
+
+@pytest.mark.parametrize("action", ["dismiss", "restore"])
+async def test_row_actions_are_refused_under_the_content_engine(api, action) -> None:
+    api.use("content")
+
+    result = await api.post(f"{CROSS}/1/{action}", status=409)
+
+    assert result["detail"]["code"] == "engine_mismatch"
+
+
+async def scan_marker(api) -> None:
+    """Rows written by hand have no scan behind them."""
+    async with api.factory() as session, session.begin():
+        session.add(
+            TaskRun(
+                name="duplicates-cross-gid",
+                run_id="made-up",
+                status="success",
+                completed_at=datetime.now(UTC),
+            )
+        )
+
+
+async def test_title_engine_groups_can_be_paged(api) -> None:
+    for key, members in (("one|a", [10, 11]), ("two|b", [20, 21])):
+        await api.old_group(members, key=key, status="open")
+    await scan_marker(api)
+
+    body = await api.get(CROSS, page=2, page_size=1)
+
+    assert (body["engine"], body["count"], body["total_groups"]) == ("title", 1, 2)
+    assert (body["page"], body["page_size"], body["counts"], body["stale"]) == (2, 1, None, False)
+
+
+@pytest.mark.parametrize(("engine", "expected"), [("title", None), ("content", {"keep": "a"})])
+async def test_the_deletion_suggestion_shows_only_under_the_content_engine(
+    api, monkeypatch, engine, expected
+) -> None:
+    class Stored:
+        def __init__(self, session) -> None:
+            pass
+
+        async def list_duplicates(self):
+            return [{"gid": 1, "copies": [], "suggestion": {"keep": "a"}}]
+
+    api.use(engine)
+    monkeypatch.setattr(duplicates, "GalleryRepository", Stored)
+
+    body = await api.get("/api/scan/duplicates")
+
+    assert body["groups"][0]["suggestion"] == expected
 
