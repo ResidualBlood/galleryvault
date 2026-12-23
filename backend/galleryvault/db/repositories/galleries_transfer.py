@@ -34,8 +34,10 @@ from ..models import (
     OnlineReadingProgress,
     ReadingHistory,
     ReadingProgress,
+    SeriesCloudExclusion,
     SeriesExclusion,
     SeriesItem,
+    SeriesItemRemoval,
 )
 from .galleries_common import _dialect_insert, _session_dialect
 
@@ -191,6 +193,38 @@ def series_exclusions_transfer_stmt(
     return ins.on_conflict_do_nothing(index_elements=[SeriesExclusion.gallery_id])
 
 
+def _series_removals_query(old_gid: int) -> Any:
+    """Series the old gid was taken out of, as a library or as a cloud member."""
+    return (
+        select(SeriesItemRemoval.series_id)
+        .where(SeriesItemRemoval.gid == old_gid)
+        .union(
+            select(SeriesCloudExclusion.series_id).where(
+                SeriesCloudExclusion.gid == old_gid
+            )
+        )
+    )
+
+
+def series_removals_transfer_stmt(
+    session: AsyncSession, *, old_gid: int, new_gid: int
+) -> Any:
+    """Keep the new version out of the series the old one was removed from.
+
+    docs/specs/dedup-series.md §6.2.  The old records stay: the old gid may
+    come back.
+    """
+    insert_stmt, _greatest = _dialect_insert(session, SeriesItemRemoval)
+    removed = _series_removals_query(old_gid).subquery()
+    ins = insert_stmt.from_select(
+        ["series_id", "gid"],
+        select(removed.c.series_id, literal(new_gid, type_=SeriesItemRemoval.gid.type)),
+    )
+    return ins.on_conflict_do_nothing(
+        index_elements=[SeriesItemRemoval.series_id, SeriesItemRemoval.gid]
+    )
+
+
 def online_progress_merge_stmt(
     session: AsyncSession,
     *,
@@ -335,6 +369,17 @@ async def transfer_user_data(
             )
         )
         moved["series_exclusions"] = 1
+
+    if (
+        old_gid is not None
+        and new_gid is not None
+        and old_gid != new_gid
+        and await session.scalar(_series_removals_query(old_gid).limit(1)) is not None
+    ):
+        await session.execute(
+            series_removals_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["series_item_removals"] = 1
 
     if page_count_ok and old_gid is not None and new_gid is not None:
         old_online = await session.get(OnlineReadingProgress, old_gid)

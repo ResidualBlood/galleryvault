@@ -3,13 +3,13 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
 from gallery_dedup import is_noise_bracket
-from sqlalchemy import update
 
-from ..db.models import Series
 from ..db.repositories.series import SeriesRepository
 from .duplicates import normalize_title
 
@@ -183,6 +183,24 @@ def compute_match_key(title: str | None, title_jpn: str | None) -> str | None:
     return f"s::{artist}::{core}"
 
 
+def gallery_authors(
+    title: str | None,
+    title_jpn: str | None,
+    tags: Iterable[tuple[str, str]] | None,
+) -> set[str]:
+    """Who made a gallery: its artist tags plus the artist parsed from the title.
+
+    The single definition shared by the series gate and the duplicate engine's
+    author keys (docs/specs/dedup-series.md §3.6).
+    """
+    parsed_artist, _ = extract_artist_and_stripped_title(title or title_jpn or "")
+    names = {parsed_artist} if parsed_artist else set()
+    for ns, name in tags or []:
+        if str(ns).strip().lower() == "artist" and str(name).strip():
+            names.add(str(name).strip().lower())
+    return names
+
+
 class GalleryFeatures:
     """Features extracted from a gallery or cloud favorite item for series scoring."""
 
@@ -222,9 +240,7 @@ class GalleryFeatures:
         self.core = normalize_title(stripped)
         self.core_len = _core_effective_length(self.core)
 
-        self.artists: set[str] = set()
-        if parsed_artist:
-            self.artists.add(parsed_artist)
+        self.artists = gallery_authors(self.title, self.title_jpn, tags)
 
         self.groups: set[str] = set()
         self.parodies: set[str] = set()
@@ -235,9 +251,7 @@ class GalleryFeatures:
             name_clean = str(name).strip().lower()
             if not name_clean:
                 continue
-            if ns_clean == "artist":
-                self.artists.add(name_clean)
-            elif ns_clean == "group":
+            if ns_clean == "group":
                 self.groups.add(name_clean)
             elif ns_clean == "parody":
                 if name_clean not in PARODY_STOP_WORDS:
@@ -373,6 +387,315 @@ class UnionFind:
             self.rank[rx] += 1
 
 
+def authors_conflict(a: GalleryFeatures, b: GalleryFeatures) -> bool:
+    """Both name an author, none in common, and no circle in common either."""
+    if not a.artists or not b.artists or a.artists & b.artists:
+        return False
+    return not a.groups & b.groups
+
+
+def _order(feature: GalleryFeatures) -> tuple[int, int]:
+    """Local galleries by id, then cloud items by gid."""
+    if feature.local_id is not None:
+        return (0, feature.local_id)
+    return (1, feature.gid or 0)
+
+
+def cluster_series(
+    features: Iterable[GalleryFeatures],
+    version_pairs: Iterable[tuple[int, int]] = (),
+) -> tuple[list[list[GalleryFeatures]], int]:
+    """Group features into series (docs/specs/dedup-series.md §3.6).
+
+    ``version_pairs`` are gid pairs that are versions of each other.  Returns
+    the clusters of two or more, members and clusters in a stable order, and
+    the number of scoring edges the author gate refused.
+    """
+    feats = sorted(features, key=_order)
+    by_key = {f.key: f for f in feats}
+
+    # 阻塞（Blocking）：非空作者 / 非空 group / 精确 core
+    blocks: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for feat in feats:
+        for artist in feat.artists:
+            blocks[("artist", artist)].append(feat.key)
+        for grp in feat.groups:
+            blocks[("group", grp)].append(feat.key)
+        if feat.core and feat.core_len >= CORE_MIN_EFFECTIVE_LEN:
+            blocks[("core", feat.core)].append(feat.key)
+
+    candidate_pairs: set[tuple[str, str]] = set()
+    for keys in blocks.values():
+        candidate_pairs.update(combinations(keys, 2))
+
+    # 打分与并查集连边
+    uf = UnionFind(by_key)
+    blocked = set()
+    for u, v in candidate_pairs:
+        if not calculate_series_score(by_key[u], by_key[v])[1]:
+            continue
+        if authors_conflict(by_key[u], by_key[v]):
+            blocked.add(frozenset((u, v)))
+            continue
+        uf.union(u, v)
+
+    _attach_versions(feats, uf, version_pairs)
+
+    clusters: dict[str, list[GalleryFeatures]] = defaultdict(list)
+    for feat in feats:
+        clusters[uf.find(feat.key)].append(feat)
+    grouped = [members for members in clusters.values() if len(members) >= 2]
+    grouped.sort(key=lambda members: _order(members[0]))
+    return grouped, len(blocked)
+
+
+def _attach_versions(
+    feats: list[GalleryFeatures],
+    uf: UnionFind,
+    version_pairs: Iterable[tuple[int, int]],
+) -> None:
+    """Bring lone galleries into the series one of their versions belongs to.
+
+    Only a lone gallery ever moves, so two series are never merged and two lone
+    versions never start one (§3.6 rule 2).  Rounds follow chains of versions
+    without depending on the order of the pairs.
+    """
+    by_gid: dict[int, list[str]] = defaultdict(list)
+    for feat in feats:
+        if feat.gid is not None:
+            by_gid[feat.gid].append(feat.key)
+    partners: dict[str, set[str]] = defaultdict(set)
+    for gid_a, gid_b in version_pairs:
+        for a in by_gid.get(gid_a, ()):
+            for b in by_gid.get(gid_b, ()):
+                partners[a].add(b)
+                partners[b].add(a)
+    if not partners:
+        return
+
+    sizes = Counter(uf.find(feat.key) for feat in feats)
+    order = {feat.key: _order(feat) for feat in feats}
+    anchored = {feat.key for feat in feats if sizes[uf.find(feat.key)] >= 2}
+    while True:
+        joins = [
+            (key, min(found, key=order.__getitem__))
+            for key in sorted(partners.keys() - anchored, key=order.__getitem__)
+            if (found := partners[key] & anchored)
+        ]
+        if not joins:
+            return
+        for key, partner in joins:
+            uf.union(key, partner)
+            anchored.add(key)
+
+
+@dataclass
+class StoredSeries:
+    """An automatic series (one with a match key) as it is before a rebuild."""
+
+    id: int
+    match_key: str
+    name: str
+    name_manual: bool
+    #: gallery id -> "auto" | "manual"
+    members: dict[int, str] = field(default_factory=dict)
+    #: gids of automatic and of hand-added cloud members
+    cloud: set[int] = field(default_factory=set)
+    manual_cloud: set[int] = field(default_factory=set)
+
+
+@dataclass
+class SeriesDecisions:
+    """What the user decided by hand (docs/specs/dedup-series.md §6.2)."""
+
+    #: (series id, gid) taken out of that series
+    removed: set[tuple[int, int]] = field(default_factory=set)
+    #: (match key, member gids) of deleted automatic series
+    tombstones: list[tuple[str, frozenset[int]]] = field(default_factory=list)
+
+
+@dataclass
+class SeriesWrite:
+    """A series row as it must be after the rebuild."""
+
+    series_id: int | None  # None: create it
+    match_key: str
+    name: str | None  # None: leave the stored name
+    local: list[int] = field(default_factory=list)  # automatic members only
+    cloud: list[int] = field(default_factory=list)
+
+
+@dataclass
+class SeriesPlan:
+    writes: list[SeriesWrite] = field(default_factory=list)
+    drop: list[int] = field(default_factory=list)
+    #: hand-added members kept inside automatic series
+    kept_manual: int = 0
+    skipped_tombstoned: int = 0
+
+
+# The suffix a rebuild adds when two series would get the same key.
+_KEY_SUFFIX_RE = re.compile(r"^(s::.*::.*)::\d+$")
+
+
+def _tombstoned(
+    key: str, gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
+) -> bool:
+    """Whether a cluster is a deleted series come back (§6.2)."""
+    base = _KEY_SUFFIX_RE.sub(r"\1", key)
+    return any(
+        (shared := len(gids & gone))
+        and (_KEY_SUFFIX_RE.sub(r"\1", old_key) == base or 2 * shared > len(gids))
+        for old_key, gone in tombstones
+    )
+
+
+def plan_series(
+    clusters: list[list[GalleryFeatures]],
+    stored: list[StoredSeries],
+    decisions: SeriesDecisions,
+    local_by_gid: Mapping[int, int] | None = None,
+) -> SeriesPlan:
+    """Reconcile fresh clusters with the stored automatic series.
+
+    Hand-made series are not passed in, so nothing here can touch them.
+    ``local_by_gid`` names the library gallery of each gid the rebuild may
+    place, clustered or not.
+    """
+    stored = sorted(stored, key=lambda s: s.id)
+    local_by_gid = local_by_gid or {}
+    # A hand-added member is fixed where it is and says nothing about where the
+    # rest of its cluster belongs.
+    pinned = {g for s in stored for g, source in s.members.items() if source == "manual"}
+    pinned_cloud = {gid for s in stored for gid in s.manual_cloud}
+    auto = {s.id: s.members.keys() - pinned for s in stored}
+    removed: dict[int, set[int]] = defaultdict(set)
+    for series_id, gid in decisions.removed:
+        removed[series_id].add(gid)
+
+    gids = [{f.gid for f in members if f.gid is not None} for members in clusters]
+    #: per cluster, gallery id -> gid of the members free to be placed
+    local = [
+        {
+            f.local_id: f.gid
+            for f in members
+            if f.local_id is not None and f.local_id not in pinned
+        }
+        for members in clusters
+    ]
+    cloud = [
+        {f.gid for f in members if f.local_id is None and f.gid is not None}
+        - pinned_cloud
+        for members in clusters
+    ]
+    keys = [compute_cluster_match_key(members) for members in clusters]
+
+    def overlap(i: int, s: StoredSeries) -> int:
+        # Cloud members are matched by gid so a downloaded one still counts.
+        return len(local[i].keys() & auto[s.id]) + len(gids[i] & s.cloud)
+
+    #: cluster index -> series id
+    target: dict[int, int] = {}
+    taken: set[int] = set()
+
+    def claim(i: int, series_id: int) -> None:
+        if i not in target and series_id not in taken:
+            target[i] = series_id
+            taken.add(series_id)
+
+    overlaps = sorted(
+        (-count, s.id, i)
+        for i in range(len(clusters))
+        for s in stored
+        if (count := overlap(i, s))
+    )
+    for _, series_id, i in overlaps:
+        claim(i, series_id)
+
+    #: series the user renamed, added to or removed from are never dropped
+    touched = {
+        s.id
+        for s in stored
+        if s.name_manual
+        or removed[s.id]
+        or s.manual_cloud
+        or "manual" in s.members.values()
+    }
+    plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
+    skipped: set[int] = set()
+    for i in range(len(clusters)):
+        if i in target:
+            continue
+        if _tombstoned(keys[i], gids[i], decisions.tombstones):
+            skipped.add(i)
+            continue
+        for s in stored:
+            # A touched series that still has members of its own is not handed
+            # an unrelated namesake, which would push those members out.
+            if s.match_key == keys[i] and not (s.id in touched and (auto[s.id] or s.cloud)):
+                claim(i, s.id)
+    plan.skipped_tombstoned = len(skipped)
+    cluster_of = {series_id: i for i, series_id in target.items()}
+
+    #: (order of the cluster, write); match keys are made unique afterwards
+    pending: list[tuple[int, SeriesWrite]] = []
+    used_keys: set[str] = set()
+    dispersed: list[StoredSeries] = []
+    for s in stored:
+        i = cluster_of.get(s.id)
+        if i is not None:
+            members = sorted(g for g, gid in local[i].items() if gid not in removed[s.id])
+            members_cloud = sorted(cloud[i] - removed[s.id])
+            if members or members_cloud:
+                name = None if s.name_manual else determine_group_name(clusters[i])
+                write = SeriesWrite(s.id, keys[i], name, members, members_cloud)
+                pending.append((i, write))
+                continue
+        if s.id in touched:
+            dispersed.append(s)
+            used_keys.add(s.match_key)
+        else:
+            plan.drop.append(s.id)
+
+    for i, members in enumerate(clusters):
+        if i in target or i in skipped or len(local[i]) + len(cloud[i]) < 2:
+            continue
+        write = SeriesWrite(
+            None, keys[i], determine_group_name(members), sorted(local[i]), sorted(cloud[i])
+        )
+        pending.append((i, write))
+
+    for _, write in sorted(pending, key=lambda item: item[0]):
+        base_key, suffix = write.match_key, 2
+        while write.match_key in used_keys:
+            write.match_key = f"{base_key}::{suffix}"
+            suffix += 1
+        used_keys.add(write.match_key)
+        plan.writes.append(write)
+
+    # A touched series whose cluster is gone keeps the members nothing else took.
+    placed_local = {g for w in plan.writes for g in w.local}
+    placed_cloud = {gid for w in plan.writes for gid in w.cloud}
+    for s in dispersed:
+        members = set(auto[s.id])
+        members_cloud = set()
+        for gid in s.cloud - placed_cloud - pinned_cloud - removed[s.id]:
+            if gid in local_by_gid:
+                members.add(local_by_gid[gid])
+            else:
+                members_cloud.add(gid)
+        plan.writes.append(
+            SeriesWrite(
+                s.id,
+                s.match_key,
+                None,
+                sorted(members - placed_local - pinned),
+                sorted(members_cloud),
+            )
+        )
+    return plan
+
+
 def determine_group_name(galleries: list[Any]) -> str:
     """Determine group name from shortest title/title_jpn with trailing digits removed."""
     candidates: list[str] = []
@@ -416,17 +739,11 @@ async def rebuild_series_groups_guarded(
 async def rebuild_series_groups(
     session_factory: async_sessionmaker | None = None,
 ) -> dict[str, int]:
-    """Rebuild all automatic series groups according to PLAN-系列打分:
+    """Rebuild the automatic series (docs/specs/dedup-series.md §3.6, §6.2).
 
-    - Automatic groups (match_key is not None) are fully recalculated.
-    - Candidates = unassigned galleries ∪ auto group members; exclude manual members & exclusions.
-    - Tags fetched only for candidate galleries (filtered to artist/group/parody/other).
-    - Blocking: artist / group / core.
-    - Score threshold >= 50, edge only on exact core or true prefix with same artist/group.
-    - Union-Find clustering, clusters with size >= 2 form automatic series.
-    - Match key: s::{mode_artist}::{shortest_core}.
-    - Series reuse: first member overlap, then match_key.
-    - Empty auto series deleted (except name_manual rows).
+    Reads and writes share one transaction: a failure leaves the old series as
+    they were.  Series editing waits for it, so no edit is overwritten by a
+    plan computed before the edit.
     """
     if session_factory is None:
         from ..app.state import app_state
@@ -441,246 +758,118 @@ async def rebuild_series_groups(
     try:
         async with session_factory() as session:
             repo = SeriesRepository(session)
-            auto_series = await repo.get_auto_series()
-            auto_series_ids = [s.id for s in auto_series]
-            old_series_to_gids = await repo.get_auto_series_gids(auto_series_ids)
-            get_cloud_gids = getattr(repo, "get_auto_series_cloud_gids", None)
-            if get_cloud_gids is not None:
-                res_cloud_gids = await get_cloud_gids(auto_series_ids)
-                old_series_to_cloud_gids = (
-                    res_cloud_gids if isinstance(res_cloud_gids, dict) else {}
-                )
-            else:
-                old_series_to_cloud_gids = {}
-
-            get_cloud_excls = getattr(repo, "get_series_cloud_exclusions", None)
-            if get_cloud_excls is not None:
-                res_cloud_excls = await get_cloud_excls()
-                cloud_exclusions = (
-                    res_cloud_excls if isinstance(res_cloud_excls, dict) else {}
-                )
-            else:
-                cloud_exclusions = {}
-
-            candidates = await repo.get_rebuild_candidate_galleries()
-            candidate_ids = [g.id for g in candidates]
-            tag_map = await repo.get_tags_for_galleries(candidate_ids)
-
-            features: dict[str, GalleryFeatures] = {}
-            for g in candidates:
-                feat = GalleryFeatures(g, tag_map.get(g.id, []))
-                features[feat.key] = feat
-
-            get_cloud_candidates = getattr(repo, "get_rebuild_candidate_cloud_items", None)
-            if get_cloud_candidates is not None:
-                res_cloud_cand = await get_cloud_candidates()
-                cloud_candidates = (
-                    res_cloud_cand if isinstance(res_cloud_cand, (list, tuple)) else []
-                )
-            else:
-                cloud_candidates = []
-
-            for c in cloud_candidates:
-                meta_tags: list[tuple[str, str]] = []
-                for t in c.get("tags") or []:
-                    if isinstance(t, (list, tuple)) and len(t) == 2:
-                        meta_tags.append((str(t[0]), str(t[1])))
-                    elif isinstance(t, dict) and "namespace" in t and "name" in t:
-                        meta_tags.append((str(t["namespace"]), str(t["name"])))
-                feat = GalleryFeatures(
-                    None,
-                    tags=meta_tags,
-                    gid=c["gid"],
-                    title=c["title"],
-                    category=c["category"],
-                    is_local=False,
-                )
-                features[feat.key] = feat
-
-        # 阻塞（Blocking）：非空作者 / 非空 group / 精确 core
-        artist_blocks: dict[str, list[str]] = defaultdict(list)
-        group_blocks: dict[str, list[str]] = defaultdict(list)
-        core_blocks: dict[str, list[str]] = defaultdict(list)
-
-        for feat in features.values():
-            for a in feat.artists:
-                if a:
-                    artist_blocks[a].append(feat.key)
-            for grp in feat.groups:
-                if grp:
-                    group_blocks[grp].append(feat.key)
-            if feat.core and feat.core_len >= CORE_MIN_EFFECTIVE_LEN:
-                core_blocks[feat.core].append(feat.key)
-
-        candidate_pairs: set[tuple[str, str]] = set()
-        for block in (artist_blocks, group_blocks, core_blocks):
-            for keys in block.values():
-                if len(keys) >= 2:
-                    for i in range(len(keys)):
-                        for j in range(i + 1, len(keys)):
-                            u, v = keys[i], keys[j]
-                            if u > v:
-                                u, v = v, u
-                            candidate_pairs.add((u, v))
-
-        # 打分与并查集连边
-        uf = UnionFind(list(features.keys()))
-        for u, v in candidate_pairs:
-            _, can_edge = calculate_series_score(features[u], features[v])
-            if can_edge:
-                uf.union(u, v)
-
-        # 簇提取（size >= 2 成组）
-        clusters_map: dict[str, list[GalleryFeatures]] = defaultdict(list)
-        for k, feat in features.items():
-            root = uf.find(k)
-            clusters_map[root].append(feat)
-
-        valid_clusters = [
-            feats for feats in clusters_map.values() if len(feats) >= 2
-        ]
-
-        cluster_data = []
-        for feats in valid_clusters:
-            local_ids = {f.local_id for f in feats if f.is_local and f.local_id is not None}
-            cloud_gids = {f.gid for f in feats if not f.is_local and f.gid is not None}
-            mk = compute_cluster_match_key(feats)
-            name = determine_group_name(feats)
-            cluster_data.append(
-                {
-                    "feats": feats,
-                    "local_ids": local_ids,
-                    "cloud_gids": cloud_gids,
-                    "match_key": mk,
-                    "name": name,
-                }
+            await repo.lock_for_rebuild()
+            await repo.convert_downloaded_cloud_members()
+            stored = await _load_auto_series(repo)
+            decisions = SeriesDecisions(
+                removed=await repo.get_removals(),
+                tombstones=[
+                    (t.match_key, frozenset(t.member_gids))
+                    for t in await repo.list_tombstones()
+                ],
             )
+            features = await _load_features(repo)
+            clusters, blocked = cluster_series(features, await repo.get_version_pairs())
+            local_by_gid = {
+                f.gid: f.local_id
+                for f in features
+                if f.local_id is not None and f.gid is not None
+            }
+            plan = plan_series(clusters, stored, decisions, local_by_gid)
+            created, merged = await _apply_plan(repo, plan, [s.id for s in stored])
+            await session.commit()
 
-        used_series_ids: set[int] = set()
-        cluster_series_map: dict[int, Series] = {}
-
-        # 复用：先成员重叠（Member Overlap）
-        overlap_pairs = []
-        for c_idx, c_info in enumerate(cluster_data):
-            for s in auto_series:
-                old_local = old_series_to_gids.get(s.id, set())
-                old_cloud = old_series_to_cloud_gids.get(s.id, set())
-                overlap = len(c_info["local_ids"] & old_local) + len(c_info["cloud_gids"] & old_cloud)
-                if overlap > 0:
-                    overlap_pairs.append((overlap, c_idx, s))
-
-        overlap_pairs.sort(key=lambda x: x[0], reverse=True)
-        for _, c_idx, s in overlap_pairs:
-            if c_idx not in cluster_series_map and s.id not in used_series_ids:
-                cluster_series_map[c_idx] = s
-                used_series_ids.add(s.id)
-
-        # 复用：后 match_key
-        for c_idx, c_info in enumerate(cluster_data):
-            if c_idx in cluster_series_map:
-                continue
-            for s in auto_series:
-                if s.id not in used_series_ids and s.match_key == c_info["match_key"]:
-                    cluster_series_map[c_idx] = s
-                    used_series_ids.add(s.id)
-                    break
-
-        async with session_factory() as session, session.begin():
-            repo = SeriesRepository(session)
-            if auto_series_ids:
-                await repo.clear_auto_series_items(auto_series_ids)
-                # 两阶段写入：先把所有 auto 系列的旧 match_key 置空，再写新 key。
-                # 复用行改 key 时旧 key 可能仍被其它（稍后才删除/改写的）auto 行占用，
-                # 直接写新 key 会命中 series.match_key 唯一约束并整事务回滚。
-                if hasattr(session, "execute"):
-                    await session.execute(
-                        update(Series)
-                        .where(Series.id.in_(auto_series_ids))
-                        .values(match_key=None)
-                    )
-
-            created_count = 0
-            merged_count = 0
-            assigned_match_keys: set[str] = set()
-
-            for c_idx, c_info in enumerate(cluster_data):
-                base_mk = c_info["match_key"]
-                mk = base_mk
-                suffix = 2
-                while mk in assigned_match_keys:
-                    mk = f"{base_mk}::{suffix}"
-                    suffix += 1
-                assigned_match_keys.add(mk)
-
-                if c_idx in cluster_series_map:
-                    target_series = cluster_series_map[c_idx]
-                    target_series.match_key = mk
-                    target_series_id = target_series.id
-                    if not target_series.name_manual:
-                        target_series.name = c_info["name"]
-                    if hasattr(session, "execute"):
-                        update_vals: dict[str, Any] = {"match_key": mk}
-                        if not target_series.name_manual:
-                            update_vals["name"] = c_info["name"]
-                        await session.execute(
-                            update(Series)
-                            .where(Series.id == target_series_id)
-                            .values(**update_vals)
-                        )
-                else:
-                    target_series = await repo.create(
-                        name=c_info["name"], match_key=mk, name_manual=False
-                    )
-                    target_series_id = target_series.id
-                    cluster_series_map[c_idx] = target_series
-                    used_series_ids.add(target_series_id)
-                    created_count += 1
-
-                local_list = [f.local_id for f in c_info["feats"] if f.is_local and f.local_id is not None]
-                if local_list:
-                    await repo.add_items(target_series_id, local_list, source="auto")
-                series_excls = cloud_exclusions.get(target_series_id, set())
-                cloud_list = [
-                    f.gid
-                    for f in c_info["feats"]
-                    if not f.is_local and f.gid is not None and f.gid not in series_excls
-                ]
-                if cloud_list:
-                    add_cloud = getattr(repo, "add_cloud_items", None)
-                    if add_cloud is not None:
-                        await add_cloud(target_series_id, cloud_list)
-                merged_count += len(local_list) + len(cloud_list)
-
-            # 同一 gid 只留本地：有 galleries.gid 只写 series_items，并删对应 series_cloud_items
-            del_cloud = getattr(repo, "delete_cloud_items_for_local_galleries", None)
-            if del_cloud is not None:
-                await del_cloud()
-
-            # 清理未使用的已有 auto series
-            for s in auto_series:
-                if s.id not in used_series_ids:
-                    if not s.name_manual:
-                        await repo.delete_series(s.id)
-                    else:
-                        s.match_key = None
-                        if hasattr(session, "execute"):
-                            await session.execute(
-                                update(Series)
-                                .where(Series.id == s.id)
-                                .values(match_key=None)
-                            )
-
-            logger.info(
-                "series rebuild complete",
-                extra={
-                    "groups_created": created_count,
-                    "galleries_merged": merged_count,
-                },
-            )
-            return {"created": created_count, "merged": merged_count}
+        stats = {
+            "created": created,
+            "merged": merged,
+            "kept_manual": plan.kept_manual,
+            "skipped_tombstoned": plan.skipped_tombstoned,
+            "blocked_by_author": blocked,
+        }
+        logger.info(
+            "series rebuild complete",
+            extra={"groups_created": created, "galleries_merged": merged},
+        )
+        return stats
     except Exception as exc:
         logger.exception(
             "series rebuild failed",
             extra={"error": type(exc).__name__, "detail": str(exc)},
         )
         raise
+
+
+async def _load_auto_series(repo: SeriesRepository) -> list[StoredSeries]:
+    rows = await repo.get_auto_series()
+    series_ids = [s.id for s in rows]
+    members = await repo.get_auto_series_members(series_ids)
+    cloud = await repo.get_auto_series_cloud(series_ids)
+    return [
+        StoredSeries(
+            id=s.id,
+            match_key=s.match_key,
+            name=s.name,
+            name_manual=s.name_manual,
+            members=members.get(s.id, {}),
+            cloud={g for g, src in cloud.get(s.id, {}).items() if src != "manual"},
+            manual_cloud={g for g, src in cloud.get(s.id, {}).items() if src == "manual"},
+        )
+        for s in rows
+    ]
+
+
+async def _load_features(repo: SeriesRepository) -> list[GalleryFeatures]:
+    candidates = await repo.get_rebuild_candidate_galleries()
+    tag_map = await repo.get_tags_for_galleries([g.id for g in candidates])
+    features = [GalleryFeatures(g, tag_map.get(g.id, [])) for g in candidates]
+
+    for c in await repo.get_rebuild_candidate_cloud_items():
+        meta_tags: list[tuple[str, str]] = []
+        for t in c.get("tags") or []:
+            if isinstance(t, (list, tuple)) and len(t) == 2:
+                meta_tags.append((str(t[0]), str(t[1])))
+            elif isinstance(t, dict) and "namespace" in t and "name" in t:
+                meta_tags.append((str(t["namespace"]), str(t["name"])))
+        features.append(
+            GalleryFeatures(
+                None,
+                tags=meta_tags,
+                gid=c["gid"],
+                title=c["title"],
+                category=c["category"],
+                is_local=False,
+            )
+        )
+    return features
+
+
+async def _apply_plan(
+    repo: SeriesRepository, plan: SeriesPlan, auto_series_ids: list[int]
+) -> tuple[int, int]:
+    """Write the plan in batches; returns (series created, members placed)."""
+    # Keys are cleared first: a new key may still be held by another row.
+    await repo.clear_auto_series_items(auto_series_ids)
+    await repo.delete_series_many(plan.drop)
+    await repo.update_series(
+        [
+            {"id": w.series_id, "match_key": w.match_key}
+            | ({} if w.name is None else {"name": w.name})
+            for w in plan.writes
+            if w.series_id is not None
+        ]
+    )
+    new = [w for w in plan.writes if w.series_id is None]
+    new_ids = await repo.create_series_many(
+        [{"name": w.name, "match_key": w.match_key} for w in new]
+    )
+    for write in new:
+        write.series_id = new_ids[write.match_key]
+    items = [
+        {"series_id": w.series_id, "gallery_id": gallery_id, "source": "auto"}
+        for w in plan.writes
+        for gallery_id in w.local
+    ]
+    cloud = [{"series_id": w.series_id, "gid": gid} for w in plan.writes for gid in w.cloud]
+    await repo.insert_items(items)
+    await repo.insert_cloud_items(cloud)
+    return len(new), len(items) + len(cloud)

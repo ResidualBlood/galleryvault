@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_series_plan import add_galleries, members, snapshot, throwaway_database
 
 from galleryvault.app.state import app_state
 from galleryvault.config import get_settings
@@ -28,7 +29,10 @@ from galleryvault.db.models import (
     SeriesExclusion,
     SeriesItem,
 )
+from galleryvault.db.repositories.series import SeriesRepository
+from galleryvault.db.repository import GalleryRepository
 from galleryvault.services.maintain import updates_finalize
+from galleryvault.services.series import rebuild_series_groups
 from galleryvault.services.updates_worker import finalize_gallery_update
 
 OLD_PAGE = 7
@@ -218,3 +222,28 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
                 )
             )
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_removal_follows_the_new_gid() -> None:
+    """docs/specs/dedup-series.md §6.2: removal records are keyed by gid."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
+        )
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        async with factory() as session, session.begin():
+            await SeriesRepository(session).remove_items(series_id, [g[3]])
+
+        # The third volume is replaced by a newer upload under a new gid.
+        new = (await add_galleries(factory, {4: "[Alpha] Quiet Harbor 3"}))[4]
+        async with factory() as session, session.begin():
+            moved = await GalleryRepository(session).transfer_user_data(
+                g[3], new, 1003, 1004
+            )
+            await session.execute(delete(Gallery).where(Gallery.id == g[3]))
+        assert moved["series_item_removals"] == 1
+        await rebuild_series_groups(factory)
+
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}

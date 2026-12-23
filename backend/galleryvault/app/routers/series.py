@@ -107,6 +107,7 @@ def _serialize_card(
         )
         return {
             "id": m.get("id"),
+            "source": m.get("source", "auto"),
             "gallery_id": m.get("gallery_id"),
             "is_local": is_local,
             "gid": gid,
@@ -162,6 +163,7 @@ def _serialize_card(
 
     return {
         "id": gallery_id,
+        "source": getattr(m, "series_source", None) or "auto",
         "gallery_id": gallery_id,
         "is_local": is_local,
         "gid": gid,
@@ -269,6 +271,47 @@ async def create_series(
     }
 
 
+@router.get("/api/series/tombstones")
+async def list_series_tombstones(
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+    uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
+) -> list[dict[str, object]]:
+    try:
+        repo, _, _ = await _resolve_repos(session, uow)
+        rows = await repo.list_tombstones()
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
+    return [
+        {
+            "id": t.id,
+            "match_key": t.match_key,
+            "member_gids": list(t.member_gids),
+            "deleted_at": t.deleted_at.isoformat(),
+        }
+        for t in rows
+    ]
+
+
+@router.delete("/api/series/tombstones/{tombstone_id}")
+async def delete_series_tombstone(
+    tombstone_id: int,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+    uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
+) -> dict[str, object]:
+    try:
+        repo, _, s = await _resolve_repos(session, uow)
+        async with safe_transaction(s):
+            ok = await repo.delete_tombstone(tombstone_id)
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
+    if not ok:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "tombstone_not_found", "message": "tombstone not found"},
+        )
+    return {"deleted": True, "id": tombstone_id}
+
+
 @router.patch("/api/series/{series_id}")
 async def rename_series(
     series_id: int,
@@ -299,12 +342,16 @@ async def delete_series(
     try:
         repo, _, s = await _resolve_repos(session, uow)
         async with safe_transaction(s):
+            row = await repo.get(series_id)
+            tombstoned = row is not None and row.match_key is not None
+            if tombstoned:
+                await repo.add_tombstone(row)
             ok = await repo.delete_series(series_id)
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
     if not ok:
         raise HTTPException(status_code=404, detail="series not found")
-    return {"deleted": True, "id": series_id}
+    return {"deleted": True, "id": series_id, "tombstoned": tombstoned}
 
 
 @router.post("/api/series/{series_id}/items")
