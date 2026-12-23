@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import time
 import uuid
 import zipfile
@@ -46,7 +47,13 @@ SHORT = 0.3
 
 
 @pytest.fixture
-async def admin():
+def private_lock_key(monkeypatch) -> None:
+    # xdist workers share one database, and these tests count and kill lock holders.
+    monkeypatch.setattr(deletion, "_LOCK_KEY", deletion._LOCK_KEY + os.getpid())
+
+
+@pytest.fixture
+async def admin(private_lock_key):
     engine = create_async_engine(get_settings().database_url, isolation_level="AUTOCOMMIT")
     try:
         async with engine.connect() as conn:
@@ -245,7 +252,7 @@ class World:
 
 
 @pytest.fixture
-async def world(admin, tmp_path):
+async def world(private_lock_key, admin, tmp_path):
     engine = create_async_engine(get_settings().database_url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     made = World(tmp_path, factory)

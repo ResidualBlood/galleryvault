@@ -4591,6 +4591,46 @@
         }
       }
     },
+    "/api/library/duplicates/delete": {
+      "post": {
+        "summary": "Delete Duplicates",
+        "operationId": "delete_duplicates_api_library_duplicates_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Delete Duplicates Api Library Duplicates Delete Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/updates": {
       "get": {
         "summary": "Gallery Updates List",
@@ -6799,6 +6839,45 @@
         },
         "type": "object",
         "title": "DownloadStatusCounts"
+      },
+      "DuplicateDeleteItem": {
+        "properties": {
+          "gid": {
+            "type": "integer",
+            "title": "Gid"
+          },
+          "keeper_gid": {
+            "type": "integer",
+            "title": "Keeper Gid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gid",
+          "keeper_gid"
+        ],
+        "title": "DuplicateDeleteItem"
+      },
+      "DuplicateDeleteRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateDeleteItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "remove_favorite": {
+            "type": "boolean",
+            "title": "Remove Favorite",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DuplicateDeleteRequest"
       },
       "DuplicateIgnoreRequest": {
         "properties": {
