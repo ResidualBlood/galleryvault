@@ -112,6 +112,12 @@ describe("GalleryDetailView", () => {
 
     const next = wrapper.get('[data-testid="continue-reading"]');
     expect(next.text()).toBe("继续阅读 (P.4)");
+    expect(wrapper.get('[data-testid="detail-cover-progress"]').text()).toContain("P.4 / 10");
+    expect(wrapper.find('[data-testid="in-library-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="hero-export-cbz"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-actions"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-manage"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="thumb-jump-input"]').exists()).toBe(true);
     await next.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/reader/7/3");

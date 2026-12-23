@@ -27,6 +27,7 @@ import { addSeriesItems, fetchSeries, type SeriesGroup } from "@/api/series";
 import { syncGalleryTags } from "@/api/tags";
 import { useUiStore } from "@/stores/ui";
 import { ensureLibraryManageMessages } from "@/views/library/manage/messages";
+import "../i18n";
 
 ensureLibraryManageMessages();
 
@@ -38,6 +39,7 @@ const router = useRouter();
 const ui = useUiStore();
 
 const busy = ref(false);
+const expanded = ref(true);
 
 /* --------------------------------------------------------------- local data */
 
@@ -394,7 +396,19 @@ async function confirmDelete(): Promise<void> {
 <template>
   <section class="manage" data-testid="gallery-manage">
     <div class="manage__head">
-      <h2 class="manage__title">{{ t("legacy.more") }}</h2>
+      <div class="manage__title-group">
+        <h2 class="manage__title">{{ t("gallery.manageTitle") }}</h2>
+        <Button
+          variant="text"
+          size="sm"
+          :icon="expanded ? 'chevron-up' : 'chevron-down'"
+          :aria-expanded="expanded"
+          data-testid="manage-toggle"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? t("gallery.manageCollapse") : t("gallery.manageExpand") }}
+        </Button>
+      </div>
       <div class="manage__actions" data-gv-toolbar="manage-actions">
         <Button
           v-if="isCold"
@@ -458,7 +472,7 @@ async function confirmDelete(): Promise<void> {
       </div>
     </div>
 
-    <div class="manage__grid">
+    <div v-show="expanded" class="manage__grid">
       <section class="card" data-testid="local-fields">
         <div class="card__row">
           <Select
@@ -682,6 +696,12 @@ async function confirmDelete(): Promise<void> {
   margin: 0;
   color: var(--gv-color-on-surface);
   font: var(--gv-type-title-medium);
+}
+
+.manage__title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
 }
 
 .manage__actions {

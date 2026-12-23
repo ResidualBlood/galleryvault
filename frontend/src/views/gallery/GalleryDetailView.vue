@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ApiError } from "@/api/client";
 import {
+  galleryExportCbzUrl,
   galleryThumbUrl,
   getGallery,
   getGalleryProgress,
@@ -12,6 +13,8 @@ import {
   type GalleryTag,
 } from "@/api/gallery";
 import Button from "@/components/ui/Button.vue";
+import Icon from "@/components/icons/Icon.vue";
+import Input from "@/components/ui/Input.vue";
 import GalleryActions from "@/components/actions/GalleryActions.vue";
 import GalleryDetailLayout, {
   type DetailCrumb,
@@ -22,7 +25,7 @@ import TagGroups from "@/components/gallery/TagGroups.vue";
 import ThumbGrid from "@/components/gallery/ThumbGrid.vue";
 import { useTagNavigation } from "@/components/tags/useTagNavigation";
 import { useViewRequest } from "@/composables/useViewRequest";
-import { displayPageNumber } from "@/stores/library";
+import { displayPageNumber, progressPercent } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 import {
   categoryKey,
@@ -45,6 +48,8 @@ const gallery = ref<GalleryDetail | null>(null);
 const progress = ref<GalleryProgress | null>(null);
 const loading = ref(true);
 const error = ref(false);
+const jumpPageInput = ref("");
+const thumbGridRef = ref<InstanceType<typeof ThumbGrid> | null>(null);
 
 const status = computed<"loading" | "ready" | "error">(() => {
   if (loading.value) return "loading";
@@ -104,6 +109,10 @@ const continueDisplayPage = computed(() =>
   displayPageNumber(continuePage.value, pageCount.value),
 );
 
+const continuePercent = computed(() =>
+  hasProgress.value ? progressPercent(continuePage.value, pageCount.value) : 0,
+);
+
 const postedLabel = computed(() =>
   formatPosted(gallery.value?.posted_at, locale.value === "zh" ? "zh-CN" : "en-US"),
 );
@@ -125,15 +134,16 @@ const qualityLabel = computed(() => {
 });
 
 const isCold = computed(() => gallery.value?.storage_tier === "cold");
+const isHot = computed(() => gallery.value?.storage_tier === "hot");
 
 const coldAtLabel = computed(() =>
   formatDate(gallery.value?.cold_at, locale.value === "zh" ? "zh-CN" : "en-US"),
 );
 
-/* GD-05: optional facts (uploader / rating) are dropped instead of repeated as
-   "未知" placeholders; only the post date keeps an explicit "未知" (OD-01), so a
-   page never shows more than one unknown. The layout degrades to a single
-   summary line when fewer than two rows survive. */
+const tagTotal = computed(() => gallery.value?.tags?.length ?? 0);
+
+/* Structured 2x4 metadata grid: only real backend fields (single quality value,
+   no fabricated fields). */
 const meta = computed<DetailMetaItem[]>(() => {
   const item = gallery.value;
   if (!item) return [];
@@ -150,7 +160,9 @@ const meta = computed<DetailMetaItem[]>(() => {
   if (ratingLabel.value) {
     rows.push({ label: t("gallery.meta.rating"), value: ratingLabel.value, icon: "star" });
   }
-  if (qualityLabel.value) rows.push({ label: t("gallery.meta.quality"), value: qualityLabel.value });
+  if (qualityLabel.value) {
+    rows.push({ label: t("gallery.meta.quality"), value: qualityLabel.value });
+  }
   if (isCold.value) {
     rows.push({
       label: t("gallery.meta.coldSince"),
@@ -187,6 +199,14 @@ function readFromStart(): void {
 
 function selectTag(tag: GalleryTag): void {
   void tagNavigation.navigate(tag);
+}
+
+function jumpToThumbPage(): void {
+  const parsed = Number.parseInt(jumpPageInput.value, 10);
+  if (!Number.isFinite(parsed) || pageCount.value <= 0) return;
+  const clamped = Math.max(1, Math.min(pageCount.value, parsed));
+  jumpPageInput.value = String(clamped);
+  thumbGridRef.value?.scrollToPage(clamped - 1);
 }
 
 function invalid(): void {
@@ -234,6 +254,7 @@ async function load(): Promise<void> {
 watch(
   () => route.params.id,
   () => {
+    jumpPageInput.value = "";
     void load();
   },
   { immediate: true },
@@ -262,18 +283,52 @@ onBeforeUnmount(() => {
     :error-title="t('gallery.loadFailed')"
     @retry="load"
   >
+    <template v-if="hasProgress" #cover-overlay>
+      <div class="gallery-detail__cover-progress" data-testid="detail-cover-progress">
+        <span class="gallery-detail__cover-progress-text">
+          {{
+            t("gallery.progressOverlay", {
+              current: continueDisplayPage,
+              total: pageCount,
+              percent: continuePercent,
+            })
+          }}
+        </span>
+        <span class="gallery-detail__cover-progress-track" aria-hidden="true">
+          <span
+            class="gallery-detail__cover-progress-fill"
+            :style="{ width: `${continuePercent}%` }"
+          />
+        </span>
+      </div>
+    </template>
+
     <template #badges>
-      <span v-if="gallery" class="gallery-detail__category" :style="categoryStyle">
-        {{ categoryLabel() }}
-      </span>
-      <span v-if="isCold" class="gallery-detail__cold" data-testid="cold-badge">
-        {{ t("gallery.coldBadge") }}
-      </span>
+      <template v-if="gallery">
+        <span class="gallery-detail__category" :style="categoryStyle">
+          {{ categoryLabel() }}
+        </span>
+        <span v-if="isCold" class="gallery-detail__tier" data-testid="cold-badge">
+          {{ t("gallery.coldBadge") }}
+        </span>
+        <span v-else-if="isHot" class="gallery-detail__tier" data-testid="hot-badge">
+          {{ t("gallery.hotBadge") }}
+        </span>
+        <span class="gallery-detail__in-library" data-testid="in-library-badge">
+          <Icon name="check" size="sm" aria-hidden="true" />
+          <span>{{ t("gallery.inLibraryBadge") }}</span>
+        </span>
+      </template>
     </template>
 
     <template #actions>
       <template v-if="gallery">
-        <Button data-testid="continue-reading" variant="filled" @click="continueReading">
+        <Button
+          data-testid="continue-reading"
+          variant="filled"
+          icon="play"
+          @click="continueReading"
+        >
           {{
             hasProgress
               ? t("gallery.continueReadingAt", { page: continueDisplayPage })
@@ -302,13 +357,25 @@ onBeforeUnmount(() => {
           :in-library="true"
           download-status="success"
         />
+        <a
+          class="gallery-detail__export"
+          data-testid="hero-export-cbz"
+          :href="galleryExportCbzUrl(gallery.id)"
+          download
+        >
+          <Icon name="downloads" size="md" aria-hidden="true" />
+          <span>{{ t("legacy.exportCbz") }}</span>
+        </a>
       </template>
     </template>
 
     <template #tags>
       <div v-if="gallery" class="gallery-detail__section">
         <div class="gallery-detail__head">
-          <h2 class="gallery-detail__title">{{ t("gallery.tags") }}</h2>
+          <h2 class="gallery-detail__title">
+            {{ t("gallery.tags") }}
+            <span v-if="tagTotal" class="gallery-detail__badge-count">{{ tagTotal }}</span>
+          </h2>
         </div>
         <TagGroups :tags="gallery.tags ?? []" source="local" @select="selectTag" />
       </div>
@@ -317,12 +384,42 @@ onBeforeUnmount(() => {
     <template #thumbs>
       <div v-if="gallery" class="gallery-detail__section">
         <div class="gallery-detail__head">
-          <h2 class="gallery-detail__title">{{ t("gallery.thumbs") }}</h2>
-          <span class="gallery-detail__count">
-            {{ t("gallery.thumbsCount", { count: pageCount }) }}
-          </span>
+          <div class="gallery-detail__head-title">
+            <h2 class="gallery-detail__title">{{ t("gallery.thumbs") }}</h2>
+            <span class="gallery-detail__count">
+              {{ t("gallery.thumbsCount", { count: pageCount }) }}
+            </span>
+          </div>
+          <form
+            v-if="pageCount > 1"
+            class="gallery-detail__jump"
+            data-testid="thumb-jump-form"
+            @submit.prevent="jumpToThumbPage"
+          >
+            <Input
+              v-model="jumpPageInput"
+              class="gallery-detail__jump-input"
+              type="number"
+              size="sm"
+              :min="1"
+              :max="pageCount"
+              :placeholder="t('gallery.jumpToPage')"
+              :aria-label="t('gallery.jumpToPage')"
+              data-testid="thumb-jump-input"
+              @enter="jumpToThumbPage"
+            />
+            <Button
+              type="submit"
+              variant="outlined"
+              size="sm"
+              data-testid="thumb-jump-go"
+            >
+              {{ t("gallery.jumpAction") }}
+            </Button>
+          </form>
         </div>
         <ThumbGrid
+          ref="thumbGridRef"
           :gallery-id="gallery.id"
           :pages="gallery.pages ?? []"
           :current-page="hasProgress ? (progress?.current_page ?? -1) : -1"
@@ -338,6 +435,39 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.gallery-detail__cover-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gv-space-1);
+  padding: var(--gv-space-2) var(--gv-space-2) 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--gv-color-scrim) 88%, transparent),
+    color-mix(in srgb, var(--gv-color-scrim) 55%, transparent) 70%,
+    transparent
+  );
+}
+
+.gallery-detail__cover-progress-text {
+  color: var(--gv-color-reader-on-surface);
+  font: var(--gv-type-label-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gallery-detail__cover-progress-track {
+  display: block;
+  height: 4px;
+  margin: 0 calc(var(--gv-space-2) * -1);
+  background: color-mix(in srgb, var(--gv-color-reader-on-surface) 22%, transparent);
+}
+
+.gallery-detail__cover-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--gv-color-primary);
+}
+
 .gallery-detail__category {
   display: inline-flex;
   align-items: center;
@@ -349,20 +479,55 @@ onBeforeUnmount(() => {
   font: var(--gv-type-label-small);
 }
 
-.gallery-detail__cold {
+.gallery-detail__tier {
   display: inline-flex;
   align-items: center;
   height: var(--gv-size-tag-lg);
   padding: 0 var(--gv-space-2);
-  border: 1px solid var(--gv-color-outline);
+  border: 1px solid var(--gv-color-outline-variant);
   border-radius: var(--gv-radius-xs);
   background: var(--gv-color-surface-variant);
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-label-small);
 }
 
+.gallery-detail__in-library {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-1);
+  height: var(--gv-size-tag-lg);
+  padding: 0 var(--gv-space-2);
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-success-container);
+  color: var(--gv-color-on-success-container);
+  font: var(--gv-type-label-small);
+}
+
+.gallery-detail__export {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+  height: var(--gv-size-control-lg);
+  padding: 0 var(--gv-space-4);
+  border: 1px solid var(--gv-color-outline);
+  border-radius: var(--gv-radius-full);
+  color: var(--gv-color-primary-text);
+  font: var(--gv-type-label-large);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.gallery-detail__export:hover {
+  background: color-mix(in srgb, var(--gv-color-on-surface) var(--gv-state-hover), transparent);
+}
+
+.gallery-detail__export:focus-visible {
+  outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring);
+  outline-offset: var(--gv-state-focus-ring-offset);
+}
+
 /* --gv-bp-compact = 600px: "restart" is the secondary read entry and yields
-   to the primary CTA + the two quick actions on one mobile row (GD-03). */
+   to the primary CTA + quick actions on mobile (GD-03). */
 @media (max-width: 599.98px) {
   .gallery-detail__restart {
     display: none;
@@ -379,19 +544,47 @@ onBeforeUnmount(() => {
 .gallery-detail__head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--gv-space-2);
 }
 
+.gallery-detail__head-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gv-space-2);
+}
+
 .gallery-detail__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
   margin: 0;
   color: var(--gv-color-on-surface);
   font: var(--gv-type-title-medium);
 }
 
+.gallery-detail__badge-count {
+  padding: 2px var(--gv-space-2);
+  border-radius: var(--gv-radius-full);
+  background: var(--gv-color-surface-container-high);
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-small);
+  font-variant-numeric: tabular-nums;
+}
+
 .gallery-detail__count {
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
+}
+
+.gallery-detail__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+}
+
+.gallery-detail__jump-input {
+  width: 112px;
 }
 </style>
