@@ -5,6 +5,7 @@
     "near": "图片配额 {current}/{limit} — 将达上限",
     "unavailable": "暂不可用"
   },
+  "archivePackDiffers": "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份",
   "poll": {
     "hidden": "页面隐藏时暂停刷新"
   },

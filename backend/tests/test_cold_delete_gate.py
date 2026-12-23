@@ -24,6 +24,7 @@ import pytest
 
 from galleryvault.app.state import app_state
 from galleryvault.services.cold import orchestrate as cold_orchestrate
+from galleryvault.services.cold.pack import ColdDestinationExistsError
 from galleryvault.services.cold.paths import compute_cold_path
 from galleryvault.services.cold.restore import _remove_cold_pack
 from galleryvault.services.cold.verify import may_delete_copy
@@ -202,14 +203,11 @@ async def test_adopt_refuses_non_covering_cold_destination(tmp_path: Path, monke
     _write_cbz(dest, 1)  # does not cover the 2-page source
 
     gallery = _FakeGallery(71, 701, "Partial Cold Gallery", source)
-    result = await cold_orchestrate.archive_one(
-        71,
-        cold_root=cold_root,
-        delete_source=True,
-        session_factory=lambda: _ArchiveSession(gallery),
-    )
+    with pytest.raises(ColdDestinationExistsError):
+        await cold_orchestrate.archive_one(
+            71, cold_root=cold_root, delete_source=True, session_factory=lambda: _ArchiveSession(gallery)
+        )
 
-    assert result is None
     assert source.exists()
     assert (source / "02.jpg").exists()
     assert gallery.storage_path == str(source)

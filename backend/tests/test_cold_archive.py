@@ -1986,15 +1986,12 @@ async def test_archive_one_rejects_corrupted_existing_cold_destination(tmp_path:
         async def commit(self):
             pass
 
-    res = await archive_one(
-        57,
-        cold_root=cold_root,
-        delete_source=True,
-        session_factory=lambda: FakeSession(),
-    )
+    with pytest.raises(ColdDestinationExistsError):
+        await archive_one(
+            57, cold_root=cold_root, delete_source=True, session_factory=lambda: FakeSession()
+        )
 
     # Rejected corrupted destination
-    assert res is None
     # Source preserved safely
     assert source.exists()
     assert gallery_obj.storage_path == str(source)

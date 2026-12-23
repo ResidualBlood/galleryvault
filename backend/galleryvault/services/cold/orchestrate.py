@@ -128,6 +128,10 @@ async def reconcile_storage_tier(
     return counts
 
 
+# Shown to the user as the download's archive_error; the downloads page matches
+# this text to translate it (frontend views/downloads/format.ts).
+ADOPT_REFUSED = "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份"
+
 _gallery_locks: dict[int, asyncio.Lock] = {}
 _gallery_locks_guard = asyncio.Lock()
 
@@ -282,7 +286,7 @@ async def _do_archive_locked(
                 exc.dest_path,
                 source_path,
             )
-            return None
+            raise ColdDestinationExistsError(ADOPT_REFUSED, dest_path=exc.dest_path) from exc
         else:
             logger.info("Skipping gallery %s: %s", gallery_id, exc)
             return None
@@ -435,7 +439,8 @@ async def archive_one(
 ) -> Path | None:
     """Archive a single gallery to cold storage with writer lock and per-gid lock.
 
-    Returns destination path on success, or None if skipped/unavailable.
+    Returns destination path on success, or None if skipped/unavailable. Raises
+    ColdDestinationExistsError when an older pack there does not cover the source.
     """
     settings = app_state.settings or get_settings()
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
@@ -614,16 +619,9 @@ async def purge_archived_sources_internal(
                 if is_under_cold(cur_dir, cold_roots):
                     continue
 
-                # Clean leftover .log and .nomedia waste files. A .log in a
-                # library root is the user's, so only the download root's go.
-                own_logs = (
-                    dl_root is not None
-                    and cur_dir.is_relative_to(dl_root)
-                    and not any(cur_dir.is_relative_to(r) for r in lib_roots)
-                )
+                # Clean leftover .nomedia waste files
                 for fname in filenames:
-                    low = fname.lower()
-                    if low == ".nomedia" or (own_logs and low.endswith(".log")):
+                    if fname.lower() == ".nomedia":
                         waste_file = cur_dir / fname
                         try:
                             waste_file.unlink(missing_ok=True)

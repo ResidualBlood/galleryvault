@@ -10,10 +10,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from xml.etree import ElementTree
 
+from ...metadata.sidecar import read_galleryvault_json
 from ...scanners.ehviewer import IMAGE_EXTENSIONS
 from ._util import _IGNORED_NAMES, _is_page_name, _read_copy, logger
-from .pack import _collect_pages_from_dir
-from .paths import cold_partition
+from .pack import _collect_pages_from_dir, _resolve_base_url
+from .paths import build_comic_info_xml, cold_partition
 
 
 def _validate_cold_destination(dest_path: Path) -> bool:
@@ -113,27 +114,54 @@ def _is_regenerable(name: str) -> bool:
     )
 
 
-def _comic_fields(copy: Path, name: str) -> set[tuple[str, str, str]] | None:
-    """Every element with content in a ComicInfo.xml, PageCount aside.
+# Leftover of a repaired page (downloader._set_aside_damaged).
+_DAMAGED_PAGE = re.compile(r"^(\d{8})\.\w+\.damaged\d*$")
+# ComicInfo fields this project joins from tags: their order carries no meaning.
+_LISTS = {"Genre", "Writer"}
 
-    ``set()`` when the copy has no such file, ``None`` when it cannot be parsed.
-    """
+
+def _comic_fields(data: bytes) -> set[tuple[str, str, str]] | None:
+    """What a ComicInfo.xml says, PageCount aside; ``None`` when unparsable."""
     try:
-        if copy.is_dir():
-            data = (copy / name).read_bytes()
-        else:
-            with zipfile.ZipFile(copy, "r") as zf:
-                data = zf.read(name)
         root = ElementTree.fromstring(data)
-    except (FileNotFoundError, KeyError):
-        return set()
-    except (OSError, zipfile.BadZipFile, ElementTree.ParseError):
+    except ElementTree.ParseError:
         return None
+    texts = ((el, (el.text or "").strip()) for el in root.iter() if el.tag != "PageCount")
     return {
-        (el.tag, (el.text or "").strip(), str(sorted(el.attrib.items())))
-        for el in root.iter()
-        if el.tag != "PageCount" and ((el.text or "").strip() or el.attrib)
+        (el.tag, value, str(sorted(el.attrib.items())))
+        for el, text in texts
+        if text or el.attrib
+        for value in (text.split(", ") if el.tag in _LISTS else [text])
     }
+
+
+def _comic_of(copy: Path, name: str) -> bytes | None:
+    if copy.is_dir():
+        return (copy / name).read_bytes() if (copy / name).is_file() else None
+    with zipfile.ZipFile(copy, "r") as zf:
+        return zf.read(name) if name in zf.namelist() else None
+
+
+def _comic_preserved(source: Path, name: str, dest: Path) -> bool:
+    """True when the cold copy, or the source's own sidecar, can give it back.
+
+    A restored gallery carries the ComicInfo.xml this project wrote next to its
+    .galleryvault.json. Tags may have changed in the database since, so it is
+    also compared with what that sidecar regenerates.
+    """
+    ours = _comic_fields(_comic_of(source, name) or b"")
+    if ours is None:
+        return False
+    cold = _comic_of(dest, "ComicInfo.xml")
+    if ours <= (_comic_fields(cold or b"") or set()):
+        return True
+    meta = read_galleryvault_json(source)
+    if not meta:
+        return False
+    gid, token = meta.get("gid"), meta.get("token")
+    web = f"{_resolve_base_url(meta.get('site'))}/g/{gid}/{token}/" if gid and token else None
+    again = build_comic_info_xml(meta.get("title"), 0, meta.get("tags"), web=web)
+    return ours <= (_comic_fields(again) or set())
 
 
 def _unpreserved(source: Path, dest: Path) -> str | None:
@@ -160,15 +188,16 @@ def _unpreserved(source: Path, dest: Path) -> str | None:
     missing = sum((Counter(files[name] for name in pages) - held).values())
     if missing:
         return f"{missing} page(s) differ from or are absent in cold copy {dest}"
+    numbers = {(Path(name).parent, Path(name).stem) for name in pages}
     extras = []
     for name, sig in files.items():
-        if name in pages or sig in held or _is_regenerable(name):
+        if name in pages or kept.get(name) == sig or sig in held or _is_regenerable(name):
             continue
-        if Path(name).name.lower() == "comicinfo.xml":
-            ours = _comic_fields(source, name)
-            theirs = _comic_fields(dest, "ComicInfo.xml")
-            if ours is not None and theirs is not None and ours <= theirs:
-                continue
+        damaged = _DAMAGED_PAGE.match(Path(name).name)
+        if damaged and (Path(name).parent, damaged[1]) in numbers:
+            continue
+        if Path(name).name.lower() == "comicinfo.xml" and _comic_preserved(source, name, dest):
+            continue
         extras.append(name)
     if extras:
         kinds = sorted({Path(n).suffix.lower() or Path(n).name for n in extras})

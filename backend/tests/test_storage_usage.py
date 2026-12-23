@@ -357,7 +357,7 @@ async def test_purge_archived_sources_internal(tmp_path: Path) -> None:
         assert g7_dir.exists()  # .gv-3002-downloading 被强力前置守卫拦截跳过
 
         # 废弃文件已顺手清理
-        assert not waste_log.exists()
+        assert waste_log.exists()  # logs are never purged
         assert not waste_nomedia.exists()
 
         # 没有删除源目录，存储统计不应扣减
@@ -643,7 +643,7 @@ async def test_purge_archived_sources_physical_matching_and_waste_clean(tmp_path
         # 8003 活跃受保护
         assert src_8003.exists()
         # 杂质文件被顺手清除
-        assert not waste_log.exists()
+        assert waste_log.exists()  # logs are never purged
         assert not waste_nomedia.exists()
     finally:
         app_state.session_factory = orig_factory

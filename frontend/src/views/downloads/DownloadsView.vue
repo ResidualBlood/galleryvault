@@ -46,6 +46,7 @@ import { startVisiblePolling, type VisiblePoller } from "./poll";
 import {
   canOpenGallery,
   errorSummary,
+  ARCHIVE_PACK_DIFFERS,
   formatDuration,
   formatSpeed,
   ingestPhase,
@@ -296,7 +297,9 @@ function formatBackoff(task: DownloadTask): string {
 
 function rowErrorText(task: DownloadTask): string {
   if (task.status === "success" && task.archive_status === "fail" && task.archive_error) {
-    return task.archive_error;
+    return task.archive_error === ARCHIVE_PACK_DIFFERS
+      ? t("downloads.archivePackDiffers")
+      : task.archive_error;
   }
   const summary = errorSummary(task.error_message);
   if (!summary) return "";

@@ -225,7 +225,7 @@ async def _do_unarchive_locked(
     partial = target.parent / f"{target.name}.partial"
     try:
         page_names = await asyncio.to_thread(_extract_cold_pack, cold_path, partial)
-        expected_pages = _count_source_image_pages(cold_path)
+        expected_pages = await asyncio.to_thread(_count_source_image_pages, cold_path)
         if expected_pages is not None and len(page_names) != expected_pages:
             raise ColdStorageError(
                 f"Extracted page count {len(page_names)} != cold pack {expected_pages}"
