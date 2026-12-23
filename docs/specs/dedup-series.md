@@ -303,7 +303,19 @@
 收藏夹页面的扫描按钮由主进程清空它（8.6）。摘要里带版本链分量，是因为云端条目的 `parent_gid` 晚到时，
 它的 gid 和标题都没变，库内已有的链的分量标识也没变，只有它自己的分量从无变成有。
 
-没有事做时每 `DEDUP_WORKER_POLL_SECONDS` 秒查一次。`dedup_worker_enabled=false` 时子进程不启动（默认）。
+没有事做时每 `DEDUP_WORKER_POLL_SECONDS` 秒查一次，这一次只跑一条探测语句，不逐个比画廊。探测给出四样东西：
+库内输入的摘要（有效画廊的 gid、存储形态、路径、签名、标题，作者标签，收藏条目的 gid、收藏夹和标题，版本链）、
+有没有到了重试时间的出错画廊（不含文件夹）、有没有待算的关系、云端摘要是否为空。
+第 1 步（把全库和指纹逐个对比）只在下面的情况做：输入摘要与上次不同；距上次全量对比已过
+`DEDUP_WORKER_FULL_CHECK_SECONDS = 3600` 秒（缩略图和文件不在库里，靠这次兜底，新缩略图最迟一小时后被看到）；
+有出错画廊到了重试时间；上一轮还有指纹没算完。第 3、4 步在同一个函数里（`recompute_cloud`），
+做过第 1 步、第 2 步算了东西或云端摘要为空时执行。第 0 步每一轮都做。
+
+一轮什么都没算成而还有东西待算（比如某个画廊一直失败）时不立刻重来：按 1、2、4…分钟退避，上限 1 小时，
+这次运行记为 `failed`，原因写待算的指纹数和关系数；输入摘要一变就取消退避。
+
+`dedup_worker_enabled=false` 时子进程不启动（默认）。同一个库只允许一个工作进程：它另开一条空闲连接持有一把会话级咨询锁，
+拿不到锁的进程直接退出；这条连接断了进程也退出，由后端重启。后端进程不在了子进程自己退出。
 运行参数放在主仓 `services/dedup/worker.py`（它们不是判定规则）：`DEDUP_WORKER_POLL_SECONDS = 60`、`DEDUP_FOLDER_BATCH = 20`，
 其余见 5.5。
 
@@ -404,14 +416,14 @@
 
 | 方面 | 做法 |
 |---|---|
-| 并发 | 一个子进程、单线程、一条数据库连接。不占用请求的连接池，不与请求线程争解释器锁 |
+| 并发 | 一个子进程、单线程；一条干活的数据库连接，另有一条不发查询的连接只用来持有「唯一工作进程」的咨询锁（5.1）。不占用请求的连接池，不与请求线程争解释器锁 |
 | 优先级 | 子进程以 `nice 19` 启动；镜像里有 `ionice` 时再加 IO 空闲级（只在 BFQ 调度器下有效）。与调度器无关的限速：每处理完一个画廊，休眠同样长的时间（`DEDUP_WORKER_DUTY = 0.5`） |
 | 读取量 | 压缩包只读中央目录；缩略图读已有缓存（全库约 50 GB、359 万个小文件，各读一次）；文件夹画廊的原文件放在最后、每轮限量 |
 | 断点续跑 | 进度就是表里的状态：算完一个画廊提交一次，重启后从没算的继续，不重复已完成的 |
-| 进度可见 | `GET /api/library/duplicates/engine`（8.2）给出总数、已有指纹数、待算数、出错数；有待算项期间在 `task_runs` 里有一条 `dedup-compute` 运行记录（`done`/`total`、心跳），日志页可见 |
+| 进度可见 | `GET /api/library/duplicates/engine`（8.2）给出总数、已有指纹数、待算数、出错数；有待算项期间在 `task_runs` 里有一条 `dedup-compute` 运行记录（`done`/`total`、心跳，每 `DEDUP_WORKER_HEARTBEAT_SECONDS = 10` 秒一次；`stage` 依次是 `fingerprints`、`links`、`folders`，`done`/`total` 数的是当前阶段），日志页可见。全量对比过而没有东西要算时也记一条 `success`，这样空库和崩溃后重启也能显示「算过一轮」 |
 | 内存 | 一次只装载一个画廊和它的候选的指纹（每页 32 字节）。子进程设地址空间上限 `DEDUP_WORKER_MEMORY_LIMIT_MB = 2048`，超过即该画廊失败、记日志、下一轮重试；验收时实测常驻内存 |
 | 不拖住页面请求 | 列表接口只读 `duplicate_links`，从不触发计算；候选查询（GIN）只在工作进程自己的连接上跑，带 `statement_timeout`（`DEDUP_WORKER_STATEMENT_TIMEOUT_MS = 120000`），超时的画廊留到下一轮。实测缓存热时一个画廊的候选查询合计中位约 25 毫秒、最慢约 80 毫秒，首次碰冷索引页时个别查询到过几秒到 30 秒：这些只会让工作进程变慢 |
-| 失败 | 子进程异常退出由后端按 1、2、4…分钟退避重启；连续失败记 `task_runs.last_error` |
+| 失败 | 子进程异常退出由后端按 1、2、4…分钟退避重启，上限 1 小时（`DEDUP_WORKER_RESTART_MAX_SECONDS = 3600`）；连续运行满 `DEDUP_WORKER_HEALTHY_SECONDS = 600` 秒或把开关关掉再打开，连续失败次数清零。每次退出在 `task_runs` 记一条 `failed`（原因取子进程最后一条错误日志和退出码），子进程的日志转进后端日志；状态接口的 `worker` 字段给出是否在跑、连续失败次数、最近的错误和下次重启时间（8.2） |
 
 耗时是估计，没有在生产实测：缩略图哈希约每页 2 毫秒，全库约 2 小时计算，按 0.5 占空比约 4 小时；关系首算约 15 到 20 分钟。
 
@@ -493,7 +505,7 @@
 | `errors_high` | `error` 是 `missing` 或 `unreadable` 的画廊不超过有效本地画廊的 `DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01` |
 | `look_coverage_low` | 页数不超过 `DENSE_MAX_PAGES` 且没有 `error` 的画廊里，外观齐全的占比不低于 `DEDUP_SWITCH_MIN_LOOK_COVERAGE = 0.95` |
 | `import_pending` | 没有缺 `distinct` 对的 `dismissed` 旧组（7.3；现场查，不靠标志） |
-| `verify_missing` / `verify_failed` | 最近一次核对（下）成功，且完成时间晚于 `duplicate_links.computed_at` 的最大值 |
+| `verify_missing` / `verify_failed` | 最近一次核对（下）成功，且它覆盖了现有的全部关系：完成时间晚于 `duplicate_links.computed_at` 的最大值，并且核对开始时读到的那个最大值不早于现在的最大值（核对期间新写的关系算没核对过）。没核对过、正在核对、核对过期都是 `verify_missing` |
 
 个别坏文件是事实，不挡切换，数量在状态里可见。读不了的画廊超过上面的比例说明是存储出了问题（挂载盘不可用），
 这时切过去等于拿一份缺了大片证据的结果上线，所以挡。核对的新鲜度只和关系比：出错重试和缩略图检查会不断刷新指纹的
@@ -501,9 +513,10 @@
 
 核对（`POST /api/library/duplicates/verify`，任务名 `dedup-verify`），开始时先补导一次（7.3）：
 
-1. 每条可删关系，重新读保留者和多余者的文件清单，用 `contains` 重算；不成立的条数必须为 0。
+1. 每条可删关系（两侧都是本地画廊），重新读保留者和多余者每一份副本的文件清单，用 `contains` 重算：
+   多余者的每一份都要被保留者的某一份包含，任何一份读不出都算不成立；不成立的条数必须为 0。
 2. 每个 `status='dismissed'` 的旧组（`cross_gid`、`favorites`），成员两两都有 `distinct` 决定；缺的对数必须为 0。
-3. 把各级别、各类型的关系条数和组数写进任务结果，供负责人在切换前过目。
+3. 把各级别、各类型的关系条数和两个范围（图库、收藏夹）各级别的组数写进任务结果，供负责人在切换前过目。
 
 切回 `title` 没有前置条件。切换由负责人手动做，不自动。
 
@@ -524,6 +537,8 @@
   旧的忽略永久丢失。这样的行有三个来源：导入失败过一次（启动步骤出错只记日志）、扫描抢在导入之前、代码回退到旧版期间做的忽略。
   按状态对账后，`dismissed` 而缺决定的行只可能是「还没补导」，补上就是。
 - 标题引擎下忽略或恢复一个组（现有路由）：同一事务里写入或删除成员两两的 `distinct`，再按派生规则写旧行状态。
+  派生对两种旧组行一起做：在跨 GID 页忽略一个组，收藏夹页里成员相同（或是它的子集）的组也随之变成已忽略，反过来也一样；
+  恢复同理。
 - 标题引擎扫描出组后，组的状态由决定推出。
   这与现有行为一致（被忽略的组多了新成员就重新打开），只是依据从行状态换成了决定。
 - 任何写决定的入口（8.4、8.6 的各路由，两个引擎下都一样）写完后，在同一事务里对成员同时含这对 gid 的旧组重算状态。
@@ -571,9 +586,13 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
   现有路由原有的错误保持现有的字符串 `detail`。
 - 「现有」= 路径和原有字段不变，只加字段或参数；「新」= 新路由。标题引擎下现有路由的行为与今天一致：
   组对象不变，顶层多出 `engine` 和分页字段。前端按 `engine` 分支。
+  例外：标题引擎还没扫描过时，跨 GID 列表仍是原来的 `{"ready": false, "count": 0, "groups": []}`，不带新增字段。
 - 列表里的每个成员 `items[]` 沿用现有字段（`gid`、`gallery_id`、`title`、`title_jpn`、`display_title`、`url`、`token`、
   `favorited`、`category`、`favcat`、`pages`、`page_count`、`file_size`、`storage_type`、`cover_url`、`cover_data`），
-  内容引擎下多一个 `role`：`keeper` / `redundant` / `whole` / `part` / `member`。
+  内容引擎下多一个 `role`：`keeper` / `redundant` / `whole` / `part` / `member`，
+  和一个 `tags`：`[{namespace, name, display}]`，`display` 是译名（没有译名时同 `name`）；
+  本地画廊取库里的标签，只在云端的收藏取收藏缓存里的标签，都没有时是空数组。
+  单向包含组的各部分也在 `items[]` 里（`role='part'`），没有单独的成员数组。
 - 内容引擎下的组对象（跨 GID 与收藏夹通用）：
 
 | 字段 | 类型 | 说明 |
@@ -616,11 +635,15 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
   "verify": {"status": "none", "completed_at": null, "deletable_checked": 0, "deletable_failed": 0,
              "dismissed_groups": 0, "dismissed_pairs_missing": 0,
              "links": {"deletable": 0, "version": 0, "review": 0}, "by_kind": {}},
-  "imported": false
+  "imported": false,
+  "worker": {"alive": false, "failures": 0, "last_error": null, "retry_at": null}
 }
 ```
 
-`blockers` 的取值见 7.2；`verify.status`：`none` / `running` / `passed` / `failed`。
+`blockers` 的取值见 7.2；`verify.status`：`none` / `running` / `passed` / `failed`（核对自己出错也是 `failed`）。
+`ready` 是 `dedup-compute` 成功结束过（看最近 200 条运行记录）；`progress.running` 是此刻有一条在跑。
+`worker` 是子进程的状态（只在后端内存里，后端重启即清零）：`alive` 是否在跑，`failures` 连续异常退出的次数，
+`last_error` 最近一次退出的原因，`retry_at` 下次重启的时间（ISO 8601，没有待重启时为 null）。
 `progress.galleries` 是有效本地画廊数；`errors` 是有 `error` 的画廊数，`errors_retrying` 是其中 `missing`、`unreadable` 的
 （会定时重试，也是 `errors_high` 看的数）。`imported` 现场算：没有缺决定的 `dismissed` 旧组即 true。
 
@@ -767,10 +790,13 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 标题引擎下为 null；组是 E 批上线之前扫描出来的、还没有建议时也为 null，下次扫描补上。
 
 **现有** `POST /api/scan/duplicates/{gid}/resolve`（`{path, delete_others}`）：新增请求字段
-`confirm_not_contained`（默认 false）。`delete_others=true` 时按 13.4 复核：
-409 `keeper_unreadable`；409 `not_contained`（`detail.copies` 列出每份不被包含的副本的 `path` 和 `missing_pages`，
-什么都不删），带 `confirm_not_contained=true` 重发才删；409 `delete_busy`（等不到删除锁）。
-原有的 404、422 不变。标题引擎下行为不变。
+`confirm_not_contained`（默认 false）。`delete_others=true` 时按 13.4 处理，两种引擎都一样的部分：
+409 `delete_busy`（等不到删除锁）；409 `same_file`（保留的那份依赖某份要删的副本：软链、嵌套、硬链接；
+`detail.copies` 是 `[{path}]`，什么都不删，带 `confirm_not_contained=true` 也不删）。
+内容引擎下另做内容复核：409 `keeper_unreadable`；409 `not_contained`（`detail.copies` 列出每份不被包含的副本的
+`path` 和 `missing_pages`，什么都不删），带 `confirm_not_contained=true` 重发才删。读不出的副本什么都证明不了，
+`missing_pages` 填它的页数（库里没有页数时填 1）。
+原有的 404、422 不变。标题引擎下不做内容复核，其余同上。
 
 ### 8.7 系列
 
@@ -830,7 +856,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 | 查重删除支持 RAR/CBR、7z、PDF | 证明不了清单完整（RAR 头损坏时静默截断），生产库只有 cbz 和文件夹（13.1） |
 | 查重删除支持 ZIP64 | 现有库的 cbz 没有超过 2 GiB 的（更大的画廊是文件夹），不为它另写结尾记录检查（13.1） |
 | 识别各客户端的元数据、缩略图、系统文件和额外封面 | 猜格式会把用户写的内容当成可再生；只豁免本项目自己写的三种（13.1） |
-| 冷归档按内容证明冷副本、按附加文件保留源 | 冷归档自身的问题另开事项处理；本批只让它的删除取锁（13.4） |
+| 在本规格里定冷归档删源的内容判断 | 已由冷归档自己的修复完成（`may_delete_copy`，冷副本盖不住源就保留源），规则以那边为准；本规格只让它的三处删除取锁（13.4） |
 | 冷归档删源等不到锁时自动重试、记待删清单 | 重试的时候源可能已经被换成新内容；等不到锁就保留源并写日志，留下的源由用户在「重复副本」页处理（13.4） |
 | 删除时转移阅读历史、在线阅读进度、自动系列归属 | 前两者按时间和页号记录，并到另一个画廊上没有明确含义；自动归属重建时会重新算（13.5） |
 | 出错重试的指数退避、失败次数列 | 固定间隔每小时各试一次，开销是一次打开文件；不为它加列（5.2） |
@@ -1236,8 +1262,11 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 | 归档源清理（批量归档收尾与手动任务） | 整趟清理持有一次（清理在工作线程里跑完，不按目录取放） | 跳过这一趟，写一条 `WARNING` 日志 |
 | 冷还原删冷包 | 删冷包之前 | 保留冷包，写一条 `WARNING` 日志，还原照常成功 |
 
-冷归档这三处只加锁：内容判断、清源和打包沿用原有实现，不在本规格内；跳过的删除不排队、不重试（第 9 节）。
-归档删源等不到锁而留下的源，由用户在「重复副本」页处理。清理任务运行期间别的删除会等到超时返回 `delete_busy`。
+冷归档这三处在本规格里只加锁，跳过的删除不排队、不重试（第 9 节）。
+能不能删由冷归档自己的判断决定（`services/cold/verify.py::may_delete_copy`：要删的那份每一页都在留下的那份里
+（大小和 CRC32 相同）、其余文件也在或能重新生成才删，读不出就不删），不在本规格内。判断和删除在工作线程里做（`asyncio.to_thread`），锁包在外层，
+所以读文件期间锁一直持有。归档删源等不到锁而留下的源，由用户在「重复副本」页处理。
+清理任务运行期间别的删除会等到超时返回 `delete_busy`。
 
 不在保证内，这些路径删、改本地文件时不取这把锁：下载入库时替换同一 gid 的旧副本
 （`ingest_pump` 的 `remove_superseded_copy`、`prune_merged_stale_pages`、`collapse_same_stem_pages`）、
@@ -1247,8 +1276,12 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 
 - 两个请求「删 A 留 B」「删 B 留 A」并发时，后拿到锁的那个在第 1 步发现 B（或 A）已经不在，`keeper_missing`，恰好删掉一个。
   普通删除与查重删除并发时也不会出现「复核通过之后保留者被别的请求删掉」。
-- 同 GID 副本（`POST /api/scan/duplicates/{gid}/resolve`，`delete_others=true`，内容引擎下）：现读用户选定保留的那份和其余各份的页面键；
-  保留的那份读不出 → 409 `keeper_unreadable`，没有例外；其余某份不被包含 → 409 `not_contained`，列出每份缺的页数，什么都不删。
+- 同 GID 副本（`POST /api/scan/duplicates/{gid}/resolve`，`delete_others=true`）：两种引擎下都先取锁，
+  再查保留的那份是否依赖要删的某一份（软链、嵌套、硬链接，判断不了也算依赖），是则 409 `same_file`，什么都不删，没有例外。
+  路径按库里存的原样比较，不先解析软链。标题引擎到此为止，不做内容复核。
+  内容引擎下接着现读用户选定保留的那份和其余各份的页面键；
+  保留的那份读不出 → 409 `keeper_unreadable`，没有例外；复核期间文件变成了依赖关系 → 409 `same_file`；
+  其余某份不被包含 → 409 `not_contained`，列出每份缺的页数（读不出的那份按它的全部页数算），什么都不删。
   用户看到缺页数后带 `confirm_not_contained=true` 重发，才按用户的选择删。保留这个出口的理由：
   同一 gid 的两份副本内容不同（重编码）时，用户需要一个删掉其中一份的办法；跨 GID 没有这个需要。
 
