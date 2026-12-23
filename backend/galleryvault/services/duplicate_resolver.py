@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..scanners.base import GalleryMeta
+from .dedup.copies import suggest_deletion
 
 DUPLICATE_POLICIES = (
     "keep_first",
@@ -159,6 +160,8 @@ class ResolvedGroup:
     policy: str
     winner: Copy | None  # None under the "manual" policy
     losers: list[Copy]
+    # Which copies may be deleted, judged by content; the winner is the policy's.
+    suggestion: dict[str, object] | None = None
 
     def record(self) -> dict[str, object]:
         return {
@@ -166,6 +169,7 @@ class ResolvedGroup:
             "policy": self.policy,
             "winner_path": str(self.winner.path) if self.winner else None,
             "copies": [copy.as_record() for copy in self.all_copies()],
+            "suggestion": self.suggestion,
         }
 
     def all_copies(self) -> list[Copy]:
@@ -221,8 +225,12 @@ def resolve_group(gid: int, copies: list[Copy], policy: str) -> ResolvedGroup:
         return ResolvedGroup(gid, policy, None, [])
     if policy not in DUPLICATE_POLICIES:
         policy = DEFAULT_DUPLICATE_POLICY
-    if policy == "manual":
-        return ResolvedGroup(gid, policy, winner=None, losers=list(copies))
-    winner = _resolve_winner(copies, policy)
+    winner = None if policy == "manual" else _resolve_winner(copies, policy)
     losers = [copy for copy in copies if copy is not winner]
-    return ResolvedGroup(gid, policy, winner=winner, losers=losers)
+    group = ResolvedGroup(gid, policy, winner=winner, losers=losers)
+    if len(copies) > 1:
+        # Identical copies keep the first one passed: the winner, then by path (§3.4).
+        preferred = [winner] if winner is not None else []
+        preferred += sorted(losers, key=lambda copy: str(copy.path))
+        group.suggestion = suggest_deletion([(c.path, c.storage_type) for c in preferred])
+    return group

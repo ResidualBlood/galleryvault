@@ -841,6 +841,7 @@ class GalleryQueryMixin:
                     "policy": payload.get("policy"),
                     "winner_path": payload.get("winner_path"),
                     "copies": list(payload.get("copies") or []),
+                    "suggestion": payload.get("suggestion"),
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                     "updated_at": row.updated_at.isoformat() if row.updated_at else None,
                 }
