@@ -500,11 +500,10 @@ class GalleryFingerprint(Base):
         Index("idx_gallery_fingerprints_band_keys", "band_keys", postgresql_using="gin"),
         Index("idx_gallery_fingerprints_title_keys", "title_keys", postgresql_using="gin"),
         Index("idx_gallery_fingerprints_author_keys", "author_keys", postgresql_using="gin"),
-        Index(
-            "idx_gallery_fingerprints_stale_links",
-            "gallery_id",
-            postgresql_where=text("links_revision IS DISTINCT FROM revision"),
-        ),
+        # No index on revision / links_revision and a fillfactor below 100: the
+        # two counters change on every recompute and must stay heap-only updates
+        # (docs/specs/dedup-series.md §4.1).
+        {"postgresql_with": {"fillfactor": 70}},
     )
 
 
@@ -798,6 +797,10 @@ class SeriesCloudItem(Base):
         ForeignKey("series.id", ondelete="CASCADE"), primary_key=True
     )
     gid: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # 'manual' rows survive a rebuild (docs/specs/dedup-series.md §6.2).
+    source: Mapped[str] = mapped_column(
+        String(16), default="auto", server_default=text("'auto'"), nullable=False
+    )
     __table_args__ = (
         Index("idx_series_cloud_items_series_id", "series_id"),
         Index("idx_series_cloud_items_gid", "gid"),
@@ -820,40 +823,41 @@ class SeriesCloudExclusion(Base):
 
 
 class SeriesItemRemoval(Base):
-    """A gallery the user took out of one series (docs/specs/dedup-series.md §6.2).
+    """A gid the user took out of one series (docs/specs/dedup-series.md §6.2).
 
     A rebuild never puts it back into that series; other series are unaffected
-    (``series_exclusions`` stays the "no automatic series at all" list).
+    (``series_exclusions`` stays the "no automatic series at all" list).  Keyed
+    by gid without a gallery foreign key, so the record outlives the gallery
+    row: a version update or a re-download creates a new row for the work.
     """
 
     __tablename__ = "series_item_removals"
     series_id: Mapped[int] = mapped_column(
         ForeignKey("series.id", ondelete="CASCADE"), primary_key=True
     )
-    gallery_id: Mapped[int] = mapped_column(
-        ForeignKey("galleries.id", ondelete="CASCADE"), primary_key=True
-    )
+    gid: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     removed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    __table_args__ = (Index("idx_series_item_removals_gallery_id", "gallery_id"),)
+    __table_args__ = (Index("idx_series_item_removals_gid", "gid"),)
 
 
 class SeriesTombstone(Base):
     """An automatic series the user deleted (docs/specs/dedup-series.md §6.2).
 
-    A rebuild does not recreate a cluster with the same ``match_key`` or whose
-    members all belong to ``member_gallery_ids``.  No foreign keys: the series
+    ``member_gids`` holds the gids of every member at deletion time, local and
+    cloud-only alike.  A rebuild skips a cluster that shares members with the
+    tombstone and either has the same ``match_key`` or consists mostly of them;
+    a cluster sharing no member is never skipped.  No foreign keys: the series
     row is gone and the galleries may be deleted later.
     """
 
     __tablename__ = "series_tombstones"
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     match_key: Mapped[str] = mapped_column(String(512), nullable=False)
-    member_gallery_ids: Mapped[list[int]] = mapped_column(
+    member_gids: Mapped[list[int]] = mapped_column(
         ARRAY(BigInteger), server_default=text("'{}'::bigint[]"), nullable=False
     )
     deleted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    __table_args__ = (Index("idx_series_tombstones_match_key", "match_key"),)

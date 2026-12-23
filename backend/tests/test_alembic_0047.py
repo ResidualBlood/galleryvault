@@ -21,6 +21,7 @@ from galleryvault.db.models import (
     DuplicateDecision,
     DuplicateLink,
     GalleryFingerprint,
+    SeriesCloudItem,
     SeriesItemRemoval,
     SeriesTombstone,
 )
@@ -92,6 +93,34 @@ async def _tables(conn, schema_name) -> list[str]:
     return [row[0] for row in rows]
 
 
+async def _create_referenced_tables(conn) -> None:
+    """The existing tables the migration touches, reduced to their keys."""
+    await conn.execute(
+        text("CREATE TABLE galleries (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
+    )
+    await conn.execute(
+        text("CREATE TABLE series (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
+    )
+    await conn.execute(
+        text(
+            "CREATE TABLE series_cloud_items ("
+            "series_id BIGINT NOT NULL REFERENCES series(id) ON DELETE CASCADE, "
+            "gid BIGINT NOT NULL, PRIMARY KEY (series_id, gid))"
+        )
+    )
+
+
+async def _cloud_item_columns(conn, schema_name) -> list[str]:
+    rows = await conn.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = :schema AND table_name = 'series_cloud_items' ORDER BY 1"
+        ),
+        {"schema": schema_name},
+    )
+    return [row[0] for row in rows]
+
+
 async def _rejected(conn, statement: str) -> bool:
     """Whether the statement violates a constraint (rolled back either way)."""
     savepoint = await conn.begin_nested()
@@ -119,27 +148,31 @@ async def test_alembic_0047_upgrade_downgrade_upgrade_and_constraints():
         async with engine.connect() as conn:
             await conn.execute(text(f"CREATE SCHEMA {schema_name}"))
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
-            # The two tables the new foreign keys point at, reduced to their keys.
+            await _create_referenced_tables(conn)
+            # A cloud member that exists before the migration keeps its row.
+            series_id = await conn.scalar(text("INSERT INTO series DEFAULT VALUES RETURNING id"))
             await conn.execute(
-                text("CREATE TABLE galleries (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
-            )
-            await conn.execute(
-                text("CREATE TABLE series (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
+                text("INSERT INTO series_cloud_items (series_id, gid) VALUES (:s, 900)"),
+                {"s": series_id},
             )
             await conn.commit()
 
             await _run_migration(conn, schema_name, "upgrade")
             await conn.commit()
             assert await _tables(conn, schema_name) == TABLES
+            assert await _cloud_item_columns(conn, schema_name) == ["gid", "series_id", "source"]
 
             await _run_migration(conn, schema_name, "downgrade")
             await conn.commit()
             assert await _tables(conn, schema_name) == []
+            assert await _cloud_item_columns(conn, schema_name) == ["gid", "series_id"]
 
             await _run_migration(conn, schema_name, "upgrade")
             await conn.commit()
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
             assert await _tables(conn, schema_name) == TABLES
+            # Existing cloud members count as computed; hand-added ones are marked on insert.
+            assert await conn.scalar(text("SELECT source FROM series_cloud_items")) == "auto"
 
             indexes = {
                 row[0]: row[1]
@@ -153,15 +186,22 @@ async def test_alembic_0047_upgrade_downgrade_upgrade_and_constraints():
             }
             for column in ("page_keys", "size_pairs", "band_keys", "title_keys", "author_keys"):
                 assert "USING gin" in indexes[f"idx_gallery_fingerprints_{column}"]
-            assert (
-                "links_revision IS DISTINCT FROM revision"
-                in indexes["idx_gallery_fingerprints_stale_links"]
+            # The two counters change on every recompute.  An index naming them
+            # would turn each of those updates into a rewrite of all five GIN
+            # entries, so there is none and pages keep room for heap-only updates.
+            assert not [name for name, definition in indexes.items() if "revision" in definition]
+            options = await conn.scalar(
+                text(
+                    "SELECT reloptions FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = :schema AND c.relname = 'gallery_fingerprints'"
+                ),
+                {"schema": schema_name},
             )
+            assert options == ["fillfactor=70"]
 
             gallery_id = await conn.scalar(
                 text("INSERT INTO galleries DEFAULT VALUES RETURNING id")
             )
-            series_id = await conn.scalar(text("INSERT INTO series DEFAULT VALUES RETURNING id"))
             await conn.execute(
                 text(
                     "INSERT INTO gallery_fingerprints (gallery_id, algo, source_sig, meta_sig) "
@@ -218,30 +258,40 @@ async def test_alembic_0047_upgrade_downgrade_upgrade_and_constraints():
             )
 
             await conn.execute(
-                text("INSERT INTO series_item_removals (series_id, gallery_id) VALUES (:s, :g)"),
-                {"s": series_id, "g": gallery_id},
+                text("INSERT INTO series_item_removals (series_id, gid) VALUES (:s, 700)"),
+                {"s": series_id},
+            )
+            assert await _rejected(
+                conn, f"INSERT INTO series_item_removals (series_id, gid) VALUES ({series_id}, 700)"
             )
             await conn.execute(
                 text(
-                    "INSERT INTO series_tombstones (match_key, member_gallery_ids) "
-                    "VALUES ('artist|core', :members)"
+                    "INSERT INTO series_tombstones (match_key, member_gids) "
+                    "VALUES ('s::artist::core', :members)"
                 ),
-                {"members": [gallery_id, gallery_id + 1]},
+                {"members": [700, 900]},
             )
             await conn.commit()
 
-            # Deleting a gallery takes its fingerprint and removals along; the
-            # tombstone and the pair decision are kept on purpose.
+            # Deleting a gallery takes its fingerprint along.  What the user
+            # decided is keyed by gid and stays: the removal, the tombstone and
+            # the pair decision all outlive the gallery row.
             await conn.execute(text("DELETE FROM galleries WHERE id = :id"), {"id": gallery_id})
             await conn.commit()
             assert await conn.scalar(text("SELECT count(*) FROM gallery_fingerprints")) == 0
-            assert await conn.scalar(text("SELECT count(*) FROM series_item_removals")) == 0
+            assert await conn.scalar(text("SELECT count(*) FROM series_item_removals")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM series_tombstones")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM duplicate_decisions")) == 1
+            # A removal belongs to its series and goes with it; a tombstone does not.
+            await conn.execute(text("DELETE FROM series WHERE id = :id"), {"id": series_id})
+            await conn.commit()
+            assert await conn.scalar(text("SELECT count(*) FROM series_item_removals")) == 0
+            assert await conn.scalar(text("SELECT count(*) FROM series_tombstones")) == 1
 
             await _run_migration(conn, schema_name, "downgrade")
             await conn.commit()
             assert await _tables(conn, schema_name) == []
+            assert await _cloud_item_columns(conn, schema_name) == ["gid", "series_id"]
     finally:
         async with engine.connect() as conn:
             await conn.execute(text(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE"))
@@ -267,12 +317,7 @@ async def test_models_round_trip_through_the_migrated_tables():
         async with engine.connect() as conn:
             await conn.execute(text(f"CREATE SCHEMA {schema_name}"))
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
-            await conn.execute(
-                text("CREATE TABLE galleries (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
-            )
-            await conn.execute(
-                text("CREATE TABLE series (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
-            )
+            await _create_referenced_tables(conn)
             await _run_migration(conn, schema_name, "upgrade")
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
             gallery_id = await conn.scalar(
@@ -301,8 +346,10 @@ async def test_models_round_trip_through_the_migrated_tables():
                         redundant_gid=10, shared=12, a_in_b=1.0, b_in_a=0.5,
                     ),
                     DuplicateDecision(gid_a=10, gid_b=20, verdict="distinct", source="migrated"),
-                    SeriesItemRemoval(series_id=series_id, gallery_id=gallery_id),
-                    SeriesTombstone(match_key="artist|core", member_gallery_ids=[gallery_id]),
+                    SeriesItemRemoval(series_id=series_id, gid=700),
+                    SeriesTombstone(match_key="s::artist::core", member_gids=[700, 900]),
+                    SeriesCloudItem(series_id=series_id, gid=900, source="manual"),
+                    SeriesCloudItem(series_id=series_id, gid=901),
                 ])
                 await session.flush()
                 session.expunge_all()
@@ -333,10 +380,15 @@ async def test_models_round_trip_through_the_migrated_tables():
                 assert decision is not None
                 assert (decision.verdict, decision.source) == ("distinct", "migrated")
                 tombstone = (await session.execute(select(SeriesTombstone))).scalar_one()
-                assert tombstone.member_gallery_ids == [gallery_id]
-                removal = await session.get(SeriesItemRemoval, (series_id, gallery_id))
+                assert tombstone.member_gids == [700, 900]
+                removal = await session.get(SeriesItemRemoval, (series_id, 700))
                 assert removal is not None
                 assert removal.removed_at is not None
+                cloud = {
+                    item.gid: item.source
+                    for item in (await session.execute(select(SeriesCloudItem))).scalars()
+                }
+                assert cloud == {900: "manual", 901: "auto"}
             await conn.rollback()
     finally:
         async with engine.connect() as conn:
