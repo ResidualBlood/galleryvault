@@ -13,6 +13,7 @@ from ..config import Settings, get_settings
 from ..db.session import create_database, create_worker_database
 from ..logging import configure_logging, log_extra
 from ..observability import request_id_middleware
+from ..services.deletion import LocalDeleteBusy
 from ..services.tasks import default_task_manager
 from .core.eh_client_manager import EhClientManager
 from .core.task_dispatcher import TaskDispatcher
@@ -24,6 +25,7 @@ from .routers import (
     core,
     downloads,
     duplicates,
+    duplicates_delete,
     eh,
     eh_online,
     eh_online_proxy,
@@ -97,6 +99,18 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
             content=exc.to_dict(),
         )
 
+    @application.exception_handler(LocalDeleteBusy)
+    async def local_delete_busy_handler(request: Request, exc: LocalDeleteBusy) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": {
+                    "code": "delete_busy",
+                    "message": "Another deletion is in progress; try again shortly",
+                }
+            },
+        )
+
     application.middleware("http")(auth_and_csrf_middleware)
     application.middleware("http")(request_id_middleware)
     for mod in (
@@ -109,6 +123,7 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
         tags,
         tasks,
         duplicates,
+        duplicates_delete,
         updates,
         eh,
         eh_online,

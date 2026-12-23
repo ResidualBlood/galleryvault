@@ -97,25 +97,31 @@ def _listing(
     """
     if storage_type in ZIP_TYPES:
         with zipfile.ZipFile(path, metadata_encoding=encoding) as archive:
-            return {
-                i.filename: (i.file_size, i.CRC or None)
+            members = [
+                (i.filename, (i.file_size, i.CRC or None))
                 for i in archive.infolist()
                 if not i.is_dir()
-            }
-    if storage_type in RAR_TYPES:
+            ]
+    elif storage_type in RAR_TYPES:
         with rarfile.RarFile(path) as archive:
             # The stored checksum of an encrypted member is not the plain CRC.
-            return {
-                i.filename: (i.file_size, None if i.needs_password() else i.CRC or None)
+            members = [
+                (i.filename, (i.file_size, None if i.needs_password() else i.CRC or None))
                 for i in archive.infolist()
                 if not i.is_dir()
-            }
-    with py7zr.SevenZipFile(path, mode="r") as archive:
-        return {
-            f.filename: (f.uncompressed, f.crc32 or None)
-            for f in archive.list()
-            if not f.is_directory
-        }
+            ]
+    else:
+        with py7zr.SevenZipFile(path, mode="r") as archive:
+            members = [
+                (f.filename, (f.uncompressed, f.crc32 or None))
+                for f in archive.list()
+                if not f.is_directory
+            ]
+    listing = dict(members)
+    if len(listing) != len(members):
+        # Only one of them can be read by name, so the archive cannot be accounted for.
+        raise ValueError("two archive members share a name")
+    return listing
 
 
 def _entry_key(entry: tuple[int, int | None] | None) -> int:

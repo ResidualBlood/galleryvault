@@ -493,6 +493,7 @@ class GalleryIngestMixin:
                     "policy": record.get("policy"),
                     "winner_path": record.get("winner_path"),
                     "copies": [dict(copy) for copy in copies if isinstance(copy, Mapping)],
+                    "suggestion": record.get("suggestion"),
                 }
             )
 
@@ -518,7 +519,16 @@ class GalleryIngestMixin:
                     else copy.get("gallery_id")
                 )
 
-        groups = [{"group_key": str(record["gid"]), **record} for record in normalized]
+        # An explicit payload: the group repository's default field list has no
+        # ``suggestion``.
+        groups = [
+            {
+                "group_key": str(record["gid"]),
+                "gid": record["gid"],
+                "payload": {name: value for name, value in record.items() if name != "gid"},
+            }
+            for record in normalized
+        ]
         saved = await DuplicateGroupRepository(self.session).sync("same_gid", groups)
         return len(saved)
 
