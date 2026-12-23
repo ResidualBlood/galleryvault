@@ -9,6 +9,7 @@ test wrote under ``tmp_path``; every refusal checks that they are still there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import zipfile
 from pathlib import Path
 
@@ -101,6 +102,29 @@ def during_review(monkeypatch, action) -> None:
     monkeypatch.setattr(deletion, "read_copy", read)
 
 
+@contextlib.asynccontextmanager
+async def recorded_copy(world, gallery, second: Path):
+    """The scanner's record that ``gallery``'s gid also lives at ``second``."""
+    key = str(gallery.gid)
+    async with world.factory() as session, session.begin():
+        session.add(
+            DuplicateGroup(
+                kind="same_gid",
+                group_key=key,
+                status="open",
+                member_gids=[gallery.gid],
+                legacy_keys=[],
+                payload={"copies": [{"path": str(gallery.path)}, {"path": str(second)}]},
+                present=True,
+            )
+        )
+    try:
+        yield
+    finally:
+        async with world.factory() as session, session.begin():
+            await session.execute(delete(DuplicateGroup).where(DuplicateGroup.group_key == key))
+
+
 # --- the plain case --------------------------------------------------------
 
 
@@ -184,27 +208,10 @@ async def test_unreadable_doomed_copy_and_unsupported_formats(world) -> None:
 async def test_other_same_gid_copies_block_the_deletion(world) -> None:
     doomed, keeper = await pair(world)
     second = world.write("second-copy", PAGES, "cbz")
-    async with world.factory() as session, session.begin():
-        session.add(
-            DuplicateGroup(
-                kind="same_gid",
-                group_key=str(doomed.gid),
-                status="open",
-                member_gids=[doomed.gid],
-                legacy_keys=[],
-                payload={"copies": [{"path": str(doomed.path)}, {"path": str(second)}]},
-                present=True,
-            )
-        )
-    try:
+    async with recorded_copy(world, doomed, second):
         assert outcome(await run(world, (doomed, keeper))) == [("rejected", "has_copies")]
         await assert_kept(world, doomed, keeper)
         assert second.exists()
-    finally:
-        async with world.factory() as session, session.begin():
-            await session.execute(
-                delete(DuplicateGroup).where(DuplicateGroup.group_key == str(doomed.gid))
-            )
 
 
 @pytest.mark.parametrize("how", ["symlink", "nested", "hardlink"])
@@ -243,6 +250,7 @@ async def test_extra_content_in_the_doomed_copy_is_refused(world) -> None:
     ("change", "reason"),
     [
         ("trash_keeper", "keeper_missing"),
+        ("trash_doomed", "gallery_missing"),
         ("move_keeper", "keeper_missing"),
         ("rewrite_keeper", "keeper_unreadable"),
         ("rewrite_doomed", "gallery_unreadable"),
@@ -254,6 +262,8 @@ async def test_changes_during_the_review(world, monkeypatch, change, reason) -> 
     async def action() -> None:
         if change == "trash_keeper":
             await change_row(world, keeper, trashed=True)
+        elif change == "trash_doomed":
+            await change_row(world, doomed, trashed=True)
         elif change == "move_keeper":
             await change_row(world, keeper, storage_path=str(world.library / "elsewhere.cbz"))
         else:
@@ -264,6 +274,35 @@ async def test_changes_during_the_review(world, monkeypatch, change, reason) -> 
     assert outcome(await run(world, (doomed, keeper))) == [("rejected", reason)]
     assert doomed.path.exists() and keeper.path.exists()
     assert await world.row(doomed.id) is not None
+
+
+async def test_copy_recorded_during_the_review_blocks_the_deletion(world, monkeypatch) -> None:
+    doomed, keeper = await pair(world)
+    second = world.write("late-copy", PAGES, "cbz")
+    async with contextlib.AsyncExitStack() as stack:
+
+        async def action() -> None:
+            await stack.enter_async_context(recorded_copy(world, doomed, second))
+
+        during_review(monkeypatch, action)
+        assert outcome(await run(world, (doomed, keeper))) == [("rejected", "has_copies")]
+    await assert_kept(world, doomed, keeper)
+
+
+async def test_only_the_reviewed_copy_is_deleted(world, monkeypatch) -> None:
+    # A copy recorded after the last check was never compared with the keeper.
+    doomed, keeper = await pair(world)
+    second = world.write("unreviewed-copy", PAGES, "cbz")
+    real = local_deletion.delete_galleries_local
+    async with contextlib.AsyncExitStack() as stack:
+
+        async def record_then_delete(*args, **kwargs):
+            await stack.enter_async_context(recorded_copy(world, doomed, second))
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(deletion, "delete_galleries_local", record_then_delete)
+        assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
+    assert second.exists()
 
 
 async def test_keeper_damaged_between_two_items_is_not_trusted_from_cache(world) -> None:
@@ -378,7 +417,8 @@ async def test_busy_lock_refuses_the_whole_request(world, short_wait) -> None:
 
 async def test_lost_lock_stops_this_item_and_the_rest(world, monkeypatch) -> None:
     keeper = await world.gallery(PAGES)
-    first, second, third = [await world.gallery(PAGES) for _ in range(3)]
+    first, second = await world.gallery(PAGES), await world.gallery(PAGES)
+    third = await world.gallery([b"would be refused if it were looked at"])
     real = deletion.read_copy
     seen: list[bool] = []
 
@@ -396,6 +436,23 @@ async def test_lost_lock_stops_this_item_and_the_rest(world, monkeypatch) -> Non
         ("failed", "lock_lost"),
     ]
     await assert_kept(world, second, third, keeper)
+
+
+async def test_lost_lock_stops_before_the_cloud_is_touched(world, monkeypatch) -> None:
+    cloud = _Cloud()
+    monkeypatch.setattr(dependencies, "get_eh_client_manager", lambda: cloud)
+    doomed, keeper = await pair(world)
+    await _favorite(world, doomed)
+
+    async def action() -> None:
+        _terminate_lock_holder()
+
+    during_review(monkeypatch, action)
+    results = await run(world, (doomed, keeper), remove_favorite=True)
+    assert outcome(results) == [("failed", "lock_lost")]
+    assert cloud.removed == []
+    assert await _is_favorite(world, doomed)
+    await assert_kept(world, doomed, keeper)
 
 
 # --- the cloud ---------------------------------------------------------------

@@ -164,6 +164,8 @@ async def _delete_one(
             return "keeper_missing"
         if await _local_gallery(session_factory, gid) != doomed:
             return "gallery_missing"
+        if await _has_other_copies(session_factory, gid, doomed.path):
+            return "has_copies"
         if not await asyncio.to_thread(kept.unchanged):
             return "keeper_unreadable"
         if not await asyncio.to_thread(gone.unchanged):
@@ -172,6 +174,8 @@ async def _delete_one(
 
     if reason := await stale():
         return "rejected", reason, None
+    # The review ran unguarded for minutes; the cloud is changed only while still holding.
+    await lock.ensure_held()
     if remove_favorite and not await _remove_from_cloud(session_factory, gid):
         return "failed", "cloud_failed", None
     try:
