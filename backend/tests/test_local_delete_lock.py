@@ -27,7 +27,7 @@ from galleryvault.app.routers.galleries import listing as listing_routes
 from galleryvault.app.schemas import BulkDeleteRequest, FilteredDeleteRequest
 from galleryvault.app.state import app_state
 from galleryvault.config import Settings, get_settings
-from galleryvault.db.models import FavoriteItem, Gallery, GalleryUpdate
+from galleryvault.db.models import AppConfig, FavoriteItem, Gallery, GalleryUpdate
 from galleryvault.db.repository import FavoritesRepository, GalleryRepository
 from galleryvault.db.session import release_session
 from galleryvault.services import deletion
@@ -535,42 +535,95 @@ async def test_no_file_is_deleted_after_the_lock_connection_drops(world) -> None
     assert row is not None and row.trashed
 
 
-async def test_cold_archive_retries_a_source_it_could_not_lock(
-    world, short_wait, monkeypatch, tmp_path, caplog
-) -> None:
-    cold = tmp_path / "cold"
-    cold.mkdir()
-    monkeypatch.setattr(orchestrate, "_pending_source_removals", {})
-    gallery = await world.gallery(kind="cbz")
+async def _pending(world) -> dict[str, int]:
+    async with world.factory() as session:
+        row = await session.get(AppConfig, orchestrate._PENDING_SOURCE_DELETES_KEY)
+        return dict(row.value) if row else {}
 
+
+async def _archive(world, gallery, cold: Path, **kwargs) -> Path:
+    dest = await orchestrate.archive_one(
+        gallery.id, cold_root=cold, delete_source=True, session_factory=world.factory, **kwargs
+    )
+    assert dest is not None and dest.exists()
+    return dest
+
+
+@pytest.fixture
+async def cold(world, tmp_path, monkeypatch, short_wait):
+    root = tmp_path / "cold"
+    root.mkdir()
+    # Below one second, so that the test suite really sleeps it.
+    monkeypatch.setattr(orchestrate, "COLD_SOURCE_DELETE_RETRY_S", 0.2)
+    async with world.factory() as session, session.begin():
+        await session.execute(
+            delete(AppConfig).where(AppConfig.key == orchestrate._PENDING_SOURCE_DELETES_KEY)
+        )
+    return root
+
+
+async def test_cold_source_is_removed_by_the_retry(world, cold) -> None:
+    gallery = await world.gallery(kind="cbz")
+    held, seen = asyncio.Event(), []
+
+    async def holder() -> None:
+        # Lets go once the source has been written down, so the retry succeeds.
+        async with local_delete_lock(timeout=10):
+            held.set()
+            while not seen:
+                seen.extend((await _pending(world)).items())
+                await asyncio.sleep(0.02)
+
+    task = asyncio.create_task(holder())
+    await held.wait()
+    await _archive(world, gallery, cold)
+    await task
+    assert seen == [(str(gallery.path.resolve()), gallery.id)]
+    assert not gallery.path.exists()
+    assert await _pending(world) == {}
+
+
+async def test_cold_source_waits_in_the_database_for_the_next_archive(
+    world, cold, caplog
+) -> None:
+    first, second = await world.gallery(kind="cbz"), await world.gallery(kind="cbz")
     async with held_elsewhere():
         with caplog.at_level(logging.WARNING):
-            dest = await orchestrate.archive_one(
-                gallery.id, cold_root=cold, delete_source=True, session_factory=world.factory
-            )
-    assert dest is not None and dest.exists()
-    assert gallery.path.exists()
-    assert "kept" in caplog.text
+            dest = await _archive(world, first, cold)
+    assert first.path.exists()
+    assert str(first.path) in caplog.text
+    # Kept in the database, so a restart does not forget it.
+    assert await _pending(world) == {str(first.path.resolve()): first.id}
 
-    await orchestrate.retry_pending_source_removals(world.factory)
-    assert not gallery.path.exists()
+    await _archive(world, second, cold)
+    assert not first.path.exists() and not second.path.exists()
     assert dest.exists()
+    assert await _pending(world) == {}
 
 
-async def test_cold_retry_leaves_a_source_that_is_live_again(
-    world, short_wait, monkeypatch, tmp_path
-) -> None:
-    cold = tmp_path / "cold"
-    cold.mkdir()
-    monkeypatch.setattr(orchestrate, "_pending_source_removals", {})
+async def test_cold_retry_leaves_a_source_that_is_live_again(world, cold) -> None:
     gallery = await world.gallery(kind="cbz")
     async with held_elsewhere():
-        await orchestrate.archive_one(
-            gallery.id, cold_root=cold, delete_source=True, session_factory=world.factory
-        )
+        await _archive(world, gallery, cold)
     # Restored from cold while the removal was waiting: the source is current again.
     async with world.factory() as session, session.begin():
         row = await session.get(Gallery, gallery.id)
         row.storage_path = str(gallery.path)
-    await orchestrate.retry_pending_source_removals(world.factory)
+    await orchestrate.retry_pending_source_deletes(world.factory)
     assert gallery.path.exists()
+    assert await _pending(world) == {}
+
+
+async def test_cold_retry_keeps_the_record_while_the_copy_cannot_be_verified(world, cold) -> None:
+    gallery = await world.gallery(kind="cbz")
+    async with held_elsewhere():
+        dest = await _archive(world, gallery, cold)
+    dest.rename(dest.with_suffix(".away"))
+    await orchestrate.retry_pending_source_deletes(world.factory)
+    assert gallery.path.exists()
+    assert await _pending(world) != {}
+
+    dest.with_suffix(".away").rename(dest)
+    gallery.path.unlink()
+    await orchestrate.retry_pending_source_deletes(world.factory)
+    assert await _pending(world) == {}

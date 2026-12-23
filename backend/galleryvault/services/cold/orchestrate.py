@@ -16,16 +16,17 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...app.state import app_state
 from ...config import get_settings
-from ...db.models import DownloadTask, Gallery, GalleryPage, GalleryTag, Tag
+from ...db.models import AppConfig, DownloadTask, Gallery, GalleryPage, GalleryTag, Tag
 from ...db.repositories.base import path_hash
 from ...logging import log_extra
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key, parse_spider_info
 from ...storage_paths import is_under_cold, resolve_archive_roots
-from ..deletion import LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
+from ..deletion import DeleteLock, LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs
 from .pack import (
     ColdAlreadyArchivedError,
@@ -146,54 +147,110 @@ async def _get_gallery_lock(gallery_id: int) -> asyncio.Lock:
 _active_gids: set[int] = set()
 
 
-_SOURCE_LOCK_ATTEMPTS = 3
-_SOURCE_LOCK_RETRY_S = 30
-# Source -> (gallery id, cold copy) for removals that never got the delete lock.
-_pending_source_removals: dict[Path, tuple[int, Path]] = {}
+COLD_SOURCE_DELETE_RETRY_S = 60
+# ``app_config`` row mapping each source still to be deleted to its gallery id.
+_PENDING_SOURCE_DELETES_KEY = "cold_pending_source_deletes"
 
 
-async def retry_pending_source_removals(
-    session_factory: Callable[[], AsyncSession],
-) -> None:
-    for source_path, (gallery_id, dest_path) in list(_pending_source_removals.items()):
-        if await _remove_archived_source(gallery_id, source_path, dest_path, session_factory):
-            _pending_source_removals.pop(source_path, None)
-
-
-async def _remove_archived_source(
+async def _delete_source_or_record(
     gallery_id: int,
     source_path: Path,
-    dest_path: Path,
+    session_factory: Callable[[], AsyncSession],
+) -> None:
+    """Delete an archived source under the delete lock, or remember that it is still due."""
+    for retried in (False, True):
+        try:
+            async with local_delete_lock() as lock:
+                done = await _delete_source(lock, gallery_id, source_path, session_factory)
+            # Without a record there is nothing to clear after a first-time success.
+            if done and retried:
+                await _update_pending(session_factory, remove=str(source_path))
+            return
+        except (LocalDeleteBusy, LocalDeleteLockLost):
+            if not retried:
+                await _update_pending(session_factory, add=(str(source_path), gallery_id))
+                await asyncio.sleep(COLD_SOURCE_DELETE_RETRY_S)
+    logger.warning(
+        "SSD source %s of gallery %s kept: the delete lock stayed busy; "
+        "retried at the next archive",
+        source_path,
+        gallery_id,
+    )
+
+
+async def retry_pending_source_deletes(session_factory: Callable[[], AsyncSession]) -> None:
+    """Try every recorded source again; those deleted or already gone leave the record."""
+    try:
+        async with session_factory() as session:
+            row = await session.get(AppConfig, _PENDING_SOURCE_DELETES_KEY)
+            pending = dict(row.value) if row else {}
+        if not pending:
+            return
+        async with local_delete_lock() as lock:
+            for source, gallery_id in pending.items():
+                if await _delete_source(lock, gallery_id, Path(source), session_factory):
+                    await _update_pending(session_factory, remove=source)
+    except (LocalDeleteBusy, LocalDeleteLockLost):
+        logger.warning("Archived sources still waiting for the delete lock")
+    except Exception as exc:  # the record stays; the archive goes on
+        logger.warning("Retrying archived source removal failed: %s", exc, exc_info=True)
+
+
+async def _update_pending(
+    session_factory: Callable[[], AsyncSession],
+    *,
+    add: tuple[str, int] | None = None,
+    remove: str | None = None,
+) -> None:
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            insert(AppConfig)
+            .values(key=_PENDING_SOURCE_DELETES_KEY, value={})
+            .on_conflict_do_nothing(index_elements=[AppConfig.key])
+        )
+        row = await session.get(AppConfig, _PENDING_SOURCE_DELETES_KEY, with_for_update=True)
+        pending = dict(row.value)
+        if add is not None:
+            pending[add[0]] = add[1]
+        if remove is not None:
+            pending.pop(remove, None)
+        row.value = pending
+
+
+async def _delete_source(
+    lock: DeleteLock,
+    gallery_id: int,
+    source_path: Path,
     session_factory: Callable[[], AsyncSession],
 ) -> bool:
-    """Delete the SSD source under the delete lock; False if the lock was not to be had."""
-    try:
-        async with local_delete_lock() as lock:
-            # The wait may have been long: a restore or another deletion may have run.
-            async with session_factory() as session:
-                gallery = await session.get(Gallery, gallery_id)
-                source_in_use = await session.scalar(
-                    select(Gallery.id).where(Gallery.storage_path == str(source_path)).limit(1)
-                )
-            if gallery is None or gallery.storage_path != str(dest_path) or source_in_use:
-                logger.warning(
-                    "SSD source %s kept: the gallery no longer points at %s",
-                    source_path,
-                    dest_path,
-                )
-            elif may_delete_copy(dest_path, source_path):
-                await lock.ensure_held()
-                _delete_archived_source(source_path, dest_path)
-            elif source_path.resolve() != dest_path.resolve():
-                logger.warning(
-                    "Refusing to delete SSD source %s after archive: cold copy %s "
-                    "cannot be verified to cover it",
-                    source_path,
-                    dest_path,
-                )
-    except (LocalDeleteBusy, LocalDeleteLockLost):
+    """Under the lock: delete the source if still safe.  False = still to be done."""
+    if not os.path.lexists(source_path):
+        return True
+    # The wait may have been long: a restore or another deletion may have run.
+    async with session_factory() as session:
+        gallery = await session.get(Gallery, gallery_id)
+        source_in_use = await session.scalar(
+            select(Gallery.id).where(Gallery.storage_path == str(source_path)).limit(1)
+        )
+    cold_path = Path(gallery.storage_path) if gallery and gallery.storage_path else None
+    if cold_path is None or source_in_use or cold_path.resolve() == source_path.resolve():
+        logger.warning(
+            "SSD source %s kept: gallery %s no longer points at a cold copy of it",
+            source_path,
+            gallery_id,
+        )
+        return True
+    if not may_delete_copy(cold_path, source_path):
+        logger.warning(
+            "Refusing to delete SSD source %s after archive: cold copy %s "
+            "cannot be verified to cover it",
+            source_path,
+            cold_path,
+        )
         return False
-    return True
+    await lock.ensure_held()
+    _delete_archived_source(source_path, cold_path)
+    return not os.path.lexists(source_path)
 
 
 def _delete_archived_source(source_path: Path, dest_path: Path) -> None:
@@ -466,20 +523,12 @@ async def _do_archive_locked(
     if len(old_page_names) != len(page_names):
         _clear_gallery_thumbs(gallery_id)
 
+    # Sources an earlier archive could not delete go first (§13.4).
+    await retry_pending_source_deletes(session_factory)
+
     # DB 更新提交成功后，按设置决定是否删除 SSD 源
     if delete_source:
-        await retry_pending_source_removals(session_factory)
-        for attempt in range(1, _SOURCE_LOCK_ATTEMPTS + 1):
-            if await _remove_archived_source(gallery_id, source_path, dest_path, session_factory):
-                break
-            if attempt < _SOURCE_LOCK_ATTEMPTS:
-                await asyncio.sleep(_SOURCE_LOCK_RETRY_S)
-        else:
-            _pending_source_removals[source_path] = (gallery_id, dest_path)
-            logger.warning(
-                "SSD source %s kept: the delete lock stayed busy; retried at the next archive",
-                source_path,
-            )
+        await _delete_source_or_record(gallery_id, source_path, session_factory)
 
     return dest_path
 
@@ -979,7 +1028,6 @@ async def run_cold_archive(
 
     if getattr(settings, "archive_delete_source", True):
         try:
-            await retry_pending_source_removals(sf)
             purged = await purge_archived_sources_internal(session_factory=sf)
             if purged > 0:
                 logger.info("Auto-purged %d leftover archived source directories", purged)
