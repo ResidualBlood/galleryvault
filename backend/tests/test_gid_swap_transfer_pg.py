@@ -11,8 +11,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import delete, select
 from test_series_plan import (
     add_galleries,
     call,
@@ -29,7 +28,6 @@ from galleryvault.app.routers.series import (
     remove_series_cloud_items,
 )
 from galleryvault.app.state import app_state
-from galleryvault.config import get_settings
 from galleryvault.db.models import (
     DuplicateDecision,
     Gallery,
@@ -73,27 +71,14 @@ def _gallery(gid: int, *, page_count: int, token: str, title: str) -> Gallery:
 
 @pytest.mark.asyncio
 async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
-    db_url = get_settings().database_url
-    try:
-        engine = create_async_engine(db_url)
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"Database connection unavailable: {exc}")
+    async with throwaway_database() as (_, factory):
+        old_gid = 8_400_000 + uuid.uuid4().int % 100_000
+        new_gid = old_gid + 200_000
 
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    old_gid = 8_400_000 + uuid.uuid4().int % 100_000
-    new_gid = old_gid + 200_000
-    gallery_ids: list[int] = []
-    series_ids: list[int] = []
-    list_id: int | None = None
+        # The finalize log writes AppConfig/task history; keep the test DB clean.
+        monkeypatch.setattr(updates_finalize, "record_gallery_update_log", lambda *a, **k: None)
 
-    # The finalize log writes AppConfig/task history; keep the test DB clean.
-    monkeypatch.setattr(updates_finalize, "record_gallery_update_log", lambda *a, **k: None)
-
-    original_factory = app_state.session_factory
-    app_state.session_factory = factory
-    try:
+        monkeypatch.setattr(app_state, "session_factory", factory)
         async with factory() as session, session.begin():
             old_gallery = _gallery(
                 old_gid, page_count=OLD_TOTAL, token="oldtok", title="Old"
@@ -103,7 +88,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
             )
             session.add_all([old_gallery, new_gallery])
             await session.flush()
-            gallery_ids = [old_gallery.id, new_gallery.id]
             old_id, new_id = old_gallery.id, new_gallery.id
 
             update_row = GalleryUpdate(
@@ -146,7 +130,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
             )
             session.add_all([old_series, auto_series])
             await session.flush()
-            series_ids = [old_series.id, auto_series.id]
             session.add(SeriesItem(series_id=old_series.id, gallery_id=old_id, source="manual"))
             # The new gallery already has an auto assignment in another series:
             # the old manual one must win.
@@ -221,21 +204,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
             assert merged.title == "New"
             assert merged.thumb == "oldthumb"
             assert await session.get(OnlineReadingProgress, old_gid) is None
-    finally:
-        app_state.session_factory = original_factory
-        async with factory() as session, session.begin():
-            if gallery_ids:
-                await session.execute(delete(Gallery).where(Gallery.id.in_(gallery_ids)))
-            if series_ids:
-                await session.execute(delete(Series).where(Series.id.in_(series_ids)))
-            if list_id is not None:
-                await session.execute(delete(LocalList).where(LocalList.id == list_id))
-            await session.execute(
-                delete(OnlineReadingProgress).where(
-                    OnlineReadingProgress.gid.in_([old_gid, new_gid])
-                )
-            )
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
