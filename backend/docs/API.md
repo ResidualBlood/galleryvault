@@ -213,12 +213,12 @@ return `502`.
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | POST | `/api/downloads` | Enqueue a gallery. Body: `{gid, token, title, mode, max_pages?, quality?}`. `max_pages` (int) requests a partial/sample download — only the first N pages are fetched; it is persisted and honored by the background worker. `quality` (`resample`/`original`) overrides the global `download_quality` for this task (page-by-page original downloads ignore H@H and fetch full-size images). Returns `202 {id, gid, status}`. |
-| GET | `/api/downloads` | List tasks. Query: `page`, `page_size` (≤500), `status` (pending/downloading/success/failed/cancelled; any other value returns `422`). Items include `current_page`/`total_pages` progress, `retry_count`/`max_retries`, `archive_fallback` (boolean indicating whether an archive task fell back to page-by-page H@H mode), and `ingest_status` (`null`/`pending`/`done`/`failed`). Downloading and importing are separate phases: the task stays `downloading` with `ingest_status=pending` after the files are written, `success` is only recorded once the import finishes (`ingest_status=done`), and an import failure ends the task as `failed` with `ingest_status=failed` and an `error_message` starting with `ingest:`. Backed by the `idx_download_tasks_status_id` composite index to eliminate N+1 filesystem checks. |
+| GET | `/api/downloads` | List tasks. Query: `page`, `page_size` (≤500), `status` (pending/downloading/success/failed/cancelled; any other value returns `422`). Items include `current_page`/`total_pages` progress, `retry_count`/`max_retries`, `archive_fallback` (boolean indicating whether an archive task fell back to page-by-page H@H mode), and `ingest_status` (`null`/`pending`/`done`/`failed`). Downloading and importing are separate phases: the task stays `downloading` with `ingest_status=pending` after the files are written, `success` is only recorded once the import finishes (`ingest_status=done`), and an import failure ends the task as `failed` with `ingest_status=failed` and an `error_message` starting with `ingest:`. Backed by the `idx_download_tasks_status_id` composite index to eliminate N+1 filesystem checks. A task held back by an IP ban or an exhausted image quota stays `pending`, has `retry_at` set to the end of the pause and an `error_message` starting with `自动暂停：ExHentai`; no retry is spent. |
 | POST | `/api/downloads/{task_id}/cancel` | Cancel a pending or downloading task. An in-flight download is interrupted (page writes stop, partial files are removed; the worker does not write to disk upon cancellation). Cancel latency is bounded by the page-progress ticks (at most one in-flight page finishes first). A task that already reached a terminal state returns `409` with `detail: {status: "<real status>", message: "task already finished"}`. |
 | POST | `/api/downloads/{task_id}/retry` | Re-queue a failed/cancelled/successful task (`{id, status:pending}`) and reset its retry counter. Returns `409` when another active task already exists for the same gid (`detail: "An active download already exists for this gid"`). A task that failed during import (`ingest_status=failed`) whose downloaded directory is still on disk is retried as `downloading` + `ingest_status=pending`: only the import runs again, with no network request and no GP spent. Otherwise the task goes back to `pending` with the ingest state cleared for a normal re-download. Transient failures re-queue automatically with exponential backoff up to `max_retries` (default 10); there is **no** automatic sweep that resurrects exhausted/failed tasks — recovery is manual retry (single or `/retry-all`). |
 | DELETE | `/api/downloads/{task_id}` | `204` – permanently remove a download task and its attempt log. |
 | POST | `/api/downloads/clear-success` | Remove every task with `status=success`. Returns `{deleted}`. Does not delete ingested gallery files. |
-| POST | `/api/downloads/retry-all` | Re-queue every failed/cancelled task and reset their retry counters. Returns `{retried_count, count, task_ids}`. |
+| POST | `/api/downloads/retry-all` | Re-queue every pending/failed/cancelled task and reset their retry counters. Returns `{retried_count, count, task_ids}`. |
 | POST | `/api/downloads/batch` | `202` — batch enqueue downloads. Body: `{items: [{gid, token, title?, mode?, quality?, max_pages?}], mode?, quality?, max_pages?}`. |
 
 ```bash
@@ -266,8 +266,15 @@ download. If the task's quality tier changes between attempts, the cached URL an
 partial zip are discarded and the archive is requested again for the new tier
 (which may charge GP again). Streaming is capped at 2 concurrent archive
 transfers and aborts when throughput stays below the low-speed floor (default
-10KB/s after a 30s warm-up). Insufficient GP fails the task immediately without
-retries.
+10KB/s after a 30s warm-up). Insufficient GP, a missing tier or an expired link
+falls back to page-by-page download, or fails the task without retries when
+`archive_fallback_pages` is off.
+
+Every extracted page is verified before anything is published. Any bad page fails
+the task (`error_message` starts with `ArchiveBadPagesError:` and lists the page
+numbers), nothing is ingested, there is no fallback or automatic retry, and the
+paid URL is kept so that a manual retry downloads the zip again without a new
+charge while the link is valid.
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
@@ -368,7 +375,7 @@ refresh is available via the button in Settings. Markdown icon syntax
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | GET | `/api/pause` | Get current global background tasks pause status: `{paused: bool}`. |
-| POST | `/api/pause` | Set or toggle global pause status. Body: `{paused: bool}`. (200 JSON, 422). |
+| POST | `/api/pause` | Set or toggle global pause status. Body: `{paused: bool}`. `paused: false` also lifts an image-quota pause; an ExHentai IP ban stays until it expires. (200 JSON, 422). |
 | GET | `/api/archive` | Get cold archive status and statistics. (200 JSON). |
 | POST | `/api/archive` | Trigger cold archive packaging/migration run. (202 JSON, 422). |
 | POST | `/api/archive/restore` | Body `{ids: [...]}`. `202` – move the given cold galleries back to the download root as a background task (`unarchive`, cancellable, recorded in `#/logs`). Returns `{status: started\|running, total}`; `422` when `ids` is empty. Restore is a move: pages are re-materialised as `0001.ext` under `download_root/<gid>-<title>`, the pointer is switched in one short transaction, and the cold pack is deleted after commit. A per-gallery failure leaves that cold pack and DB row unchanged. |
@@ -397,7 +404,7 @@ refresh is available via the button in Settings. Markdown icon syntax
 | POST | `/api/tag-sync/refresh-categories` | `202` – run a one-time category backfill: galleries in the generic bucket that have ExHentai coordinates but were never category-refreshed are re-fetched and classified; galleries 404 on ExHentai are moved to `deleted`. Status is visible via `category_refreshed`/`category_refresh_running` on `/api/tag-sync/status`. |
 | POST | `/api/tag-sync/repair-categories` | `200` — Fast local category self-healing: synchronizes category fields in the local database directly from existing `.galleryvault.json` or cached metadata, instantly repairing galleries mistakenly lumped into `Misc` or `Other` without external network requests to ExHentai. Returns `{repaired: int, total: int}`. |
 | GET | `/api/thumbs/status` | Thumbnail generation worker status (`running`, `queued`, `processed`, `succeeded`, `failed`, `total`, `last_error`). |
-| POST | `/api/thumbs/generate` | `202` – queue every gallery missing a cover thumbnail for background generation. |
+| POST | `/api/thumbs/generate` | `202` – queue every gallery with missing thumbnails for background generation. Also forgets recorded decode failures, so those pages are tried again. |
 | GET | `/api/notifications` | In-app notification ring (maxlen 100): `{items, unread_count}`. Loaded from `cache/notifications.json` on startup and rewritten on change; write failures are logged only. |
 | POST | `/api/notifications/read` | Mark every item read; returns the same shape as GET with `unread_count: 0`. |
 | POST | `/api/notifications/clear` | Clear every notification; returns `{items: [], unread_count: 0}`. |

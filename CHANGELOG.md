@@ -8,8 +8,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-23
+
+### 升级须知
+
+- 本版包含数据库迁移 0042–0046，后端启动时自动执行。升级前请备份数据库；回退到 1.13.x 前需先用 1.14.0 镜像执行 `alembic downgrade`，或恢复升级前的备份。
+- 前端整体重写为 Vue 3，首次打开会替换旧的页面缓存。
+- 新增可选的数据库连接池、超时与迁移锁环境变量（见 `.env.example`），不配置即用默认值。
+
 ### Added
 
+- 全新的 Vue 3 + Vite + TypeScript 前端与 PWA。
+- 在线浏览与在线阅读（浏览器直连 H@H，服务器代理可按设备回退）、伴侣用户脚本与限定权限的 API token。
+- 设置页按 13 个分组重组；查重分组可忽略与恢复；下载页显示「入库中 / 入库失败」并支持只重新入库。
+- 画廊冷热分层可见、冷库还原到下载目录；后台任务状态持久化，重启后可查。
+- ExHentai IP 封禁识别与图片配额冷却：暂停相应请求、到期自动恢复、重启后仍生效，不消耗下载重试次数；缺 GP 立即停止；跳过内容警告页。（#54、#55）
+- 归档下载逐页校验：有坏页则任务失败并列出页号，不入库，保留已购链接供手动重试；发布后同页号的旧损坏文件改名为 `*.damaged`。（#57）
 - 浏览类页面支持网格 / 列表 / 表格三种视图，在页面内切换并按页面记忆偏好（`localStorage.gv_view_mode`）；窗口小于 600px 时不提供表格，已存的表格偏好只临时回退为列表。
 - 卡片、列表行与表格行显示 tag：列表行前 4 条 +「+N」、表格前 3 条 +「+N」、网格卡片悬停 / 聚焦时浮层显示；点击 tag 按本机 / 收藏 / 系列 `tags=ns:name&tag_mode=and` 筛选，在线用 `ns:"name$"` 精确搜索，长按 / 右键可复制原文；中文界面显示译名、英文显示原文，切换语言即时生效。
 - 在线列表新增 tag（从列表页 HTML 同一响应的标签节点解析，零额外 EH 请求）、发布时间与上传者；本机列表接口新增 `tags_limit`（缺省 4，`0` 为全部，上限 64）与 `tag_count`（真实总数）。
@@ -22,6 +36,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 前端文档同步到 Vue 3 + Vite + TypeScript 新前端：新增「在线阅读」页面（在线浏览与详情、浏览器直连 / 服务器代理回退两种通道、隐私说明、伴侣脚本安装与 API token）与「前端开发与构建」页面（架构、开发 / 构建 / 测试命令、设计规范入口）。
 - Wiki 设置页按 13 个分组重写，补充分组保存规则、安全敏感确认、默认收藏夹、在线并发与缓存、API token 等新键；在线浏览入口由 `#/discover` 改为 `#/online`（旧链接保留为别名）。
 - `backend/docs/DEVELOPMENT.md` 的前端架构、目录、开发 / 构建 / 测试与标签显示说明更新为新前端。
+
+### Fixed
+
+- 缩略图任务每轮失败：解不开的页记录后不再反复排队（源文件变化或手动生成时重试），失败页写日志，计数按轮清零。（#56）
+- 下载在画廊入库成功后才记为成功；重新下载不再删除库内已有副本；更新画廊替换旧版前先迁移阅读进度等用户数据。
+- 数据库连接不再跨越站点网络请求持有，设置写入改为原子合并，迁移加互斥锁。
+- 收藏同步、扫描、删除保护与认证加固等多项修复。
+
+### 已知问题
+
+- 动图只校验第一帧，后续帧损坏的 GIF/WebP 会入库。
+- 有效画面之后带大量非零数据的 JPEG 会被判为坏页；带结束标记但中段数据缺失的 JPEG 会通过；使用 64 位扩展 `ftyp` 头的 AVIF 无法打开。
+- 归档页复制到画廊目录失败（如磁盘已满）时，归档链接已删除，重试会重新申请归档（与旧版行为相同）。
+- 复制成功后清理临时目录失败时，任务显示失败，但新页已发布、旧损坏页已改名。
+- Telegram `/resume` 不解除图片配额暂停；网页端需先「暂停」再「恢复」。
+- 风控仍有三项只影响历史记录与恢复及时性的遗留问题，见 #55。
 
 ## [1.13.5] - 2026-10-06
 
@@ -359,7 +389,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 首个 tag 版本：本地库扫描（Ehviewer 目录、CBZ/CBR、图片目录）入库 PostgreSQL，命名空间标签云与中文翻译，ExHentai 元数据/收藏监控，下载管理、阅读器、活动日志与 Telegram 通知。
 - 单命令部署（amd64/arm64 双镜像 + PostgreSQL）；PBKDF2 鉴权、登录限流、跨源校验、ExHentai 域名白名单与可选 AES-256-GCM 静态加密。
 
-[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.5...HEAD
+[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.5...v1.14.0
 [1.13.5]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.4...v1.13.5
 [1.13.4]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.3...v1.13.4
 [1.13.3]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.2...v1.13.3

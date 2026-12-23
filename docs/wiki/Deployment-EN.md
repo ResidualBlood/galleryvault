@@ -226,6 +226,7 @@ Tune these parameters in *Settings* based on your network conditions:
 - **`THUMBNAIL_WORKERS`**: Default `4`, range `1-16`. Background thumbnail generation worker count.
 - **`GV_CHALLENGE_PROBE_INTERVAL`**: Default `600` seconds. Background probe cycle when auto-paused by anti-bot challenges.
 - **`GV_MAX_CHALLENGE_PAUSES`**: Default `5`. Per-task limit on 302 challenge pauses; once reached, the task is marked failed with its remaining retry budget preserved, preventing an endless pause/resume/re-challenge loop.
+- **Ban and quota pauses**: Nothing to configure. Deadlines are stored in the database (an IP ban uses the time on the ban page, 1 hour otherwise; image quota defaults to 30 minutes) and survive upgrades and restarts.
 
 ### 3. Database Connection Pool Tuning
 
@@ -275,6 +276,8 @@ docker compose up -d
 ```
 
 Alembic schema migrations execute automatically during backend container initialization to update database schemas and indexes. Performing a routine database backup prior to major upgrades is recommended.
+
+To roll back to an older image when database migrations lie between the two versions, first run `alembic downgrade <revision of the old version>` with the newer image, or restore the pre-upgrade database backup.
 
 ---
 

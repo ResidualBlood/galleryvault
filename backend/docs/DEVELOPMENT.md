@@ -212,6 +212,33 @@ generates every missing page; progress is exposed via
 `GET /api/thumbs/status`. Gallery cover art and the detail-page thumbnail grid
 load `/api/galleries/{id}/thumb/{page}` instead of the full-size page.
 
+A page that cannot be decoded (`ThumbnailError`, `BadZipFile`, `zlib.error`)
+gets a failure marker holding the source file's signature (inode, size, mtime,
+ctime) and is not queued again until the source changes. Read errors stay
+retryable. `seed_thumbnails(retry_failed=True)`, used by the manual request,
+forgets the markers.
+
+## ExHentai ban and quota pauses
+
+`services/eh/cooldown.py` holds two process-wide deadlines. `banned` (IP ban
+page; duration parsed from the page, 1h otherwise) stops every site request;
+`quota` (HTTP 429/509, the 509 placeholder or a limit notice; `Retry-After`,
+30min otherwise) stops work that spends image quota. Code that may send requests
+calls `raise_if_blocked()` or runs inside `needs_quota()`. Deadlines are saved
+in user settings (`eh_cooldown_banned_until`, `eh_cooldown_quota_until`) and
+restored at startup. Affected download tasks are parked without spending a retry,
+tag-sync jobs are deferred, and switching the effective proxy lifts the pauses
+for the new exit.
+
+## Page verification
+
+`services/downloader.py` `_image_problem()` is the single check for page-by-page
+downloads and extracted archives (magic, truncation, PNG chunk CRCs and row
+count, strict decode that ignores `LOAD_TRUNCATED_IMAGES`; first frame only for
+animations). An archive with any unusable member raises `ArchiveBadPagesError`
+and publishes nothing. After a successful publish, damaged older files with the
+same page number are renamed `*.damaged`.
+
 ## Favorites
 
 - `fetch_favorites` walks ExHentai's `next` cursor (not `page=`), calling a

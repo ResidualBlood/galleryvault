@@ -56,7 +56,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | ExHentai base URL | `exhentai_base_url` | Only `exhentai.org` / `e-hentai.org` and their subdomains. |
 | Cookie authentication | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | Verified with “Test login”; fields are write-only and the status is exposed as `exhentai_cookie_configured`. See [Usage → ExHentai cookie setup](Usage-EN#configuring-exhentai-cookies). |
 | Connectivity probe | Periodic | At startup and every 30 minutes; invalid cookie / no ExHentai access / banned IP shows a dismissible warning banner (network failures do not), and clicking it opens Settings. |
-| Network proxy | `http_proxy` / `socks5_proxy` | Mutually exclusive; filling both is rejected. |
+| Network proxy | `http_proxy` / `socks5_proxy` | Mutually exclusive; filling both is rejected. Switching to a different effective proxy lifts the current IP-ban / image-quota pause (see [Downloads](Downloads-EN#execution-control--risk-safeguards)). |
 | Use H@H nodes | `use_hah` | Whether EH requests carry the H@H preference (`uh` cookie), deciding whether images come from H@H nodes or the main site. |
 | Online concurrency | `online_reader_concurrency` | Shared cap for online resolve and proxy, default 3 (1–16). |
 | Online cache limit | `online_cache_max_mb` | Image cache used only by the proxy fallback, default 512 MB. |
@@ -78,7 +78,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Library roots | `library_roots` | One path per line; defaults to `/library` and `/downloads`. A trailing slash does not affect deduplication; a scan root itself is never a valid deletion target. Read-only warnings are exposed via `library_root_warnings`. |
 | Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer`, plus manual selection); the duplicates page links here. |
-| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). |
+| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and not re-queued (a placeholder is shown) until its source file changes; “Generate now” forgets those records and retries every missing page. |
 | Cloud item open mode | `favorites_cloud_open` | Where an un-downloaded cloud item in Favorites opens: `app` (default, in-app online detail) or `external` (new browser tab). |
 | Archives and documents | `.7z` / `.pdf` | `.7z` indexes images only and decompresses pages in memory (128 MB per page); `.pdf` extracts embedded images and skips images over 128 MB or failed extractions. |
 
@@ -113,7 +113,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Delete source after archiving | `archive_delete_source` | Off by default. |
 | Cold archive limits | Fixed | A single volume holds **500 pages and 2 GiB** (AND); beyond that a cold directory is created instead of one CBZ. CBZ path `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz` with `.galleryvault.json` inside. Entry point: **Manage → Cold archive** (`#/archive`). |
 | Archive quality | `archive_quality` | Default quality tier for official archive downloads. |
-| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. |
+| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. When off, the task fails and keeps the paid link; bad archive pages never fall back. |
 | Purge leftovers | Storage action | Removes leftover files from archived source directories, skipping pending / downloading tasks. |
 
 ### 9. Tags
@@ -185,7 +185,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | | Official archive downloads | Spends GP or quota and fetches the site's archive directly. |
 | | Tag and metadata sync | Batched gdata calls for metadata, online categories, and quality probes. |
 | | Two-way favorite management | Periodically pulls cloud folders, counts, and lists; submits add / remove / move / note changes to the cloud. |
-| | Cookie probe and quota check | At startup and every 30 minutes; only a valid session page (`/uconfig.php` member page) counts as healthy; anti-bot challenges (Challenge / 509) trigger recovery probes. |
+| | Cookie probe and quota check | At startup and every 30 minutes; only a valid session page (`/uconfig.php` member page) counts as healthy; after a 302 challenge pause, periodic probes resume work once it clears. |
 | | New-version downloads | Fetching the new GID's gallery data when an update task is created. |
 | **GitHub API (`api.github.com`)** | EhTag translation database | Checks for and downloads EhTag updates. |
 | **Telegram Bot API (`api.telegram.org`)** | Notifications and interaction | Push notifications and long-polling bot commands (requires a bot token). |

@@ -56,7 +56,7 @@
 | ExHentai 基础 URL | `exhentai_base_url` | 仅支持 `exhentai.org` / `e-hentai.org` 或其子域。 |
 | Cookie 认证 | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | 配置后通过「测试登录」验证，字段只写不回显；状态由 `exhentai_cookie_configured` 表示。获取流程见 [入门向导与 Cookie 配置](Usage#配置-exhentai-cookie)。 |
 | 连通性探活 | 周期探活 | 启动时探活，之后每 30 分钟检查一次；Cookie 失效、无里站权限或 IP 封禁显示可关闭的警告横幅（网络失败不显示），点击横幅进入设置页。 |
-| 网络代理 | `http_proxy` / `socks5_proxy` | 二选一，同时填写会被拒绝。 |
+| 网络代理 | `http_proxy` / `socks5_proxy` | 二选一，同时填写会被拒绝。换用另一个实际生效的代理会解除当前的 IP 封禁 / 图片配额暂停（见 [下载管理](Downloads#运行控制与风控限制)）。 |
 | 使用 H@H 节点 | `use_hah` | 向 EH 请求时是否附带 H@H 偏好（`uh` cookie），影响图片由 H@H 节点还是主站提供。 |
 | 在线并发 | `online_reader_concurrency` | 在线解析与代理共用上限，默认 3（1–16）。 |
 | 在线缓存上限 | `online_cache_max_mb` | 仅服务器代理回退时的图片缓存，默认 512 MB。 |
@@ -78,7 +78,7 @@
 | :--- | :--- | :--- |
 | 库根目录 | `library_roots` | 路径列表，每行一个。默认 `/library` 与 `/downloads`；路径末尾斜杠不影响去重；扫描根目录本身永远不是合法的删除目标。只读警告由 `library_root_warnings` 展示。 |
 | 重复画廊策略 | `duplicate_policy` | 同 GID 多副本的默认保留规则（`keep_first` / `prefer_more_pages` / `prefer_newer`，以及手动指定）；查重页提供入口。 |
-| 缩略图生成 | `generate_thumbnails` | 自动生成开关与「立即生成」操作，显示实时状态；worker 数由 `THUMBNAIL_WORKERS` 控制（1–16，默认 4）。 |
+| 缩略图生成 | `generate_thumbnails` | 自动生成开关与「立即生成」操作，显示实时状态；worker 数由 `THUMBNAIL_WORKERS` 控制（1–16，默认 4）。解不开的页记下失败后不再自动重排（显示占位图），源文件变化后才重试；「立即生成」会清除失败记录并重试全部缺失页。 |
 | 云端条目打开方式 | `favorites_cloud_open` | 收藏夹中未下载的云端条目点击后去向：`app`（默认，应用内在线详情）或 `external`（站外新标签）。 |
 | 压缩包与文档 | `.7z` / `.pdf` | 识别 `.7z`（只收图，阅读时内存解压，单页上限 128MB）与 `.pdf`（抽取内嵌图片，单图超过 128MB 或抽取失败则跳过）。 |
 
@@ -113,7 +113,7 @@
 | 归档后删除源 | `archive_delete_source` | 默认关闭。 |
 | 冷归档规格 | 限制规格 | 单卷上限 **500 页且 2GiB**（取 AND），超限生成冷目录而非单卷 CBZ；CBZ 路径 `{cold}/cbz/{hh}/{ii}/{gid}-{DB 英文标题}.cbz`，内含 `.galleryvault.json`。操作入口在 **管理 → 冷库归档**（`#/archive`）。 |
 | 归档画质 | `archive_quality` | 官方整包归档的默认画质档位。 |
-| 归档降级为逐页 | `archive_fallback_pages` | 默认开启；归档通道不可用时转逐页下载，不扣 GP。 |
+| 归档降级为逐页 | `archive_fallback_pages` | 默认开启；归档通道不可用时转逐页下载，不扣 GP。关闭后任务直接失败并保留已购链接；归档坏页不触发降级。 |
 | 清理残留 | 存储操作 | 清理已归档源目录残留文件，自动跳过 pending / downloading 任务。 |
 
 ### 9. 标签
@@ -185,7 +185,7 @@
 | | 官方归档整包下载 | 扣除 GP 或配额，直接拉取源站打包文件。 |
 | | 标签与元数据同步 | 批量调用 gdata 接口拉取元数据、在线分类与画质探测信息。 |
 | | 收藏夹双向管理 | 定期拉取云端分类、数量与列表；向云端提交添加、移除、移动分类或备注修改。 |
-| | Cookie 探活与配额检查 | 启动及每 30 分钟周期探活；只有确认是有效会话页（`/uconfig.php` 成员页特征）才判定正常；反爬阻断（Challenge / 509）后自动探活恢复。 |
+| | Cookie 探活与配额检查 | 启动及每 30 分钟周期探活；只有确认是有效会话页（`/uconfig.php` 成员页特征）才判定正常；302 临时挑战暂停后定时探测，解除后自动恢复。 |
 | | 画廊新版本下载 | 一键更新创建新下载任务时，拉取新 GID 的画廊数据。 |
 | **GitHub API (`api.github.com`)** | EhTag 翻译词库 | 检查并拉取 EhTag 数据库更新。 |
 | **Telegram Bot API (`api.telegram.org`)** | 推送通知与交互 | 推送通知与 Bot 长轮询交互（需配置 Bot Token）。 |
