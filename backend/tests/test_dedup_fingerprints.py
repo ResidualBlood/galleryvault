@@ -17,7 +17,7 @@ from pathlib import Path
 
 import py7zr
 import pytest
-from gallery_dedup import page_key, sampled_pages, title_tokens
+from gallery_dedup import make_item, page_key, page_sizes, relate, sampled_pages, title_tokens
 from PIL import Image
 from pydantic import ValidationError
 from sqlalchemy import select, update
@@ -185,7 +185,46 @@ class Library:
             row = await session.get(GalleryFingerprint, gallery_id)
         # gallery-dedup reads any other length as evidence missing.
         assert row is None or len(row.page_keys) == row.page_count
+        # A look that was not taken is zero, so the count is the non-zero slots.
+        assert row is None or row.looks_count == sum(1 for bits in looks_of(row) if bits)
         return row
+
+    async def relation(self, first: int, second: int):
+        """What the package concludes from the two stored fingerprints."""
+        items = []
+        for gallery_id in (first, second):
+            row = await self.row(gallery_id)
+            items.append(
+                make_item(
+                    gid=gallery_id,
+                    page_count=row.page_count,
+                    page_keys=row.page_keys,
+                    exact_keys=row.keys_exact,
+                    looks=row.looks,
+                    looks_count=row.looks_count,
+                )
+            )
+        return relate(*items)
+
+    async def rescan_folder(self, gallery_id: int, pages: list[str], touched: set[int]) -> None:
+        """Rewrite the ``touched`` pages of a folder and record it as a scan would."""
+        later = time.time_ns() + 2_000_000_000
+        async with self.factory() as session, session.begin():
+            row = await session.get(Gallery, gallery_id)
+            folder = Path(row.storage_path)
+            row.storage_signature = f"sig-{uuid.uuid4().hex}"
+            records = await session.scalars(
+                select(GalleryPage)
+                .where(GalleryPage.gallery_id == gallery_id)
+                .order_by(GalleryPage.page_index)
+            )
+            for index, record in enumerate(records):
+                if index not in touched:
+                    continue
+                path = folder / record.member_name
+                path.write_bytes(page_bytes(pages[index]))
+                os.utime(path, ns=(later, later))
+                record.manifest = {"size": len(page_bytes(pages[index])), "mtime_ns": later}
 
     async def rows(self) -> dict[int, GalleryFingerprint]:
         async with self.factory() as session:
@@ -219,6 +258,10 @@ def looks_of(row: GalleryFingerprint) -> list[int]:
 
 def seeded(label: str) -> int:
     return pattern(zlib.crc32(label.encode()))
+
+
+def sizes_of(*labels: str) -> list[int]:
+    return [len(page_bytes(x)) for x in labels]
 
 
 def keys_of(*labels: str) -> list[int]:
@@ -320,7 +363,7 @@ async def test_markers_empty_files_and_plain_pages_do_not_recompute_forever(libr
 
     assert await library.refresh() == 1
     row = await library.row(gallery)
-    assert (row.looks_count, row.looks) == (1, bytes(4 * 32))
+    assert looks_of(row) == [1, 0, 0, 0]  # seen and plain is not the same as not seen
 
     assert await library.refresh() == 0
     library.thumb_path(gallery, 2).with_suffix(".failed").write_bytes(b"y")
@@ -501,7 +544,8 @@ async def test_a_missing_file_is_retried_after_the_interval(library) -> None:
 
     assert await library.refresh() == 1
     row = await library.row(gallery)
-    assert (row.error, row.page_keys, row.page_count, row.revision) == ("missing", [0] * 5, 5, 1)
+    assert (row.error, row.keys_exact, row.page_count, row.revision) == ("missing", False, 5, 1)
+    assert row.page_keys == sizes_of(*PAGES[:5])
     assert row.looks_count == row.page_count  # complete, so only the error makes it stale
 
     hidden.rename(path)
@@ -524,18 +568,19 @@ async def test_a_damaged_complete_gallery_keeps_its_evidence_and_is_retried(libr
     await library.refresh()
 
     row = await library.row(gallery)
-    assert (row.error, row.source_sig) == ("unreadable", "sig-damaged")
-    assert (row.page_keys, row.looks) == (before.page_keys, before.looks)
-    assert row.looks_count == row.page_count
+    assert (row.error, row.source_sig, row.keys_exact) == ("unreadable", "sig-damaged", False)
+    assert page_sizes(row.page_keys) == sizes_of(*PAGES[:5])
+    assert row.looks_count == 0  # nothing proves the old looks belong to this file
 
     library._write(library.root / "516.cbz", PAGES[:5], "cbz")
     await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
     assert await library.refresh() == 1
     row = await library.row(gallery)
-    assert (row.error, row.looks, row.looks_count) == (None, before.looks, 5)
+    assert (row.error, row.page_keys) == (None, before.page_keys)
+    assert (row.looks, row.looks_count) == (before.looks, 5)  # the same pages after all
 
 
-async def test_a_page_list_that_changed_while_unreadable_keeps_no_old_keys(library) -> None:
+async def test_a_page_list_that_changed_while_unreadable_claims_no_checksums(library) -> None:
     gallery = await library.add(529, PAGES[:5])
     await library.refresh()
 
@@ -544,7 +589,8 @@ async def test_a_page_list_that_changed_while_unreadable_keeps_no_old_keys(libra
     await library.refresh()
 
     row = await library.row(gallery)
-    assert (row.error, row.page_count, row.page_keys) == ("unreadable", 6, [0] * 6)
+    assert (row.error, row.page_count, row.keys_exact) == ("unreadable", 6, False)
+    assert page_sizes(row.page_keys) == sizes_of(*PAGES[:6])
 
 
 async def test_thumbnails_of_a_gallery_first_seen_as_missing_are_not_lost(library) -> None:
@@ -637,21 +683,22 @@ async def test_an_unreadable_folder_does_not_block_the_queue(library) -> None:
     (library.root / "521" / "001.jpg").unlink()
 
     assert await library.fill(limit=1) == 1
-    assert (await library.row(broken)).error == "unreadable"
+    assert (await library.row(broken)).error == "unscanned"
     assert await library.fill(limit=1) == 1
     assert (await library.row(healthy)).keys_exact is True
     assert await library.fill(limit=1) == 0
 
-    # The retry reads the files again instead of forgetting the error.
+    # Retrying is the queue's job: it is what bounds how many originals are read.
     revision = (await library.row(broken)).revision
     await library.age(broken, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
-    assert await library.refresh() == 1
+    assert await library.refresh() == 0
+    assert await library.fill() == 1
     row = await library.row(broken)
-    assert (row.error, row.revision) == ("unreadable", revision)
+    assert (row.error, row.revision) == ("unscanned", revision)
 
     (library.root / "521" / "001.jpg").write_bytes(page_bytes(PAGES[1]))
     await library.age(broken, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
-    await library.refresh()
+    await library.fill()
     row = await library.row(broken)
     assert (row.error, row.keys_exact, row.page_keys) == (None, True, keys_of(*PAGES[:3]))
 
@@ -675,8 +722,211 @@ async def test_unpacking_an_archive_into_a_folder_keeps_the_hashes(library) -> N
     await library.refresh()
 
     row = await library.row(gallery)
-    assert row.looks == before.looks
-    assert row.page_keys == [len(page_bytes(x)) for x in PAGES[:5]]
+    assert (row.keys_exact, page_sizes(row.page_keys)) == (False, sizes_of(*PAGES[:5]))
+    assert row.looks_count == 0  # the files are newer than every thumbnail
+
+    await library.fill()
+    row = await library.row(gallery)
+    assert (row.page_keys, row.looks) == (before.page_keys, before.looks)
+
+
+# -- evidence never outlives the files it was read from -------------------------
+
+OTHER = [f"PAGE-{n}" for n in range(20)]  # other content, the same sizes
+
+
+def not_deletable(link) -> bool:
+    return link is None or link.tier != "deletable"
+
+
+async def test_checksums_from_before_a_failed_read_are_not_trusted_again(library) -> None:
+    twin = await library.add(600, PAGES[:6])
+    gallery = await library.add(601, PAGES[:6], storage_type="folder")
+    await library.refresh()
+    await library.fill()
+    assert (await library.relation(twin, gallery)).tier == "deletable"
+
+    await library.rescan_folder(gallery, OTHER, set(range(6)))
+    folder, away = library.root / "601", library.root / "601-away"
+    folder.rename(away)  # the mount drops out for one round
+    await library.refresh()
+    assert not_deletable(await library.relation(twin, gallery))
+
+    away.rename(folder)
+    await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
+    await library.refresh()
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert row.page_keys == keys_of(*OTHER[:6])
+    assert not_deletable(await library.relation(twin, gallery))
+
+
+@pytest.mark.parametrize("storage_type", ["cbz", "folder"])
+async def test_a_page_the_scan_has_not_seen_takes_the_checksums_away(
+    library, storage_type
+) -> None:
+    twin = await library.add(602, PAGES[:6])
+    gallery = await library.add(603, PAGES[:6], storage_type=storage_type)
+    path = library.root / ("603.cbz" if storage_type == "cbz" else "603")
+    library._write(path, PAGES[:7], storage_type)  # a seventh page, not rescanned
+
+    await library.refresh()
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert (row.keys_exact, row.error, row.page_count) == (False, "unscanned", 6)
+    assert not_deletable(await library.relation(twin, gallery))
+
+
+async def test_a_new_algorithm_version_reads_the_folder_again(library, monkeypatch) -> None:
+    twin = await library.add(604, PAGES[:6])
+    gallery = await library.add(605, PAGES[:6], storage_type="folder")
+    await library.refresh()
+    await library.fill()
+    (library.root / "605" / "000.jpg").write_bytes(page_bytes(OTHER[0]))  # silently
+    read = []
+    real = fp._file_key
+    monkeypatch.setattr(fp, "_file_key", lambda *args: read.append(args) or real(*args))
+    monkeypatch.setattr(fp, "ALGO_VERSION", fp.ALGO_VERSION + 1)
+
+    await library.refresh()
+    assert not_deletable(await library.relation(twin, gallery))
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert len(read) == 6
+    assert (row.algo, row.page_keys) == (fp.ALGO_VERSION, keys_of(OTHER[0], *PAGES[1:6]))
+    assert (looks_of(row)[0], row.looks_count) == (0, 5)  # the changed page lost its look
+    assert not_deletable(await library.relation(twin, gallery))
+
+
+async def test_old_looks_do_not_follow_a_new_page_list_through_a_failed_read(library) -> None:
+    twin = await library.add(606, PAGES[:6])
+    gallery = await library.add(607, PAGES[:6])
+    await library.refresh()
+
+    await library.replace(gallery, OTHER[:7])
+    (library.root / "607.cbz").write_bytes(b"not a zip")
+    await library.refresh()
+    assert (await library.row(gallery)).looks_count == 0
+
+    library._write(library.root / "607.cbz", OTHER[:7], "cbz")
+    await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
+    await library.refresh()
+
+    row = await library.row(gallery)
+    assert (row.page_keys, row.looks_count) == (keys_of(*OTHER[:7]), 0)
+    assert not_deletable(await library.relation(twin, gallery))
+
+
+async def test_one_unlistable_thumbnail_directory_does_not_stop_the_rest(
+    library, monkeypatch
+) -> None:
+    broken = await library.add(608, PAGES[:4], thumbs=False)
+    healthy = await library.add(609, PAGES[4:8], thumbs=False)
+    library.thumb(broken, 0, PAGES[0])
+    library.thumb(healthy, 0, PAGES[4])
+    await library.refresh()
+
+    later_on = await library.add(610, PAGES[8:12])
+    library.thumb(broken, 1, PAGES[1])
+    library.thumb(healthy, 1, PAGES[5])
+    bad = {str(library.thumbs / str(broken)), str(library.thumbs / str(later_on))}
+    real = os.scandir
+
+    def scandir(path):
+        if str(path) in bad:
+            raise PermissionError(13, "denied", str(path))
+        return real(path)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(fp.os, "scandir", scandir)
+        await library.refresh()
+        assert (await library.row(healthy)).looks_count == 2
+        assert (await library.row(broken)).looks_count == 1
+        row = await library.row(later_on)
+        assert (row.keys_exact, row.looks_count) == (True, 0)
+
+    await library.refresh()  # readable again: nothing was written off
+    assert (await library.row(broken)).looks_count == 2
+    assert (await library.row(later_on)).looks_count == 4
+
+
+async def test_failed_folders_are_retried_only_through_the_queue(library, monkeypatch) -> None:
+    folders = [
+        await library.add(611 + n, PAGES[n * 3 : n * 3 + 3], storage_type="folder")
+        for n in range(3)
+    ]
+    await library.refresh()
+    real = fp._file_key
+
+    def unplugged(folder, name):
+        raise OSError(5, "input/output error")
+
+    monkeypatch.setattr(fp, "_file_key", unplugged)
+    assert await library.fill() == 3
+    for gallery in folders:
+        await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
+    read = []
+    monkeypatch.setattr(fp, "_file_key", lambda *args: read.append(args) or real(*args))
+
+    await library.refresh()
+    assert read == []
+    assert await library.fill(limit=1) == 1
+    assert len(read) == 3  # one folder's pages, not everything that had failed
+
+
+async def test_a_rejected_plain_thumbnail_stays_rejected(library) -> None:
+    gallery = await library.add(614, PAGES[:6], thumbs=False)
+    for index in range(6):
+        library.thumb(gallery, index, 0 if index == 2 else PAGES[index])
+    await library.refresh()
+    assert looks_of(await library.row(gallery))[2] == 1
+    await library.replace(gallery, [*PAGES[:2], "a different page altogether", *PAGES[3:6]])
+    await library.refresh()
+    assert (await library.row(gallery)).looks_count == 5
+
+    async with library.factory() as session, session.begin():
+        session.add(FavoriteItem(favcat=0, gid=614, token="t", title="x", url="u"))
+    assert await library.refresh() == 1
+
+    row = await library.row(gallery)
+    assert (looks_of(row)[2], row.looks_count) == (0, 5)
+
+
+async def test_a_same_sized_new_page_loses_its_old_look_once_checksums_arrive(library) -> None:
+    gallery = await library.add(615, PAGES[:6], storage_type="folder")
+    await library.refresh()
+    await library.fill()
+
+    await library.rescan_folder(gallery, [*PAGES[:2], OTHER[2], *PAGES[3:6]], {2})
+    await library.refresh()
+    await library.fill()
+
+    row = await library.row(gallery)
+    expected = [seeded(label) for label in PAGES[:6]]
+    expected[2] = 0
+    assert (looks_of(row), row.keys_exact) == (expected, True)
+
+
+async def test_a_cold_restored_folder_gets_its_looks_back_with_the_checksums(library) -> None:
+    gallery = await library.add(616, PAGES[:6], storage_type="folder", thumbs=False)
+    for index in range(5):
+        library.thumb(gallery, index, 0 if index == 1 else PAGES[index])
+    await library.refresh()
+    await library.fill()
+    before = await library.row(gallery)
+
+    await library.rescan_folder(gallery, PAGES, set(range(6)))  # same bytes, new file times
+    await library.refresh()
+    await library.change(gallery, title="Another Made Up Title Entirely")
+    await library.refresh()  # an unrelated round in between forgets nothing
+    assert (await library.row(gallery)).looks_count == 0
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert (row.looks, row.looks_count, row.page_keys) == (before.looks, 5, before.page_keys)
 
 
 # -- author block limit ---------------------------------------------------------
