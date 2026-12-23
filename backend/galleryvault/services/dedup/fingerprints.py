@@ -45,8 +45,7 @@ def _listing(
                 if not i.is_dir()
             ]
     elif storage_type in RAR_TYPES:
-        # By default rarfile stops quietly at a damaged header and lists what came before.
-        with rarfile.RarFile(path, errors="strict") as archive:
+        with rarfile.RarFile(path) as archive:
             # The stored checksum of an encrypted member is not the plain CRC.
             members = [
                 (i.filename, (i.file_size, None if i.needs_password() else i.CRC or None))

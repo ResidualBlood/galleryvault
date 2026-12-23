@@ -483,11 +483,11 @@ async def test_purge_archived_sources_no_truncation_and_safety_lock(tmp_path: Pa
     # 冷库中存在完整副本（页数覆盖源），才允许 purge 删除对应源。
     cold_folder_4001 = cold_dir / "folder" / "4001"
     cold_folder_4001.mkdir(parents=True)
-    (cold_folder_4001 / "0001.jpg").write_bytes(b"data")
+    (cold_folder_4001 / "0001.jpg").write_bytes(b"cold")
     cold_cbz_4002 = cold_dir / "cbz" / "4002.cbz"
     cold_cbz_4002.parent.mkdir(parents=True)
     with zipfile.ZipFile(cold_cbz_4002, "w") as zf:
-        zf.writestr("0001.jpg", b"data")
+        zf.writestr("0001.jpg", b"cold")
 
     class FakeResult:
         def __init__(self, data: list[Any]) -> None:
@@ -570,7 +570,7 @@ async def test_purge_archived_sources_physical_matching_and_waste_clean(tmp_path
     cbz_part.mkdir(parents=True, exist_ok=True)
     cbz_file = cbz_part / "8001-MyPhysical.cbz"
     with zipfile.ZipFile(cbz_file, "w") as zf:
-        zf.writestr("0001.jpg", b"orig")
+        zf.writestr("0001.jpg", b"fakeimg")
     src_8001 = lib_dir / "8001-MyPhysical"
     src_8001.mkdir()
     (src_8001 / "0001.jpg").write_bytes(b"orig")
@@ -579,7 +579,7 @@ async def test_purge_archived_sources_physical_matching_and_waste_clean(tmp_path
     hh2, ii2 = cold_partition(gid=8002)
     dir_part = cold_dir / "dir" / hh2 / ii2 / "8002"
     dir_part.mkdir(parents=True, exist_ok=True)
-    (dir_part / "0001.jpg").write_bytes(b"orig")
+    (dir_part / "0001.jpg").write_bytes(b"fakeimg")
     src_8002 = dl_dir / "8002-Folder"
     src_8002.mkdir()
     (src_8002 / "0001.jpg").write_bytes(b"orig")
@@ -589,7 +589,7 @@ async def test_purge_archived_sources_physical_matching_and_waste_clean(tmp_path
     cbz_part3 = cold_dir / "cbz" / hh3 / ii3
     cbz_part3.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(cbz_part3 / "8003.cbz", "w") as zf:
-        zf.writestr("0001.jpg", b"orig")
+        zf.writestr("0001.jpg", b"fakeimg")
     src_8003 = dl_dir / "8003-Active"
     src_8003.mkdir()
     (src_8003 / "0001.jpg").write_bytes(b"orig")

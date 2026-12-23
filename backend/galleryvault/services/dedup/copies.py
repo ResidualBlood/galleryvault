@@ -17,15 +17,11 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import py7zr
-import rarfile
 from gallery_dedup import contains, resolve_copies
 
 from ...logging import log_extra
 from .fingerprints import (
-    ARCHIVE_TYPES,
     FOLDER_TYPES,
-    RAR_TYPES,
     ZIP_TYPES,
     _entry_key,
     _file_key,
@@ -33,9 +29,10 @@ from .fingerprints import (
     _page_names,
     read_page_keys,
 )
-from .regenerable import MAX_READ, comic_notes, extra_cover, is_regenerable
+from .regenerable import MAX_READ, is_regenerable
 
 __all__ = [
+    "REVIEWABLE_TYPES",
     "CopiesReview",
     "CopyReading",
     "missing_from",
@@ -49,6 +46,10 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+# The formats whose whole content can be accounted for (§13.1); any other is refused.
+REVIEWABLE_TYPES = ZIP_TYPES | FOLDER_TYPES
+
 
 def _walk(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
     """``path`` and everything under it, without following symlinks."""
@@ -68,24 +69,29 @@ def _stamp(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     )
 
 
-def _verify(path: Path, storage_type: str) -> None:
-    """Read an archive in full against its own checksums; raises if anything is wrong.
+def _check_zip(path: Path, *, keeper: bool) -> None:
+    """The directory read must be the one ending the file and must account for all of it.
 
-    Folders need nothing extra: their keys are computed from every byte.
+    ``zipfile`` also lists a truncated file that happens to end in a stored inner zip,
+    or one with bytes appended after its directory.  A keeper is read in full as well.
     """
-    if storage_type in ZIP_TYPES:
-        with zipfile.ZipFile(path) as archive:
-            bad = archive.testzip()
-    elif storage_type in RAR_TYPES:
-        with rarfile.RarFile(path) as archive:
-            bad = archive.testrar()
-    elif storage_type in ARCHIVE_TYPES:
-        with py7zr.SevenZipFile(path, mode="r") as archive:
-            bad = archive.testzip()
-    else:
-        return
-    if bad is not None:
-        raise ValueError(f"checksum mismatch in {bad}")
+    with zipfile.ZipFile(path) as archive:
+        members = archive.infolist()
+        end = zipfile._EndRecData(archive.fp)  # type: ignore[attr-defined]
+        size = archive.fp.seek(0, os.SEEK_END)
+        stop = (
+            end[zipfile._ECD_LOCATION]  # type: ignore[attr-defined]
+            + zipfile.sizeEndCentDir  # type: ignore[attr-defined]
+            + end[zipfile._ECD_COMMENT_SIZE]  # type: ignore[attr-defined]
+        )
+        if (
+            stop != size
+            or len(members) != end[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]
+            or min((member.header_offset for member in members), default=0) != 0
+        ):
+            raise ValueError("the zip directory does not account for the whole file")
+        if keeper and (bad := archive.testzip()) is not None:
+            raise ValueError(f"checksum mismatch in {bad}")
 
 
 @dataclass(frozen=True)
@@ -95,15 +101,10 @@ class CopyReading:
     path: Path
     #: Page keys in reading order, as a scan records them.
     pages: tuple[int, ...]
-    #: The pages whose loss would matter: ``pages`` without an extra cover.
-    required: tuple[int, ...]
     #: (name, key) of every other file that must survive somewhere; key 0 = unprovable.
     files: tuple[tuple[str, int], ...]
     #: Every provable key the copy holds, for when it is the keeper.
     held: frozenset[int]
-    #: What people added to its ComicInfo.xml files, and the names of those files.
-    notes: frozenset[tuple[str, str]]
-    noted_in: tuple[str, ...]
     stamp: tuple[tuple[str, int, int, int, int], ...]
 
     def unchanged(self) -> bool:
@@ -115,7 +116,7 @@ class CopyReading:
 
 def _keys(path: Path, storage_type: str, listing: dict) -> dict[str, int]:
     """``page_key`` of every non-empty file the copy holds, by name."""
-    if storage_type in ARCHIVE_TYPES:
+    if storage_type in ZIP_TYPES:
         return {name: _entry_key(entry) for name, entry in listing.items() if entry[0]}
     keys = {}
     for item, info in _walk(path):
@@ -138,31 +139,28 @@ def _reader(path: Path, storage_type: str, listing: dict) -> Callable[[str], byt
                 return item.read_bytes() if item.stat().st_size <= MAX_READ else None
             if listing[name][0] > MAX_READ:
                 return None
-            if storage_type in ZIP_TYPES:
-                with zipfile.ZipFile(path) as archive:
-                    return archive.read(name)
-            if storage_type in RAR_TYPES:
-                with rarfile.RarFile(path, errors="strict") as archive:
-                    return archive.read(name)
+            with zipfile.ZipFile(path) as archive:
+                return archive.read(name)
         except Exception:  # noqa: BLE001 - what cannot be read is not recognised
             return None
-        return None  # 7z members are not extracted, so they must be in the keeper
 
     return read
 
 
 def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | None:
-    """Read a copy now; ``None`` when it cannot be read.
+    """Read a copy now; ``None`` when it cannot be read or its format is not supported.
 
     A keeper is also read in full against its checksums, because it is about to be the
-    only copy.
+    only copy; folders need nothing extra, their keys come from every byte.
     """
+    if storage_type not in REVIEWABLE_TYPES:
+        return None
     try:
         # Taken first, so a change made while reading is noticed afterwards.
         stamp = _stamp(path)
-        if keeper:
-            _verify(path, storage_type)
-        listing = _listing(path, storage_type) if storage_type in ARCHIVE_TYPES else {}
+        if storage_type in ZIP_TYPES:
+            _check_zip(path, keeper=keeper)
+        listing = _listing(path, storage_type) if storage_type in ZIP_TYPES else {}
         keys = _keys(path, storage_type, listing)
         names = _page_names(path, storage_type, listing)
         # A folder page can be a symlink, which ``keys`` leaves out.
@@ -173,50 +171,27 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
         if not any(pages):
             return None
         read = _reader(path, storage_type, listing)
-        cover = None if keeper else extra_cover(names, keys, read)
-        files: list[tuple[str, int]] = []
-        notes: set[tuple[str, str]] = set()
-        noted_in: list[str] = []
-        for name, key in keys.items():
-            if name in names:
-                continue
-            if name.split("/")[-1].casefold() == "comicinfo.xml":
-                added = comic_notes(read(name))
-                if added is not None:
-                    notes |= added
-                    noted_in += [name] if added else []
-                    continue
-            if keeper or not is_regenerable(name, keys, read):
-                files.append((name, key))
+        files = tuple(
+            (name, key)
+            for name, key in keys.items()
+            if name not in names and not is_regenerable(name, read)
+        )
     except MemoryError:
         raise
     except Exception as exc:  # noqa: BLE001 - whatever cannot be read proves nothing
         logger.warning("Cannot read copy", extra=log_extra(path=str(path), error=str(exc)))
         return None
-    required = tuple(key for name, key in zip(names, pages, strict=True) if name != cover)
-    return CopyReading(
-        path,
-        pages,
-        required,
-        tuple(files),
-        frozenset(keys.values()) - {0},
-        frozenset(notes),
-        tuple(noted_in),
-        stamp,
-    )
+    return CopyReading(path, pages, files, frozenset(keys.values()) - {0}, stamp)
 
 
 def unaccounted_files(keeper: CopyReading, doomed: CopyReading) -> tuple[str, ...]:
     """Files of ``doomed``, other than pages, holding something ``keeper`` does not."""
-    lost = [name for name, key in doomed.files if key not in keeper.held]
-    if doomed.notes - keeper.notes:
-        lost += doomed.noted_in
-    return tuple(sorted(lost))
+    return tuple(sorted(name for name, key in doomed.files if key not in keeper.held))
 
 
 def missing_pages(keeper: CopyReading, doomed: CopyReading) -> int:
     """How many pages of ``doomed`` are not shown to be in ``keeper``."""
-    need = doomed.required
+    need = doomed.pages
     if contains(keeper.pages, need):
         return 0
     lacking = Counter(key for key in need if key) - Counter(keeper.pages)
@@ -290,7 +265,7 @@ def review_copies(
 def suggest_deletion(copies: Sequence[tuple[Path, str]]) -> dict[str, object]:
     """Which same-gid copies are redundant (§3.4); ``copies`` in order of preference.
 
-    Only archive directories are read.  The deletion itself is checked again later.
+    Only ZIP directories are read.  The deletion itself is checked again later.
     """
 
     def none(reason: str) -> dict[str, object]:
@@ -298,7 +273,7 @@ def suggest_deletion(copies: Sequence[tuple[Path, str]]) -> dict[str, object]:
 
     keys: list[tuple[int, ...]] = []
     for path, storage_type in copies:
-        pages = read_page_keys(path, storage_type) if storage_type in ARCHIVE_TYPES else None
+        pages = read_page_keys(path, storage_type) if storage_type in ZIP_TYPES else None
         if pages is None or 0 in pages:
             return none("no_checksums")
         keys.append(pages)

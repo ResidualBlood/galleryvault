@@ -192,23 +192,30 @@ async def test_page_without_a_checksum_is_refused(world) -> None:
     await assert_kept(world, doomed, keeper)
 
 
-async def test_unreadable_doomed_copy_and_unsupported_formats(world) -> None:
+async def test_unreadable_doomed_copy(world) -> None:
     doomed, keeper = await pair(world)
     doomed.path.write_bytes(b"no longer a zip")
     assert outcome(await run(world, (doomed, keeper))) == [("rejected", "gallery_unreadable")]
     await assert_kept(world, doomed, keeper)
 
-    pdf = world.library / "made-up.pdf"
-    pdf.write_bytes(b"%PDF-1.4")
-    other = await world.gallery(PAGES, path=pdf, storage_type="pdf")
+
+@pytest.mark.parametrize("storage_type", ["rar", "cbr", "7z", "pdf"])
+async def test_formats_that_cannot_be_accounted_for_are_refused(world, storage_type) -> None:
+    path = world.library / f"made-up.{storage_type}"
+    path.write_bytes(b"whatever it holds")
+    other = await world.gallery(PAGES, path=path, storage_type=storage_type)
     good = await world.gallery(PAGES)
-    for v, k in ((other, good), (good, other)):
-        assert outcome(await run(world, (v, k))) == [("rejected", "no_checksums")]
+    for v, k, reason in ((other, good, "gallery"), (good, other, "keeper")):
+        (result,) = await run(world, (v, k))
+        assert (result.status, result.reason) == ("rejected", f"{reason}_unreadable")
+        assert result.detail == {"message": "格式不支持"}
     await assert_kept(world, other, good)
 
 
-async def test_other_same_gid_copies_block_the_deletion(world) -> None:
+async def test_other_same_gid_copies_block_the_deletion(world, monkeypatch) -> None:
     doomed, keeper = await pair(world)
+    # Refused up front: a keeper can take minutes to read.
+    monkeypatch.setattr(deletion, "read_copy", lambda *_, **__: pytest.fail("files were read"))
     second = world.write("second-copy", PAGES, "cbz")
     async with recorded_copy(world, doomed, second):
         assert outcome(await run(world, (doomed, keeper))) == [("rejected", "has_copies")]

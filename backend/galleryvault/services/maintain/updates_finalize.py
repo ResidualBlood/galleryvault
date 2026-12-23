@@ -17,7 +17,7 @@ from ...db.models import Gallery, GalleryUpdate
 from ...db.repository import GalleryUpdatesRepository
 from ...db.uow import UnitOfWork
 from ...logging import log_extra
-from ..deletion import DeleteLock, LocalDeleteLockLost, local_delete_lock
+from ..deletion import DeleteLock, LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ..duplicate_groups import delete_group_by_key
 
 # Same logger name as the legacy module (CR1).
@@ -117,7 +117,35 @@ def _page_count_pending_reason(new_gallery: Gallery | None) -> str | None:
     return None
 
 
+_BUSY_HINT = "Another deletion is running; run the update again"
+
+
 async def finalize_gallery_update(row: Any) -> str | None:
+    """Run :func:`_finalize` under the delete lock (spec §13.4).
+
+    A busy lock leaves the status alone.  Only a ``downloading`` row is revisited by the
+    finalize loop, so for any other the reason is returned and it can be run again.
+    """
+    try:
+        async with local_delete_lock() as lock:
+            return await _finalize(lock, row)
+    except LocalDeleteBusy:
+        session_cm = app_state.session_factory
+        update_id = getattr(row, "id", None)
+        status = None
+        if session_cm is not None and update_id is not None:
+            async with session_cm() as session, session.begin():
+                update_row = await GalleryUpdatesRepository(session).get(update_id)
+                if update_row is not None:
+                    status = update_row.status
+                    update_row.error_message = _BUSY_HINT
+                    update_row.updated_at = datetime.now(UTC)
+        if status == "downloading":
+            raise
+        return _BUSY_HINT
+
+
+async def _finalize(lock: DeleteLock, row: Any) -> str | None:
     """Finalize one gallery update, replacing the old gallery with the new version.
 
     Returns the reason the finalize was postponed (the update stays
@@ -134,9 +162,97 @@ async def finalize_gallery_update(row: Any) -> str | None:
         return None
 
     update_id = getattr(row, "id", None)
+    repo_cls = GalleryUpdatesRepository
+    old_storage_path: str | None = None
+    old_gid: int | None = None
+
     try:
-        async with local_delete_lock() as lock:
-            return await _finalize_locked(lock, session_cm, row, update_id, gallery_id)
+        async with session_cm() as session, session.begin():
+            uow = UnitOfWork(session)
+            old_gallery = await uow.session.get(Gallery, gallery_id)
+            if old_gallery is None:
+                return None
+
+            old_storage_path = old_gallery.storage_path
+            old_gid = old_gallery.gid
+
+            update_row: GalleryUpdate | None = None
+            if update_id is not None:
+                update_row = await uow.updates.get(update_id)
+            if update_row is None and old_gallery.id is not None:
+                update_row = await uow.session.scalar(
+                    select(GalleryUpdate).where(GalleryUpdate.gallery_id == old_gallery.id)
+                )
+
+            new_gid = getattr(row, "new_gid", None)
+            if new_gid is None and update_row is not None:
+                new_gid = update_row.new_gid
+
+            new_gallery: Gallery | None = None
+            if new_gid is not None:
+                new_gallery = await uow.session.scalar(
+                    select(Gallery).where(
+                        Gallery.gid == int(new_gid),
+                        Gallery.expunged.is_(False),
+                        Gallery.trashed.is_(False),
+                    )
+                )
+
+            pending_reason = _ingest_pending_reason(new_gid, new_gallery)
+            if pending_reason is None:
+                pending_reason = _page_count_pending_reason(new_gallery)
+            if pending_reason is not None:
+                # The replacement is not stored yet: keep the old gallery (and
+                # its files) until a later finalize pass sees a complete copy.
+                if update_row is not None:
+                    update_row.status = "downloading"
+                    update_row.error_message = pending_reason
+                    update_row.updated_at = datetime.now(UTC)
+                logger.info(
+                    "gallery update finalize postponed",
+                    extra=log_extra(
+                        update_id=update_id,
+                        gallery_id=gallery_id,
+                        new_gid=new_gid,
+                        reason=pending_reason,
+                    ),
+                )
+                return pending_reason
+
+            # 迁移旧版本的用户数据（进度/历史/列表/系列归属/在线进度），必须在删旧行之前
+            if (
+                new_gallery is not None
+                and old_gallery.id is not None
+                and new_gallery.id is not None
+            ):
+                await uow.galleries.transfer_user_data(
+                    old_gallery.id, new_gallery.id, old_gid, new_gid
+                )
+
+            # 转移旧画廊用户数据（本地评分与备注、分类）
+            if new_gallery is not None:
+                if old_gallery.local_rating is not None and new_gallery.local_rating is None:
+                    new_gallery.local_rating = old_gallery.local_rating
+                if old_gallery.local_note and not new_gallery.local_note:
+                    new_gallery.local_note = old_gallery.local_note
+                if old_gallery.category and not new_gallery.category:
+                    new_gallery.category = old_gallery.category
+                new_gallery.updated_at = datetime.now(UTC)
+
+            # 标记状态完结并在级联下删除旧版本画廊
+            if update_row is not None:
+                update_row.status = "completed"
+                update_row.error_message = None
+                update_row.updated_at = datetime.now(UTC)
+
+            # Losing the lock here still rolls everything back.
+            await lock.ensure_held()
+            await uow.session.delete(old_gallery)
+            if old_gid is not None:
+                # T5.3: the duplicate group follows the GID into
+                # ``duplicate_groups``; the stale row is dropped here and the
+                # next scan re-registers the new GID.
+                await delete_group_by_key(uow.session, "same_gid", str(old_gid))
     except Exception as exc:
         logger.warning(
             "gallery update finalize failed, rolled back to downloading",
@@ -145,12 +261,10 @@ async def finalize_gallery_update(row: Any) -> str | None:
         if update_id is not None:
             try:
                 async with session_cm() as retry_session, retry_session.begin():
-                    update_row = await GalleryUpdatesRepository(retry_session).get(update_id)
+                    update_row = await repo_cls(retry_session).get(update_id)
                     if update_row is not None:
                         update_row.status = "downloading"
-                        update_row.error_message = (
-                            f"Finalize error, will retry: {exc or type(exc).__name__}"
-                        )
+                        update_row.error_message = f"Finalize error, will retry: {exc}"
                         update_row.updated_at = datetime.now(UTC)
             except Exception as exc2:  # noqa: BLE001
                 logger.warning(
@@ -159,103 +273,6 @@ async def finalize_gallery_update(row: Any) -> str | None:
                 )
         raise
 
-
-async def _finalize_locked(
-    lock: DeleteLock,
-    session_cm: Any,
-    row: Any,
-    update_id: int | None,
-    gallery_id: int,
-) -> str | None:
-    old_storage_path: str | None = None
-    old_gid: int | None = None
-
-    async with session_cm() as session, session.begin():
-        uow = UnitOfWork(session)
-        old_gallery = await uow.session.get(Gallery, gallery_id)
-        if old_gallery is None:
-            return None
-
-        old_storage_path = old_gallery.storage_path
-        old_gid = old_gallery.gid
-
-        update_row: GalleryUpdate | None = None
-        if update_id is not None:
-            update_row = await uow.updates.get(update_id)
-        if update_row is None and old_gallery.id is not None:
-            update_row = await uow.session.scalar(
-                select(GalleryUpdate).where(GalleryUpdate.gallery_id == old_gallery.id)
-            )
-
-        new_gid = getattr(row, "new_gid", None)
-        if new_gid is None and update_row is not None:
-            new_gid = update_row.new_gid
-
-        new_gallery: Gallery | None = None
-        if new_gid is not None:
-            new_gallery = await uow.session.scalar(
-                select(Gallery).where(
-                    Gallery.gid == int(new_gid),
-                    Gallery.expunged.is_(False),
-                    Gallery.trashed.is_(False),
-                )
-            )
-
-        pending_reason = _ingest_pending_reason(new_gid, new_gallery)
-        if pending_reason is None:
-            pending_reason = _page_count_pending_reason(new_gallery)
-        if pending_reason is not None:
-            # The replacement is not stored yet: keep the old gallery (and
-            # its files) until a later finalize pass sees a complete copy.
-            if update_row is not None:
-                update_row.status = "downloading"
-                update_row.error_message = pending_reason
-                update_row.updated_at = datetime.now(UTC)
-            logger.info(
-                "gallery update finalize postponed",
-                extra=log_extra(
-                    update_id=update_id,
-                    gallery_id=gallery_id,
-                    new_gid=new_gid,
-                    reason=pending_reason,
-                ),
-            )
-            return pending_reason
-
-        # 迁移旧版本的用户数据（进度/历史/列表/系列归属/在线进度），必须在删旧行之前
-        if (
-            new_gallery is not None
-            and old_gallery.id is not None
-            and new_gallery.id is not None
-        ):
-            await uow.galleries.transfer_user_data(
-                old_gallery.id, new_gallery.id, old_gid, new_gid
-            )
-
-        # 转移旧画廊用户数据（本地评分与备注、分类）
-        if new_gallery is not None:
-            if old_gallery.local_rating is not None and new_gallery.local_rating is None:
-                new_gallery.local_rating = old_gallery.local_rating
-            if old_gallery.local_note and not new_gallery.local_note:
-                new_gallery.local_note = old_gallery.local_note
-            if old_gallery.category and not new_gallery.category:
-                new_gallery.category = old_gallery.category
-            new_gallery.updated_at = datetime.now(UTC)
-
-        # 标记状态完结并在级联下删除旧版本画廊
-        if update_row is not None:
-            update_row.status = "completed"
-            update_row.error_message = None
-            update_row.updated_at = datetime.now(UTC)
-
-        # Losing the lock here still rolls everything back.
-        await lock.ensure_held()
-        await uow.session.delete(old_gallery)
-        if old_gid is not None:
-            # T5.3: the duplicate group follows the GID into
-            # ``duplicate_groups``; the stale row is dropped here and the
-            # next scan re-registers the new GID.
-            await delete_group_by_key(uow.session, "same_gid", str(old_gid))
     # 事务成功提交后，执行物理文件删除与日志记录
     kept_paths: list[str] = []
     if old_storage_path:
@@ -362,9 +379,6 @@ async def gallery_updates_finalize_loop() -> None:
                 updating = await repo_cls(session).downloading()
             for row in updating:
                 if row.download_task_id is None:
-                    # The new version was already here (nothing to download) and finishing
-                    # failed; finalize itself checks that it is still usable.
-                    await finalize_gallery_update(row)
                     continue
                 async with session_cm() as session:
                     task = await session.get(DownloadTaskModel, row.download_task_id)

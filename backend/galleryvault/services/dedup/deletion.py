@@ -32,8 +32,14 @@ from ..deletion import (
     local_delete_lock,
 )
 from ..favorites_mutations import MutationDeps, remove_favorites
-from .copies import CopyReading, missing_pages, read_copy, shares_files, unaccounted_files
-from .fingerprints import ARCHIVE_TYPES, FOLDER_TYPES
+from .copies import (
+    REVIEWABLE_TYPES,
+    CopyReading,
+    missing_pages,
+    read_copy,
+    shares_files,
+    unaccounted_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +127,8 @@ def _confirmed_gone(path: Path) -> bool:
     """Is there really nothing at ``path``?  An unmounted disk also says "not found".
 
     So only a directory under a scan root that still has content can vouch for it.
+    An offline disk whose mount point still holds files passes too: accepted, since no
+    file is lost and the copy is only ingested again once the disk is back (§13.1).
     """
     try:
         os.lstat(path)
@@ -171,9 +179,9 @@ async def _delete_one(
         return "rejected", "keeper_missing", None
     if await _has_other_copies(session_factory, gid, doomed.path):
         return "rejected", "has_copies", None
-    readable = ARCHIVE_TYPES | FOLDER_TYPES
-    if doomed.storage_type not in readable or keeper.storage_type not in readable:
-        return "rejected", "no_checksums", None
+    for local, reason in ((keeper, "keeper_unreadable"), (doomed, "gallery_unreadable")):
+        if local.storage_type not in REVIEWABLE_TYPES:
+            return "rejected", reason, {"message": "格式不支持"}
 
     if keeper not in keepers:
         keepers[keeper] = await asyncio.to_thread(
@@ -237,7 +245,6 @@ async def _delete_one(
             extra=log_extra(gid=gid, keeper_gid=keeper_gid, reason=reason),
         )
         return "failed", "delete_failed", None
-    await lock.ensure_held()
     outcomes: list[dict] = []
     try:
         outcomes = await delete_galleries_local(

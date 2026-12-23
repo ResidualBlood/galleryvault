@@ -1,156 +1,74 @@
 """Files a deletion may lose without the keeper holding them (dedup-series.md §13.1).
 
-Only what this project or a known client writes by itself and can write again.  A name
-is never enough: the content has to look like that file, and whatever a person typed
-into one stays theirs.
+Only the three files this project writes, and only in the shape it writes them.
+Anything else, whatever its name, stays the user's.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+import re
+from collections.abc import Callable
 from xml.etree import ElementTree
-
-from ehviewer_parser import parse_spider_info
-
-from ...scanners.ehviewer import IMAGE_EXTENSIONS
 
 MAX_READ = 8 * 1024 * 1024
 
-# What build_galleryvault_json and the downloader write.
+# The keys build_galleryvault_json writes.
 _SIDECAR_KEYS = frozenset(
     ["version", "gid", "token", "title", "title_jpn", "category", "quality", "tags", "p_tokens", "uploader", "posted", "rating", "file_count", "file_size", "site"]
 )
-_MANIFEST_KEYS = frozenset({"gid", "missing"})
-_USER_KEYS = frozenset({"note", "notes", "comment", "comments", "review", "bookmark", "bookmarks"})
-# ComicInfo elements this project writes; page lists count only for their bookmarks.
-_OWN_COMIC_FIELDS = frozenset({"Title", "PageCount", "Writer", "Genre", "Web", "Pages"})
-
-_APPLEDOUBLE = b"\x00\x05\x16\x07"
-_MAGIC = {".ds_store": b"\x00\x00\x00\x01Bud1", "thumbs.db": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"}
-_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG", b"GIF8", b"RIFF")
+# The elements build_comic_info_xml writes, none with attributes.
+_COMIC_FIELDS = frozenset({"Title", "PageCount", "Writer", "Genre", "Web"})
+# Downloader._write_metadata; line 2 is where Ehviewer keeps the reading position.
+_EHVIEWER = re.compile(
+    rb"VERSION2\n00000000\n\d+\n[0-9a-f]+\n1\n\d+\n20\n\d+\n(?:\d+ [0-9a-f]+\n)*"
+)
 
 
-def _json(data: bytes) -> dict | None:
+def _is_sidecar(data: bytes) -> bool:
     try:
-        value = json.loads(data.decode("utf-8-sig"))
+        value = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _is_client_metadata(data: bytes) -> bool:
-    value = _json(data)
+        return False
+    if not isinstance(value, dict) or not value.keys() <= _SIDECAR_KEYS:
+        return False
+    tags, tokens = value.pop("tags", []), value.pop("p_tokens", [])
     return (
-        value is not None
-        and bool(value.keys() & {"gallery", "gid", "title"})
-        and not value.keys() & _USER_KEYS
+        all(isinstance(t, dict) and t.keys() <= {"namespace", "name"} for t in tags)
+        and all(isinstance(v, str) for t in tags for v in t.values())
+        and isinstance(tokens, list)
+        and all(isinstance(t, str) for t in tokens)
+        and not any(isinstance(v, dict | list) for v in value.values())
     )
 
 
-def _is_ehviewer(data: bytes) -> bool:
-    try:
-        parse_spider_info(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return False
-    return True
-
-
-def _is_desktop_ini(data: bytes) -> bool:
-    text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "latin-1")
-    return "[.ShellClassInfo]" in text or "[ViewState]" in text
-
-
-_CHECKS: dict[str, Callable[[bytes], bool]] = {
-    ".galleryvault.json": lambda d: (v := _json(d)) is not None and v.keys() <= _SIDECAR_KEYS,
-    ".download-manifest.json": lambda d: (v := _json(d)) is not None and v.keys() <= _MANIFEST_KEYS,
-    ".ehviewer": _is_ehviewer,
-    "metadata": _is_client_metadata,
-    ".metadata": _is_client_metadata,
-    "metadata.json": _is_client_metadata,
-    "galleryinfo.txt": lambda d: d.lstrip(b"\xef\xbb\xbf").startswith(b"Title:"),
-    "desktop.ini": _is_desktop_ini,
-    ".thumb": lambda d: d.startswith(_IMAGE_MAGIC),
-}
-
-
-def is_regenerable(name: str, names: Iterable[str], read: Callable[[str], bytes | None]) -> bool:
-    """``name`` is one of ``names`` in a copy; ``read`` gives ``None`` when it cannot."""
-    *folders, base = name.split("/")
-    folded = base.casefold()
-    check = _CHECKS.get(folded)
-    if folded in _MAGIC:
-        check = lambda d: d.startswith(_MAGIC[folded])
-    elif base.startswith("._"):
-        # A macOS resource fork, and only beside the file it belongs to.
-        sibling = "/".join([*(f for f in folders if f != "__MACOSX"), base[2:]])
-        if sibling not in names:
-            return False
-        check = lambda d: d.startswith(_APPLEDOUBLE)
-    if check is None:
-        return False
-    data = read(name)
-    return data is not None and check(data)
-
-
-def comic_notes(data: bytes | None) -> frozenset[tuple[str, str]] | None:
-    """What a person added to a ``ComicInfo.xml``; ``None`` when it cannot be told."""
-    if data is None:
-        return None
+def _is_comic_info(data: bytes) -> bool:
     try:
         root = ElementTree.fromstring(data)
     except ElementTree.ParseError:
-        return None
-    notes = set()
+        return False
+    fields = [child.tag for child in root]
+    if len(set(fields)) != len(fields) or not set(fields) <= _COMIC_FIELDS:
+        return False
+    # Writing the fields again must give the same bytes: attributes, nested elements,
+    # comments and hand formatting are all things this project could not put back.
+    own = ElementTree.Element("ComicInfo")
     for child in root:
-        tag = child.tag.split("}")[-1]
-        text = "".join(child.itertext()).strip()
-        if tag not in _OWN_COMIC_FIELDS and text:
-            notes.add((tag, text))
-        for page in child.iter() if tag == "Pages" else ():
-            if mark := page.get("Bookmark"):
-                notes.add(("Bookmark", f"{page.get('Image')}:{mark}"))
-    return frozenset(notes)
+        ElementTree.SubElement(own, child.tag).text = child.text
+    return ElementTree.tostring(own, encoding="utf-8", xml_declaration=True) == data
 
 
-def _declared_pages(base: str, data: bytes) -> object:
-    if base == ".ehviewer":
-        return parse_spider_info(data.decode("utf-8")).pages
-    if base == "comicinfo.xml":
-        node = ElementTree.fromstring(data).find("PageCount")
-        return int(node.text) if node is not None and node.text else None
-    value = _json(data) or {}
-    if base == ".galleryvault.json":
-        return value.get("file_count")
-    gallery = value.get("gallery")
-    return gallery.get("pageCount") if isinstance(gallery, dict) else None
+_OWN_FILES: dict[str, Callable[[bytes], object]] = {
+    ".galleryvault.json": _is_sidecar,
+    ".ehviewer": _EHVIEWER.fullmatch,
+    "ComicInfo.xml": _is_comic_info,
+}
 
 
-def extra_cover(
-    pages: list[str], names: Iterable[str], read: Callable[[str], bytes | None]
-) -> str | None:
-    """A ``cover.*`` that is a thumbnail on top of the pages, not one of them.
-
-    It can be page 1, so only the client's own page count settles it: every page it
-    declares is there without the cover.
-    """
-    covers = [
-        page
-        for page in pages
-        if (parts := page.split("/")[-1].casefold().rpartition("."))[0] == "cover"
-        and f".{parts[2]}" in IMAGE_EXTENSIONS
-    ]
-    if len(covers) != 1:
-        return None
-    declared = set()
-    for name in names:
-        base = name.split("/")[-1].casefold()
-        if base not in {".ehviewer", "comicinfo.xml", ".galleryvault.json", "metadata"}:
-            continue
-        try:
-            if data := read(name):
-                declared.add(_declared_pages(base, data))
-        except (ValueError, ElementTree.ParseError):
-            continue
-    declared.discard(None)
-    return covers[0] if declared == {len(pages) - 1} else None
+def is_regenerable(name: str, read: Callable[[str], bytes | None]) -> bool:
+    """``name`` is this project's own file at the top of a copy; ``read`` may give ``None``."""
+    check = _OWN_FILES.get(name)
+    if check is None:
+        return False
+    data = read(name)
+    return data is not None and bool(check(data))

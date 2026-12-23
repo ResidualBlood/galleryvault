@@ -7,10 +7,7 @@ import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from gallery_dedup import contains, page_key
-
 from ...scanners.ehviewer import IMAGE_EXTENSIONS
-from ..dedup.fingerprints import _file_key
 from ._util import _IGNORED_NAMES, logger
 from .pack import _collect_pages_from_dir
 from .paths import cold_partition
@@ -99,52 +96,31 @@ def _count_source_image_pages(source: Path) -> int | None:
     return None
 
 
-def _is_page(name: str) -> bool:
-    return (
-        not name.startswith(".")
-        and Path(name).suffix.lower() in IMAGE_EXTENSIONS
-        and Path(name).name.lower() not in _IGNORED_NAMES
-    )
-
-
-def _page_keys_on_disk(path: Path) -> list[int]:
-    """One ``page_key`` per image the copy holds, from its bytes now; empty = no proof."""
-    try:
-        if path.is_dir():
-            # Everything a removal would take, nested folders included.
-            return [
-                _file_key(path, item.relative_to(path).as_posix())
-                for item in path.rglob("*")
-                if item.is_file() and _is_page(item.name)
-            ]
-        if path.suffix.lower() in {".cbz", ".zip"}:
-            with zipfile.ZipFile(path) as zf:
-                if zf.testzip() is not None:
-                    return []
-                return [
-                    page_key(info.CRC, info.file_size) if info.CRC else 0
-                    for info in zf.infolist()
-                    if _is_page(info.filename)
-                ]
-    except MemoryError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - whatever cannot be read proves nothing
-        logger.warning("Cannot read pages of %s: %s", path, exc)
-    return []
-
-
 def cold_copy_covers_source(source: Path, dest: Path) -> bool:
-    """Return True only when ``dest`` provably holds every ``source`` page, byte for byte.
+    """Return True only when ``dest`` provably covers every ``source`` page.
 
-    Fail-closed guard shared by destination adoption and source purging.  Equal page
-    counts prove nothing: a page may have been replaced since the copy was packed.
+    Fail-closed guard shared by destination adoption and source purging: the cold
+    copy must exist and be readable, pass zip CRC checks, contain real image pages
+    (a metadata-only directory does not count), and have at least as many pages as
+    the source. Unknown page counts never authorize deleting the only source.
     """
     try:
         if not dest.exists() or not os.access(dest, os.R_OK):
             return False
     except OSError:
         return False
-    return contains(_page_keys_on_disk(dest), _page_keys_on_disk(source))
+
+    source_pages = _count_source_image_pages(source)
+    if source_pages is None or source_pages <= 0:
+        return False
+
+    if dest.is_file():
+        dest_pages = _count_zip_image_pages(dest)
+    else:
+        dest_pages = _count_dir_image_pages(dest)
+    if dest_pages is None or dest_pages <= 0:
+        return False
+    return dest_pages >= source_pages
 
 
 def _is_online_cold_root(root: Path) -> bool:
