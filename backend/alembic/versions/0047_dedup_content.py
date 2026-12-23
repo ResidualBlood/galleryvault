@@ -109,6 +109,7 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
+        sa.Column("looks_checked_at", sa.DateTime(timezone=True), nullable=True),
         postgresql_with={"fillfactor": _FINGERPRINT_FILLFACTOR},
     )
     for column in ("page_keys", "size_pairs", "band_keys", "title_keys", "author_keys"):

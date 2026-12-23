@@ -29,8 +29,7 @@ ACTIVE_GALLERY = and_(
 )
 
 # Keeps the order of ``author_keys``, so an unchanged subset compares equal.
-# Raw SQL on purpose: an ORM update would move ``updated_at``, which records when
-# the evidence was last checked.
+# ``updated_at`` stays: a changed counter is not a check of the evidence.
 _SET_SKIPPED = text(
     """
     update gallery_fingerprints as g
@@ -111,6 +110,7 @@ class DedupFingerprintRepository:
             GalleryFingerprint.meta_sig,
             GalleryFingerprint.error,
             GalleryFingerprint.updated_at,
+            GalleryFingerprint.looks_checked_at,
             GalleryFingerprint.looks_count,
             GalleryFingerprint.page_count,
         )

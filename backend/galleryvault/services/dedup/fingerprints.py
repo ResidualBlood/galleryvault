@@ -219,7 +219,8 @@ class _Previous:
     looks: bytes
     looks_count: int
     error: str | None
-    checked_ns: int
+    #: when the thumbnails were last all looked at; ``None`` = not since this file
+    looks_checked_ns: int | None
 
     def look(self, position: int) -> int:
         """The look taken of the page at ``position``; 0 when none was."""
@@ -251,6 +252,8 @@ class _Content:
     error: str | None
     #: the thumbnail directory could not be listed, so this was not a full check
     unlisted: bool = False
+    #: an earlier read error stands, and with it the time of the next retry
+    keeps_retry_time: bool = False
 
 
 class _Unscanned(Exception):
@@ -408,13 +411,18 @@ def _same_page(known: int, key: int) -> bool:
     return known >> 32 == key >> 32 and before in (0, after)
 
 
-def _file_mtime(source: _Source, page: _Page) -> int:
-    """When the page's file was last written, falling back to what the scan saw."""
+def _replaced_at(source: _Source, page: _Page) -> int:
+    """The earliest time a thumbnail of what this page shows now can date from.
+
+    A folder's pages move up when others are removed, without any of their files
+    being written, so the directory counts too.
+    """
     try:
         if source.storage_type in ARCHIVE_TYPES:
             return source.path.stat().st_mtime_ns
         if source.storage_type in FOLDER_TYPES:
-            return resolve_page_file(source.path, page.name).stat().st_mtime_ns
+            file = resolve_page_file(source.path, page.name)
+            return max(file.stat().st_mtime_ns, file.parent.stat().st_mtime_ns)
     except (OSError, ValueError):
         pass
     return page.mtime_ns
@@ -462,8 +470,9 @@ def _read_looks(
                 continue
             # The first look takes whatever is cached.
             if previous is not None and not carried:
-                unchanged = same_file and not disproven
-                since = previous.checked_ns if unchanged else _file_mtime(source, page)
+                since = previous.looks_checked_ns if same_file and not disproven else None
+                if since is None:
+                    since = _replaced_at(source, page)
                 if thumb[1] < since:
                     continue
             value = _hash_thumbnail(thumb[0])
@@ -501,7 +510,19 @@ def _collect(
         return _Content(0, [], False, b"", 0, "no_pages")
     keys, exact, error = _read_keys(source, previous, checksums)
     looks, count, unlisted = _read_looks(source, previous, keys, exact, thumbs)
-    return _Content(len(source.pages), keys, exact, looks, count, error, unlisted)
+    # A folder's originals are read by the checksum queue only, so only that
+    # read can clear an error it recorded.
+    waiting = (
+        not checksums
+        and source.storage_type in FOLDER_TYPES
+        and previous is not None
+        and previous.error in _RETRIED_ERRORS
+        and previous.source_sig == source.signature
+        and previous.algo == ALGO_VERSION
+    )
+    if waiting:
+        error = error or previous.error
+    return _Content(len(source.pages), keys, exact, looks, count, error, unlisted, waiting)
 
 
 # -- what the database says about a gallery ----------------------------------------
@@ -577,7 +598,11 @@ async def _load_meta(
 
 
 async def _store(
-    session: AsyncSession, gallery_id: int, evidence: FingerprintInput, checked_at: datetime
+    session: AsyncSession,
+    gallery_id: int,
+    evidence: FingerprintInput,
+    checked_at: datetime,
+    looks_checked_at: datetime | None,
 ) -> bool:
     gallery = await session.get(Gallery, gallery_id)
     if gallery is None:
@@ -615,13 +640,15 @@ async def _store(
     }
     changed = row is None or any(getattr(row, name) != values[name] for name in _RELATION_FIELDS)
     if row is None:
-        session.add(GalleryFingerprint(gallery_id=gallery_id, updated_at=checked_at, **values))
+        row = GalleryFingerprint(gallery_id=gallery_id, **values)
+        session.add(row)
     else:
         for name, value in values.items():
             setattr(row, name, value)
-        row.updated_at = checked_at
         if changed:
             row.revision += 1
+    row.updated_at = checked_at
+    row.looks_checked_at = looks_checked_at
     await session.flush()
     return changed
 
@@ -630,7 +657,25 @@ async def store_fingerprint(
     session: AsyncSession, gallery_id: int, evidence: FingerprintInput
 ) -> bool:
     """Write one gallery's fingerprint; ``True`` when its relations became stale."""
-    return await _store(session, gallery_id, evidence, _now())
+    now = _now()
+    return await _store(session, gallery_id, evidence, now, now)
+
+
+def item_evidence(row: Any) -> dict[str, Any]:
+    """``make_item``'s arguments for what a fingerprint row holds.
+
+    The one way from a stored row to an ``Item``.  A row without exact keys may
+    keep an older checksum above a page's size (``_Previous.known_key``), and the
+    package reads any non-zero key as a known page, so only the sizes go on.
+    """
+    return {
+        "authors": row.author_keys,
+        "page_count": row.page_count,
+        "page_keys": row.page_keys if row.keys_exact else page_sizes(row.page_keys),
+        "exact_keys": row.keys_exact,
+        "looks": row.looks,
+        "looks_count": row.looks_count,
+    }
 
 
 # -- bringing the table up to date ---------------------------------------------------
@@ -667,7 +712,6 @@ async def _refresh_one(
             ],
         )
         row = await session.get(GalleryFingerprint, gallery_id)
-        last_checked = _EPOCH if row is None else row.updated_at
         previous = None if row is None else _Previous(
             row.algo,
             row.source_sig,
@@ -677,11 +721,15 @@ async def _refresh_one(
             row.looks,
             row.looks_count,
             row.error,
-            _ns(row.updated_at),
+            None if row.looks_checked_at is None else _ns(row.looks_checked_at),
         )
+        updated_at = None if row is None else row.updated_at
+        looks_checked_at = None if row is None else row.looks_checked_at
     content = await asyncio.to_thread(_collect, source, previous, thumbs, checksums)
-    if content.unlisted:
-        checked_at = last_checked  # thumbnails not seen yet must still count as new
+    if not content.unlisted:
+        looks_checked_at = checked_at
+    elif previous is not None and previous.source_sig != source.signature:
+        looks_checked_at = None  # nothing has been seen of this file's thumbnails
     async with session_factory() as session, session.begin():
         await _store(
             session,
@@ -700,7 +748,8 @@ async def _refresh_one(
                 favorited=meta.favorited,
                 error=content.error,
             ),
-            checked_at,
+            updated_at if content.keeps_retry_time else checked_at,
+            looks_checked_at,
         )
     return True
 
@@ -761,8 +810,9 @@ def _stale_ids(
         ):
             stale.append(gallery_id)
         elif state.looks_count < state.page_count:
+            seen = state.looks_checked_at
             try:
-                if _has_new_thumbnail(thumbs, gallery_id, _ns(state.updated_at)):
+                if _has_new_thumbnail(thumbs, gallery_id, 0 if seen is None else _ns(seen)):
                     stale.append(gallery_id)
             except OSError as exc:
                 logger.warning(

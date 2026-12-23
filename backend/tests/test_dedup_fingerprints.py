@@ -189,21 +189,39 @@ class Library:
         assert row is None or row.looks_count == sum(1 for bits in looks_of(row) if bits)
         return row
 
-    async def relation(self, first: int, second: int):
+    async def drop_pages(self, gallery_id: int, positions: set[int]) -> None:
+        """Delete pages of a folder and record it as a scan would; the rest keep their files."""
+        async with self.factory() as session, session.begin():
+            row = await session.get(Gallery, gallery_id)
+            folder = Path(row.storage_path)
+            row.storage_signature = f"sig-{uuid.uuid4().hex}"
+            records = await session.scalars(
+                select(GalleryPage)
+                .where(GalleryPage.gallery_id == gallery_id)
+                .order_by(GalleryPage.page_index)
+            )
+            kept = []
+            for index, record in enumerate(records):
+                if index in positions:
+                    (folder / record.member_name).unlink()
+                    await session.delete(record)
+                else:
+                    kept.append(record)
+            await session.flush()
+            for index, record in enumerate(kept):
+                record.page_index = index
+                await session.flush()
+            row.page_count = len(kept)
+        # Coarse file times: stay clearly after the thumbnails already written.
+        later = time.time_ns() + 2_000_000_000
+        os.utime(folder, ns=(later, later))
+
+    async def relation(self, first: int, second: int, title: str = ""):
         """What the package concludes from the two stored fingerprints."""
         items = []
         for gallery_id in (first, second):
             row = await self.row(gallery_id)
-            items.append(
-                make_item(
-                    gid=gallery_id,
-                    page_count=row.page_count,
-                    page_keys=row.page_keys,
-                    exact_keys=row.keys_exact,
-                    looks=row.looks,
-                    looks_count=row.looks_count,
-                )
-            )
+            items.append(make_item(gid=gallery_id, title=title, **fp.item_evidence(row)))
         return relate(*items)
 
     async def rescan_folder(self, gallery_id: int, pages: list[str], touched: set[int]) -> None:
@@ -927,6 +945,136 @@ async def test_a_cold_restored_folder_gets_its_looks_back_with_the_checksums(lib
 
     row = await library.row(gallery)
     assert (row.looks, row.looks_count, row.page_keys) == (before.looks, 5, before.page_keys)
+
+
+@pytest.mark.parametrize("read_fails_first", [False, True])
+async def test_old_looks_do_not_move_up_when_folder_pages_are_removed(
+    library, monkeypatch, read_fails_first
+) -> None:
+    removed = await library.add(620, PAGES[:4])
+    gallery = await library.add(621, PAGES[:8], storage_type="folder")
+    await library.refresh()
+    await library.fill()
+
+    await library.drop_pages(gallery, {0, 1, 2, 3})
+    await library.refresh()
+    if read_fails_first:
+        with monkeypatch.context() as patched:
+            patched.setattr(fp, "_file_key", lambda *args: (_ for _ in ()).throw(OSError(5, "x")))
+            await library.fill()
+        await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert (row.page_keys, row.looks_count) == (keys_of(*PAGES[4:8]), 0)
+    assert await library.relation(removed, gallery) is None
+
+
+async def test_removing_the_last_folder_pages_keeps_the_looks_of_the_others(library) -> None:
+    gallery = await library.add(622, PAGES[:6], storage_type="folder")
+    await library.refresh()
+    await library.fill()
+
+    await library.drop_pages(gallery, {4, 5})
+    await library.refresh()
+    await library.fill()
+
+    row = await library.row(gallery)
+    assert looks_of(row) == [seeded(label) for label in PAGES[:4]]
+
+
+def unlistable(monkeypatch, *directories: Path) -> None:
+    bad = {str(directory) for directory in directories}
+    real = os.scandir
+
+    def scandir(path):
+        if str(path) in bad:
+            raise PermissionError(13, "denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(fp.os, "scandir", scandir)
+
+
+async def test_a_gallery_that_cannot_be_read_or_listed_waits_like_any_other(
+    library, monkeypatch
+) -> None:
+    broken = await library.add(623, PAGES[:3], storage_type="folder")
+    healthy = await library.add(624, PAGES[3:6], storage_type="folder")
+    (library.root / "623").rename(library.root / "gone")
+    unlistable(monkeypatch, library.thumbs / str(broken))
+    await library.refresh()
+    assert (await library.row(broken)).error == "missing"
+
+    assert await library.fill(limit=1) == 1
+
+    assert (await library.row(healthy)).keys_exact
+
+
+async def test_thumbnails_not_listed_are_looked_for_again(library, monkeypatch) -> None:
+    gallery = await library.add(625, PAGES[:4], storage_type="folder", thumbs=False)
+    await library.refresh()
+    for index, label in enumerate(PAGES[:4]):
+        library.thumb(gallery, index, label)
+    with monkeypatch.context() as patched:
+        unlistable(patched, library.thumbs / str(gallery))
+        await library.fill()
+    row = await library.row(gallery)
+    assert (row.keys_exact, row.looks_count) == (True, 0)
+
+    assert await library.refresh() == 1
+
+    assert (await library.row(gallery)).looks_count == 4
+
+
+async def test_an_unrelated_change_keeps_the_folder_read_error_and_its_delay(
+    library, monkeypatch
+) -> None:
+    broken = await library.add(626, PAGES[:3], storage_type="folder")
+    healthy = await library.add(627, PAGES[3:6], storage_type="folder")
+    await library.refresh()
+    with monkeypatch.context() as patched:
+        patched.setattr(fp, "_file_key", lambda *args: (_ for _ in ()).throw(OSError(5, "x")))
+        assert await library.fill(limit=1) == 1
+    failed = await library.row(broken)
+
+    async with library.factory() as session, session.begin():
+        session.add(FavoriteItem(favcat=0, gid=626, token="t", title="x", url="u"))
+    assert await library.refresh() == 1
+    row = await library.row(broken)
+    assert (row.error, row.updated_at) == ("unreadable", failed.updated_at)
+    assert await library.fill(limit=1) == 1
+    assert (await library.row(healthy)).keys_exact
+
+    await library.age(broken, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
+    assert await library.fill() == 1
+    row = await library.row(broken)
+    assert (row.error, row.keys_exact) == (None, True)
+
+
+async def test_old_checksums_above_the_sizes_do_not_hide_a_title_match(library) -> None:
+    title = "Same Made Up Title"
+    first = await library.add(628, PAGES[:6], storage_type="folder", title=title)
+    second = await library.add(629, OTHER[:6], storage_type="folder", title=title)
+    async with library.factory() as session, session.begin():
+        for page in await session.scalars(select(GalleryPage)):
+            page.manifest = {**page.manifest, "size": 0}  # as a cold restore records it
+    for gallery in (first, second):
+        library.thumb_path(gallery, 5).unlink()  # incomplete looks: the files are read again
+    await library.refresh()
+    await library.fill()
+    for gid in (628, 629):
+        (library.root / str(gid)).rename(library.root / f"gone-{gid}")
+    async with library.factory() as session, session.begin():
+        session.add_all(
+            FavoriteItem(favcat=0, gid=gid, token="t", title="x", url="u") for gid in (628, 629)
+        )
+    await library.refresh()
+    row = await library.row(first)
+    assert row.error == "missing" and any(key >> 32 for key in row.page_keys)
+
+    link = await library.relation(first, second, title=title)
+
+    assert link is not None and (link.tier, link.kind) == ("review", "title")
 
 
 # -- author block limit ---------------------------------------------------------

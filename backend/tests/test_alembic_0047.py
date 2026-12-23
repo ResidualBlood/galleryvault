@@ -221,11 +221,12 @@ async def test_alembic_0047_upgrade_downgrade_upgrade_and_constraints():
                     text(
                         "SELECT page_count, page_keys, keys_exact, size_pairs, looks, "
                         "looks_count, band_keys, title_keys, author_keys, author_skipped, "
-                        "revision, links_revision, error FROM gallery_fingerprints"
+                        "revision, links_revision, error, looks_checked_at "
+                        "FROM gallery_fingerprints"
                     )
                 )
             ).one()
-            assert tuple(defaults) == (0, [], False, [], b"", 0, [], [], [], [], 1, None, None)
+            assert tuple(defaults) == (0, [], False, [], b"", 0, [], [], [], [], 1, None, None, None)
             # A new fingerprint has no links yet, so it is what the worker picks up.
             stale = "SELECT count(*) FROM gallery_fingerprints WHERE links_revision IS DISTINCT FROM revision"
             assert await conn.scalar(text(stale)) == 1

@@ -491,9 +491,13 @@ class GalleryFingerprint(Base):
     revision: Mapped[int] = mapped_column(BigInteger, server_default=text("1"), nullable=False)
     links_revision: Mapped[int | None] = mapped_column(BigInteger)
     error: Mapped[str | None] = mapped_column(String(32))
+    #: when the evidence was last checked; a failed read is retried an interval
+    #: after it.  No ``onupdate``: only the fingerprint writer sets it.
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    #: when the cached thumbnails were last all looked at
+    looks_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         Index("idx_gallery_fingerprints_page_keys", "page_keys", postgresql_using="gin"),
         Index("idx_gallery_fingerprints_size_pairs", "size_pairs", postgresql_using="gin"),
