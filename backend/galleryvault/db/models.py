@@ -12,13 +12,15 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -442,6 +444,146 @@ class DuplicateGroup(Base):
     )
 
 
+class GalleryFingerprint(Base):
+    """What a gallery's content looks like, and the keys candidates are found by.
+
+    docs/specs/dedup-series.md §4.1.  Written only by the dedup worker.
+    ``page_keys`` holds one ``gallery_dedup.page_key`` per page (signed 64-bit),
+    ``looks`` 32 bytes per page in reading order (zero-filled where no thumbnail
+    was hashed; ``looks_count`` says how many were).  ``revision`` goes up when
+    anything a relation depends on changes; the gallery's links are stale while
+    ``links_revision`` differs from it.
+    """
+
+    __tablename__ = "gallery_fingerprints"
+    gallery_id: Mapped[int] = mapped_column(
+        ForeignKey("galleries.id", ondelete="CASCADE"), primary_key=True
+    )
+    algo: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    source_sig: Mapped[str] = mapped_column(String(64), nullable=False)
+    meta_sig: Mapped[str] = mapped_column(String(32), nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    page_keys: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'::bigint[]"), nullable=False
+    )
+    keys_exact: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), nullable=False
+    )
+    size_pairs: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'::bigint[]"), nullable=False
+    )
+    looks: Mapped[bytes] = mapped_column(
+        LargeBinary, server_default=text("'\\x'::bytea"), nullable=False
+    )
+    looks_count: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    band_keys: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), server_default=text("'{}'::integer[]"), nullable=False
+    )
+    title_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]"), nullable=False
+    )
+    author_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]"), nullable=False
+    )
+    author_skipped: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(BigInteger, server_default=text("1"), nullable=False)
+    links_revision: Mapped[int | None] = mapped_column(BigInteger)
+    error: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    __table_args__ = (
+        Index("idx_gallery_fingerprints_page_keys", "page_keys", postgresql_using="gin"),
+        Index("idx_gallery_fingerprints_size_pairs", "size_pairs", postgresql_using="gin"),
+        Index("idx_gallery_fingerprints_band_keys", "band_keys", postgresql_using="gin"),
+        Index("idx_gallery_fingerprints_title_keys", "title_keys", postgresql_using="gin"),
+        Index("idx_gallery_fingerprints_author_keys", "author_keys", postgresql_using="gin"),
+        Index(
+            "idx_gallery_fingerprints_stale_links",
+            "gallery_id",
+            postgresql_where=text("links_revision IS DISTINCT FROM revision"),
+        ),
+    )
+
+
+class DuplicateLink(Base):
+    """The relation between two gids as last computed (``gid_a < gid_b``).
+
+    docs/specs/dedup-series.md §4.1.  Keyed by gid, without a foreign key: a
+    favourite that only exists in the cloud can be one side of a pair.  A
+    recompute replaces the rows of one gid; it never touches
+    ``duplicate_decisions``.
+    """
+
+    __tablename__ = "duplicate_links"
+    gid_a: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    gid_b: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    redundant_gid: Mapped[int | None] = mapped_column(BigInteger)
+    inside_gid: Mapped[int | None] = mapped_column(BigInteger)
+    shared: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    a_in_b: Mapped[float] = mapped_column(REAL, server_default=text("0"), nullable=False)
+    b_in_a: Mapped[float] = mapped_column(REAL, server_default=text("0"), nullable=False)
+    looks_matched: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), nullable=False
+    )
+    coverage: Mapped[float | None] = mapped_column(REAL)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        CheckConstraint("gid_a < gid_b", name="ck_duplicate_links_order"),
+        CheckConstraint(
+            "tier IN ('deletable', 'version', 'review')", name="ck_duplicate_links_tier"
+        ),
+        # Only byte evidence may name a gallery redundant (spec §3.2).
+        CheckConstraint(
+            "redundant_gid IS NULL "
+            "OR (tier = 'deletable' AND redundant_gid IN (gid_a, gid_b))",
+            name="ck_duplicate_links_redundant",
+        ),
+        CheckConstraint(
+            "inside_gid IS NULL OR (tier = 'version' AND inside_gid IN (gid_a, gid_b))",
+            name="ck_duplicate_links_inside",
+        ),
+        Index("idx_duplicate_links_gid_b", "gid_b"),
+    )
+
+
+class DuplicateDecision(Base):
+    """What the user decided about one pair of gids (``gid_a < gid_b``).
+
+    docs/specs/dedup-series.md §6.1.  The only record of "ignored": both
+    duplicate engines read it, so switching engines cannot bring a dismissed
+    pair back.  ``source='migrated'`` marks rows imported from dismissed
+    ``duplicate_groups`` rows.
+    """
+
+    __tablename__ = "duplicate_decisions"
+    gid_a: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    gid_b: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(16), server_default=text("'user'"), nullable=False
+    )
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        CheckConstraint("gid_a < gid_b", name="ck_duplicate_decisions_order"),
+        CheckConstraint(
+            "verdict IN ('distinct', 'same')", name="ck_duplicate_decisions_verdict"
+        ),
+        CheckConstraint(
+            "source IN ('user', 'migrated')", name="ck_duplicate_decisions_source"
+        ),
+        Index("idx_duplicate_decisions_gid_b", "gid_b"),
+    )
+
+
 class AppConfig(Base):
     __tablename__ = "app_config"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -677,4 +819,41 @@ class SeriesCloudExclusion(Base):
     )
 
 
+class SeriesItemRemoval(Base):
+    """A gallery the user took out of one series (docs/specs/dedup-series.md §6.2).
 
+    A rebuild never puts it back into that series; other series are unaffected
+    (``series_exclusions`` stays the "no automatic series at all" list).
+    """
+
+    __tablename__ = "series_item_removals"
+    series_id: Mapped[int] = mapped_column(
+        ForeignKey("series.id", ondelete="CASCADE"), primary_key=True
+    )
+    gallery_id: Mapped[int] = mapped_column(
+        ForeignKey("galleries.id", ondelete="CASCADE"), primary_key=True
+    )
+    removed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (Index("idx_series_item_removals_gallery_id", "gallery_id"),)
+
+
+class SeriesTombstone(Base):
+    """An automatic series the user deleted (docs/specs/dedup-series.md §6.2).
+
+    A rebuild does not recreate a cluster with the same ``match_key`` or whose
+    members all belong to ``member_gallery_ids``.  No foreign keys: the series
+    row is gone and the galleries may be deleted later.
+    """
+
+    __tablename__ = "series_tombstones"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    match_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    member_gallery_ids: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'::bigint[]"), nullable=False
+    )
+    deleted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (Index("idx_series_tombstones_match_key", "match_key"),)
