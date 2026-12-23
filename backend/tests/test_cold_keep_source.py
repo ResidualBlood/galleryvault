@@ -27,6 +27,8 @@ from galleryvault.services.cold import restore as cold_restore
 from galleryvault.services.cold.pack import ColdStorageError, cold_pack_gallery
 from galleryvault.services.cold.paths import build_comic_info_xml, compute_cold_path
 from galleryvault.services.cold.verify import may_delete_copy
+from galleryvault.services.ingest import GalleryIngestService
+from galleryvault.services.library import LibraryService
 
 GID = 4242
 PAGES = {"00000001.jpg": b"one", "00000002.jpg": b"two"}
@@ -338,3 +340,18 @@ def test_tag_order_in_comic_info_carries_no_meaning(tmp_path: Path) -> None:
     keep = _zip(tmp_path / "keep.cbz", [*sorted(PAGES.items()), ("ComicInfo.xml", theirs)])
 
     assert may_delete_copy(keep, source) is True
+
+
+async def test_user_comic_info_copied_into_the_sidecar_is_kept(tmp_path: Path) -> None:
+    mine = b"<ComicInfo><Title>My title</Title><Genre>my shelf, reread</Genre></ComicInfo>"
+    source = _write(tmp_path / "library" / "337-Foo", {**PAGES, "ComicInfo.xml": mine})
+    batches = LibraryService([tmp_path / "library"]).scan_batches()
+    GalleryIngestService.sync_directory_sidecars([m for batch in batches for m in batch])
+    assert b"my shelf" in (source / ".galleryvault.json").read_bytes()
+    session = _tagged_session(_restorable(source), ["female:from-e-site"])  # after tag sync
+
+    await cold_orchestrate.archive_one(
+        10, cold_root=tmp_path / "cold", delete_source=True, session_factory=session
+    )
+
+    assert (source / "ComicInfo.xml").read_bytes() == mine

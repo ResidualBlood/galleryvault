@@ -146,10 +146,12 @@ def _comic_preserved(source: Path, name: str, dest: Path) -> bool:
     """True when the cold copy, or the source's own sidecar, can give it back.
 
     A restored gallery carries the ComicInfo.xml this project wrote next to its
-    .galleryvault.json. Tags may have changed in the database since, so it is
-    also compared with what that sidecar regenerates.
+    .galleryvault.json. Tags may have changed in the database since, so bytes
+    identical to what that sidecar regenerates also count. Nothing looser: a scan
+    copies a user's own title and genre into the sidecar.
     """
-    ours = _comic_fields(_comic_of(source, name) or b"")
+    data = _comic_of(source, name) or b""
+    ours = _comic_fields(data)
     if ours is None:
         return False
     cold = _comic_of(dest, "ComicInfo.xml")
@@ -160,8 +162,9 @@ def _comic_preserved(source: Path, name: str, dest: Path) -> bool:
         return False
     gid, token = meta.get("gid"), meta.get("token")
     web = f"{_resolve_base_url(meta.get('site'))}/g/{gid}/{token}/" if gid and token else None
-    again = build_comic_info_xml(meta.get("title"), 0, meta.get("tags"), web=web)
-    return ours <= (_comic_fields(again) or set())
+    pages = ElementTree.fromstring(data).findtext("PageCount") or ""
+    count = int(pages) if pages.isdecimal() else 0
+    return data == build_comic_info_xml(meta.get("title"), count, meta.get("tags"), web=web)
 
 
 def _unpreserved(source: Path, dest: Path) -> str | None:
