@@ -242,12 +242,23 @@
 记删除时全部成员的 gid（本地的和只在云端的），不设外键。行数很少，重建时整表读入，不建索引。
 
 `series_cloud_items.source`（varchar(16)，默认 `auto`）：对现有表的唯一改动。`manual` = 手动加入的云端成员，重建不清（6.2）。
+迁移时已有的行一律记为 `manual`（4.2）。
 
 体量实测：指纹表 50 MB，三个内容索引合计 325 MB（全部画廊都填大小相邻对时的数字，与上表一致）。
 
 ### 4.2 迁移
 
-`0047_dedup_content` 建五张表、加一列（现有行由默认值填成 `auto`），降级即删列删表，不读不改任何现有数据。
+`0047_dedup_content` 建五张表、加一列，降级即删列删表。对现有数据只写这一列：迁移时已有的 `series_cloud_items` 行
+全部记为 `manual`，之后新写的行默认 `auto`；其余现有数据不读不改。
+
+全记 `manual` 的原因：旧数据分不出哪些云端成员是用户手动加的，而重建会清掉 `auto` 行，按默认值填的话，
+以前手动加的云端成员会在首次重建时丢失。全记成手动是超集，只在迁移时跑一次（实测现有 10 行，首次重建后全部留在原系列）。
+代价有两条：
+
+- 这些行不再被重建自动清掉，当初是自动算出来的也一样，要去掉只能手动移除。
+- 全由云端成员组成的自动系列从此只有手动成员、没有自动成员：聚类靠自动成员的重叠找系列，对不上它；
+  它又属于「用户动过、自己还有成员」的系列，不按 `match_key` 接收聚类（6.2）。所以它不再自动增长，现有 1 个。
+
 旧的忽略组导入成对级决定由应用做（7.3），不放在迁移里：导入必须与「忽略时双写」的代码同时生效，否则两者之间做的忽略会漏。
 
 ## 5. 计算
@@ -403,6 +414,7 @@
   移除记录照常生效，不会另建一个同键的系列把移除的成员带回来。
   保留下来的系列先占住自己的 `match_key`，其余聚类的键撞上时才加 `::<数字>` 后缀（`series.match_key` 有唯一约束，
   撞键会让整个重建回滚）。
+- 迁移前就有的云端成员都算手动加入（4.2），重建同样不清。
 - 手动加入的云端成员下载到本地后（重建时发现该 gid 已有有效本地画廊）：同一事务里写入 `source='manual'` 的 `series_items` 行，
   删掉云端行。手动系列里的云端成员同样处理。
 - 手动移除的成员记入 `series_item_removals`（按 gid），只是不再自动回到那个系列，不影响它进别的系列。
@@ -826,7 +838,7 @@
 17. 工作进程中途被杀再启动，接着算且不重算已完成的画廊；进度接口的数字随之变化；列表接口在计算期间不触发计算。
 18. 主仓里没有阈值常量和关系规则的副本。
 19. 迁移升级、降级、再升级和 `alembic check` 通过；`gallery_fingerprints` 上没有引用 `revision` 的索引、`fillfactor` 为 70；
-    `series_cloud_items.source` 升级后有、降级后没有，原有的行不丢。
+    `series_cloud_items.source` 升级后有、降级后没有，原有的行不丢；升级前就有的行升级后都是 `manual`，之后插入的行默认 `auto`。
 20. 旧的忽略不丢：补导出错时扫描落库整体回滚，`dismissed` 行原样；旧代码写下的、没有决定的 `dismissed` 行，
     在下一次扫描落库或工作进程一轮之后决定齐全、状态仍是 `dismissed`；补导重复执行不产生新行。
 21. `ALGO_VERSION` 变化后每个画廊的指纹都重读文件重算（`algo` 是新值，页面键和外观不是旧行原样留下的），关系随之重算。
@@ -882,7 +894,7 @@ E 与 X 由同一个 worker 先后做。W 与 D 同一次上线，D 上线之前
 | 批 | 命令 :: 期望 |
 |---|---|
 | 0 | `alembic upgrade head && alembic downgrade 0046_task_runs && alembic upgrade head && alembic check` :: 退出码 0（19） |
-| 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0047.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（4、19） |
+| 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0047.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（现有行升级后为 `manual`，新行默认 `auto`）（4、19） |
 | A | `pytest -q tests/test_content.py` :: 全部通过，含：换顺序与哈希种子结果相同（1）、大小提名的三种组合在 `candidate_pairs` 与 `relate` 里一致（2）、可删必被 `contains` 证实（3）、非可删不带 `redundant`（4）、两个不相交部分无关系（5）、`apply_decisions`（6）及 `same` 提升待确认（14）、`resolve_copies` 的各情形：完全相同、完整含残缺、重编码、各有独有页、没有 CRC（7） |
 | A | `python -c "import gallery_dedup as g; print(g.ALGO_VERSION, g.AUTHOR_BLOCK_LIMIT)"` :: `1 1000` |
 | F | `pytest -q -p no:cacheprovider tests/test_series_plan.py tests/test_series_author_gate.py tests/test_gid_swap_transfer_pg.py` :: 全部通过，断言 8 的各项各有用例，含移空后按键找回、墓碑成员随版本更新换 gid（8、9）、决定随版本更新复制（6） |
