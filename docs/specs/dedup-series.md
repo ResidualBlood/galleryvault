@@ -103,7 +103,7 @@
 两个引擎下都一样：现有扫描从不删副本，策略只决定用哪一份；判不出包含关系就改按 `manual` 的话，
 同一 gid 的两份副本都是新扫到的时候会一份都不入库，画廊从图库里消失。
 
-建议在扫描时算出，随组落库（`duplicate_groups.payload.suggestion`）：压缩包副本读中央目录，
+建议在扫描时算出，随组落库（`duplicate_groups.payload.suggestion`）：ZIP/CBZ 副本读中央目录，
 其他形态的副本不读文件，记 `no_checksums`。算建议不看 `dedup_engine`，接口只在内容引擎下返回它。
 用户手动删除副本时的复核见 13.4。
 
@@ -682,15 +682,19 @@
 | `deleted` | null | 复核通过，已删 |
 | `rejected` | `gallery_missing` | 要删的画廊已不在库里或已回收（含重复提交：上一次已经删了） |
 | `rejected` | `keeper_missing` | 保留者不在库里、已回收或文件不存在 |
-| `rejected` | `keeper_unreadable` | 保留者打不开或内容校验失败 |
-| `rejected` | `gallery_unreadable` | 要删的画廊读不出页面清单 |
-| `rejected` | `no_checksums` | 任一方拿不到页面字节键（非压缩包、非文件夹） |
-| `rejected` | `not_contained` | 保留者不包含要删的那份；`detail.missing_pages` 给出缺的页数 |
+| `rejected` | `keeper_unreadable` | 保留者打不开或内容校验失败；格式不支持或 ZIP64 时 `detail.message` 写明原因（13.1） |
+| `rejected` | `gallery_unreadable` | 要删的画廊读不出页面清单；格式不支持或 ZIP64 时同上 |
+| `rejected` | `not_contained` | 保留者不包含要删的那份的页面；`detail.missing_pages` 给出缺的页数 |
+| `rejected` | `extra_files` | 页面都在，但要删的那份有保留者没有的其他内容（13.1）；`detail.files` 列出文件名，最多 5 个 |
+| `rejected` | `same_file` | 保留者依赖要删的文件（软链、嵌套、硬链接），删了会连带丢失 |
 | `rejected` | `has_copies` | 要删的 gid 还有同 GID 的其他副本；先到「重复副本」页处理（13.1） |
 | `failed` | `cloud_failed` | 云端移除失败，本地未动 |
-| `failed` | `transfer_failed` | 复核通过，但把用户数据转给保留者时出错（13.5），本地未删；`remove_favorite=true` 时云端已移除 |
+| `failed` | `favorite_sync_failed` | 云端已移除，本地收藏记录写入失败，未删 |
+| `failed` | `transfer_failed` | 复核通过，但把用户数据转给保留者时出错（13.5），本地未删 |
 | `failed` | `lock_lost` | 持锁的连接断了（13.4），这一条和它之后的各条都不删 |
-| `failed` | `delete_failed` | 复核通过但删除出错；`detail.failed_paths` 同现有删除接口 |
+| `failed` | `delete_failed` | 复核通过但删除出错；`detail.failed_paths` 同现有删除接口。`detail.files`：`kept`（文件完好，画廊已恢复原状态，可直接重试）、`partial`（画廊留在回收站，`remaining` 列出没删掉的文件，最多 5 个，`remaining_count` 为总数）、`gone` |
+
+云端移除已经确认之后失败的各条，`detail` 另带 `cloud_removed: true` 与 `favorite_synced`。
 
 整个请求被拒（什么都不删）：422 `invalid_request`（空、超过 20 条、`gid == keeper_gid`、同一个 gid 出现两次、
 同一个 gid 既是要删的又是保留者）；409 `delete_busy`（等删除锁超过 `DEDUP_DELETE_LOCK_TIMEOUT_S = 30` 秒）。
@@ -784,7 +788,11 @@
 | 旧忽略组「已导入」标志 | 标志置位后才出现的无决定忽略组会永久丢失；改为每次对账补导（7.3） |
 | 同 GID 判不出包含关系时改按 `manual` 入库 | 两份都是新扫到的副本时一份都不入库（3.4）；内容判断只出删除建议 |
 | 跨 GID 删除时连带删同 GID 的其他副本 | 那些副本没有被复核过；有其他副本时整条拒绝，`delete_all_copies` 固定为 false（13.1） |
-| 给所有删、改本地文件的路径加删除锁 | 下载入库的同 gid 替换、下载器合并、冷归档还原、归档源清理不加；加了要改下载和归档的主流程。保证范围和后果见 13.4 |
+| 给所有删、改本地文件的路径加删除锁 | 下载入库的同 gid 替换、下载器合并不加；加了要改下载的主流程。保证范围和后果见 13.4 |
+| 查重删除支持 RAR/CBR、7z、PDF | 证明不了清单完整（RAR 头损坏时静默截断），生产库只有 cbz 和文件夹（13.1） |
+| 查重删除支持 ZIP64 | 现有库的 cbz 没有超过 2 GiB 的（更大的画廊是文件夹），不为它另写结尾记录检查（13.1） |
+| 识别各客户端的元数据、缩略图、系统文件和额外封面 | 猜格式会把用户写的内容当成可再生；只豁免本项目自己写的三种（13.1） |
+| 冷归档按内容证明冷副本、按附加文件保留源 | 冷归档自身的问题另开事项处理；本批只让它的删除取锁（13.4） |
 | 删除时转移阅读历史、在线阅读进度、自动系列归属 | 前两者按时间和页号记录，并到另一个画廊上没有明确含义；自动归属重建时会重新算（13.5） |
 | 出错重试的指数退避、失败次数列 | 固定间隔每小时各试一次，开销是一次打开文件；不为它加列（5.2） |
 | 为查重清理或重做缩略图 | 缩略图缓存归缩略图服务管；查重只是不采用对不上当前文件的缩略图（5.2） |
@@ -852,9 +860,8 @@
     那些旧缩略图仍然不被采用。文件夹画廊只有签名变了（内容没变，已有 CRC 键和齐全的外观）时，外观一页不丢；
     签名没变而再次重算时，文件夹已有的 CRC 键不被换成大小。
 24. 删除锁：持锁超过 60 秒后别的请求仍然拿不到锁；等不到锁时各入口按 13.4 的表返回——收藏移除没有调用云端，
-    批量删除什么都没删，版本更新收尾回到 `downloading`；持锁连接断开后不再删任何文件。
-    冷归档删源等不到锁时：源被记下，稍后重试成功后源被删、记录清掉；重试仍等不到时有日志，下一次归档收尾时再试并删掉；
-    进程重启后记录还在。
+    批量删除什么都没删，版本更新收尾按 13.4 的表处理；持锁连接断开后不再删任何文件（冷归档的三处除外）。
+    归档删源、清源、还原删冷包等不到锁时跳过这次删除并写日志。
 25. 查重删除 V 留 K 之后：V 所在的本地列表里有 K；V 的手动系列归属给了没有手动归属的 K；K 没有评分时得到 V 的；
     K 没有备注时得到 V 的备注，K 已有备注时 V 的接在后面，重复执行不会接两遍；K 的自建标签是两者的并集；
     阅读进度只在两者字节完全相同且 K 没有进度时转过去；转移出错时 V 没有被删。
@@ -901,7 +908,7 @@ E 与 X 由同一个 worker 先后做。W 与 D 同一次上线，D 上线之前
 | B | `pytest -q -p no:cacheprovider tests/test_dedup_fingerprints.py` :: 全部通过，含作者键超限写入 `author_skipped`、跨限后全员 `revision` 变化（16）、回收后指纹行和关系被删而恢复后重建（2）、`algo` 变化使 `revision` 加 1、出错重试、文件夹补 CRC 不被读不了的画廊堵住（21）、外观不反复重算、换文件后不采用旧缩略图且之后重算也不采用、文件夹只有签名变时外观不丢、签名没变时 CRC 键不退回成大小（23）；断言 21 的两个用例用外观齐全的画廊 |
 | C | `pytest -q -p no:cacheprovider tests/test_dedup_links.py tests/test_dedup_views.py tests/test_dedup_decisions_repo.py` :: 全部通过，含增量等于全量且候选对等于 `candidate_pairs`（2）、忽略后重算不再出现（6）、途中改删（15）、跨限前后等于全量（16）、补导幂等且只补缺的对（20）、写关系后云端摘要被清空、版本链晚到触发重算（22）、`same` 只在两侧都在范围内且有效时出组（14） |
 | E | `pytest -q -p no:cacheprovider tests/test_duplicate_resolver.py tests/test_dedup_copies.py` :: 全部通过（7） |
-| X | `pytest -q -p no:cacheprovider tests/test_dedup_deletion.py tests/test_local_delete_lock.py` :: 全部通过，含过期展示、多条、互相依赖、并发、有同 GID 其他副本时拒绝（13）、锁的各项，含冷归档删源的重试与重启后续试（24）、用户数据转移，含备注与自建标签（25） |
+| X | `pytest -q -p no:cacheprovider tests/test_dedup_deletion.py tests/test_local_delete_lock.py` :: 全部通过，含过期展示、多条、互相依赖、并发、有同 GID 其他副本时拒绝（13）、锁的各项，含冷归档删源等不到锁时保留源（24）、用户数据转移，含备注与自建标签（25） |
 | W | `pytest -q -p no:cacheprovider tests/test_dedup_worker.py tests/test_dedup_status.py` :: 全部通过，含杀掉重启续跑、列表不触发计算（17）、`blockers` 逐项（12）、被跳过的作者键出现在状态里并有日志（16）、每轮补导（20）、在第 2、3 步之间杀掉后云端那一步照常跑（22） |
 | D | `pytest -q -p no:cacheprovider tests/test_duplicates_router.py tests/test_dedup_decisions.py tests/test_dedup_engine_switch.py tests/contract` :: 全部通过，含引擎往返和旧行状态（11）、重复提交与 `same` 的提升（14）、新画廊只带来新的对（6）、补导出错时扫描落库回滚、旧代码写的忽略被保住（20）、扫描按钮（22）、按组键提交与 `total_groups`（26） |
 | G | 前端单测（含删除分批与超时后重新拉列表，27）加查重、系列两条流程的定向 E2E :: 通过 |
@@ -1091,13 +1098,27 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 ### 13.1 单条：删 V 留 K
 
 1. V、K 都是有效本地画廊，文件都在（否则 `gallery_missing` / `keeper_missing`）。
-   V 的 gid 在同 GID 副本组里还有主路径以外的副本（`duplicate_copies_for_gid`）→ `has_copies`：
+   V 的 gid 在同 GID 副本组里还有主路径以外的副本（`duplicate_copies_for_gid`）→ `has_copies`（确认已经不在的副本不算：
+   向上最近的现存目录非空且在扫描根之内才算确认，挂载点为空、权限或读盘错误一律照旧拒绝。
+   离线盘的挂载点里还有别的文件时会误认作消失：接受，后果只是盘回来后那份副本重新入库，不丢文件）：
    复核只读得到主路径那一份，别的副本没有复核过，不能连带删；留着不删的话，下次扫描 V 又会入库。
    用户先在「重复副本」页处理完再来。
 2. 现读 K 的文件：压缩包打开并整包校验（`ZipFile.testzip()`，流式，等于把 K 完整读一遍），
    得到每页的页面键；文件夹逐个文件读出算 CRC。打不开或校验失败 → `keeper_unreadable`。
 3. 现读 V 的页面键（压缩包读中央目录即可；文件夹读文件）。读不出 → `gallery_unreadable`。
-4. `gallery_dedup.contains(K 的键, V 的键)` 不成立 → `not_contained`。
+4. `gallery_dedup.contains(K 的键, V 的键)` 不成立 → `not_contained`。页面之外的文件，V 有而 K 没有相同内容的 → `extra_files`。
+   只有本项目自己写的三种文件可以不在 K 里，且只认副本根目录下、名字完全一致、内容是本项目写得出来的
+   （`services/dedup/regenerable.py`）：`.galleryvault.json`（只有本项目写的键和值的形状）、
+   `.ehviewer`（下载器写的格式，阅读起始页为 0）、`ComicInfo.xml`（只有 `Title`、`PageCount`、`Writer`、`Genre`、`Web`，
+   没有属性、嵌套、注释或另排的版式）。只改字段值、格式不变的手工修改认不出来。
+   其余文件一律不猜，客户端的元数据、缩略图、系统文件都要 K 里有相同内容；额外的 `cover.*` 就是一页。
+   ZIP 的归档注释和成员注释（ComicBookInfo 标签就写在归档注释里）非空时同样算 V 的内容：K 在归档上、
+   或同名成员上有相同注释才放行，否则 `extra_files`，名字写「压缩包注释」。
+
+能复核的只有 ZIP/CBZ 和文件夹，V 或 K 是别的格式时按读不出拒绝，`detail.message` 为「格式不支持」。
+ZIP64（超过约 2 GiB 或 65535 个成员时才会用到）不支持，同样按读不出拒绝，`detail.message` 为「压缩包过大，暂不支持」。
+ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录一致、第一个成员从偏移 0 开始（否则 `zipfile`
+会把截断或尾部追加过的文件当成完整的）；出现同名成员也按读不出处理。
 5. 再查一次 K 仍是有效本地画廊（复核可能持续很久，其间 K 可能进了回收站或被版本更新换掉）→ 否则 `keeper_missing`。
 6. `remove_favorite=true` 时从云端收藏夹移除 V；云端没确认成功 → `cloud_failed`，本地不动。
 7. 把 V 的用户数据转给 K（13.5）；出错 → `transfer_failed`，不删。
@@ -1127,7 +1148,8 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
   整包校验一超过 60 秒连接就被杀，锁随之释放而没有人知道。
 - 取锁用 `pg_try_advisory_lock` 轮询（间隔 `DEDUP_DELETE_LOCK_POLL_S = 0.25` 秒），
   到 `DEDUP_DELETE_LOCK_TIMEOUT_S = 30` 秒仍拿不到抛 `LocalDeleteBusy`，不排长队；`finally` 里解锁并关连接。
-- 每次真正删文件之前在持锁连接上执行一次 `SELECT 1`：连接断了说明锁已经丢了，停止删除。
+- 查重删除、版本更新收尾和 `delete_galleries_local` 在每次真正删文件之前在持锁连接上确认仍持锁：
+  连接断了说明锁已经丢了，停止删除。
   查重删除里这一条及其后各条返回 `failed` / `lock_lost`，其他入口按删除失败处理。
 - 同一个任务内可重入（用 `ContextVar` 记着已经持有）：外层拿到锁后再调用 `delete_galleries_local`，里层不再取。
   `ContextVar` 里记的是锁对象本身，重入时检查它仍然持有：子任务会继承上下文，只记一个布尔值的话，父任务放了锁之后子任务还以为自己持有。
@@ -1140,18 +1162,17 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 | 同 GID 副本 `resolve`，`delete_others=true` | 复核之前，到删完 | 409，什么都没动 |
 | `POST /api/favorites/remove` 带 `delete_local` 或 `delete_files` | **云端移除之前**，到本地删完 | 409，云端没动。现在的顺序是云端移除成功后才进本地删除，在那里等不到锁会留下「云端已移除、本地没删」 |
 | 图库的单个删除、批量删除、按筛选删除、清空回收站、移进回收站（都经 `delete_galleries_local`） | 整个请求取一次，在第一块之前 | 409，什么都没动。不按块取锁：中途等不到会丢掉已删部分的结果和日志 |
-| 版本更新收尾（`updates_finalize`：换行、删旧版文件） | 收尾事务开始之前 | 按现有的「收尾失败」处理：状态回到 `downloading`，下次重试，不会留下没人管的旧文件 |
-| 冷归档成功后删 SSD 上的源（`_do_archive_locked`） | 删源之前 | 这次不删源，把（画廊、源路径）记进 `app_config['cold_pending_source_deletes']`，按下面的规则重试 |
+| 版本更新收尾（`updates_finalize`：换行、删旧版文件） | 收尾事务开始之前 | `downloading` 的记录不变，后台收尾循环下次重试；其他状态的记录（没有下载任务，循环不会回来）保持原状态，`error_message` 提示重新执行 |
+| 冷归档成功后删 SSD 上的源（`_do_archive_locked`） | 删源之前 | 保留源，写一条 `WARNING` 日志 |
+| 归档源清理（批量归档收尾与手动任务） | 整趟清理持有一次（清理在工作线程里跑完，不按目录取放） | 跳过这一趟，写一条 `WARNING` 日志 |
+| 冷还原删冷包 | 删冷包之前 | 保留冷包，写一条 `WARNING` 日志，还原照常成功 |
 
-冷归档删源的重试：等不到锁之后 `COLD_SOURCE_DELETE_RETRY_S = 60` 秒重试一次，重新取锁、重新过 `may_delete_copy`。
-仍然等不到就写一条 `WARNING` 日志（画廊、路径），记录留着；之后每一次归档收尾（任何画廊的）先把清单里的逐条再试。
-源删掉了或已经不在，就从清单里移除。清单放在 `app_config` 里，进程重启后还在。
-不能把它留给现有的归档源清理任务：那个任务只在用户点了页面上的按钮时才跑，没有定时，而且只清目录、不清压缩包源。
-源留着的期间，下一次扫描会把它当成同 GID 副本，这一本的查重删除会返回 `has_copies`。
+冷归档这三处只加锁：内容判断、清源和打包沿用原有实现，跳过的删除不排队、不重试。清理任务运行期间别的删除会等到
+超时返回 `delete_busy`。
 
 不在保证内，这些路径删、改本地文件时不取这把锁：下载入库时替换同一 gid 的旧副本
 （`ingest_pump` 的 `remove_superseded_copy`、`prune_merged_stale_pages`、`collapse_same_stem_pages`）、
-下载器把新页合并进已有目录、冷归档的还原、归档源清理任务（用户手动触发，只清已有冷副本的源目录）。它们做的是同一个 gid 自己的文件换新，不是按用户的选择删画廊。
+下载器把新页合并进已有目录。它们做的是同一个 gid 自己的文件换新，不是按用户的选择删画廊。
 后果：复核通过之后、删除之前，保留者 K 的文件恰好被这些路径原地改写的话，V 仍然会被删。
 13.1 第 5 步挡得住「K 的行没了或进了回收站」，挡不住「K 的行还在而文件被换了」。
 
@@ -1171,9 +1192,9 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 | 本地列表 | V 所在的每个列表都加上 K（现有的 `local_list_items_transfer_stmt`，已经在的不重复） |
 | 手动系列归属 | V 的 `series_items` 行是 `source='manual'` 时转给 K：K 没有成员行或只有 `auto` 行时写入，K 已有 `manual` 行时留 K 的。冲突规则与现有的 `series_items_transfer_stmt` 相同，只是不带 V 的 `auto` 行 |
 | 评分 | K 的 `local_rating` 为空时取 V 的 |
-| 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注且其中不含 V 的备注时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍 |
+| 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注、且其中没有与 V 的备注逐行完全相同的连续段时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍；按整行比较，「好看」不算已包含在「不好看，删」里 |
 | 自建标签 | `local` 命名空间的标签取两者的并集：V 有而 K 没有的加给 K |
-| 阅读进度 | 只在复核得到两者字节完全相同（互相 `contains`）且 K 没有进度行时，把 V 的进度给 K（现有的 `reading_progress_transfer_stmt`）。被包含而不相同时页号对不上，不转 |
+| 阅读进度 | 只在两者的页面序列逐页相同（顺序也相同）且 K 没有进度行时，把 V 的进度给 K（现有的 `reading_progress_transfer_stmt`）。否则页号对不上，不转 |
 
 不转：阅读历史、在线阅读进度、自动系列归属、全局系列排除（第 9 节）。
 任一条语句出错，事务回滚，这一条的结果是 `failed` / `transfer_failed`，V 不删。

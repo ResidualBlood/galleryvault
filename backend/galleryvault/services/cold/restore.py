@@ -23,6 +23,7 @@ from ...db.repositories.base import path_hash
 from ...metadata.sidecar import read_galleryvault_json
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key
 from ...storage_paths import is_under_cold, resolve_archive_roots
+from ..deletion import LocalDeleteBusy, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs, page_archive_name
 from .orchestrate import (
     _active_gids,
@@ -308,7 +309,10 @@ async def _do_unarchive_locked(
 
     # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
-        _remove_cold_pack(cold_path, target)
+        async with local_delete_lock():  # spec §13.4
+            _remove_cold_pack(cold_path, target)
+    except LocalDeleteBusy:
+        logger.warning("Delete lock busy; keeping cold pack %s after unarchive", cold_path)
     except OSError as exc:
         logger.warning("Failed to remove cold pack %s after unarchive: %s", cold_path, exc)
 

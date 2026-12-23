@@ -25,6 +25,7 @@ from ...app.params import (
 )
 from ...db.repository import _chunked
 from ...scanners.base import CATEGORIES
+from ..deletion import local_delete_lock
 from .deps import LibraryDeps
 
 __all__ = ["FilteredDeleteRefused", "run_filtered_delete"]
@@ -212,13 +213,14 @@ async def run_filtered_delete(
     results: list[dict] = []
     unique_ids = list(dict.fromkeys(matching_ids))
     if unique_ids:
-        for chunk in _chunked(unique_ids):
-            res = await deps.delete_local(
-                chunk,
-                delete_files=body.delete_files,
-                delete_all_copies=body.delete_all_copies,
-            )
-            results.extend(res)
+        async with local_delete_lock():
+            for chunk in _chunked(unique_ids):
+                res = await deps.delete_local(
+                    chunk,
+                    delete_files=body.delete_files,
+                    delete_all_copies=body.delete_all_copies,
+                )
+                results.extend(res)
     deps.record_delete_log(results, body.delete_files)
 
     deleted = sum(1 for r in results if r.get("db_removed") or r.get("trashed"))

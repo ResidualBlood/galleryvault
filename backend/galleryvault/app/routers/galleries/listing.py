@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ....db.models import Gallery
 from ....db.repository import _chunked
 from ....db.session import safe_transaction
+from ....services.deletion import local_delete_lock
 from ....services.library import LibraryDeps, list_galleries_page
 from ...dependencies import db_error, get_session, release_session
 from ...params import _IMAGE_QUALITY, _tags_for_galleries
@@ -286,14 +287,15 @@ async def purge_galleries(
     try:
         unique_ids = list(dict.fromkeys(ids))
         results: list[dict] = []
-        for chunk in _chunked(unique_ids):
-            batch_results = await _gal("delete_galleries_local")(
-                chunk,
-                delete_files=body.delete_files,
-                delete_all_copies=body.delete_all_copies,
-                trash=False,
-            )
-            results.extend(batch_results)
+        async with local_delete_lock():
+            for chunk in _chunked(unique_ids):
+                batch_results = await _gal("delete_galleries_local")(
+                    chunk,
+                    delete_files=body.delete_files,
+                    delete_all_copies=body.delete_all_copies,
+                    trash=False,
+                )
+                results.extend(batch_results)
         purged = sum(1 for r in results if r.get("db_removed"))
         failed = [p for r in results for p in r.get("failed_paths", [])]
         _gal("_record_gallery_delete_log")(results, body.delete_files)

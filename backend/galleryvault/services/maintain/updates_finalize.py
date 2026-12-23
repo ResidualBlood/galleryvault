@@ -17,6 +17,7 @@ from ...db.models import Gallery, GalleryUpdate
 from ...db.repository import GalleryUpdatesRepository
 from ...db.uow import UnitOfWork
 from ...logging import log_extra
+from ..deletion import DeleteLock, LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ..duplicate_groups import delete_group_by_key
 
 # Same logger name as the legacy module (CR1).
@@ -116,7 +117,35 @@ def _page_count_pending_reason(new_gallery: Gallery | None) -> str | None:
     return None
 
 
+_BUSY_HINT = "Another deletion is running; run the update again"
+
+
 async def finalize_gallery_update(row: Any) -> str | None:
+    """Run :func:`_finalize` under the delete lock (spec §13.4).
+
+    A busy lock leaves the status alone.  Only a ``downloading`` row is revisited by the
+    finalize loop, so for any other the reason is returned and it can be run again.
+    """
+    try:
+        async with local_delete_lock() as lock:
+            return await _finalize(lock, row)
+    except LocalDeleteBusy:
+        session_cm = app_state.session_factory
+        update_id = getattr(row, "id", None)
+        status = None
+        if session_cm is not None and update_id is not None:
+            async with session_cm() as session, session.begin():
+                update_row = await GalleryUpdatesRepository(session).get(update_id)
+                if update_row is not None:
+                    status = update_row.status
+                    update_row.error_message = _BUSY_HINT
+                    update_row.updated_at = datetime.now(UTC)
+        if status == "downloading":
+            raise
+        return _BUSY_HINT
+
+
+async def _finalize(lock: DeleteLock, row: Any) -> str | None:
     """Finalize one gallery update, replacing the old gallery with the new version.
 
     Returns the reason the finalize was postponed (the update stays
@@ -216,6 +245,8 @@ async def finalize_gallery_update(row: Any) -> str | None:
                 update_row.error_message = None
                 update_row.updated_at = datetime.now(UTC)
 
+            # Losing the lock here still rolls everything back.
+            await lock.ensure_held()
             await uow.session.delete(old_gallery)
             if old_gid is not None:
                 # T5.3: the duplicate group follows the GID into
@@ -243,12 +274,20 @@ async def finalize_gallery_update(row: Any) -> str | None:
         raise
 
     # 事务成功提交后，执行物理文件删除与日志记录
+    kept_paths: list[str] = []
     if old_storage_path:
         p = Path(old_storage_path)
         try:
+            await lock.ensure_held()
             from ..deletion import delete_local_copy
 
             delete_local_copy(p)
+        except LocalDeleteLockLost:
+            logger.error(
+                "delete lock lost; old gallery files kept",
+                extra=log_extra(gallery_id=gallery_id, path=old_storage_path),
+            )
+            kept_paths = [old_storage_path]
         except Exception as io_err:  # noqa: BLE001
             logger.warning(
                 "failed to delete old gallery physical copy",
@@ -264,8 +303,10 @@ async def finalize_gallery_update(row: Any) -> str | None:
                 "gallery_id": gallery_id,
                 "gid": old_gid,
                 "db_removed": True,
-                "deleted_paths": [old_storage_path] if old_storage_path else [],
-                "failed_paths": [],
+                "deleted_paths": (
+                    [old_storage_path] if old_storage_path and not kept_paths else []
+                ),
+                "failed_paths": kept_paths,
             }
         ])
     except Exception as log_err:  # noqa: BLE001

@@ -25,6 +25,7 @@ from ...db.repositories.base import path_hash
 from ...logging import log_extra
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key, parse_spider_info
 from ...storage_paths import is_under_cold, resolve_archive_roots
+from ..deletion import LocalDeleteBusy, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs
 from .pack import (
     ColdAlreadyArchivedError,
@@ -394,34 +395,38 @@ async def _do_archive_locked(
 
     # DB 更新提交成功后，按设置决定是否删除 SSD 源
     if delete_source:
-        if may_delete_copy(dest_path, source_path):
-            try:
-                from ..storage_usage import safe_stat_size, storage_tracker
+        try:
+            async with local_delete_lock():  # spec §13.4
+                if may_delete_copy(dest_path, source_path):
+                    try:
+                        from ..storage_usage import safe_stat_size, storage_tracker
 
-                settings = app_state.settings or get_settings()
-                try:
-                    dl_root = Path(settings.download_root).resolve()
-                    is_dl = source_path.resolve().is_relative_to(dl_root)
-                except (AttributeError, ValueError, TypeError, OSError):
-                    is_dl = False
-                sz = safe_stat_size(source_path) if is_dl else 0
+                        settings = app_state.settings or get_settings()
+                        try:
+                            dl_root = Path(settings.download_root).resolve()
+                            is_dl = source_path.resolve().is_relative_to(dl_root)
+                        except (AttributeError, ValueError, TypeError, OSError):
+                            is_dl = False
+                        sz = safe_stat_size(source_path) if is_dl else 0
 
-                if source_path.is_dir():
-                    shutil.rmtree(source_path, ignore_errors=True)
-                elif source_path.is_file():
-                    source_path.unlink(missing_ok=True)
-                if is_dl and sz > 0 and not source_path.exists():
-                    storage_tracker.record_download_delta(-sz)
-                logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
-            except OSError as exc:
-                logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
-        elif source_path.resolve() != dest_path.resolve():
-            logger.warning(
-                "Refusing to delete SSD source %s after archive: cold copy %s "
-                "cannot be verified to cover it",
-                source_path,
-                dest_path,
-            )
+                        if source_path.is_dir():
+                            shutil.rmtree(source_path, ignore_errors=True)
+                        elif source_path.is_file():
+                            source_path.unlink(missing_ok=True)
+                        if is_dl and sz > 0 and not source_path.exists():
+                            storage_tracker.record_download_delta(-sz)
+                        logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
+                    except OSError as exc:
+                        logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
+                elif source_path.resolve() != dest_path.resolve():
+                    logger.warning(
+                        "Refusing to delete SSD source %s after archive: cold copy %s "
+                        "cannot be verified to cover it",
+                        source_path,
+                        dest_path,
+                    )
+        except LocalDeleteBusy:
+            logger.warning("Delete lock busy; keeping SSD source %s", source_path)
 
     return dest_path
 
@@ -510,6 +515,20 @@ async def purge_archived_sources_internal(
     session_factory: Callable[[], AsyncSession] | None = None,
     tracker: Any | None = None,
     tm: Any | None = None,
+) -> int:
+    """Run the source purge under the delete lock (spec §13.4); skip it when busy."""
+    try:
+        async with local_delete_lock():
+            return await _purge_archived_sources(session_factory, tracker, tm)
+    except LocalDeleteBusy:
+        logger.warning("Delete lock busy; skipping the archived source purge")
+        return 0
+
+
+async def _purge_archived_sources(
+    session_factory: Callable[[], AsyncSession] | None,
+    tracker: Any | None,
+    tm: Any | None,
 ) -> int:
     """Safely scan download_root and library_roots for leftover source dirs of archived galleries.
 
