@@ -30,6 +30,7 @@ from galleryvault.app.routers.series import (
 from galleryvault.app.state import app_state
 from galleryvault.db.models import (
     DuplicateDecision,
+    DuplicateGroup,
     Gallery,
     GalleryUpdate,
     LocalList,
@@ -296,6 +297,36 @@ async def test_duplicate_decisions_follow_the_new_gid() -> None:
         assert after == before | {
             (900, 1003): ("same", "migrated"),
             (1003, 1005): ("distinct", "user"),
+        }
+
+
+@pytest.mark.asyncio
+async def test_a_dismissal_not_imported_yet_follows_the_new_gid() -> None:
+    """docs/specs/dedup-series.md §7.3: a group ignored by old code has no decisions yet."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Unrelated Work {n}" for n in (1, 3)}
+        )
+        async with factory() as session, session.begin():
+            session.add_all(
+                DuplicateGroup(
+                    kind="cross_gid", group_key=key, status="dismissed", member_gids=members
+                )
+                for key, members in (("with", [1001, 1005]), ("without", [2001, 2002]))
+            )
+
+        moved = await _new_version(factory, g[1], 1001, g[3], 1003)
+
+        assert moved["duplicate_decisions"] == 1
+        async with factory() as session:
+            after = {
+                (d.gid_a, d.gid_b): (d.verdict, d.source)
+                for d in await session.scalars(select(DuplicateDecision))
+            }
+        # Only the groups holding the old gid are imported.
+        assert after == {
+            (1001, 1005): ("distinct", "migrated"),
+            (1003, 1005): ("distinct", "migrated"),
         }
 
 

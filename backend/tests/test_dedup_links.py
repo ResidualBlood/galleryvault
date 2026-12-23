@@ -21,6 +21,7 @@ from gallery_dedup import (
     title_tokens,
 )
 from sqlalchemy import delete, select, update
+from test_dedup_fingerprints import Library as GalleryFiles
 from test_series_plan import throwaway_database
 
 from galleryvault.db.models import (
@@ -312,10 +313,23 @@ def by_pair(found) -> dict[tuple[int, int], str]:
 # -- candidates and the whole set --------------------------------------------
 
 
+#: Both directions of the asymmetric sources: a parenthesised title is found by a
+#: main title but not by another parenthesised one, and the side without
+#: checksums may have either gid.
+NOMINATION_CASES = [
+    Book(200, title="Moon Garden Stories"),
+    Book(201, title="Copper Kettle Diaries (Moon Garden Stories)"),
+    Book(202, title="Paper Lantern Atlas (Moon Garden Stories)"),
+    Book(134, pages("k", 10), look=pages("k-unseen", 10), exact=False),
+    Book(135, pages("k", 10)),
+]
+
+
 async def test_the_database_nominates_what_the_package_nominates(library) -> None:
-    await library.fill(clouds=())
-    chains = chains_of(library.books.values())
-    found: set[tuple[int, int]] = set()
+    books = [*BOOKS, *NOMINATION_CASES]
+    await library.fill(books=books, clouds=())
+    chains = chains_of(books)
+    wanted = candidate_pairs(items_of(books))
     async with library.factory() as session:
         repo = DedupLinkRepository(session)
         for gid, gallery_id in library.ids.items():
@@ -325,13 +339,14 @@ async def test_the_database_nominates_what_the_package_nominates(library) -> Non
                 title_lookup=title_tokens(own.title, own.title_jpn, gid).lookup,
                 chain_gids={g for g, root in chains.items() if root == chains.get(gid)} - {gid},
             )
-            found.update((min(gid, row.gid), max(gid, row.gid)) for row in rows)
+            # Each gallery on its own: recomputing one side must find the pair.
+            neighbours = {a + b - gid for a, b in wanted if gid in (a, b)}
+            assert {row.gid for row in rows} == neighbours, gid
 
-    wanted = candidate_pairs(items_of(library.books.values()))
-    assert found == wanted
-    assert (130, 131) in wanted  # by size: one side has no checksums
+    assert (130, 131) in wanted and (134, 135) in wanted  # by size: a side has no checksums
     assert (132, 133) not in wanted  # by size: both have them
     assert (150, 151) in wanted and (180, 181) not in wanted
+    assert {(200, 201), (200, 202)} <= wanted and (201, 202) not in wanted
 
 
 async def test_a_full_computation_matches_the_package_in_memory(library) -> None:
@@ -674,3 +689,98 @@ async def test_recomputing_relations_leaves_the_evidence_timestamp(library) -> N
 
     async with library.factory() as session:
         assert (await session.scalars(stamps)).all() == before
+
+
+# -- recycled and restored, through all three steps --------------------------
+
+TWIN_TITLE = "Glass Harbour Annual"
+TWINS = (10, 11)
+IDENTICAL = [(10, 11, "deletable", "identical")]
+TITLE_ONLY = [(10, 11, "review", "title")]
+
+
+@pytest.fixture
+async def files(tmp_path):
+    async with throwaway_database() as (_, factory):
+        yield GalleryFiles(factory, tmp_path)
+
+
+async def favourite_twins(files) -> int:
+    """Two favourited copies of one work, on disk; returns the row of gid 11."""
+    content = [f"twin{index}" for index in range(8)]
+    ids = [await files.add(gid, content, title=TWIN_TITLE) for gid in TWINS]
+    async with files.factory() as session, session.begin():
+        session.add_all(
+            FavoriteItem(favcat=0, gid=gid, token="t", title=TWIN_TITLE, url="u") for gid in TWINS
+        )
+    return ids[1]
+
+
+async def flag(files, gallery_id: int, **values: bool) -> None:
+    async with files.factory() as session, session.begin():
+        await session.execute(update(Gallery).where(Gallery.id == gallery_id).values(**values))
+
+
+async def relation_steps(factory) -> None:
+    await links.recompute_pending(factory)
+    await links.recompute_cloud(factory)
+
+
+async def whole_round(files) -> None:
+    await files.refresh()
+    await relation_steps(files.factory)
+
+
+async def tiers(factory) -> list[tuple]:
+    columns = (DuplicateLink.gid_a, DuplicateLink.gid_b, DuplicateLink.tier, DuplicateLink.kind)
+    async with factory() as session:
+        stmt = select(*columns).order_by(DuplicateLink.gid_a, DuplicateLink.gid_b)
+        return [tuple(row) for row in await session.execute(stmt)]
+
+
+async def rebuilt(files) -> list[tuple]:
+    async with files.factory() as session, session.begin():
+        await links.mark_all_stale(session)
+    await whole_round(files)
+    return await tiers(files.factory)
+
+
+@pytest.mark.parametrize("state", ["trashed", "expunged"])
+async def test_a_favourite_recycled_mid_round_keeps_its_title_relation(files, state) -> None:
+    copy = await favourite_twins(files)
+    await files.refresh()
+    # Recycled after the fingerprint step: its row is only dropped next round.
+    await flag(files, copy, **{state: True})
+    await relation_steps(files.factory)
+    await whole_round(files)
+
+    assert await tiers(files.factory) == TITLE_ONLY
+    assert await rebuilt(files) == TITLE_ONLY
+
+
+@pytest.mark.parametrize("state", ["trashed", "expunged"])
+async def test_a_favourite_recycled_and_restored_keeps_its_byte_relation(files, state) -> None:
+    copy = await favourite_twins(files)
+    await files.refresh()
+    await flag(files, copy, **{state: True})
+    await relation_steps(files.factory)
+    await flag(files, copy, **{state: False})
+    await whole_round(files)
+
+    assert await tiers(files.factory) == IDENTICAL
+    assert await rebuilt(files) == IDENTICAL
+
+
+@pytest.mark.parametrize("state", ["trashed", "expunged"])
+async def test_recycling_and_restoring_equal_a_full_computation(files, state) -> None:
+    copy = await favourite_twins(files)
+    await whole_round(files)
+    assert await tiers(files.factory) == IDENTICAL
+
+    await flag(files, copy, **{state: True})
+    await whole_round(files)
+    assert await tiers(files.factory) == TITLE_ONLY == await rebuilt(files)
+
+    await flag(files, copy, **{state: False})
+    await whole_round(files)
+    assert await tiers(files.factory) == IDENTICAL == await rebuilt(files)

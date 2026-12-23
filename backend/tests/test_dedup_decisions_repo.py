@@ -125,6 +125,29 @@ async def test_import_handles_a_group_larger_than_one_statement(factory) -> None
     assert set(await decisions(factory)) == set(combinations(members, 2))
 
 
+async def test_an_import_that_fails_half_way_leaves_nothing_and_can_be_retried(
+    factory, monkeypatch
+) -> None:
+    group_id = await group(factory, "big", range(100, 140))  # two statements
+    real, batches = repo._rows, []
+
+    def fail_on_the_second(*args):
+        batches.append(args)
+        if len(batches) == 2:
+            raise RuntimeError("made up failure")
+        return real(*args)
+
+    monkeypatch.setattr(repo, "_rows", fail_on_the_second)
+    with pytest.raises(RuntimeError, match="made up failure"):
+        await run(factory, repo.write_decisions, [(100, 101)], "same")
+
+    assert await decisions(factory) == {}
+    assert await status_of(factory, group_id) == "dismissed"
+    monkeypatch.setattr(repo, "_rows", real)
+    assert await run(factory, repo.import_dismissed_groups) == 780
+    assert await run(factory, repo.import_dismissed_groups) == 0
+
+
 @pytest.mark.parametrize("call", ["write", "revoke"])
 async def test_an_unimported_dismissal_survives_a_decision_inside_its_group(factory, call) -> None:
     # Rows dismissed by old code have no decisions until the next import; deriving

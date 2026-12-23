@@ -41,14 +41,16 @@ def _rows(pairs: Iterable[Pair], verdict: str, source: str) -> list[dict[str, An
     return [{"gid_a": a, "gid_b": b, "verdict": verdict, "source": source} for a, b in pairs]
 
 
-async def _dismissed_pairs(session: AsyncSession) -> list[Pair]:
-    """Every pair of members of every dismissed old group."""
+async def _dismissed_pairs(session: AsyncSession, holding: int | None = None) -> list[Pair]:
+    """Every pair of members of the dismissed old groups (of those holding ``holding``)."""
     stmt = select(DuplicateGroup.member_gids).where(
         DuplicateGroup.kind.in_(_PAIR_KINDS), DuplicateGroup.status == "dismissed"
     )
     pairs: set[Pair] = set()
     for members in (await session.scalars(stmt)).all():
-        pairs.update(combinations(_int_gids(members), 2))
+        gids = _int_gids(members)
+        if holding is None or holding in gids:
+            pairs.update(combinations(gids, 2))
     return sorted(pairs)
 
 
@@ -65,14 +67,14 @@ async def load_decisions(session: AsyncSession) -> dict[Pair, str]:
     return {(a, b): verdict for a, b, verdict in rows}
 
 
-async def import_dismissed_groups(session: AsyncSession) -> int:
+async def import_dismissed_groups(session: AsyncSession, *, holding: int | None = None) -> int:
     """Fill in ``distinct`` for dismissed groups; returns the number of new pairs.
 
     Runs every time rather than once behind a flag: rows dismissed without
     decisions keep appearing (spec §7.3).
     """
     written = 0
-    for chunk in _chunked(await _dismissed_pairs(session)):
+    for chunk in _chunked(await _dismissed_pairs(session, holding)):
         stmt = (
             insert(_D)
             .values(_rows(chunk, DISTINCT, "migrated"))

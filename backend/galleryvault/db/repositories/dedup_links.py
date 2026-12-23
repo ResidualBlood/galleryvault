@@ -58,7 +58,7 @@ def _fingerprinted(gid: Any) -> ColumnElement[bool]:
 
 
 def _cloud_only(gid: Any) -> ColumnElement[bool]:
-    return and_(_favorite(gid), ~_valid_local(gid))
+    return and_(_favorite(gid), ~_valid_local(gid), ~_fingerprinted(gid))
 
 
 def _evidence_columns() -> Any:
@@ -296,10 +296,15 @@ class DedupLinkRepository:
     # -- cloud-only favourites ---------------------------------------------
 
     async def cloud_favorites(self) -> list[tuple[int, str]]:
-        """``(gid, title)`` of favourites without a valid local gallery, by gid."""
+        """``(gid, title)`` of the cloud-only favourites, by gid.
+
+        A gallery recycled since the last fingerprint step is not one yet: its
+        relations belong to the local steps until that row is dropped, and are
+        dropped with it (§5.2, §5.3).
+        """
         stmt = (
             select(FavoriteItem.gid, FavoriteItem.title)
-            .where(~_valid_local(FavoriteItem.gid))
+            .where(~_valid_local(FavoriteItem.gid), ~_fingerprinted(FavoriteItem.gid))
             # One title per gid, whichever categories it is filed under.
             .ext(distinct_on(FavoriteItem.gid))
             .order_by(FavoriteItem.gid, FavoriteItem.favcat)

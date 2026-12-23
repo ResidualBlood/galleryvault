@@ -41,6 +41,7 @@ from ..models import (
     SeriesItemRemoval,
     SeriesTombstone,
 )
+from .dedup_decisions import import_dismissed_groups
 from .galleries_common import _dialect_insert, _session_dialect
 
 logger = logging.getLogger(__name__)
@@ -464,6 +465,8 @@ async def _transfer_gid_records(
             series_tombstones_transfer_stmt(old_gid=old_gid, new_gid=new_gid)
         )
         moved["series_tombstones"] = 1
+    # A group dismissed by old code has no decisions to carry until imported (§7.3).
+    await import_dismissed_groups(session, holding=old_gid)
     decided = select(DuplicateDecision.gid_a).where(_decided_about(old_gid))
     if await session.scalar(decided.limit(1)) is not None:
         await session.execute(
