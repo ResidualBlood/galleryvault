@@ -25,10 +25,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import delete, func, literal, select
+from sqlalchemy import case, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
+    DuplicateDecision,
     Gallery,
     LocalListItem,
     OnlineReadingProgress,
@@ -38,6 +39,7 @@ from ..models import (
     SeriesExclusion,
     SeriesItem,
     SeriesItemRemoval,
+    SeriesTombstone,
 )
 from .galleries_common import _dialect_insert, _session_dialect
 
@@ -225,6 +227,54 @@ def series_removals_transfer_stmt(
     )
 
 
+def series_tombstones_transfer_stmt(*, old_gid: int, new_gid: int) -> Any:
+    """Keep a deleted series deleted when its members get new versions.
+
+    docs/specs/dedup-series.md §6.2.  The old gid stays listed.
+    """
+    return (
+        update(SeriesTombstone)
+        .where(
+            SeriesTombstone.member_gids.contains([old_gid]),
+            ~SeriesTombstone.member_gids.contains([new_gid]),
+        )
+        .values(member_gids=func.array_append(SeriesTombstone.member_gids, new_gid))
+    )
+
+
+def duplicate_decisions_transfer_stmt(
+    session: AsyncSession, *, old_gid: int, new_gid: int
+) -> Any:
+    """Copy what the user decided about the old gid to the new one (§6.1).
+
+    A pair already decided for the new gid keeps its verdict, and the pair of
+    the two versions themselves is skipped.
+    """
+    insert_stmt, greatest = _dialect_insert(session, DuplicateDecision)
+    other = case(
+        (DuplicateDecision.gid_a == old_gid, DuplicateDecision.gid_b),
+        else_=DuplicateDecision.gid_a,
+    )
+    new = literal(new_gid, type_=DuplicateDecision.gid_a.type)
+    ins = insert_stmt.from_select(
+        ["gid_a", "gid_b", "verdict", "source", "decided_at"],
+        select(
+            _least(session, other, new),
+            greatest(other, new),
+            DuplicateDecision.verdict,
+            DuplicateDecision.source,
+            DuplicateDecision.decided_at,
+        ).where(_decided_about(old_gid), other != new_gid),
+    )
+    return ins.on_conflict_do_nothing(
+        index_elements=[DuplicateDecision.gid_a, DuplicateDecision.gid_b]
+    )
+
+
+def _decided_about(gid: int) -> Any:
+    return or_(DuplicateDecision.gid_a == gid, DuplicateDecision.gid_b == gid)
+
+
 def online_progress_merge_stmt(
     session: AsyncSession,
     *,
@@ -370,16 +420,8 @@ async def transfer_user_data(
         )
         moved["series_exclusions"] = 1
 
-    if (
-        old_gid is not None
-        and new_gid is not None
-        and old_gid != new_gid
-        and await session.scalar(_series_removals_query(old_gid).limit(1)) is not None
-    ):
-        await session.execute(
-            series_removals_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
-        )
-        moved["series_item_removals"] = 1
+    if old_gid is not None and new_gid is not None and old_gid != new_gid:
+        moved.update(await _transfer_gid_records(session, old_gid, new_gid))
 
     if page_count_ok and old_gid is not None and new_gid is not None:
         old_online = await session.get(OnlineReadingProgress, old_gid)
@@ -401,6 +443,33 @@ async def transfer_user_data(
                 )
             moved["online_reading_progress"] = 1
 
+    return moved
+
+
+async def _transfer_gid_records(
+    session: AsyncSession, old_gid: int, new_gid: int
+) -> dict[str, int]:
+    """Carry the decisions that are keyed by gid rather than by gallery row."""
+    moved: dict[str, int] = {}
+    if await session.scalar(_series_removals_query(old_gid).limit(1)) is not None:
+        await session.execute(
+            series_removals_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["series_item_removals"] = 1
+    tombstoned = select(SeriesTombstone.id).where(
+        SeriesTombstone.member_gids.contains([old_gid])
+    )
+    if await session.scalar(tombstoned.limit(1)) is not None:
+        await session.execute(
+            series_tombstones_transfer_stmt(old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["series_tombstones"] = 1
+    decided = select(DuplicateDecision.gid_a).where(_decided_about(old_gid))
+    if await session.scalar(decided.limit(1)) is not None:
+        await session.execute(
+            duplicate_decisions_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["duplicate_decisions"] = 1
     return moved
 
 
