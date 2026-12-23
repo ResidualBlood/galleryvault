@@ -40,6 +40,8 @@
   "tag_translation_update_interval_minutes": 720,
   "generate_thumbnails": true,
   "duplicate_policy": "keep_first",
+  "dedup_worker_enabled": false,
+  "dedup_engine": "title",
   "thumbnail_cache_dir": "/cache/thumbs",
   "auth_required": true,
   "auth_hash_configured": true,

@@ -25,6 +25,7 @@ import {
   type LibraryDuplicateCopy,
   type LibraryDuplicateGroup,
 } from "@/api/duplicates";
+import { apiErrorCode, apiErrorDetail, isDeleteBusyError } from "@/api/errors";
 import { useUiStore } from "@/stores/ui";
 import { formatBytes, formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
@@ -42,6 +43,11 @@ type Filter = "all" | "open" | "dismissed";
 const FILTERS: readonly Filter[] = ["all", "open", "dismissed"];
 const PAGE_SIZE = 24;
 
+interface NotContainedCopy {
+  path: string;
+  missing_pages: number;
+}
+
 const groups = ref<LibraryDuplicateGroup[]>([]);
 const loading = ref(true);
 const error = ref("");
@@ -50,6 +56,9 @@ const confirmOpen = ref(false);
 const pending = ref<{ gid: number; path: string; deleteOthers: boolean; title: string } | null>(
   null,
 );
+const notContainedOpen = ref(false);
+const notContainedCopies = ref<NotContainedCopy[]>([]);
+const notContainedTarget = ref<{ gid: number; path: string; title: string } | null>(null);
 let seq = 0;
 
 function first(value: unknown): string {
@@ -116,6 +125,7 @@ const POLICY_KEYS = [
   "manual",
 ] as const;
 const STORAGE_KEYS = ["folder", "ehviewer_dir", "jhentai_dir", "cbz", "cbr", "pdf", "7z"] as const;
+const SUGGESTION_REASONS = ["identical", "contained", "differs", "no_checksums"] as const;
 
 function groupTitle(group: LibraryDuplicateGroup): string {
   const copy = group.copies[0];
@@ -144,6 +154,29 @@ function policyLabel(policy: string | null | undefined): string {
 function storageLabel(storage: string | null | undefined): string {
   if (!storage || !STORAGE_KEYS.includes(storage as (typeof STORAGE_KEYS)[number])) return "";
   return t(`maintenance.duplicates.storage.${storage}`);
+}
+
+function suggestionText(group: LibraryDuplicateGroup): string {
+  const reason = group.suggestion?.reason;
+  if (!reason || !SUGGESTION_REASONS.includes(reason as (typeof SUGGESTION_REASONS)[number])) {
+    return "";
+  }
+  return t(`maintenance.duplicates.library.suggestion.${reason}`);
+}
+
+function suggestionTone(group: LibraryDuplicateGroup): "success" | "warning" | "neutral" {
+  const reason = group.suggestion?.reason;
+  if (reason === "identical" || reason === "contained") return "success";
+  if (reason === "differs") return "warning";
+  return "neutral";
+}
+
+function isSuggestedKeep(group: LibraryDuplicateGroup, copy: LibraryDuplicateCopy): boolean {
+  return Boolean(group.suggestion?.keep_path && group.suggestion.keep_path === copy.path);
+}
+
+function isSuggestedRedundant(group: LibraryDuplicateGroup, copy: LibraryDuplicateCopy): boolean {
+  return Boolean(group.suggestion?.redundant_paths?.includes(copy.path));
 }
 
 function copyOrigin(copy: LibraryDuplicateCopy): string {
@@ -224,12 +257,29 @@ function askKeep(copy: LibraryDuplicateCopy, group: LibraryDuplicateGroup, delet
   confirmOpen.value = true;
 }
 
-async function confirmKeep(): Promise<void> {
-  const target = pending.value;
-  if (!target) return;
-  confirmOpen.value = false;
+function extractNotContainedCopies(cause: unknown): NotContainedCopy[] {
+  const detail = apiErrorDetail(cause);
+  const raw = detail?.copies;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+    .map((entry) => ({
+      path: String(entry.path ?? ""),
+      missing_pages: Number(entry.missing_pages ?? 0),
+    }));
+}
+
+async function runResolve(
+  target: { gid: number; path: string; deleteOthers: boolean; title: string },
+  confirmNotContained = false,
+): Promise<void> {
   try {
-    const result = await resolveLibraryDuplicate(target.gid, target.path, target.deleteOthers);
+    const result = await resolveLibraryDuplicate(
+      target.gid,
+      target.path,
+      target.deleteOthers,
+      confirmNotContained ? { confirmNotContained: true } : undefined,
+    );
     groups.value = result.groups ?? [];
     if (result.failed_paths?.length) {
       ui.error(
@@ -243,10 +293,43 @@ async function confirmKeep(): Promise<void> {
       );
     }
   } catch (cause) {
+    const code = apiErrorCode(cause);
+    if (isDeleteBusyError(cause)) {
+      ui.error(t("common.deleteBusy"));
+      return;
+    }
+    if (code === "keeper_unreadable") {
+      ui.error(t("maintenance.duplicates.library.keeperUnreadable"));
+      return;
+    }
+    if (code === "not_contained" && target.deleteOthers && !confirmNotContained) {
+      notContainedCopies.value = extractNotContainedCopies(cause);
+      notContainedTarget.value = {
+        gid: target.gid,
+        path: target.path,
+        title: target.title,
+      };
+      notContainedOpen.value = true;
+      return;
+    }
     ui.error(cause instanceof Error ? cause.message : String(cause));
-  } finally {
-    pending.value = null;
   }
+}
+
+async function confirmKeep(): Promise<void> {
+  const target = pending.value;
+  if (!target) return;
+  confirmOpen.value = false;
+  pending.value = null;
+  await runResolve(target, false);
+}
+
+async function confirmDeleteNotContained(): Promise<void> {
+  const target = notContainedTarget.value;
+  if (!target) return;
+  notContainedOpen.value = false;
+  notContainedTarget.value = null;
+  await runResolve({ ...target, deleteOthers: true }, true);
 }
 
 async function setStatus(group: LibraryDuplicateGroup, status: "open" | "dismissed"): Promise<void> {
@@ -372,6 +455,14 @@ onMounted(load);
           >
             {{ policyLabel(group.policy) }}
           </DuplicateBadge>
+          <DuplicateBadge
+            v-if="suggestionText(group)"
+            size="sm"
+            :tone="suggestionTone(group)"
+            :data-testid="`duplicates-suggestion-${group.gid}`"
+          >
+            {{ suggestionText(group) }}
+          </DuplicateBadge>
           <DuplicateBadge size="sm" :tone="group.status === 'dismissed' ? 'warning' : 'neutral'">
             {{ statusLabel(group) }}
           </DuplicateBadge>
@@ -402,6 +493,21 @@ onMounted(load);
           :testid="`duplicates-copy-${copy.key}`"
         >
           <template #meta>
+            <DuplicateBadge
+              v-if="isSuggestedKeep(group, copy)"
+              tone="success"
+              icon="check"
+              :data-testid="`duplicates-suggest-keep-${copy.key}`"
+            >
+              {{ t("maintenance.duplicates.library.suggestion.keep") }}
+            </DuplicateBadge>
+            <DuplicateBadge
+              v-else-if="isSuggestedRedundant(group, copy)"
+              tone="warning"
+              :data-testid="`duplicates-suggest-redundant-${copy.key}`"
+            >
+              {{ t("maintenance.duplicates.library.suggestion.redundant") }}
+            </DuplicateBadge>
             <DuplicateBadge v-if="copyOrigin(copy)">{{ copyOrigin(copy) }}</DuplicateBadge>
             <DuplicateBadge v-if="copy.page_count">
               {{ t("maintenance.duplicates.library.pages", { n: copy.page_count }) }}
@@ -454,6 +560,28 @@ onMounted(load);
       @confirm="confirmKeep"
       @cancel="confirmOpen = false; pending = null"
     />
+
+    <ConfirmDialog
+      :open="notContainedOpen"
+      :title="t('maintenance.duplicates.library.notContainedTitle')"
+      :body="t('maintenance.duplicates.library.notContainedBody')"
+      :confirm-label="t('maintenance.duplicates.library.notContainedConfirm')"
+      danger
+      testid="duplicates-not-contained-dialog"
+      @confirm="confirmDeleteNotContained"
+      @cancel="notContainedOpen = false; notContainedTarget = null"
+    >
+      <ul v-if="notContainedCopies.length" class="dup__missing-list">
+        <li v-for="entry in notContainedCopies" :key="entry.path">
+          {{
+            t("maintenance.duplicates.library.notContainedItem", {
+              path: entry.path,
+              n: entry.missing_pages,
+            })
+          }}
+        </li>
+      </ul>
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -484,5 +612,16 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: var(--gv-space-2);
+}
+
+.dup__missing-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gv-space-1);
+  margin: var(--gv-space-2) 0 0;
+  padding-inline-start: var(--gv-space-4);
+  color: var(--gv-color-on-surface);
+  font: var(--gv-type-body-small);
+  word-break: break-all;
 }
 </style>

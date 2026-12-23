@@ -20,7 +20,7 @@ hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`�
 | 本机库 | `/library` | `frontend/src/views/library/LibraryView.vue` | `GET /api/galleries` |
 | 画廊详情 | `/gallery/:id` | `frontend/src/views/gallery/GalleryDetailView.vue` | `GET /api/galleries/{id}` |
 | 阅读器 | `/reader/:id/:page` | `frontend/src/views/reader/ReaderView.vue`（壳 `ReaderShell.vue`） | `GET /api/galleries/{id}/pages/{n}` |
-| 系列 | `/series` | `frontend/src/views/series/SeriesView.vue` | `GET /api/series` |
+| 系列 | `/series` | `frontend/src/views/series/SeriesView.vue` | `GET /api/series`、`GET /api/series/tombstones` |
 | 系列旧锚点 | `/series/:id` | 重定向 `/series`（`parity/waivers.json`） | — |
 | 标签 | `/tags` | `frontend/src/views/tags/TagsView.vue` | `GET /api/tags/search` |
 | 历史 | `/history` | `frontend/src/views/history/local/HistoryView.vue` | `GET /api/history` |
@@ -32,12 +32,12 @@ hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`�
 | 更新 | `/updates` | `frontend/src/views/updates/UpdatesView.vue` | `GET /api/updates` |
 | 更新（已忽略） | `/updates/ignored` | `frontend/src/views/updates/UpdatesIgnoredView.vue` | `GET /api/updates/ignored` |
 | 查重 | `/duplicates`（布局 `duplicates/components/DuplicatesLayout.vue`） | `frontend/src/views/duplicates/DuplicatesView.vue` | `POST /api/scan`、`GET /api/scan`、`GET /api/scan/duplicates` |
-| 跨 GID 重复 | `/duplicates/cross-gid` | `frontend/src/views/duplicates/CrossGidView.vue` | `GET /api/library/duplicates/cross-gid` |
+| 跨 GID 重复 | `/duplicates/cross-gid` | `frontend/src/views/duplicates/CrossGidView.vue` | `GET /api/library/duplicates/cross-gid`、`POST /api/library/duplicates/{decisions,delete}` |
 | 回收站 | `/recycle` | `frontend/src/views/recycle/RecycleView.vue` | `GET /api/galleries/trash`、`GET /api/galleries/expunged` |
 | 完整性 | `/integrity` | `frontend/src/views/integrity/IntegrityView.vue` | `GET /api/galleries/integrity` |
 | 归档 | `/archive` | `frontend/src/views/archive/ArchiveView.vue` | `GET /api/archive`、`GET /api/system/storage` |
 | 日志 | `/logs` | `frontend/src/views/logs/LogsView.vue` | `GET /api/logs`、`GET /api/system/logs` |
-| 设置 | `/settings/:group?` | `frontend/src/views/settings/SettingsView.vue` | `GET` / `POST /api/settings`（13 组，`parity/settings-map.json`） |
+| 设置 | `/settings/:group?` | `frontend/src/views/settings/SettingsView.vue` | `GET` / `POST /api/settings`（13 组，`parity/settings-map.json`）、`GET /api/library/duplicates/engine` |
 | 欢迎（首登向导） | `/welcome` | `frontend/src/views/welcome/WelcomeView.vue` | `GET /api/onboarding/status` |
 | 样张（设计调试） | `/_kit` | `frontend/src/views/kit/KitView.vue` + `kit/sections/*.vue` | 静态（懒加载，不进导航） |
 | 兜底 | `*` | 重定向 `/browse` | — |

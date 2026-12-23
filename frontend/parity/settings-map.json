@@ -322,6 +322,26 @@
           ]
         },
         {
+          "key": "dedup_worker_enabled",
+          "storage": "us",
+          "control": "switch",
+          "default": false,
+          "labelKey": "settings.field.dedup_worker_enabled",
+          "helpKey": "settings.help.field.dedup_worker_enabled"
+        },
+        {
+          "key": "dedup_engine",
+          "storage": "us",
+          "control": "select",
+          "default": "title",
+          "labelKey": "settings.field.dedup_engine",
+          "helpKey": "settings.help.field.dedup_engine",
+          "options": [
+            { "value": "title", "labelKey": "settings.option.dedupEngine.title" },
+            { "value": "content", "labelKey": "settings.option.dedupEngine.content" }
+          ]
+        },
+        {
           "key": "generate_thumbnails",
           "storage": "us",
           "control": "switch",

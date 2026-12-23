@@ -162,7 +162,20 @@
         "prefer_larger": "保留较大",
         "prefer_smaller": "保留较小",
         "manual": "手动处理"
-      }
+      },
+      "suggestion": {
+        "keep": "建议保留",
+        "redundant": "可删副本",
+        "identical": "页面字节完全相同，可安全删其余",
+        "contained": "建议保留本包含其余全部页面，可安全删其余",
+        "differs": "副本内容存在差异，请人工对比后再决定",
+        "no_checksums": "无压缩包校验信息，无法自动给出删除建议"
+      },
+      "notContainedTitle": "所选保留本并未包含全部页面",
+      "notContainedBody": "实时校验发现以下副本含有所选保留本中没有的页面。继续删除将永久丢失这些页面：",
+      "notContainedItem": "{path}（缺 {n} 页）",
+      "notContainedConfirm": "仍要删除",
+      "keeperUnreadable": "所选保留副本无法读取或文件损坏，为保安全已取消删除。"
     },
     "favorites": {
       "eyebrow": "FAVORITES",
@@ -236,6 +249,128 @@
       "missingId": "该组缺少持久化 ID，请刷新后重试。",
       "expandGroup": "展开该组",
       "collapseGroup": "收起该组"
+    },
+    "content": {
+      "subtitleCross": "按页面内容自动分为三类：可删（确认后才删）、版本（仅展示关系）、待确认（逐对判断）。",
+      "subtitleFavorites": "按页面内容比对已收藏的画廊，分为可删、版本、待确认三类。",
+      "tierLabel": "查重级别",
+      "tier": {
+        "deletable": "可删 ({n})",
+        "version": "版本 ({n})",
+        "review": "待确认 ({n})",
+        "deletablePlain": "可删",
+        "versionPlain": "版本",
+        "reviewPlain": "待确认"
+      },
+      "tierDesc": {
+        "deletable": "以下画廊的每一页都完整存在于保留本中（字节校验一致）。删除按钮只出现在这一级，且每次都需要确认。",
+        "version": "同一作品的不同版本（翻译、无修、不同画质，或单话在单行本中），仅展示关系，不提供删除。",
+        "review": "存在部分线索但不确定是否同一作品，请逐对判断。列表已按证据强弱排序。"
+      },
+      "searchPlaceholder": "按标题筛选…",
+      "searchClear": "清除搜索",
+      "staleNotice": "后台仍在更新查重结果，当前列表可能不完整，请稍后刷新查看最新结果。",
+      "recomputeStarted": "已触发全量重算，后台工作进程将逐步更新结果。",
+      "scanStarted": "已预约刷新云端收藏比对，工作进程将在下一轮更新。",
+      "taskRunning": "后台正在计算中，请稍后再试。",
+      "workerDisabled": "后台查重工作进程未开启，请先在设置页启用。",
+      "summaryGroups": "共 {total} 组 · 第 {page} / {pages} 页",
+      "summaryPairs": "共 {total} 对 · 第 {page} / {pages} 页",
+      "emptyTier": {
+        "deletable": "没有可删的重复画廊",
+        "deletableBody": "目前没有被其他画廊按字节完全包含的多余副本。",
+        "version": "没有不同版本关系",
+        "versionBody": "翻译版、无修版、不同画质以及合集包含关系会展示在这里。",
+        "review": "没有待确认的画廊对",
+        "reviewBody": "需要人工判断的疑似重复会按证据强弱逐对列在这里。",
+        "dismissed": "当前分区没有已忽略的项目",
+        "dismissedBody": "在“待处理”里忽略的组或标记为“不是重复”的对会出现在这里。"
+      },
+      "role": {
+        "keeper": "保留本",
+        "redundant": "可删",
+        "whole": "合集 / 包含者",
+        "part": "被包含部分"
+      },
+      "containsHeading": "「{title}」包含以下 {n} 本",
+      "reason": {
+        "identical": "页面字节完全相同",
+        "contained": "全部页面已被保留本包含",
+        "covered": "内容已被保留本完全包含",
+        "near": "同一作品，个别页不同",
+        "near_part": "多数页面在此合集中",
+        "visual_dense": "不同版本（翻译 / 无修 / 画质）",
+        "part_look": "单话在单行本 / 合集中",
+        "parts": "合集包含关系",
+        "chain": "E 站官方版本链",
+        "visual": "外观相似（不同版本）",
+        "visual_part": "部分页面外观匹配",
+        "manual": "已手动标记为同一作品",
+        "size_match": "页面大小吻合",
+        "partial": "部分页面字节相同",
+        "partial_look": "部分页面外观相似",
+        "title": "标题相似（暂无内容证据）"
+      },
+      "evidence": {
+        "sizeMatchRatio": "页面大小吻合（约 {pct}%）",
+        "sharedPages": "共有 {n} 页相同",
+        "sharedPagesRatio": "共有 {n} 页相同（约 {pct}%）",
+        "coverage": "外观覆盖约 {pct}%",
+        "looksMatched": "抽样页相似 {n} 页"
+      },
+      "action": {
+        "deleteOne": "删除此副本",
+        "deleteSelected": "删除所选可删副本 ({n})",
+        "selectRedundant": "选中可删项",
+        "dismissGroup": "忽略该组",
+        "restoreGroup": "恢复该组",
+        "restorePair": "撤销忽略",
+        "notDuplicate": "不是重复 / 都保留",
+        "sameWork": "是同一作品",
+        "goDuplicates": "前往重复副本页"
+      },
+      "decision": {
+        "markedDistinct": "已标记为不是重复，以后不再提示",
+        "markedSame": "已标记为同一作品，已移至「版本」分区",
+        "groupDismissed": "已忽略该组",
+        "groupRestored": "已恢复该组",
+        "pairRestored": "已撤销忽略",
+        "groupChanged": "该组成员刚刚发生变化，已为您重新加载最新列表。",
+        "groupNotFound": "该组已不在列表中，已重新加载。"
+      },
+      "deleteDialog": {
+        "title": "确认删除多余副本",
+        "intro": "请核对以下每一条「将删除」和「将保留」的画廊。删除前服务端会实时校验保留本文件完整性，确保安全后才会删除。",
+        "willDelete": "将删除",
+        "willKeep": "将保留",
+        "removeFavorite": "同时从云端收藏夹移除被删画廊",
+        "confirm": "确认删除 ({n})",
+        "deleting": "校验并删除中…",
+        "deletedOk": "已安全删除 {n} 本多余副本",
+        "timeoutNotice": "删除请求已超时，服务端可能仍在校验或删除，已为您重新拉取最新列表确认结果。",
+        "resultTitle": "删除结果明细",
+        "resultSummary": "成功 {deleted} 本，已拒绝 {rejected} 本，失败 {failed} 本。",
+        "statusDeleted": "已删除",
+        "statusRejected": "已拒绝（未删）",
+        "statusFailed": "失败",
+        "reason": {
+          "gallery_missing": "要删的画廊已不存在或已在回收站中。",
+          "keeper_missing": "保留本已不存在、已回收或文件丢失，未执行删除。",
+          "keeper_unreadable": "保留本打不开或文件校验失败，为保安全已拒绝删除。",
+          "gallery_unreadable": "要删的画廊无法读取页面清单，已拒绝删除。",
+          "no_checksums": "缺少页面字节校验信息（非压缩包或文件夹），已拒绝删除。",
+          "not_contained": "实时校验发现保留本不包含全部页面（缺少 {n} 页），已拒绝删除。",
+          "not_contained_unknown": "实时校验发现保留本不包含要删画廊的全部页面，已拒绝删除。",
+          "has_copies": "该画廊还有同 GID 的其他副本，请先到「重复副本」页处理后再删。",
+          "same_file": "保留本依赖要删的文件（软链、硬链接或目录嵌套），为防止损坏保留本已拒绝删除。",
+          "cloud_failed": "从云端收藏夹移除失败，本地文件未动。",
+          "transfer_failed": "将评分、备注或系列归属转移给保留本时出错，本地文件未删。",
+          "lock_lost": "删除锁连接断开，该条及后续条目已停止删除。",
+          "delete_failed": "复核已通过，但删除本地文件时出错。",
+          "delete_failed_cloud_removed": "云端收藏已移除，但本地文件随后发生变化，本地文件没有删。",
+          "delete_failed_no_paths": "本地文件随后发生变化，本地文件没有删。"
+        }
+      }
     },
     "storage": {
       "folder": "文件夹",

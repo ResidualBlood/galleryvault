@@ -5,12 +5,14 @@ import {
   addSeriesItemsEp,
   createSeriesEp,
   deleteSeriesEp,
+  deleteSeriesTombstoneEp,
   patchSeriesEp,
   rebuildSeriesEp,
   removeSeriesCloudItemsEp,
   removeSeriesItemsEp,
   seriesCloudCandidatesEp,
   seriesEp,
+  seriesTombstonesEp,
 } from "./library";
 
 export interface SeriesTag {
@@ -32,6 +34,7 @@ export interface SeriesMember {
   category?: string | null;
   page_count?: number;
   cover_url?: string | null;
+  source?: "auto" | "manual" | string | null;
   tags?: SeriesTag[];
 }
 
@@ -108,14 +111,45 @@ export function renameSeries(
   return request<SeriesGroup>(withId(patchSeriesEp, id), { body: { name }, signal });
 }
 
-export function deleteSeries(id: number, signal?: AbortSignal): Promise<{ deleted?: boolean }> {
-  return request<{ deleted?: boolean }>(withId(deleteSeriesEp, id), { signal });
+export interface SeriesTombstone {
+  id: number;
+  match_key: string;
+  member_gids: number[];
+  deleted_at: string;
 }
 
-export function rebuildSeries(
+export interface DeleteSeriesResult {
+  deleted?: boolean;
+  tombstoned?: boolean;
+}
+
+export interface RebuildSeriesResult {
+  created?: number;
+  merged?: number;
+  kept_manual?: number;
+  skipped_tombstoned?: number;
+  blocked_by_author?: number;
+}
+
+export function deleteSeries(id: number, signal?: AbortSignal): Promise<DeleteSeriesResult> {
+  return request<DeleteSeriesResult>(withId(deleteSeriesEp, id), { signal });
+}
+
+export function rebuildSeries(signal?: AbortSignal): Promise<RebuildSeriesResult> {
+  return request<RebuildSeriesResult>(rebuildSeriesEp, { signal });
+}
+
+export function fetchSeriesTombstones(signal?: AbortSignal): Promise<SeriesTombstone[]> {
+  return request<SeriesTombstone[]>(seriesTombstonesEp, { signal });
+}
+
+export function revokeSeriesTombstone(
+  id: number,
   signal?: AbortSignal,
-): Promise<{ created?: number; merged?: number }> {
-  return request<{ created?: number; merged?: number }>(rebuildSeriesEp, { signal });
+): Promise<{ deleted: boolean; id: number }> {
+  return request<{ deleted: boolean; id: number }>(withId(deleteSeriesTombstoneEp, id), {
+    signal,
+  });
 }
 
 export async function fetchSeriesCloudCandidates(

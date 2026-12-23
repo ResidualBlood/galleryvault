@@ -40,6 +40,7 @@ import {
 } from "../../../src/api/archive";
 import { changePasswordEp, onboardingStatusEp, sessionEp } from "../../../src/api/auth";
 import { checkAllFavoritesEp, favoriteCategoriesEp } from "../../../src/api/favorites";
+import { dedupEngineEp, dedupVerifyEp } from "../../../src/api/duplicates";
 import { galleriesEp } from "../../../src/api/galleries";
 
 export interface MockRequest {
@@ -103,6 +104,8 @@ const BASE_SETTINGS: Record<string, unknown> = {
   tag_translation_update_interval_minutes: 720,
   generate_thumbnails: true,
   duplicate_policy: "keep_first",
+  dedup_worker_enabled: false,
+  dedup_engine: "title",
   thumbnail_cache_dir: "/cache/thumbs",
   auth_required: true,
   auth_hash_configured: true,
@@ -302,6 +305,45 @@ export async function mockSettingsBackend(
     }
     if (path === generateThumbsEp.path) {
       await json(route, 200, { queued: 3 });
+      return;
+    }
+    if (path === dedupEngineEp.path && method === "GET") {
+      await json(route, 200, {
+        engine: settings.dedup_engine === "content" ? "content" : "title",
+        worker_enabled: Boolean(settings.dedup_worker_enabled),
+        ready: false,
+        blockers: settings.dedup_worker_enabled ? ["verify_missing"] : ["worker_disabled"],
+        progress: {
+          galleries: 120,
+          fingerprints: 120,
+          fingerprints_stale: 0,
+          links_stale: 0,
+          errors: 0,
+          errors_retrying: 0,
+          look_complete: 118,
+          running: false,
+        },
+        nomination: {
+          author_block_limit: 1000,
+          skipped_galleries: 0,
+          skipped_authors: [],
+        },
+        verify: {
+          status: "none",
+          completed_at: null,
+          deletable_checked: 0,
+          deletable_failed: 0,
+          dismissed_groups: 0,
+          dismissed_pairs_missing: 0,
+          links: { deletable: 0, version: 0, review: 0 },
+          by_kind: {},
+        },
+        imported: true,
+      });
+      return;
+    }
+    if (path === dedupVerifyEp.path && method === "POST") {
+      await json(route, 202, { started: true });
       return;
     }
     if (path === testTelegramEp.path) {

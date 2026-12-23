@@ -162,7 +162,20 @@
         "prefer_larger": "Keep the larger",
         "prefer_smaller": "Keep the smaller",
         "manual": "Resolve manually"
-      }
+      },
+      "suggestion": {
+        "keep": "Recommended to keep",
+        "redundant": "Redundant copy",
+        "identical": "Byte-identical copies; safe to delete the others",
+        "contained": "Recommended copy contains every page; safe to delete the others",
+        "differs": "Copies differ in content; review manually before deleting",
+        "no_checksums": "No archive checksums available for an automatic suggestion"
+      },
+      "notContainedTitle": "Selected copy does not contain every page",
+      "notContainedBody": "Live verification found pages in the following copy(ies) that are missing from the copy you chose to keep. Deleting them will lose those pages:",
+      "notContainedItem": "{path} ({n} missing page(s))",
+      "notContainedConfirm": "Delete anyway",
+      "keeperUnreadable": "The copy you chose to keep could not be read or failed verification; nothing was deleted."
     },
     "favorites": {
       "eyebrow": "FAVORITES",
@@ -236,6 +249,128 @@
       "missingId": "This group has no persisted id; refresh and try again.",
       "expandGroup": "Expand group",
       "collapseGroup": "Collapse group"
+    },
+    "content": {
+      "subtitleCross": "Grouped by page content into three tiers: Deletable (confirmed before deleting), Versions (relations only), and To review (pair by pair).",
+      "subtitleFavorites": "Favorited galleries compared by page content across Deletable, Versions, and To review.",
+      "tierLabel": "Duplicate tier",
+      "tier": {
+        "deletable": "Deletable ({n})",
+        "version": "Versions ({n})",
+        "review": "To review ({n})",
+        "deletablePlain": "Deletable",
+        "versionPlain": "Versions",
+        "reviewPlain": "To review"
+      },
+      "tierDesc": {
+        "deletable": "Every page of these galleries exists byte-for-byte in the keeper. Delete buttons appear only here and always ask for confirmation.",
+        "version": "Different editions of the same work (translations, uncensored, quality, or chapters inside a tankobon). Shown for reference only, with no delete buttons.",
+        "review": "Partial clues that need your judgment, shown pair by pair in order of evidence strength."
+      },
+      "searchPlaceholder": "Filter by title…",
+      "searchClear": "Clear search",
+      "staleNotice": "Duplicate results are still updating in the background; this list may be incomplete. Refresh shortly for the latest data.",
+      "recomputeStarted": "Full recompute queued; the background worker will refresh results gradually.",
+      "scanStarted": "Cloud favourite comparison queued for the next worker cycle.",
+      "taskRunning": "A background computation is already running; try again shortly.",
+      "workerDisabled": "The duplicate worker is disabled. Enable it in Settings first.",
+      "summaryGroups": "{total} group(s) · Page {page} / {pages}",
+      "summaryPairs": "{total} pair(s) · Page {page} / {pages}",
+      "emptyTier": {
+        "deletable": "No deletable duplicates",
+        "deletableBody": "No gallery is currently byte-contained inside another.",
+        "version": "No version groups",
+        "versionBody": "Translations, uncensored editions, quality variants, and collections containing chapters appear here.",
+        "review": "No pairs to review",
+        "reviewBody": "Pairs needing your judgment appear here ordered by evidence strength.",
+        "dismissed": "No dismissed items in this tier",
+        "dismissedBody": "Groups you dismissed or pairs marked as not duplicate appear here."
+      },
+      "role": {
+        "keeper": "Keep",
+        "redundant": "Redundant",
+        "whole": "Collection / Whole",
+        "part": "Included part"
+      },
+      "containsHeading": "“{title}” contains the following {n} work(s)",
+      "reason": {
+        "identical": "Byte-identical pages",
+        "contained": "All pages contained in keeper",
+        "covered": "Fully contained in keeper",
+        "near": "Same work, a few pages differ",
+        "near_part": "Most pages are inside this collection",
+        "visual_dense": "Different edition (translation / uncensored / quality)",
+        "part_look": "Chapter inside collection / tankobon",
+        "parts": "Collection containment",
+        "chain": "Official E-Hentai version chain",
+        "visual": "Visually similar edition",
+        "visual_part": "Visual match inside collection",
+        "manual": "Manually marked as same work",
+        "size_match": "Page sizes match",
+        "partial": "Some pages match by bytes",
+        "partial_look": "Some pages look similar",
+        "title": "Similar title (no content evidence yet)"
+      },
+      "evidence": {
+        "sizeMatchRatio": "Page sizes match (~{pct}%)",
+        "sharedPages": "{n} shared pages",
+        "sharedPagesRatio": "{n} shared pages (~{pct}%)",
+        "coverage": "Visual coverage ~{pct}%",
+        "looksMatched": "{n} sampled pages match"
+      },
+      "action": {
+        "deleteOne": "Delete copy",
+        "deleteSelected": "Delete selected ({n})",
+        "selectRedundant": "Select redundant",
+        "dismissGroup": "Dismiss group",
+        "restoreGroup": "Restore group",
+        "restorePair": "Undo ignore",
+        "notDuplicate": "Not duplicate / keep both",
+        "sameWork": "Same work",
+        "goDuplicates": "Open Duplicate copies"
+      },
+      "decision": {
+        "markedDistinct": "Marked as not duplicate; will not be suggested again",
+        "markedSame": "Marked as same work and moved to Versions",
+        "groupDismissed": "Group dismissed",
+        "groupRestored": "Group restored",
+        "pairRestored": "Ignore undone",
+        "groupChanged": "This group changed before your action was saved. Reloaded the latest list.",
+        "groupNotFound": "This group is no longer in the list. Reloaded."
+      },
+      "deleteDialog": {
+        "title": "Confirm deleting redundant copies",
+        "intro": "Check each gallery to delete and the copy to keep. The server verifies the keeper's files live before deleting anything.",
+        "willDelete": "Will delete",
+        "willKeep": "Will keep",
+        "removeFavorite": "Also remove deleted galleries from cloud favourites",
+        "confirm": "Confirm delete ({n})",
+        "deleting": "Verifying and deleting…",
+        "deletedOk": "Safely deleted {n} redundant gallery(ies)",
+        "timeoutNotice": "The delete request timed out. The server may still be finishing; reloading the list to check the latest state.",
+        "resultTitle": "Deletion results",
+        "resultSummary": "Deleted {deleted}, rejected {rejected}, failed {failed}.",
+        "statusDeleted": "Deleted",
+        "statusRejected": "Rejected (kept)",
+        "statusFailed": "Failed",
+        "reason": {
+          "gallery_missing": "The gallery to delete is already gone or in the recycle bin.",
+          "keeper_missing": "The keeper is missing, trashed, or its file was not found. Nothing was deleted.",
+          "keeper_unreadable": "The keeper could not be opened or failed verification. Deletion was rejected.",
+          "gallery_unreadable": "Could not read the page list of the gallery to delete. Deletion was rejected.",
+          "no_checksums": "Page checksums are unavailable (not an archive or folder). Deletion was rejected.",
+          "not_contained": "Live check found the keeper does not contain every page ({n} page(s) missing). Deletion was rejected.",
+          "not_contained_unknown": "Live check found the keeper does not contain every page. Deletion was rejected.",
+          "has_copies": "This gid still has other same-GID copies. Resolve them on Duplicate copies first.",
+          "same_file": "The keeper depends on the file to delete (symlink, hardlink, or nested directory). Deletion was rejected to protect the keeper.",
+          "cloud_failed": "Removing from cloud favourites failed; local files were untouched.",
+          "transfer_failed": "Transferring rating, note, or series membership to the keeper failed; local files were not deleted.",
+          "lock_lost": "The deletion lock connection was lost; this and remaining items were stopped.",
+          "delete_failed": "Verification passed, but deleting the local files failed.",
+          "delete_failed_cloud_removed": "Cloud favourite was removed, but the local file changed afterward; local files were not deleted.",
+          "delete_failed_no_paths": "The local file changed afterward; local files were not deleted."
+        }
+      }
     },
     "storage": {
       "folder": "Folder",
