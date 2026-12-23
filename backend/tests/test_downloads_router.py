@@ -231,7 +231,7 @@ async def test_download_repository_list_page_archive_fallback():
 
     class FakeResult:
         def all(self):
-            return [(task, "Test Title", None, 77)]
+            return [(task, "Test Title", None, 77, 123456)]
 
     class FakeSession:
         async def scalar(self, stmt):
@@ -248,6 +248,8 @@ async def test_download_repository_list_page_archive_fallback():
     assert items[0].archive_fallback is True
     assert items[0]["gallery_id"] == 77
     assert items[0].gallery_id == 77
+    assert items[0]["size_bytes"] == 123456
+    assert items[0].size_bytes == 123456
 
 
 @pytest.mark.asyncio
@@ -486,6 +488,7 @@ async def test_downloads_router_retry_all_empty(monkeypatch):
 @pytest.mark.asyncio
 async def test_downloads_router_retry_all_scoped_statuses(monkeypatch):
     from fastapi import HTTPException
+
     from galleryvault.app.schemas import DownloadRetryAllRequest
 
     seen_statuses: list[list[str] | None] = []

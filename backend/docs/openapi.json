@@ -2082,6 +2082,23 @@
       "post": {
         "summary": "Retry All Downloads",
         "operationId": "retry_all_downloads_api_downloads_retry_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DownloadRetryAllRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2091,6 +2108,16 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Retry All Downloads Api Downloads Retry All Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2558,6 +2585,7 @@
     "/api/system/storage": {
       "get": {
         "summary": "System Storage",
+        "description": "Thin wrapper over ``services.storage_usage.system_storage``.",
         "operationId": "system_storage_api_system_storage_get",
         "responses": {
           "200": {
@@ -3539,6 +3567,7 @@
     "/api/favorites/sync-categories": {
       "post": {
         "summary": "Sync Favorite Categories",
+        "description": "Thin wrapper over ``services.favorites.sync_favorite_categories``.",
         "operationId": "sync_favorite_categories_api_favorites_sync_categories_post",
         "responses": {
           "200": {
@@ -3838,7 +3867,7 @@
     "/api/quota": {
       "get": {
         "summary": "Get Quota",
-        "description": "Cached GP balance + Image Limits (low-frequency, 30 min TTL).",
+        "description": "Cached GP balance + Image Limits (thin wrapper over ``services.quota``).",
         "operationId": "get_quota_api_quota_get",
         "responses": {
           "200": {
@@ -3916,6 +3945,7 @@
     "/api/logs/{task}/cancel": {
       "post": {
         "summary": "Cancel Background Task",
+        "description": "Thin wrapper over ``services.tasks.cancel_background_task``.",
         "operationId": "cancel_background_task_api_logs__task__cancel_post",
         "parameters": [
           {
@@ -6603,6 +6633,26 @@
         "type": "object",
         "title": "DownloadRequest"
       },
+      "DownloadRetryAllRequest": {
+        "properties": {
+          "statuses": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statuses"
+          }
+        },
+        "type": "object",
+        "title": "DownloadRetryAllRequest"
+      },
       "DownloadSelectedRequest": {
         "properties": {
           "gids": {
@@ -6634,6 +6684,57 @@
           "gids"
         ],
         "title": "DownloadSelectedRequest"
+      },
+      "DownloadStatusCounts": {
+        "properties": {
+          "all": {
+            "type": "integer",
+            "title": "All",
+            "default": 0
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending",
+            "default": 0
+          },
+          "downloading": {
+            "type": "integer",
+            "title": "Downloading",
+            "default": 0
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed",
+            "default": 0
+          },
+          "success": {
+            "type": "integer",
+            "title": "Success",
+            "default": 0
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "default": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled",
+            "default": 0
+          },
+          "ingesting": {
+            "type": "integer",
+            "title": "Ingesting",
+            "default": 0
+          },
+          "ingest_failed": {
+            "type": "integer",
+            "title": "Ingest Failed",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "DownloadStatusCounts"
       },
       "DuplicateIgnoreRequest": {
         "properties": {
@@ -9465,6 +9566,9 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DownloadStatusCounts"
           }
         },
         "type": "object",
@@ -9609,6 +9713,17 @@
             ],
             "title": "Archive Error"
           },
+          "ingest_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Status"
+          },
           "speed": {
             "anyOf": [
               {
@@ -9631,16 +9746,40 @@
             ],
             "title": "Eta Seconds"
           },
-          "ingest_status": {
+          "retry_at": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "date-time"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Ingest Status"
+            "title": "Retry At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
           }
         },
         "type": "object",
