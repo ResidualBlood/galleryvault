@@ -231,6 +231,17 @@ export function mergeUniqueById(existing: GalleryItem[], incoming: GalleryItem[]
   return merged;
 }
 
+/** Convert a 0-based reading progress index to a 1-based page number, clamped to total pages. */
+export function displayPageNumber(
+  current: number | null | undefined,
+  total: number | null | undefined,
+): number {
+  const pages = Math.max(0, Math.trunc(Number(total) || 0));
+  const index = Math.max(0, Math.trunc(Number(current) || 0));
+  if (pages <= 0) return index + 1;
+  return Math.min(index + 1, pages);
+}
+
 export function progressPercent(current: number | null | undefined, total: number | null | undefined): number {
   const pages = Number(total) || 0;
   const page = Math.max(0, Number(current) || 0);

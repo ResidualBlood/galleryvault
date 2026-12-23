@@ -24,7 +24,7 @@ import { type TagLike, type TagMenuEvent } from "@/components/tags/tag-utils";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import Icon from "@/components/icons/Icon.vue";
 import Sheet from "@/components/ui/Sheet.vue";
-import { formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
 import type { GalleryItem } from "@/api/library";
 
 ensureCollectionMessages();
@@ -139,7 +139,7 @@ const progress = computed(() => {
   const current = props.item.reading_progress ?? 0;
   if (current <= 0 || props.item.page_count <= 0) return null;
   return {
-    current,
+    current: displayPageNumber(current, props.item.page_count),
     total: props.item.page_count,
     percent: progressPercent(current, props.item.page_count),
   };

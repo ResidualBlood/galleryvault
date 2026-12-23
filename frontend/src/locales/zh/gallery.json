@@ -6,6 +6,7 @@
   "retry": "重试",
   "read": "阅读",
   "continueReading": "继续阅读",
+  "continueReadingAt": "继续阅读 (P.{page})",
   "restart": "从头阅读",
   "coverAlt": "{title} 封面",
   "coverMissing": "暂无封面",

@@ -7,6 +7,7 @@ import {
   computeColumnCount,
   computeColumnWidth,
   computeRowHeight,
+  displayPageNumber,
   MAX_INFINITE_ERRORS,
   mergeUniqueById,
   normalizeQuery,
@@ -122,6 +123,11 @@ describe("list helpers", () => {
   });
 
   it("calculates reading progress and formats sizes", () => {
+    expect(displayPageNumber(0, 100)).toBe(1);
+    expect(displayPageNumber(3, 10)).toBe(4);
+    expect(displayPageNumber(10, 10)).toBe(10);
+    expect(displayPageNumber(15, 10)).toBe(10);
+    expect(displayPageNumber(0, 0)).toBe(1);
     expect(progressPercent(0, 100)).toBe(1);
     expect(progressPercent(49, 100)).toBe(50);
     expect(progressPercent(-1, 0)).toBe(0);

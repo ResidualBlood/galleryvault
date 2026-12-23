@@ -111,7 +111,7 @@ describe("GalleryDetailView", () => {
     expect(wrapper.findAll('[data-testid="thumb"]').length).toBeGreaterThan(0);
 
     const next = wrapper.get('[data-testid="continue-reading"]');
-    expect(next.text()).toBe("继续阅读");
+    expect(next.text()).toBe("继续阅读 (P.4)");
     await next.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/reader/7/3");

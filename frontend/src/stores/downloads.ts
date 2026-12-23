@@ -4,6 +4,8 @@ import { fetchOnlineStatus } from "@/api/eh";
 import {
   createDownload,
   fetchDownloads,
+  fetchPauseState,
+  setPauseState,
   type DownloadQuality,
   type DownloadTask,
 } from "@/api/downloads";
@@ -135,6 +137,9 @@ export const useDownloadsStore = defineStore("downloads", () => {
   const watched = ref<number[]>([]);
   const watchCounts = new Map<number, number>();
   const polling = ref(false);
+  const paused = ref(false);
+  const pauseBusy = ref(false);
+  const pauseLoaded = ref(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let refreshPromise: Promise<void> | null = null;
   let refreshSoonScheduled = false;
@@ -371,6 +376,35 @@ export const useDownloadsStore = defineStore("downloads", () => {
     }
   }
 
+  function setPausedState(value: boolean): void {
+    paused.value = Boolean(value);
+    pauseLoaded.value = true;
+  }
+
+  async function loadPause(): Promise<boolean> {
+    const next = await fetchPauseState();
+    paused.value = next;
+    pauseLoaded.value = true;
+    return next;
+  }
+
+  async function setGlobalPaused(next: boolean): Promise<boolean> {
+    if (pauseBusy.value) return paused.value;
+    pauseBusy.value = true;
+    try {
+      const result = await setPauseState(next);
+      paused.value = result;
+      pauseLoaded.value = true;
+      return result;
+    } finally {
+      pauseBusy.value = false;
+    }
+  }
+
+  async function togglePause(): Promise<boolean> {
+    return setGlobalPaused(!paused.value);
+  }
+
   function stop(): void {
     clearTimer();
     unbindVisibility();
@@ -381,6 +415,9 @@ export const useDownloadsStore = defineStore("downloads", () => {
     entries,
     watched,
     polling,
+    paused,
+    pauseBusy,
+    pauseLoaded,
     ensure,
     applySeed,
     get,
@@ -391,6 +428,10 @@ export const useDownloadsStore = defineStore("downloads", () => {
     watch,
     unwatch,
     enqueue,
+    setPausedState,
+    loadPause,
+    setGlobalPaused,
+    togglePause,
     stop,
   };
 });

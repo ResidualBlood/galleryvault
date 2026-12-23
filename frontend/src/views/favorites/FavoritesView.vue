@@ -184,11 +184,39 @@ async function save(): Promise<void> {
   }
 }
 
+async function refreshNamesPreservingEdits(): Promise<void> {
+  const categories = await fetchFavoriteCategories();
+  if (!folders.value.length) {
+    folders.value = categories.map(toEditable);
+    return;
+  }
+  const incomingByCat = new Map(categories.map((item) => [item.favcat, item]));
+  const seen = new Set<number>();
+  folders.value = folders.value.map((existing) => {
+    const incoming = incomingByCat.get(existing.favcat);
+    seen.add(existing.favcat);
+    if (!incoming) return existing;
+    return {
+      ...existing,
+      name: incoming.name,
+      cloud_count: incoming.cloud_count ?? existing.cloud_count,
+      local_count: incoming.local_count ?? existing.local_count,
+      cloud_size: incoming.cloud_size ?? existing.cloud_size,
+      local_size: incoming.local_size ?? existing.local_size,
+    };
+  });
+  for (const item of categories) {
+    if (!seen.has(item.favcat)) {
+      folders.value.push(toEditable(item));
+    }
+  }
+}
+
 async function syncNames(): Promise<void> {
   try {
     await syncFavoriteCategoryNames();
     ui.success(t("favorites.page.syncStarted"));
-    await loadFolders();
+    await refreshNamesPreservingEdits();
   } catch (error) {
     ui.error(error instanceof Error ? error.message : t("legacy.error"));
   }
@@ -472,7 +500,7 @@ onBeforeUnmount(stopPolling);
 
 .favcats__row {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) 120px 180px 88px 190px 170px 140px;
+  grid-template-columns: minmax(160px, 1.5fr) 92px 144px 64px 136px 128px 104px;
   align-items: center;
   gap: var(--gv-space-3);
   padding: var(--gv-space-2) var(--gv-space-3);
@@ -586,7 +614,7 @@ onBeforeUnmount(stopPolling);
   font: var(--gv-type-body-small);
 }
 
-@media (max-width: 839px) {
+@media (max-width: 959px) {
   .favcats__table {
     border: 0;
     background: transparent;

@@ -21,6 +21,7 @@ import Toolbar from "@/components/ui/Toolbar.vue";
 import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
 import GalleryThumb from "@/views/updates/components/GalleryThumb.vue";
 import { PAGE_SIZES, clampPageSize } from "@/stores/library";
+import { useDownloadsStore } from "@/stores/downloads";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 import {
@@ -29,11 +30,9 @@ import {
   createDownloadsBatch,
   deleteDownloadTask,
   fetchDownloads,
-  fetchPauseState,
   fetchQuota,
   retryAllDownloads,
   retryDownload,
-  setPauseState,
   type DownloadQuality,
   type DownloadStatus,
   type DownloadTask,
@@ -60,6 +59,7 @@ ensureMaintenanceMessages();
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const downloads = useDownloadsStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 
@@ -99,8 +99,8 @@ const loading = ref(true);
 const error = ref("");
 const filter = ref<DownloadStatus | "all">("all");
 const selected = ref<number[]>([]);
-const paused = ref(false);
-const pauseBusy = ref(false);
+const paused = computed(() => downloads.paused);
+const pauseBusy = computed(() => downloads.pauseBusy);
 const quota = ref<QuotaInfo | null>(null);
 const quotaError = ref("");
 const urls = ref("");
@@ -397,7 +397,7 @@ async function loadQuota(): Promise<void> {
 
 async function loadPause(): Promise<void> {
   try {
-    paused.value = await fetchPauseState();
+    await downloads.loadPause();
   } catch {
     /* keep the previous state */
   }
@@ -405,17 +405,14 @@ async function loadPause(): Promise<void> {
 
 async function togglePause(): Promise<void> {
   if (pauseBusy.value) return;
-  pauseBusy.value = true;
   try {
-    paused.value = await setPauseState(!paused.value);
+    await downloads.togglePause();
   } catch (cause) {
     ui.error(
       cause instanceof Error && cause.message
         ? cause.message
         : t("downloads.page.pauseFailed"),
     );
-  } finally {
-    pauseBusy.value = false;
   }
 }
 

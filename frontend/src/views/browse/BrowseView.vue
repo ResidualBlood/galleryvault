@@ -37,7 +37,7 @@ import {
   type HistoryItem,
   type TagSuggestion,
 } from "@/api/library";
-import { progressPercent, useLibraryStore } from "@/stores/library";
+import { displayPageNumber, progressPercent, useLibraryStore } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
@@ -122,6 +122,11 @@ function historyTitle(item: HistoryItem): string {
 
 function historyProgress(item: HistoryItem): number {
   return progressPercent(item.current_page, item.total_pages);
+}
+
+function historyPageText(item: HistoryItem): string {
+  const page = displayPageNumber(item.current_page, item.total_pages);
+  return item.total_pages > 0 ? `P.${page} / ${item.total_pages}` : `P.${page}`;
 }
 
 function thumbFor(item: HistoryItem): string {
@@ -238,7 +243,7 @@ onBeforeUnmount(() => {
             {{ historyTitle(item) }}
           </RouterLink>
           <div class="continue-card__meta">
-            <span>{{ historyProgress(item) }}%</span>
+            <span>{{ historyPageText(item) }} · {{ historyProgress(item) }}%</span>
             <RouterLink
               class="continue-card__read"
               :to="{ name: 'reader', params: { id: item.gallery_id, page: item.current_page } }"

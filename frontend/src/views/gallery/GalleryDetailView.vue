@@ -22,6 +22,7 @@ import TagGroups from "@/components/gallery/TagGroups.vue";
 import ThumbGrid from "@/components/gallery/ThumbGrid.vue";
 import { useTagNavigation } from "@/components/tags/useTagNavigation";
 import { useViewRequest } from "@/composables/useViewRequest";
+import { displayPageNumber } from "@/stores/library";
 import { useUiStore } from "@/stores/ui";
 import {
   categoryKey,
@@ -98,6 +99,10 @@ const continuePage = computed(() => {
   if (!hasProgress.value) return 0;
   return Math.min(progress.value?.current_page ?? 0, Math.max(0, pageCount.value - 1));
 });
+
+const continueDisplayPage = computed(() =>
+  displayPageNumber(continuePage.value, pageCount.value),
+);
 
 const postedLabel = computed(() =>
   formatPosted(gallery.value?.posted_at, locale.value === "zh" ? "zh-CN" : "en-US"),
@@ -269,7 +274,11 @@ onBeforeUnmount(() => {
     <template #actions>
       <template v-if="gallery">
         <Button data-testid="continue-reading" variant="filled" @click="continueReading">
-          {{ hasProgress ? t("gallery.continueReading") : t("gallery.read") }}
+          {{
+            hasProgress
+              ? t("gallery.continueReadingAt", { page: continueDisplayPage })
+              : t("gallery.read")
+          }}
         </Button>
         <Button
           v-if="hasProgress"

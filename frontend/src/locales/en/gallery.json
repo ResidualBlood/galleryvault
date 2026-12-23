@@ -6,6 +6,7 @@
   "retry": "Retry",
   "read": "Read",
   "continueReading": "Continue reading",
+  "continueReadingAt": "Continue reading (P.{page})",
   "restart": "Read from start",
   "coverAlt": "Cover of {title}",
   "coverMissing": "No cover",

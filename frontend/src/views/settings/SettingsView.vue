@@ -52,6 +52,7 @@ import { resetAppSettingsCache } from "@/composables/useAppSettings";
 import { fetchPause, purgeArchivedSources, setPaused } from "@/api/system";
 import { ApiError } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
+import { useDownloadsStore } from "@/stores/downloads";
 import { useUiStore } from "@/stores/ui";
 import type { IconName } from "@/components/icons/registry";
 import type { SettingTone } from "./types";
@@ -81,6 +82,7 @@ const { t, locale } = useI18n();
 const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
+const downloads = useDownloadsStore();
 const ui = useUiStore();
 
 const search = ref("");
@@ -351,6 +353,7 @@ async function load(): Promise<void> {
     try {
       const pause = await fetchPause();
       data.global_paused = pause.paused;
+      downloads.setPausedState(pause.paused);
     } catch {
       data.global_paused = false;
     }
@@ -425,6 +428,7 @@ async function togglePause(next: boolean): Promise<void> {
   try {
     const result = await setPaused(next);
     draft.global_paused = result.paused;
+    downloads.setPausedState(result.paused);
     baselines.value = {
       ...baselines.value,
       download: { ...(baselines.value.download ?? {}), global_paused: result.paused },

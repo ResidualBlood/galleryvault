@@ -171,7 +171,7 @@
   "dlUpdatedCount": "{count} switched to newer version",
   "downloading": "downloading",
   "downloadLogs": "Export Log",
-  "downloadMissing": "Download missing items",
+  "downloadMissing": "Backfill covers & metadata",
   "downloadMissingStarted": "Backfilling covers & tags…",
   "downloadRoot": "Download root",
   "downloadRootHint": "Download directory: newly downloaded ExHentai galleries are stored here and scanned automatically.",
