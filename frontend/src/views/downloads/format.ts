@@ -110,6 +110,9 @@ export function taskPercent(currentPage?: number | null, totalPages?: number | n
   return Math.max(0, Math.min(100, Math.round((current / totalPages) * 100)));
 }
 
+// Written by the backend (services/cold/orchestrate.py ADOPT_REFUSED).
+export const ARCHIVE_PACK_DIFFERS = "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份";
+
 export function errorSummary(message?: string | null): string {
   if (!message) return "";
   const lower = message.toLowerCase();

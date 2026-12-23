@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from galleryvault.app.state import app_state
+from galleryvault.services.cold.pack import ColdDestinationExistsError
 from galleryvault.services.cold_archive import (
     _check_physically_archived,
     archive_one,
@@ -34,7 +35,7 @@ def _write_cbz(path: Path, page_count: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
         for idx in range(page_count):
-            zf.writestr(f"{idx + 1:04d}.jpg", b"cold")
+            zf.writestr(f"{idx + 1:04d}.jpg", b"page")
         zf.writestr("ComicInfo.xml", b"<xml/>")
 
 
@@ -160,14 +161,11 @@ async def test_archive_one_refuses_stale_single_page_cbz(tmp_path: Path, monkeyp
         async def commit(self) -> None:
             pass
 
-    result = await archive_one(
-        61,
-        cold_root=cold_root,
-        delete_source=True,
-        session_factory=lambda: FakeSession(),
-    )
+    with pytest.raises(ColdDestinationExistsError):
+        await archive_one(
+            61, cold_root=cold_root, delete_source=True, session_factory=lambda: FakeSession()
+        )
 
-    assert result is None
     # The only source survives and DB still points at it.
     assert source.exists()
     assert (source / "03.jpg").exists()

@@ -129,6 +129,10 @@ async def reconcile_storage_tier(
     return counts
 
 
+# Shown to the user as the download's archive_error; the downloads page matches
+# this text to translate it (frontend views/downloads/format.ts).
+ADOPT_REFUSED = "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份"
+
 _gallery_locks: dict[int, asyncio.Lock] = {}
 _gallery_locks_guard = asyncio.Lock()
 
@@ -263,13 +267,12 @@ async def _do_archive_locked(
             rating=gallery_rating,
             file_count=gallery_file_count,
             file_size=gallery_file_size or gallery_storage_size,
-            delete_source=False,
         )
     except ColdAlreadyArchivedError as exc:
         logger.info("Skipping gallery %s: %s", gallery_id, exc)
         return None
     except ColdDestinationExistsError as exc:
-        if exc.dest_path and may_delete_copy(exc.dest_path, source_path):
+        if exc.dest_path and await asyncio.to_thread(may_delete_copy, exc.dest_path, source_path):
             logger.info(
                 "Adopting existing cold destination for gallery %s: %s",
                 gallery_id,
@@ -284,7 +287,7 @@ async def _do_archive_locked(
                 exc.dest_path,
                 source_path,
             )
-            return None
+            raise ColdDestinationExistsError(ADOPT_REFUSED, dest_path=exc.dest_path) from exc
         else:
             logger.info("Skipping gallery %s: %s", gallery_id, exc)
             return None
@@ -397,7 +400,7 @@ async def _do_archive_locked(
     if delete_source:
         try:
             async with local_delete_lock():  # spec §13.4
-                if may_delete_copy(dest_path, source_path):
+                if await asyncio.to_thread(may_delete_copy, dest_path, source_path):
                     try:
                         from ..storage_usage import safe_stat_size, storage_tracker
 
@@ -441,7 +444,8 @@ async def archive_one(
 ) -> Path | None:
     """Archive a single gallery to cold storage with writer lock and per-gid lock.
 
-    Returns destination path on success, or None if skipped/unavailable.
+    Returns destination path on success, or None if skipped/unavailable. Raises
+    ColdDestinationExistsError when an older pack there does not cover the source.
     """
     settings = app_state.settings or get_settings()
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
@@ -634,9 +638,9 @@ async def _purge_archived_sources(
                 if is_under_cold(cur_dir, cold_roots):
                     continue
 
-                # Clean leftover .log and .nomedia waste files
+                # Clean leftover .nomedia waste files
                 for fname in filenames:
-                    if fname.lower().endswith(".log") or fname.lower() == ".nomedia":
+                    if fname.lower() == ".nomedia":
                         waste_file = cur_dir / fname
                         try:
                             waste_file.unlink(missing_ok=True)

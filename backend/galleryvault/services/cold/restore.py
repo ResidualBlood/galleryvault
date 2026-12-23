@@ -226,7 +226,7 @@ async def _do_unarchive_locked(
     partial = target.parent / f"{target.name}.partial"
     try:
         page_names = await asyncio.to_thread(_extract_cold_pack, cold_path, partial)
-        expected_pages = _count_source_image_pages(cold_path)
+        expected_pages = await asyncio.to_thread(_count_source_image_pages, cold_path)
         if expected_pages is not None and len(page_names) != expected_pages:
             raise ColdStorageError(
                 f"Extracted page count {len(page_names)} != cold pack {expected_pages}"
@@ -310,7 +310,7 @@ async def _do_unarchive_locked(
     # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
         async with local_delete_lock():  # spec §13.4
-            _remove_cold_pack(cold_path, target)
+            await asyncio.to_thread(_remove_cold_pack, cold_path, target)
     except LocalDeleteBusy:
         logger.warning("Delete lock busy; keeping cold pack %s after unarchive", cold_path)
     except OSError as exc:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import zipfile
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,15 @@ from ...scanners.ehviewer import (
     strip_gid_prefix,
 )
 from ...storage_paths import is_under_cold
-from ._util import _IGNORED_NAMES, ZIP_STORED, logger, page_archive_name
+from ._util import (
+    _IGNORED_NAMES,
+    ZIP_STORED,
+    _file_sig,
+    _is_page_name,
+    _read_copy,
+    logger,
+    page_archive_name,
+)
 from .paths import build_comic_info_xml, build_galleryvault_json, compute_cold_path
 
 _GID_STEM = re.compile(r"^(\d+)(?:-(.*))?$")
@@ -212,7 +221,6 @@ def cold_pack_gallery(
     file_size: int | None = None,
     max_cbz_bytes: int = COLD_ARCHIVE_MAX_CBZ_BYTES,
     max_cbz_pages: int = COLD_ARCHIVE_MAX_CBZ_PAGES,
-    delete_source: bool = False,
 ) -> Path:
     """Pack a gallery to cold storage.
 
@@ -224,7 +232,7 @@ def cold_pack_gallery(
     - Contents only: 0001.ext... + ComicInfo.xml + .galleryvault.json.
     - Forbidden: cover.jpg, .ehviewer, JHenTai metadata.
     - Writes to {dest}.partial before atomic rename; on error, deletes partial, keeps source.
-    - If delete_source=True and packing succeeds, deletes SSD source.
+    - The partial must hold every source page; the source is never deleted here.
     """
     src = Path(source).resolve()
     if not src.exists():
@@ -272,10 +280,7 @@ def cold_pack_gallery(
             members = [
                 info
                 for info in zf.infolist()
-                if not info.is_dir()
-                and not Path(info.filename).name.startswith(".")
-                and Path(info.filename).name.lower() not in _IGNORED_NAMES
-                and Path(info.filename).suffix.lower() in IMAGE_EXTENSIONS
+                if not info.is_dir() and _is_page_name(info.filename)
             ]
             members.sort(key=lambda m: natural_key(Path(m.filename).name))
             if not members:
@@ -298,6 +303,9 @@ def cold_pack_gallery(
         title=res_title,
         stable=res_stable,
     )
+
+    if dest.resolve().is_relative_to(src):
+        raise ColdStorageError(f"Cold storage {c_root} is inside the source {src}")
 
     if dest.exists():
         raise ColdDestinationExistsError(
@@ -376,6 +384,17 @@ def cold_pack_gallery(
             (partial_path / "ComicInfo.xml").write_bytes(comic_xml_bytes)
             (partial_path / ".galleryvault.json").write_bytes(gv_json_bytes)
 
+        written = _read_copy(partial_path) or {}
+        held = Counter(sig for name, sig in written.items() if _is_page_name(name))
+        if is_source_cbz:
+            expected = Counter((m.file_size, m.CRC) for m in members)
+        else:
+            expected = Counter(_file_sig(p) for p in page_files)
+        if not held or expected - held:
+            raise ColdStorageError(
+                f"Cold pack holds {sum(held.values())} of {page_count} source pages: {src}"
+            )
+
         # Atomic commit to final location
         partial_path.replace(dest)
 
@@ -386,15 +405,5 @@ def cold_pack_gallery(
         elif partial_path.exists():
             partial_path.unlink(missing_ok=True)
         raise
-
-    # Only delete source if packing succeeded and explicitly requested
-    if delete_source:
-        try:
-            if src.is_dir():
-                shutil.rmtree(src, ignore_errors=True)
-            elif src.is_file():
-                src.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("Failed to delete source after successful archive: %s", src)
 
     return dest

@@ -5,6 +5,7 @@
     "near": "Image limit {current}/{limit} — nearing the cap",
     "unavailable": "Unavailable"
   },
+  "archivePackDiffers": "Cold storage already holds a different copy. Scan the library, then pick which one to keep on the Duplicates page.",
   "poll": {
     "hidden": "Refresh pauses while this page is hidden"
   },

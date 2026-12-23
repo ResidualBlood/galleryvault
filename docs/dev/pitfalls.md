@@ -40,4 +40,4 @@
 
 - **扫描根离线不得整库 expunge**：扫描根离线/不可读/本次未扫到候选时跳过「扫描失踪」标记，否则会把整库误移回收站（`docs/wiki/Library.md`「扫描库」）。
 - **删除/清理的路径边界**：删除文件与清理副本时绝对路径必须落在扫描根或归档根（`archive_roots`/`archive_root`/`cold_storage_root`）内，用 `Path.resolve()` 校验，防路径遍历；目标就是扫描根本身时拒绝（`docs/wiki/Manage.md`）。
-- **冷归档删源需冷包覆盖源**：冷端生成完好 CBZ 且冷包页数覆盖源后才删热目录，否则拒删记日志。
+- **冷归档删源需冷包覆盖源**：按页面（大小、CRC）比对，不比页数；源里有未打进冷包且本项目无法再生的内容（附加文件、ComicInfo 备注、子目录图片、JHenTai metadata 等）或页面内容与冷包不一致时，保留源并记日志。唯一关口 `services/cold/verify.may_delete_copy`。

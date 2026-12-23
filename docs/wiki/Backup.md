@@ -43,7 +43,7 @@ GalleryVault 支持通过分层冷存储降低热盘占用。冷存储数据卷�
 
 ### 1. 多根目录配置与容量负载均衡 (archive_roots)
 - 冷存储多盘挂载、`archive_roots` 路径配置、基于 `statvfs` 的动态容量均衡规则以及安全清理操作，详见 [部署指南 → 冷热分层存储、多盘挂载与归档规则](Deployment#2-冷热分层存储多盘挂载与归档规则)。
-- 执行安全反向清理（`POST /api/system/purge-archived-sources`）时，系统会自动跳过处于活跃下载状态的任务，确认冷存储完整后清理散图源目录。
+- 执行安全反向清理（`POST /api/system/purge-archived-sources`）时，系统会自动跳过处于活跃下载状态的任务，确认冷存储完整后清理散图源目录。源里有冷包没有的内容时保留。
 
 ### 2. 英文固定命名规范 (gid-gallery.title.cbz)
 - 冷归档统一采用官方英文/罗马音标题命名，以保障在跨操作系统及文件共享协议（SMB / NFS / WebDAV / rsync）传输时的兼容性。
