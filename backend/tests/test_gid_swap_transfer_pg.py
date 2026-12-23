@@ -16,12 +16,18 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_series_plan import (
     add_galleries,
     call,
+    favourite,
     members,
     snapshot,
     throwaway_database,
 )
 
-from galleryvault.app.routers.series import delete_series, list_series_tombstones
+from galleryvault.app.routers.series import (
+    SeriesCloudItemsRequest,
+    delete_series,
+    list_series_tombstones,
+    remove_series_cloud_items,
+)
 from galleryvault.app.state import app_state
 from galleryvault.config import get_settings
 from galleryvault.db.models import (
@@ -323,3 +329,32 @@ async def test_duplicate_decisions_follow_the_new_gid() -> None:
             (900, 1003): ("same", "migrated"),
             (1003, 1005): ("distinct", "user"),
         }
+
+
+@pytest.mark.asyncio
+async def test_a_cloud_removal_follows_the_new_gid() -> None:
+    """docs/specs/dedup-series.md §6.2: removed in the cloud, downloaded, updated."""
+    async with throwaway_database() as (_, factory):
+        titles = {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        g = await add_galleries(factory, titles)
+        await favourite(factory, 2001)
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        await call(
+            factory,
+            remove_series_cloud_items,
+            series_id,
+            SeriesCloudItemsRequest(gids=[2001]),
+        )
+
+        downloaded = (await add_galleries(factory, {3: "[Alpha] Quiet Harbor 3"}))[3]
+        async with factory() as session, session.begin():
+            (await session.get(Gallery, downloaded)).gid = 2001
+        newer = (await add_galleries(factory, {4: "[Alpha] Quiet Harbor 3"}))[4]
+        moved = await _new_version(factory, downloaded, 2001, newer, 1004)
+        assert moved["series_item_removals"] == 1
+        await rebuild_series_groups(factory)
+
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(
+            g.values()
+        )

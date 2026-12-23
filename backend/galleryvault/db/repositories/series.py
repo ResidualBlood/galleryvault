@@ -15,6 +15,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..models import (
@@ -41,6 +42,32 @@ if TYPE_CHECKING:
 
 #: rows per multi-row insert (asyncpg allows 32767 bind parameters)
 _INSERT_CHUNK = 5000
+
+
+def _held_cloud() -> Any:
+    """A cloud member placed by hand, on a row joined with its series."""
+    return or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None))
+
+
+def _placeable() -> tuple[Any, ...]:
+    """Conditions on ``Gallery`` for a rebuild to be allowed to place it."""
+    in_hand_made = exists().where(
+        SeriesItem.gallery_id == Gallery.id,
+        SeriesItem.series_id == Series.id,
+        Series.match_key.is_(None),
+    )
+    # A cloud member of a hand-made series becomes its local member.
+    listed_by_hand = exists().where(
+        SeriesCloudItem.gid == Gallery.gid,
+        SeriesCloudItem.series_id == Series.id,
+        Series.match_key.is_(None),
+    )
+    return (
+        Gallery.trashed.is_(False),
+        ~exists().where(SeriesExclusion.gallery_id == Gallery.id),
+        ~in_hand_made,
+        ~listed_by_hand,
+    )
 
 
 class SeriesRepository(BaseRepository[Series]):
@@ -439,6 +466,22 @@ class SeriesRepository(BaseRepository[Series]):
                 )
                 .on_conflict_do_nothing(index_elements=["series_id", "gid"])
             )
+            # Nothing to key the record on: exclude the gallery row itself.
+            excluded = await self.session.scalars(
+                pg_insert(SeriesExclusion)
+                .from_select(
+                    ["gallery_id"],
+                    select(Gallery.id).where(
+                        Gallery.id.in_(removed), Gallery.gid.is_(None)
+                    ),
+                )
+                .on_conflict_do_nothing(index_elements=["gallery_id"])
+                .returning(SeriesExclusion.gallery_id)
+            )
+            if excluded.all():
+                # The exclusion does not name the series, so the series row has
+                # to say it was touched, or a rebuild may drop it (§6.2).
+                row.name_manual = True
         await self.session.flush()
         return len(removed)
 
@@ -473,8 +516,11 @@ class SeriesRepository(BaseRepository[Series]):
         ).all()
         return {(series_id, gid) for series_id, gid in rows}
 
-    async def add_tombstone(self, series: Series) -> None:
-        """Remember a deleted automatic series; call before deleting the row."""
+    async def add_tombstone(self, series: Series) -> bool:
+        """Remember a deleted automatic series; call before deleting the row.
+
+        A tombstone is matched by gid, so without any there is nothing to store.
+        """
         local = (
             select(Gallery.gid)
             .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
@@ -482,10 +528,13 @@ class SeriesRepository(BaseRepository[Series]):
         )
         cloud = select(SeriesCloudItem.gid).where(SeriesCloudItem.series_id == series.id)
         gids = (await self.session.scalars(local.union(cloud))).all()
+        if not gids:
+            return False
         self.session.add(
             SeriesTombstone(match_key=series.match_key, member_gids=sorted(gids))
         )
         await self.session.flush()
+        return True
 
     async def list_tombstones(self) -> list[SeriesTombstone]:
         return list(
@@ -598,7 +647,10 @@ class SeriesRepository(BaseRepository[Series]):
                     & Gallery.expunged.is_not(True),
                 )
                 .outerjoin(SeriesItem, SeriesItem.gallery_id == Gallery.id)
-                .where(or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None)))
+                .where(_held_cloud())
+                .with_for_update(
+                    read=True, key_share=True, skip_locked=True, of=Gallery
+                )
                 .order_by(SeriesCloudItem.gid, SeriesCloudItem.series_id, Gallery.id)
             )
         ).all()
@@ -638,37 +690,49 @@ class SeriesRepository(BaseRepository[Series]):
         return len(converted)
 
     async def get_rebuild_candidate_galleries(self) -> list[Gallery]:
-        """Fetch candidates for series rebuild: unassigned or in auto series,
-
-        excluding manual series members and exclusions via left anti-joins.
-        """
-        manual_subq = (
-            select(SeriesItem.gallery_id.label("gallery_id"))
-            .join(Series, Series.id == SeriesItem.series_id)
-            .where(Series.match_key.is_(None))
-            .distinct()
-            .subquery()
-        )
-
-        stmt = (
-            select(Gallery)
-            .outerjoin(manual_subq, manual_subq.c.gallery_id == Gallery.id)
-            .outerjoin(SeriesExclusion, SeriesExclusion.gallery_id == Gallery.id)
-            .outerjoin(SeriesItem, SeriesItem.gallery_id == Gallery.id)
-            .outerjoin(Series, Series.id == SeriesItem.series_id)
-            .where(
-                Gallery.trashed.is_(False),
-                manual_subq.c.gallery_id.is_(None),
-                SeriesExclusion.gallery_id.is_(None),
-                or_(
-                    SeriesItem.gallery_id.is_(None),
-                    Series.match_key.is_not(None),
-                ),
-            )
-            .distinct()
-            .order_by(Gallery.id.asc())
-        )
+        """Galleries a rebuild may place: unassigned or in automatic series."""
+        stmt = select(Gallery).where(*_placeable()).order_by(Gallery.id.asc())
         return list((await self.session.scalars(stmt)).all())
+
+    async def get_placeable_gallery_ids(self, gallery_ids: list[int]) -> set[int]:
+        """Which of these may still be placed, asked again under the lock."""
+        found: set[int] = set()
+        for start in range(0, len(gallery_ids), _INSERT_CHUNK):
+            found.update(
+                await self.session.scalars(
+                    select(Gallery.id).where(
+                        Gallery.id.in_(gallery_ids[start : start + _INSERT_CHUNK]),
+                        *_placeable(),
+                    )
+                )
+            )
+        return found
+
+    async def lock_galleries(self, gallery_ids: list[int]) -> set[int]:
+        """Hold these galleries against deletion until commit; return those held.
+
+        One being deleted right now is skipped: its delete holds the row and is
+        waiting for our table lock, so writing it would deadlock both.
+        """
+        held: set[int] = set()
+        for start in range(0, len(gallery_ids), _INSERT_CHUNK):
+            held.update(
+                await self.session.scalars(
+                    select(Gallery.id)
+                    .where(Gallery.id.in_(gallery_ids[start : start + _INSERT_CHUNK]))
+                    .with_for_update(read=True, key_share=True, skip_locked=True)
+                )
+            )
+        return held
+
+    async def get_held_cloud_gids(self) -> set[int]:
+        """Cloud gids that belong to one series by hand (§6.2)."""
+        rows = await self.session.scalars(
+            select(SeriesCloudItem.gid)
+            .join(Series, Series.id == SeriesCloudItem.series_id)
+            .where(_held_cloud())
+        )
+        return set(rows)
 
     async def lock_for_rebuild(self) -> None:
         """Make series edits wait until the rebuild commits; reads go on."""
@@ -714,16 +778,34 @@ class SeriesRepository(BaseRepository[Series]):
         return {match_key: series_id for match_key, series_id in result.all()}
 
     async def insert_items(self, rows: list[dict[str, Any]]) -> None:
-        for start in range(0, len(rows), _INSERT_CHUNK):
-            await self.session.execute(
-                insert(SeriesItem).values(rows[start : start + _INSERT_CHUNK])
-            )
+        await self._insert_arrays(SeriesItem, rows)
 
     async def insert_cloud_items(self, rows: list[dict[str, Any]]) -> None:
-        for start in range(0, len(rows), _INSERT_CHUNK):
-            await self.session.execute(
-                insert(SeriesCloudItem).values(rows[start : start + _INSERT_CHUNK])
+        await self._insert_arrays(SeriesCloudItem, rows)
+
+    async def _insert_arrays(self, model: Any, rows: list[dict[str, Any]]) -> None:
+        """Insert rows as one array per column.
+
+        The statement is the same for any number of rows, so nothing has to be
+        compiled for thousands of values while series edits wait.
+        """
+        if not rows:
+            return
+        table = model.__table__
+        names = list(rows[0])
+        await self.session.execute(
+            insert(model).from_select(
+                names,
+                select(
+                    *(
+                        func.unnest(
+                            literal([row[name] for row in rows], ARRAY(table.c[name].type))
+                        )
+                        for name in names
+                    )
+                ),
             )
+        )
 
     async def get_cloud_candidates(
         self, series_id: int, q: str | None = None, limit: int = 50
@@ -915,7 +997,7 @@ class SeriesRepository(BaseRepository[Series]):
                 .where(
                     SeriesCloudItem.gid == FavoriteItem.gid,
                     SeriesCloudItem.series_id == Series.id,
-                    or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None)),
+                    _held_cloud(),
                 ),
             )
             .order_by(FavoriteItem.gid.asc())

@@ -428,17 +428,8 @@ def cluster_series(
     for keys in blocks.values():
         candidate_pairs.update(combinations(keys, 2))
 
-    # 打分与并查集连边
     uf = UnionFind(by_key)
-    blocked = set()
-    for u, v in candidate_pairs:
-        if not calculate_series_score(by_key[u], by_key[v])[1]:
-            continue
-        if authors_conflict(by_key[u], by_key[v]):
-            blocked.add(frozenset((u, v)))
-            continue
-        uf.union(u, v)
-
+    blocked = _join(uf, by_key, candidate_pairs)
     _attach_versions(feats, uf, version_pairs)
 
     clusters: dict[str, list[GalleryFeatures]] = defaultdict(list)
@@ -446,7 +437,51 @@ def cluster_series(
         clusters[uf.find(feat.key)].append(feat)
     grouped = [members for members in clusters.values() if len(members) >= 2]
     grouped.sort(key=lambda members: _order(members[0]))
-    return grouped, len(blocked)
+    return grouped, blocked
+
+
+def _join(
+    uf: UnionFind,
+    by_key: Mapping[str, GalleryFeatures],
+    candidate_pairs: Iterable[tuple[str, str]],
+) -> int:
+    """Join scoring edges into clusters that never mix conflicting authors.
+
+    The gate holds for whole clusters, not just the two ends of an edge, so a
+    gallery without authors cannot bridge two authors (§3.6 rule 1).  Edges
+    between authored galleries go first, then those from an authorless gallery
+    to an authored one, so it goes where its own strongest match leads; edges
+    among the authorless come last.  Ties are settled by gallery order.
+    Returns the number of edges refused.
+    """
+    #: cluster root -> one member per distinct set of authors and circles
+    authored: dict[str, dict[tuple, GalleryFeatures]] = {
+        key: {(frozenset(f.artists), frozenset(f.groups)): f} if f.artists else {}
+        for key, f in by_key.items()
+    }
+    edges = []
+    for u, v in candidate_pairs:
+        a, b = by_key[u], by_key[v]
+        score, can_edge = calculate_series_score(a, b)
+        if can_edge:
+            authorless = (not a.artists) + (not b.artists)
+            edges.append((authorless, -score, _order(a), _order(b), u, v))
+
+    refused = 0
+    for *_, u, v in sorted(edges):
+        ru, rv = uf.find(u), uf.find(v)
+        if ru == rv:
+            continue
+        if any(
+            authors_conflict(a, b)
+            for a in authored[ru].values()
+            for b in authored[rv].values()
+        ):
+            refused += 1
+            continue
+        uf.union(ru, rv)
+        authored[uf.find(ru)] = authored[ru] | authored[rv]
+    return refused
 
 
 def _attach_versions(
@@ -590,10 +625,6 @@ def plan_series(
     ]
     keys = [compute_cluster_match_key(members) for members in clusters]
 
-    def overlap(i: int, s: StoredSeries) -> int:
-        # Cloud members are matched by gid so a downloaded one still counts.
-        return len(local[i].keys() & auto[s.id]) + len(gids[i] & s.cloud)
-
     #: cluster index -> series id
     target: dict[int, int] = {}
     taken: set[int] = set()
@@ -603,13 +634,19 @@ def plan_series(
             target[i] = series_id
             taken.add(series_id)
 
-    overlaps = sorted(
-        (-count, s.id, i)
-        for i in range(len(clusters))
-        for s in stored
-        if (count := overlap(i, s))
-    )
-    for _, series_id, i in overlaps:
+    # Cloud members are matched by gid so a downloaded one still counts.  Indexed
+    # by member: this runs while series edits wait.
+    auto_home = {g: series_id for series_id, ids in auto.items() for g in ids}
+    cloud_home: dict[int, list[int]] = defaultdict(list)
+    for s in stored:
+        for gid in s.cloud:
+            cloud_home[gid].append(s.id)
+    overlaps = []
+    for i in range(len(clusters)):
+        shared = Counter(auto_home[g] for g in local[i] if g in auto_home)
+        shared.update(sid for gid in gids[i] for sid in cloud_home.get(gid, ()))
+        overlaps.extend((-count, series_id, i) for series_id, count in shared.items())
+    for _, series_id, i in sorted(overlaps):
         claim(i, series_id)
 
     #: series the user renamed, added to or removed from are never dropped
@@ -623,17 +660,20 @@ def plan_series(
     }
     plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
     skipped: set[int] = set()
+    # A touched series that still has members of its own is not handed an
+    # unrelated namesake, which would push those members out.
+    namesakes: dict[str, list[int]] = defaultdict(list)
+    for s in stored:
+        if not (s.id in touched and (auto[s.id] or s.cloud)):
+            namesakes[s.match_key].append(s.id)
     for i in range(len(clusters)):
         if i in target:
             continue
         if _tombstoned(keys[i], gids[i], decisions.tombstones):
             skipped.add(i)
             continue
-        for s in stored:
-            # A touched series that still has members of its own is not handed
-            # an unrelated namesake, which would push those members out.
-            if s.match_key == keys[i] and not (s.id in touched and (auto[s.id] or s.cloud)):
-                claim(i, s.id)
+        for series_id in namesakes.get(keys[i], ()):
+            claim(i, series_id)
     plan.skipped_tombstoned = len(skipped)
     cluster_of = {series_id: i for i, series_id in target.items()}
 
@@ -741,9 +781,10 @@ async def rebuild_series_groups(
 ) -> dict[str, int]:
     """Rebuild the automatic series (docs/specs/dedup-series.md §3.6, §6.2).
 
-    Reads and writes share one transaction: a failure leaves the old series as
-    they were.  Series editing waits for it, so no edit is overwritten by a
-    plan computed before the edit.
+    The library is read and clustered first, without a lock.  Series, members
+    and decisions are then read and written in one transaction that series
+    edits and gallery deletions wait for, so no edit is overwritten and a
+    failure leaves the old series as they were.
     """
     if session_factory is None:
         from ..app.state import app_state
@@ -758,6 +799,16 @@ async def rebuild_series_groups(
     try:
         async with session_factory() as session:
             repo = SeriesRepository(session)
+            features = await _load_features(repo)
+            version_pairs = await repo.get_version_pairs()
+            by_hand = _hand_added(await _load_auto_series(repo), features)
+        # Hand-added members stay where they are and take no part in clustering:
+        # they are not scored, joined or named from (§6.2).
+        features = [f for f in features if f.local_id not in by_hand]
+        clusters, blocked = cluster_series(features, version_pairs)
+
+        async with session_factory() as session:
+            repo = SeriesRepository(session)
             await repo.lock_for_rebuild()
             await repo.convert_downloaded_cloud_members()
             stored = await _load_auto_series(repo)
@@ -768,13 +819,9 @@ async def rebuild_series_groups(
                     for t in await repo.list_tombstones()
                 ],
             )
-            features = await _load_features(repo)
-            clusters, blocked = cluster_series(features, await repo.get_version_pairs())
-            local_by_gid = {
-                f.gid: f.local_id
-                for f in features
-                if f.local_id is not None and f.gid is not None
-            }
+            clusters, local_by_gid = await _drop_outdated(
+                repo, features, clusters, stored
+            )
             plan = plan_series(clusters, stored, decisions, local_by_gid)
             created, merged = await _apply_plan(repo, plan, [s.id for s in stored])
             await session.commit()
@@ -797,6 +844,62 @@ async def rebuild_series_groups(
             extra={"error": type(exc).__name__, "detail": str(exc)},
         )
         raise
+
+
+def _hand_added(
+    stored: list[StoredSeries], features: list[GalleryFeatures]
+) -> set[int]:
+    """Library galleries the user added to an automatic series.
+
+    A hand-added cloud member that has since been downloaded counts: the rebuild
+    turns it into a local member only later, under the lock (§6.2).
+    """
+    ids = {g for s in stored for g, source in s.members.items() if source == "manual"}
+    gids = {gid for s in stored for gid in s.manual_cloud}
+    return ids | {f.local_id for f in features if f.gid in gids and f.local_id}
+
+
+async def _drop_outdated(
+    repo: SeriesRepository,
+    features: list[GalleryFeatures],
+    clusters: list[list[GalleryFeatures]],
+    stored: list[StoredSeries],
+) -> tuple[list[list[GalleryFeatures]], dict[int, int]]:
+    """Take out what was deleted or placed by hand since the library was read.
+
+    Also narrows the stored members to galleries that are still there, and the
+    stored cloud members to favourites and library galleries.  Returns the
+    clusters and the library gallery of each gid stored as a cloud member.
+    """
+    listed = {gid for s in stored for gid in s.cloud}
+    found = {
+        f.gid: f.local_id
+        for f in features
+        if f.local_id is not None and f.gid in listed
+    }
+    clustered = {f.local_id for c in clusters for f in c if f.local_id is not None}
+    held = await repo.lock_galleries(
+        sorted(clustered | set(found.values()) | {g for s in stored for g in s.members})
+    )
+    placeable = await repo.get_placeable_gallery_ids(
+        sorted(held & (clustered | set(found.values())))
+    )
+    held_cloud = await repo.get_held_cloud_gids()
+    local_by_gid = {gid: local for gid, local in found.items() if local in placeable}
+    cloud_only = {f.gid for f in features if f.local_id is None}
+    for series in stored:
+        series.members = {g: src for g, src in series.members.items() if g in held}
+        # One no longer favourited would otherwise linger as a bare gid.
+        series.cloud &= cloud_only | local_by_gid.keys()
+    kept = [
+        [
+            f
+            for f in members
+            if (f.local_id in placeable if f.local_id is not None else f.gid not in held_cloud)
+        ]
+        for members in clusters
+    ]
+    return [members for members in kept if len(members) >= 2], local_by_gid
 
 
 async def _load_auto_series(repo: SeriesRepository) -> list[StoredSeries]:

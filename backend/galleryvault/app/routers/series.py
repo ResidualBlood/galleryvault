@@ -343,9 +343,9 @@ async def delete_series(
         repo, _, s = await _resolve_repos(session, uow)
         async with safe_transaction(s):
             row = await repo.get(series_id)
-            tombstoned = row is not None and row.match_key is not None
-            if tombstoned:
-                await repo.add_tombstone(row)
+            tombstoned = False
+            if row is not None and row.match_key is not None:
+                tombstoned = await repo.add_tombstone(row)
             ok = await repo.delete_series(series_id)
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
