@@ -21,7 +21,7 @@ dependencies = [
   "py7zr>=1.1.4,<2",
   "pypdf>=7.4.2,<8",
   "ehviewer-parser>=0.1.0",
-  "gallery-dedup>=0.2.0",
+  "gallery-dedup>=0.3.0",
 ]
 
 [project.optional-dependencies]
