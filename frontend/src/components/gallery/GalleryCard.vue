@@ -687,6 +687,26 @@ onBeforeUnmount(clearPress);
   color: var(--gv-color-reader-on-surface);
 }
 
+/* Keep neutral quickbar glyphs high-contrast on the dark frosted scrim in both
+   themes while preserving active/semantic tones and popout menu text colours. */
+.gallery-card__quickbar :deep(.fav__heart:not(.fav__heart--active)),
+.gallery-card__quickbar :deep(.dl__main:not(.dl__main--busy) .dl__icon),
+.gallery-card__quickbar :deep(.dl--card .dl__main:not(.dl__main--busy)),
+.gallery-card__quickbar :deep(.fav--card .fav__main),
+.gallery-card__actions
+  :deep(.btn--text:not(.fav__menu-item):not(.dl__menu-item):not(.btn--danger):not(.dl__main--busy)) {
+  color: var(--gv-color-reader-on-surface);
+}
+
+.gallery-card__quickbar :deep(.fav--card .fav__main),
+.gallery-card__quickbar :deep(.dl--card .dl__main),
+.gallery-card__actions :deep(.history-actions--icon-only .btn) {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
 .gallery-card__quickbar :deep(.gallery-actions--card) {
   gap: 2px;
   padding: 0;

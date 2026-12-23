@@ -481,4 +481,123 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
     await expect(errors.nth(2)).toHaveAttribute("data-tone", "error");
     await expect(errors.nth(2)).toContainText("更新处理失败");
   });
+
+  test("R2 P1: light theme quickbar icons on Library and History cards stay high-contrast (>=10:1) on dark scrim", async ({
+    page,
+  }) => {
+    const items = Array.from({ length: 6 }, (_, idx) => makeGallery(idx + 1));
+    await page.route("**/api/galleries?*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ total: items.length, page: 1, page_size: 24, items }),
+      }),
+    );
+    await page.route("**/api/history?*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total: 2,
+          page: 1,
+          page_size: 24,
+          items: [
+            {
+              gallery_id: 201,
+              gid: 800001,
+              title: "History Contrast Sample #1",
+              category: "doujinshi",
+              current_page: 2,
+              total_pages: 16,
+              last_read_at: "2026-12-20T10:00:00Z",
+            },
+            {
+              gallery_id: 202,
+              gid: 800002,
+              title: "History Contrast Sample #2",
+              category: "manga",
+              current_page: 0,
+              total_pages: 24,
+              last_read_at: "2026-12-19T10:00:00Z",
+            },
+          ],
+        }),
+      }),
+    );
+
+    await page.addInitScript(() => {
+      localStorage.setItem("gv_theme", "light");
+      localStorage.setItem("gv_view_mode", JSON.stringify({ history: "grid" }));
+    });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    const measureContrastOnWhiteBackdrop = async (selectors: string[]) =>
+      page.evaluate((sels) => {
+        const parseRgb = (css: string): [number, number, number, number] => {
+          const m = css.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/);
+          if (!m) return [0, 0, 0, 1];
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const relLum = (r: number, g: number, b: number) => {
+          const ch = (v: number) => {
+            const s = v / 255;
+            return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          };
+          return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+        };
+        const bar = document.querySelector<HTMLElement>('[data-testid="card-quickbar"]');
+        const barBg = bar ? parseRgb(getComputedStyle(bar).backgroundColor) : [0, 0, 0, 0.78];
+        // Worst-case light backdrop (white cover) under the semi-transparent dark scrim:
+        const bgR = barBg[0] * barBg[3] + 255 * (1 - barBg[3]);
+        const bgG = barBg[1] * barBg[3] + 255 * (1 - barBg[3]);
+        const bgB = barBg[2] * barBg[3] + 255 * (1 - barBg[3]);
+        const bgLum = relLum(bgR, bgG, bgB);
+
+        return sels.map((sel) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el) return { sel, color: "", ratio: 0 };
+          const color = getComputedStyle(el).color;
+          const [r, g, b] = parseRgb(color);
+          const fgLum = relLum(r, g, b);
+          const ratio = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+          return { sel, color, ratio: Math.round(ratio * 100) / 100 };
+        });
+      }, selectors);
+
+    // 1. LibraryView grid card in light theme: fav heart + download icon + tags trigger
+    await page.goto("/#/library");
+    await expect(page.getByTestId("library-grid")).toBeVisible();
+    const libCard = page.getByTestId("gallery-card").first();
+    await libCard.hover();
+    await expect(libCard.getByTestId("card-quickbar")).toBeVisible();
+
+    const libMetrics = await measureContrastOnWhiteBackdrop([
+      '[data-testid="card-quickbar"] [data-testid="card-tags-trigger"]',
+      '[data-testid="card-quickbar"] [data-testid="fav-heart"]',
+      '[data-testid="card-quickbar"] .dl__icon',
+    ]);
+    for (const m of libMetrics) {
+      expect(m.ratio, `${m.sel} (${m.color}) contrast must be >= 10:1 on quickbar scrim`).toBeGreaterThanOrEqual(
+        10,
+      );
+    }
+
+    // 2. HistoryView grid card in light theme: open + reset icons
+    await page.goto("/#/history");
+    await expect(page.getByTestId("history-view")).toBeVisible();
+    const histCard = page.getByTestId("gallery-card").first();
+    await histCard.hover();
+    await expect(histCard.getByTestId("card-quickbar")).toBeVisible();
+
+    const histMetrics = await measureContrastOnWhiteBackdrop([
+      '[data-testid="card-quickbar"] [data-testid="history-open-row"]',
+      '[data-testid="card-quickbar"] [data-testid="history-reset-row"]',
+    ]);
+    for (const m of histMetrics) {
+      expect(m.ratio, `${m.sel} (${m.color}) contrast must be >= 10:1 on quickbar scrim`).toBeGreaterThanOrEqual(
+        10,
+      );
+    }
+  });
 });
