@@ -1,6 +1,6 @@
 # GalleryVault 前端设计规范
 
-- 版本：1.2（最近修订 2026-11-27：原生 dialog / 菜单键盘 / toast top layer / 图片优先级）
+- 版本：1.3（最近修订 2026-12-23：黑曜石暗色层级、琥珀金主色、220px 侧栏与导航选中左指示条、维护中心收拢）
 - 适用：`frontend/` 全部 UI（在线浏览、本机库、详情、阅读器、收藏/下载、设置、管理页）
 - Token 单一来源：`frontend/src/styles/tokens.css`（本文只写语义，色值以该文件与 `tokens.required.json` 为准）
 - 必备清单：`frontend/docs/design/tokens.required.json`
@@ -85,15 +85,15 @@ done
 
 | Role | 暗色 | 亮色 | 用途 |
 | --- | --- | --- | --- |
-| primary | `#d8a55b` | `#b0792c` | 品牌主色：主按钮填充、滑条、进度、选中态 |
-| primary-text | `#e8c07c` | `#96601a` | surface 上的主色文字/图标/链接（浅色底 ≥4.5:1） |
-| on-primary | `#241703` | `#1a1204` | primary 上的文字/图标 |
-| primary-container | `#4a3418` | `#f3ddb9` | 选中项容器、品牌光晕、轻量强调底 |
-| on-primary-container | `#f6ddb8` | `#3a2508` | 上述容器上的文字 |
-| secondary | `#c9c2b3` | `#6b6355` | 次级操作、中性强调 |
-| on-secondary | `#2c2a22` | `#ffffff` | secondary 上的文字 |
-| secondary-container | `#3a3a30` | `#e7dfd1` | 导航选中态、tonal 按钮、下载分组底 |
-| on-secondary-container | `#e9e2d4` | `#2c2a22` | 上述容器上的文字 |
+| primary | `#e5a84b` | `#c28529` | 品牌主色：主按钮填充、滑条、进度、选中指示条 |
+| primary-text | `#f0be6e` | `#8c570d` | surface 上的主色文字/图标/链接（亮色白底 ≥4.5:1） |
+| on-primary | `#1a1204` | `#1a1103` | primary 上的文字/图标 |
+| primary-container | `#3d2c12` | `#f8e4bf` | 选中项容器、品牌光晕、轻量强调底 |
+| on-primary-container | `#fbe2b8` | `#382204` | 上述容器上的文字 |
+| secondary | `#c9c4b8` | `#686258` | 次级操作、中性强调 |
+| on-secondary | `#22201b` | `#ffffff` | secondary 上的文字 |
+| secondary-container | `#2b2924` | `#ebe4d7` | 导航选中态、tonal 按钮、下载分组底 |
+| on-secondary-container | `#eee6d8` | `#26231d` | 上述容器上的文字 |
 | tertiary | `#9fc9c2` | `#3f6f68` | 下载/语言等第三语义角标 |
 | on-tertiary | `#0f2a26` | `#ffffff` | tertiary 上的文字 |
 | tertiary-container | `#23413c` | `#bfe9e2` | 第三语义容器 |
@@ -110,27 +110,27 @@ done
 | on-warning | `#3d2600` | `#ffffff` | warning 上的文字 |
 | warning-container | `#5b3d00` | `#ffddb0` | 警告提示块 |
 | on-warning-container | `#ffddb0` | `#3d2600` | 上述容器上的文字 |
-| surface | `#0c0e0f` | `#f4f1ea` | 页面底 |
-| on-surface | `#f1eee7` | `#1c1a17` | 页面正文 |
-| surface-variant | `#2f3537` | `#e3ddd2` | 次级填充、标签底 |
-| on-surface-variant | `#aeb6b2` | `#55504a` | 次级文字、图标 |
-| surface-dim | `#08090a` | `#e3ded4` | 下沉区域 |
-| surface-bright | `#2a2e30` | `#fffdf8` | 提亮区域 |
-| surface-container-lowest | `#070809` | `#fffdf8` | 输入框、最下沉卡片 |
-| surface-container-low | `#121517` | `#faf7f1` | 低层容器 |
-| surface-container | `#171a1c` | `#fffdf8` | 默认卡片/面板 |
-| surface-container-high | `#202426` | `#efeae2` | 菜单、悬浮面板、阅读器工具栏 |
-| surface-container-highest | `#2a2f31` | `#e7e1d7` | 对话框、最前景 |
-| outline | `#6b7478` | `#8a8177` | 输入框/控件描边、可交互边界 |
-| outline-variant | `#303638` | `#d9d2c8` | 分隔线、弱边界 |
-| inverse-surface | `#f1eee7` | `#302e2a` | Toast / Snackbar 底 |
-| inverse-on-surface | `#1c1a17` | `#f4f1ea` | 上述反色底上的文字 |
-| inverse-primary | `#7c5a1f` | `#e5c07b` | 反色底上的主色 |
+| surface | `#0c0e12` | `#f5f3ee` | 页面底（黑曜石基底层 / 温润画册底） |
+| on-surface | `#f2f0ec` | `#181a20` | 页面正文 |
+| surface-variant | `#252a36` | `#e4dfd5` | 次级填充、标签底 |
+| on-surface-variant | `#a6adb8` | `#52555e` | 次级文字、图标 |
+| surface-dim | `#080a0d` | `#e5e1d8` | 下沉区域 |
+| surface-bright | `#2a303d` | `#ffffff` | 提亮区域 |
+| surface-container-lowest | `#090b0f` | `#ffffff` | 输入框、最下沉卡片 |
+| surface-container-low | `#101319` | `#faf8f3` | 低层容器、侧栏底 |
+| surface-container | `#14171e` | `#ffffff` | 默认卡片/面板 |
+| surface-container-high | `#1c2029` | `#f0ede6` | 菜单、悬浮面板、阅读器工具栏 |
+| surface-container-highest | `#252a36` | `#e7e3da` | 对话框、最前景 |
+| outline | `#5d6678` | `#858891` | 输入框/控件描边、可交互边界 |
+| outline-variant | `#282e3b` | `#dcd7cd` | 分隔线、弱边界 |
+| inverse-surface | `#f2f0ec` | `#252830` | Toast / Snackbar 底 |
+| inverse-on-surface | `#181a20` | `#f5f3ee` | 上述反色底上的文字 |
+| inverse-primary | `#8c570d` | `#e5a84b` | 反色底上的主色 |
 | scrim | `#000000` | `#000000` | 遮罩（配合透明度） |
 | shadow | `#000000` | `#000000` | 阴影基色 |
-| focus-ring | `#d8a55b` | `#b0792c` | 焦点环（等于 primary） |
-| background | `#0c0e0f` | `#f4f1ea` | 兼容别名，等于 surface |
-| on-background | `#f1eee7` | `#1c1a17` | 兼容别名，等于 on-surface |
+| focus-ring | `#e5a84b` | `#9d6615` | 焦点环 |
+| background | `#0c0e12` | `#f5f3ee` | 兼容别名，等于 surface |
+| on-background | `#f2f0ec` | `#181a20` | 兼容别名，等于 on-surface |
 | reader-surface | `#000000` | `#000000` | 阅读区底 |
 | reader-on-surface | `#f5f2ea` | `#f5f2ea` | 阅读区前景/页码 |
 
@@ -140,7 +140,7 @@ done
 - 正文用 `on-surface`；说明/元信息用 `on-surface-variant`；分隔线用 `outline-variant`；控件边界用 `outline`。
 - 错误只用 `error` / `on-error` / `error-container`，不用分类红或品牌色代替。
 - 亮色 `primary` 上的文字必须是 `on-primary`（深色），不要用白字（对比度不足）。
-- `primary` 只用于填充与非文字元素；surface 上的文字、图标、链接一律用 `primary-text`（亮色 `primary` `#b0792c` 对浅底仅 3.3:1，不可直接当正文色；`primary-text` 为 `#96601a`）。
+- `primary` 只用于填充与非文字元素；surface 上的文字、图标、链接一律用 `primary-text`（亮色 `#e5a84b` 白底仅 2.09:1、亮色 `primary` `#c28529` 对浅底约 3.1:1，不可直接当正文色；`primary-text` 为 `#8c570d`，白底与浅面均 ≥4.5:1）。
 
 ### 2.2 字阶
 
@@ -227,15 +227,15 @@ done
 
 | 宽度 | Token | 导航 |
 | --- | --- | --- |
-| < 600px | `--gv-bp-compact` | 底部 Navigation bar（80px）+ 顶栏“更多”sheet |
+| < 600px | `--gv-bp-compact` | 底部 Navigation bar（5 项：浏览 / 在线 / 本机库 / 下载 / 更多）+ 精简搜索顶栏 + “更多” sheet |
 | 600–839px | `--gv-bp-medium` | Navigation rail（80px 宽） |
-| ≥ 840px | （同 840 阈值） | 常驻 drawer（264px，可收起）+ 内容区 |
+| ≥ 840px | （同 840 阈值） | 常驻侧栏 drawer（220px，可收起）+ 56px 精简工具条 + 内容区 |
 
 `--gv-bp-expanded`（1200）与 `--gv-bp-large`（1600）是预留 token，当前导航与布局未使用；`--gv-size-content-max`（1440）只限制内容宽。
 
 CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width: 840px)` 等字面断点；数值必须与上表一致，并在同一组件的注释中写明对应 token。
 
-抽屉内容（Komga 结构）：品牌 → 主区（本机库 / 在线 / 收藏 / 下载）→ 固定项（设置 / 管理）→ “更多”折叠。选中态用 `secondary-container` 底 + `on-secondary-container` 文字，不加左侧竖条（本仓 Web 形态统一）。
+抽屉内容（12 项导航）：品牌（仅展示 GalleryVault 标识，不写假版本号）→ 主区（浏览 / 在线 / 本机库 / 收藏 / 下载）→ 探索（系列 / 标签 / 历史）→ 管理（更新 / 维护中心，收拢查重/回收站/完整性/归档且保留全部旧路由）→ 底部固定（设置 / 日志 + 主题/语言/退出）。桌面抽屉选中态采用 `secondary-container` 轻底 + `primary-text` 文字/图标 + 左侧 3px `--gv-color-primary` 指示条。
 
 ### 2.9 EH 分类色与收藏槽位色
 
@@ -271,7 +271,7 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 | `--gv-size-topbar` | 56px | 顶栏 |
 | `--gv-size-navbar` | 80px | 底部导航 |
 | `--gv-size-rail-width` | 80px | Navigation rail |
-| `--gv-size-drawer-width` | 264px | 抽屉 |
+| `--gv-size-drawer-width` | 220px | 抽屉 |
 | `--gv-size-content-max` | 1440px | 内容最大宽度 |
 | `--gv-size-icon-sm/md/lg` | 16 / 20 / 24px | 图标 |
 | `--gv-size-touch` | 44px | 最小点击目标 |
@@ -298,13 +298,13 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 
 ### C01 AppShell / 导航
 
-**结构**：顶栏（左侧菜单按钮 + 页面标题 + 右侧操作）→ 按断点切换的导航（<600 底部 bar + “更多” sheet / 600–839 rail / ≥840 可收起的常驻 drawer）→ 内容区。抽屉分组：品牌 → 主区（浏览、在线、本机库、收藏、下载）→ “更多”（系列、标签、历史）→ “管理”（更新、查重、回收站、完整性、归档）→ 固定底部（设置、日志）。
+**结构**：顶栏（菜单按钮 + 全局搜索框 `Ctrl+K`/`⌘K` + 扫描状态/全局控制/随机/通知，不重复渲染品牌标题）→ 按断点切换的导航（<600 底部 5 项 bar `浏览/在线/本机库/下载/更多` + “更多” sheet / 600–839 80px rail / ≥840 可收起 220px 侧栏 drawer）→ 内容区。抽屉分组（共 12 项）：品牌 → 主区（浏览、在线、本机库、收藏、下载）→ 探索（系列、标签、历史）→ 管理（更新、维护中心）→ 固定底部（设置、日志 + 紧凑主题/语言/退出按钮）。
 
-**尺寸**：顶栏 56px；底部 bar 80px；rail 80px；drawer 264px；内容最大 1440px；页面边距 16px（<600）/ 24px（≥600）。顶栏图标按钮视觉取 lg 档 40px（Material 3 icon button），命中区由 IconButton 伪元素扩到 ≥44×44，行高与同行控件不变；动作组内间距 8px，为两侧各 2px 的命中区外扩留出净空。
+**尺寸**：顶栏 56px（移动端精简 52px）；底部 bar 80px；rail 80px；drawer 220px；内容最大 1440px；页面边距 16px（<600）/ 24px（≥600）。顶栏图标按钮视觉取 lg 档 40px（Material 3 icon button），命中区由 IconButton 伪元素扩到 ≥44×44，行高与同行控件不变；动作组内间距 8px，为两侧各 2px 的命中区外扩留出净空。
 
-**Token**：`--gv-color-surface`、`--gv-color-surface-container`、`--gv-color-secondary-container`、`--gv-color-on-secondary-container`、`--gv-color-on-surface-variant`、`--gv-color-outline-variant`、`--gv-size-*`、`--gv-elev-0`/`--gv-elev-4`、`--gv-motion-duration-medium`。
+**Token**：`--gv-color-surface`、`--gv-color-surface-container`、`--gv-color-surface-container-low`、`--gv-color-primary`、`--gv-color-primary-text`、`--gv-color-secondary-container`、`--gv-color-on-secondary-container`、`--gv-color-on-surface-variant`、`--gv-color-outline-variant`、`--gv-size-*`、`--gv-elev-0`/`--gv-elev-4`、`--gv-motion-duration-medium`。
 
-**状态**：选中 = `secondary-container` 底 + `on-secondary-container` 文字/图标；hover 叠 8%；focus 叠 12% + 焦点环；drawer 展开/收起 200ms `ease-standard`；移动端 bar 始终可见，不随滚动隐藏。
+**状态**：抽屉选中 = `secondary-container` 底 + `primary-text` 文字/图标 + 左侧 3px `primary` 指示条；hover 叠 8%；focus 叠 12% + 焦点环；drawer 展开/收起 200ms `ease-standard`；移动端 bar 始终可见，不随滚动隐藏。单搜索框原则：进入 `/library` 时顶栏搜索直接绑定本机库查询，页内不再重复第二个搜索框。
 
 参考：Mihon（断点与导航结构）+ Komga（抽屉分组）https://developer.android.com/develop/ui/compose/layouts/adaptive/window-size-classes ；https://github.com/gotson/komga/blob/master/komga-webui/src/views/HomeView.vue#L21-L140
 
