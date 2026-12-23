@@ -201,8 +201,11 @@ class TagSyncService:
 
         try:
             gmeta = await self._resolve_gdata([(gid, token)], force=force)
-            if gid in gmeta and (gmeta[gid].get("category") or gmeta[gid].get("tags")):
-                entry = gmeta[gid]
+            # A failed batch hands back the cached row as is, so an entry without
+            # tags is only trusted when there was no cached row it could be:
+            # applying a stale one would wipe the gallery's tags.
+            entry = gmeta.get(gid) or {}
+            if entry.get("tags") or (entry.get("category") and not cached):
                 if enrich_newer and entry.get("newer_gid") is None:
                     try:
                         await self._try_enrich_newer(gid, token)

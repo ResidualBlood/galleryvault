@@ -23,7 +23,7 @@
    在扩展详情页打开 **Allow User Scripts**（旧版为开启「开发者模式」），
    否则 `GM_xmlhttpRequest` 等 API 不可用。
 4. 打开任意 EH 画廊页，首次会在面板里要求填写：
-   - **GalleryVault 地址**：如 `http://<NAS-IP>:8200`
+   - **GalleryVault 地址**：如 `https://vault.example.com` 或 `http://<NAS-IP>:<前端端口>`（生产前端端口见部署配置，不要照抄测试用的 8200/8201）
    - **API Token**：在 GalleryVault 设置页生成（明文只显示一次）
    两者通过 `GM_setValue` 保存在脚本管理器里，不写入页面、不进日志。
 5. 若被 401（Token 被撤销 / 服务重装），面板会提示「认证失败」，重新填写即可。
@@ -37,13 +37,13 @@
 - 只在用户主动点击时向 GalleryVault 发请求：`GET /api/eh/status`、
   `GET /api/favorites/categories`、`POST /api/downloads`、`POST /api/favorites/add`。
 - API Token 只存在脚本存储里；渲染时不会写入 DOM，也不会打印到 console。
-- 后端对 Bearer 有端点白名单（见 PLAN §3.3），其余接口一律 403。
+- 后端对 Bearer 有端点白名单（`backend/galleryvault/app/middleware.py` 的 `_BEARER_ALLOWED_ROUTES`）：`GET /api/auth/session`、`GET /api/eh/status`、`GET /api/favorites/categories`、`POST /api/favorites/add`、`POST /api/favorites/remove`、`POST /api/downloads`、`GET /api/downloads`；其余接口一律 403。
 
 ## 移动端
 
 | 平台 | 可用性 |
 | --- | --- |
-| Android | Firefox for Android（Tampermonkey / Violentmonkey）、Edge for Android（扩展商店装 Tampermonkey）可用；Kiwi Browser 已停更 |
+| Android | Firefox for Android（Tampermonkey / Violentmonkey）、Edge for Android（扩展商店装 Tampermonkey）可用；Kiwi Browser 已停更（2026-11 核对） |
 | iOS | Safari 需装 Userscripts / Stay 扩展并逐站授权；`GM_xmlhttpRequest` / `@connect` 语义与桌面不完全一致 |
 
 **本任务只保证桌面 Tampermonkey / Violentmonkey**；移动端属尽力而为，

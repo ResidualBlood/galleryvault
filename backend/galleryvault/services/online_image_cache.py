@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ..app.exceptions import EhClientUnavailableError, EhQuotaExceededError
+from ..app.exceptions import EhClientUnavailableError
 from ..app.state import app_state
 from ..fsutil import write_atomic
 from .eh_client import (
@@ -35,7 +35,9 @@ from .eh_client import (
     EhBannedError,
     EhChallengeError,
     EhClientError,
+    EhQuotaExceededError,
     _is_allowed_eh_host,
+    eh_cooldown,
 )
 from .online_resolve import (
     OnlineResolveError,
@@ -170,9 +172,10 @@ async def _download_and_store(
     async with _reader_limiter(_reader_limit()):
         try:
             async with client_mgr.client_context() as client:
-                data, _content_type = await client.download_image_with_metadata(
-                    image_url
-                )
+                with eh_cooldown.needs_quota():
+                    data, _content_type = await client.download_image_with_metadata(
+                        image_url
+                    )
         except OnlineResolveError:
             raise
         except (EhClientError, EhClientUnavailableError) as exc:

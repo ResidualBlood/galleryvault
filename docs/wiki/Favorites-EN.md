@@ -4,11 +4,11 @@
 
 ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID replacement management.
 
-## Favorites (`#/favorites`)
+## Favorites (#/favorites)
 
 - **Prerequisites**: Requires configured ExHentai cookies (see [Usage Guide: Cookie Setup](Usage-EN#configuring-exhentai-cookies) or [Settings](Settings-EN) → ExHentai; stored encrypted in the database). Without cookies, checks will fail and cannot read favorite contents or covers.
 - **Overview & Basic Controls**:
-  - Lists the 10 ExHentai favorite folders (folders 0–9), displaying cloud count, local count, and disk usage; a progress ring appears beside the folder name while a check is running. If the cloud counts page cannot be parsed, that result is treated as unknown (never as 0), the list falls back to the recorded cloud count, and the unknown result is cached only briefly (about 60 seconds) before retrying.
+  - Lists the 10 ExHentai favorite folders (folders 0–9), displaying cloud count, local count, and disk usage; a progress ring appears beside the folder name while a check is running. If the cloud counts page cannot be parsed, that result is treated as unknown (never as 0), the list falls back to the recorded cloud count, and the unknown result is cached only briefly before retrying.
   - **Sync folder names**: Pulls cloud custom folder names from ExHentai.
   - **Check now**: Manually scans the selected folder; **Check all folders**: Checks all folders at once.
   - **Save**: Saves modifications to folder enable toggles, watch modes, and polling intervals all at once.
@@ -17,7 +17,7 @@ ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID
   - Every check fetches full metadata (title, tags, category, posted date, size) and caches it in the local database; for already downloaded local galleries, fresh metadata is applied automatically (updating tags, category, title, posted date, and size), skipping when nothing changed. When a fetched payload omits fields (some entries lack title, posted date, size, or tags), the cached values are kept instead of being overwritten with empties, and a true `expunged` flag stays true.
   - Checks automatically warm cloud covers into local disk cache. Opening a folder subsequently reads local disk only (`/api/favorites/cover?gid={gid}&token={token}`) without waiting on external requests.
   - **Skip heuristic (scheduled polling only)**: A scheduled check skips the full scan only when **both** conditions hold: live cloud count equals the known local count, **and** every gid on the folder's first page is already recorded locally. A skipped run still triggers gallery-update detection but does not refresh the full-check timer. When counts match, the first page is probed first: a failed probe, an empty first page, or any locally unknown gid (for example an old version replaced by a new one with the total unchanged) counts as "not proven unchanged" and falls back to a full check. Every folder is forced through a full check at least every 15 days; the last full-check time is persisted in `app_config` (`favorites_full_check`) and survives restarts. A missing record (such as the first run after an upgrade) counts as due, so each folder does one full check after upgrading. Clicking "Check now" always runs a full check and refreshes the timer — it never skips; a changed cloud count also runs a full check directly.
-  - **Truncated listing protection**: A failed page fetch or an early-ended listing fails the whole check without deleting local records; if one check returns fewer than 50% of the recorded items and at least 20 items are recorded, pruning is skipped for that run and a warning is logged, so a truncated page is not mistaken for a mass unfavorite. The next successful full check prunes items that really disappeared.
+  - **Truncated listing protection**: A failed page fetch or an early-ended listing fails the whole check without deleting local records; when the parsed listing has fewer entries than the cloud count in the page header the result is marked `truncated`, pruning is skipped for that run, and a warning is logged, so a truncated page is not mistaken for a mass unfavorite. Records are pruned only when the header confirms an empty folder (`confirmed_empty` on a valid parse) or the listing is complete. The next successful full check prunes items that really disappeared.
   - **Folder emptied in the cloud**: When the favorites page header reports 0 items and the listing page parsed successfully, the folder is treated as confirmed empty and the recorded local rows are pruned; a parse failure or a listing judged truncated never prunes.
 - **Folder Gallery Grid (`#/favorites/<favcat>`)**:
   - Click a folder name to open the gallery grid view (24 items per page by default, with infinite scrolling and a bottom pager fallback).
@@ -35,9 +35,9 @@ ExHentai favorite-folder sync, watch modes, favorite dedupe, and re-uploaded GID
 
 For official archive channel cost previews, Range resumption, and fallback policies, see [Download Management → Archive Downloads (ExHentai Archive)](Downloads-EN#archive-downloads-exhentai-archive).
 
-## Favorite duplicates (`#/duplicates/favorites`)
+## Favorite duplicates (#/duplicates/favorites)
 
-- **Entry**: Located under **Manage → Favorite duplicates** (legacy path `#/favorites/manage` redirects here automatically).
+- **Entry**: Located under **Manage → Favorite duplicates** (the legacy path `#/favorites/manage` renders the same page as an alias without changing the URL).
 - **Scanning & Actions**:
   - Click **Scan for duplicate galleries**; different versions of the same work (digital editions, uncensored releases, different language versions) are grouped and displayed by work.
   - Supports batch **Remove from favorites**, or **Remove from favorites and delete local copy** (deletes all physical files and CBZ copies for that gallery GID under library roots).
@@ -47,7 +47,7 @@ For official archive channel cost previews, Range resumption, and fallback polic
   - If underlying storage is mounted read-only and physical file deletion fails, an alert is displayed and logged while database records are retained, preventing future scans from misidentifying the gallery as a new item.
 - **False Positive Management**: Click **Ignore selected** for items that do not require processing; view and restore ignored entries under `#/favorites/ignored`.
 
-## Gallery Updates (`#/updates`)
+## Gallery Updates (#/updates)
 
 - **Entry & Detection**:
   - Accessible via the top row of the Favorites page, or directly at `#/updates`.

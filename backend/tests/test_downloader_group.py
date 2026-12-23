@@ -25,6 +25,7 @@ from galleryvault.services.eh_client import (
     EhClient,
     EhClientError,
     EhImageSlowError,
+    EhQuotaExceededError,
     GalleryData,
     GalleryGoneError,
     GalleryPageData,
@@ -631,7 +632,7 @@ async def test_download_image_rejects_509_placeholder_url() -> None:
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as client:
         eh = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=client)
-        with pytest.raises(EhImageSlowError, match="509"):
+        with pytest.raises(EhQuotaExceededError, match="509"):
             await eh.download_image_with_metadata("https://node.hath.network/509.gif")
 
 

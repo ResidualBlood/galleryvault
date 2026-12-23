@@ -25,17 +25,17 @@ Troubleshooting notes, grouped by topic.
 ### 2. How do I change external ports or bind a custom domain?
 - **Scenario**: Port conflicts or binding custom domains with TLS.
 - **Remediation**: Adjust the host port mapping for `galleryvault-frontend` in `docker-compose.yml` (e.g. `"8888:80"`). For custom domains and HTTPS, terminate TLS with an external reverse proxy (Nginx or Caddy) pointing to the frontend port.
-- **Details**: See **[Deployment Guide → Compose Service Definitions & Environment](Deployment-EN#1-compose-service-definitions--environment)**.
+- **Details**: See **[Deployment Guide → Compose Service Definitions & Environment](Deployment-EN#docker-compose-standard-deployment)**.
 
-### 3. PostgreSQL container fails to boot with `Operation not permitted`?
+### 3. PostgreSQL container fails to boot with Operation not permitted?
 - **Cause**: The official PostgreSQL image runs strictly under container UID 999 (`postgres`). Changing ownership of `./db-data` on the host to non-999 users causes permission failures.
 - **Remediation**: Do not run a blanket `chown` for normal host users. Restore host permissions with `chown -R 999:999 ./db-data`.
-- **Details**: See **[Deployment Guide → Permission Mapping Standards (PUID / PGID)](Deployment-EN#permission-mapping-standards-puid--pgid)**.
+- **Details**: See **[Deployment Guide → Permission Mapping Standards (PUID / PGID)](Deployment-EN#user-permissions--troubleshooting-puid--pgid)**.
 
 ### 4. Does scanning a 7z archive extract all files to disk?
 - **Mechanism**: Scans inspect archive headers and index image entries only; full extraction into the library directory is never performed. Individual pages decompress in memory on demand.
 - **Limits**: Uncompressed single-page size is capped at **128MB**; oversize pages return HTTP 404. Formats such as `.cbr` and `.rar` require host-installed `unrar` or libarchive to enable parsing.
-- **Details**: Format support and limits are documented in **[Client Compatibility & Metadata Specifications → Archive Format Support Matrix](Compatibility-EN#1-archive-format-support-matrix)**.
+- **Details**: Format support and limits are documented in **[Client Compatibility & Metadata Specifications → Archive Format Support Matrix](Compatibility-EN#client-support-matrix)**.
 
 ### 5. PostgreSQL 18 container fails to start after an upgrade?
 - **Cause**: `postgres:18-alpine` stores database files under a versioned subdirectory of `/var/lib/postgresql`. Retaining the legacy mount `/var/lib/postgresql/data` or setting `PGDATA` triggers directory non-empty errors and terminates the container.
@@ -50,18 +50,19 @@ Troubleshooting notes, grouped by topic.
 - **Cause**: Password modifications invalidate all active persisted session tokens immediately.
 - **Result**: All signed-in clients must re-authenticate with the new password.
 
-### 2. What happens if I lose my `ENCRYPTION_KEY`?
+### 2. What happens if I lose my ENCRYPTION_KEY?
 - **Cause**: Static encryption utilizes AES-256-GCM; ciphertext cannot be decrypted without the key.
 - **Remediation**: Reset `runtime_auth` credentials to revert administrator password to `p1a2s3s4` and regenerate `auth_secret`; clear old encrypted cookies and tokens, then re-enter them in Settings.
 - **Details**: See **[Encryption at Rest → Recovering from a Lost Key](Encryption-EN#recovering-from-a-lost-key)** for complete commands and impact notes.
 
 ### 3. Top banner shows a Cookie / probe alert?
-System background probes run at startup and every 30 minutes:
-- **Cookie expired** (red): Session terminated. Enter fresh cookies under Settings → ExHentai and select **Test login**.
-- **No ExHentai access** (red): Account lacks privileges or has invalid `igneous`. Switch domain to `e-hentai.org`.
-- **IP banned** (red): Upstream reported an IP ban or rate block; wait or change egress nodes (not an `igneous` issue).
-- **Probe failed** (orange): Network timeout or upstream fluctuation; cookies may still be valid.
-Red-banner states pause cloud sync tasks to protect local library integrity.
+System background probes run at startup and every 30 minutes; the top bar has a single dismissible warning banner:
+- **Cookie expired**: Session terminated. Enter fresh cookies under Settings → E-Hentai site & network and select **Test login**.
+- **No ExHentai access**: Account lacks privileges or has invalid `igneous`. Switch the domain to `e-hentai.org`.
+- **IP banned**: Upstream reported an IP ban or rate block (not an `igneous` issue). All site requests pause and resume by themselves at expiry; switching the proxy exit lifts it early. See [Downloads](Downloads-EN#execution-control--risk-safeguards).
+- **Not configured / not logged in**: Complete cookies or sign in as prompted by the banner.
+- **Network probe failed**: No banner is shown; cookies may still be valid.
+The banner itself is only a warning. IP bans and exhausted image quota are handled by the automatic pause; a favorite check that hits a logged-out, rate-limited or banned page fails without changing local records or files.
 
 ### 4. Why shouldn't credentials be configured via environment variables?
 - **Cause**: PostgreSQL functions as the single source of truth (SSOT). Hardcoding credentials in environment files leads to configuration divergence.
@@ -77,9 +78,9 @@ Red-banner states pause cloud sync tasks to protect local library integrity.
 
 ### 2. Do archive downloads re-charge GP on resumes or retry?
 - **Mechanism**: Generated archive tasks persist their download URL in task metadata. Standard HTTP Range resumes and retries reuse this URL without re-applying for upstream packaging.
-- **Exceptions**: If upstream archive files expire, corrupt, the task's quality tier changes mid-way (requiring a new tier request), or are explicitly regenerated by the user, re-applying upstream will deduct GP according to site policies.
+- **Exceptions**: An expired link, a zip that cannot be opened while fallback is enabled, or a changed quality tier requires a new archive request, charged according to site policies. See [Downloads → Re-packaging](Downloads-EN#re-packaging).
 
-### 3. How do I troubleshoot `image download request failed` errors?
+### 3. How do I troubleshoot image download request failed errors?
 - **Cause**: Network jitter, H@H node drops, or proxy timeouts. The pipeline applies exponential backoff retries (30s up to 6h); once the retry budget is exhausted the task stays failed and is not resurrected automatically — retry it manually on the Downloads page.
 - **Remediation**:
   Check backend logs on host:
@@ -89,7 +90,15 @@ Red-banner states pause cloud sync tasks to protect local library integrity.
   - `ReadTimeout`: H@H node timed out; watchdog skips or rotates nodes.
   - `ConnectTimeout` / `RemoteProtocolError`: Proxy link instability; verify proxy quality or reduce `page_concurrency` under Settings.
 
-### 4. Why does an in-flight page keep downloading after clicking Pause?
+### 4. A task stays pending with an "自动暂停：ExHentai …" (auto-paused) message?
+- **Cause**: E-Hentai banned the exit IP, or the image quota is exhausted. Requests stop and the task is held without spending a retry.
+- **Remediation**: Wait; work resumes at expiry. Pressing Pause and then Resume on the Downloads page retries a quota pause early. It does not lift an IP ban, and requests sent during a ban only prolong it.
+
+### 5. An archive task fails with "归档有 N 个坏页，未入库" (N bad pages, not imported)?
+- **Cause**: Some extracted pages are empty, truncated or undecodable, so nothing was imported; existing gallery files are untouched.
+- **Remediation**: **Retry** downloads again from the paid link without charging GP while it is valid. If the archive itself is broken, delete the task and download page by page.
+
+### 6. Why does an in-flight page keep downloading after clicking Pause?
 - **Cause**: Pausing stops dispatching new pages and tasks. In-flight image downloads finish their byte stream to guarantee valid on-disk files.
 
 ---
@@ -103,7 +112,7 @@ Red-banner states pause cloud sync tasks to protect local library integrity.
 ### 2. Can deleted galleries be restored?
 - **Without deleting files from disk**: Gallery moves to the Recycle Bin and can be restored with one click.
 - **With disk file deletion**: Gallery is staged in the Recycle Bin first and unindexed only after on-disk files are fully removed. Deletion failures keep items in the Recycle Bin. If any copy sits outside configured scan roots, **the entire gallery is skipped**. Read-only mounts preserve records and report failures.
-- **Details**: See **[Library Maintenance Guide → Recycle Bin & Deletion Protection](Manage-EN#recycle-bin--deletion-protection)**.
+- **Details**: See **[Library Maintenance Guide → Recycle Bin & Deletion Protection](Manage-EN#recycle-bin-recycle)**.
 
 ### 3. Why does an updated gallery still appear under Updates after downloading?
 - **Cause**: Once a replacement gallery GID completes downloading, an update verification check is required.
@@ -115,15 +124,15 @@ Red-banner states pause cloud sync tasks to protect local library integrity.
 
 ### 5. How do I resolve "File name too long" / "[Errno 36]" errors during archiving or downloads?
 - **Cause**: Linux filesystems enforce a 255-byte limit per filename component. Multi-byte UTF-8 titles combined with temporary staging suffixes like `.cbz.partial` (12 bytes) trigger `[Errno 36]`.
-- **Standards**: Base filenames are constrained to ≤ 243 bytes, and directory names to ≤ 247 bytes. Details in **[Client Compatibility & Metadata Specifications → CBZ / CBR Archives & Specifications](Compatibility-EN#2-cbz--cbr-archives--specifications)**.
+- **Standards**: Base filenames are constrained to ≤ 243 bytes, and directory names to ≤ 247 bytes. Details in **[Client Compatibility & Metadata Specifications → CBZ / CBR Archives & Specifications](Compatibility-EN#graceful-degradation--fallback)**.
 - **Remediation**: Align legacy archive filenames using the host tool in the repo root (not bundled in backend image):
   ```bash
   python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
   python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
   ```
-  See **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#maintenance-tools--offline-repair-scripts-reference)**.
+  See **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 
-### 6. How do I batch-clean duplicated leading GID prefixes (e.g., `[12345] 12345-Title`)?
+### 6. How do I batch-clean duplicated leading GID prefixes (e.g., [12345] 12345-Title)?
 - **Cause**: External migrations or scraping tools often stack prefixes (e.g. `[12345] 12345-Title`), causing malformed title parsing.
 - **Remediation**: Use `repair_cold_archives.py` to sanitize names and re-query ExHentai GData to refresh `.galleryvault.json`:
   ```bash
@@ -133,16 +142,17 @@ Red-banner states pause cloud sync tasks to protect local library integrity.
   # Execute cleanup
   docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
   ```
-  Background context is under **[Backup & Restore → Offline Full Repair & Metadata Sanitization Tools](Backup-EN#offline-full-repair--metadata-sanitization-tools)**; complete options are under **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#maintenance-tools--offline-repair-scripts-reference)**.
+  Background context is under **[Backup & Restore → Offline Full Repair & Metadata Sanitization Tools](Backup-EN#offline-full-repair--metadata-sanitization-tools)**; complete options are under **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 
-### 7. How does multi-root cold storage (`archive_roots`) balance capacity across multiple disks?
-- **Balancing**: Configure multiple paths under Settings → Library. Archiving inspects available disk space using `statvfs` and writes new CBZs to the volume with the largest free capacity. Single archives are capped at 500 pages and 2GiB, exceeding which generates an uncompressed cold directory.
+### 7. How does multi-root cold storage (archive_roots) balance capacity across multiple disks?
+- **Balancing**: Configure multiple paths under Settings → Archive & cold storage → Cold storage roots. Archiving inspects available disk space using `statvfs` and writes new CBZs to the volume with the largest free capacity. Single archives are capped at 500 pages and 2GiB, exceeding which generates an uncompressed cold directory.
 - **Purge Source Directories**: Select the purge button in the Storage panel (`POST /api/system/purge-archived-sources`). Pending/downloading tasks are skipped; loose images are removed only when complete CBZs exist in cold roots.
 - **Details**: Mount patterns are documented in **[Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting)**.
 
 ### 8. How do I detect missing pages or corrupted image archives in the library?
 - **Inspection**: Open Manage → Integrity (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
 - **Remediation**: Corrupted items are highlighted in red. Click **Repair** or **Select all and repair** to re-download only missing or damaged pages with the original quality tier.
+- **A thumbnail never loads**: A page that cannot be decoded is recorded as failed (log line `thumbnail page failed`) and the background task stops retrying it. The integrity scan only reads file headers and re-downloading only checks the structure of existing files, so delete that page file by hand, re-download with Telegram `/redownload <gid>` (missing or structurally damaged pages are fetched, and with original as the default quality existing WebP pages are downloaded again too; this spends image quota; this works for galleries in the download root only, others get a second copy there), then run “Generate now” in Settings.
 
 ---
 

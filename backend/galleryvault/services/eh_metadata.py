@@ -22,7 +22,14 @@ from ..db.models import Gallery, GalleryMetadata
 from ..db.repositories.galleries import GalleryRepository
 from ..db.session import release_session, safe_transaction
 from ..logging import log_extra
-from .eh_client import EhChallengeError, EhClient, EhClientError, GalleryGoneError
+from .eh_client import (
+    EhBannedError,
+    EhChallengeError,
+    EhClient,
+    EhClientError,
+    EhQuotaExceededError,
+    GalleryGoneError,
+)
 
 if TYPE_CHECKING:
     from ..scanners.base import GalleryMeta
@@ -86,12 +93,14 @@ async def refresh_gdata(
     *,
     force: bool = False,
     batch_size: int = EXHENTAI_API_CHUNK_SIZE,
+    blocked: list[Exception] | None = None,
 ) -> dict[int, dict[str, Any]]:
     """Batch refresh metadata from gdata API into gallery_metadata cache.
 
     If cached and complete, network fetch is skipped unless force=True.
     Fetches missing or incomplete entries in chunks of 25 and persists them.
-    Returns metadata dict for all requested gids: {gid: {...}}.
+    Returns metadata dict for all requested gids: {gid: {...}}. A ban or rate
+    limit is not raised but appended to ``blocked``: rows are then unfetched.
     """
     if not pairs:
         return {}
@@ -138,6 +147,10 @@ async def refresh_gdata(
                 "gdata batch failed during metadata resolution",
                 extra=log_extra(error=type(exc).__name__, count=len(chunk)),
             )
+            if blocked is not None and isinstance(exc, (EhBannedError, EhQuotaExceededError)):
+                blocked.append(exc)
+            if isinstance(exc, EhQuotaExceededError):
+                break  # further batches would only deepen the limit
 
     if fetched:
         entries = [{"gid": gid, **meta} for gid, meta in fetched.items()]

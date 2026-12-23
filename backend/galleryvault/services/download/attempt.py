@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import time as _time
+import weakref
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,20 +17,26 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from ...app.state import app_state
 from ...config import get_settings
 from ...db.models import DownloadTask as DownloadTaskModel
-from ...db.repository import DownloadRepository
+from ...db.repository import BackgroundJobsRepository, DownloadRepository
 from ...logging import bind_log_context, log_extra
 from ..downloader import (
+    ArchiveBadPagesError,
     ArchiveNotRetryableError,
     DownloadCancelledError,
     DownloadTask,
 )
 from ..eh_client import (  # noqa: F401  # kept for backoff classification docs
+    EhBannedError,
     EhChallengeError,
     EhClientError,
+    EhGpRequiredError,
+    EhQuotaExceededError,
     GalleryGoneError,
     GalleryReplacedError,
+    eh_cooldown,
 )
 from ..messages import GONE_DETAIL, HOPS_DETAIL
+from ..notifications import push_notification
 from . import wake
 from .ingest_pump import _resolve_notify_old_gid, serialize_ingest_payload
 from .notify import download_progress, record_download_notification
@@ -391,6 +398,104 @@ async def challenge_probe_loop() -> None:
 
 
 
+_cooldown_publishers: set[asyncio.Task[None]] = set()
+_persist_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+_COOLDOWN_TITLES = {
+    "banned": "ExHentai IP 被封禁，已暂停访问，到期自动恢复",
+    "quota": "ExHentai 图片配额用尽，下载已暂停，到期自动恢复",
+}
+
+
+def _on_cooldown(kind: str, until: float, fresh: bool) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_publish_cooldown(kind, until, fresh))
+    _cooldown_publishers.add(task)
+    task.add_done_callback(_cooldown_publishers.discard)
+
+
+async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
+    """Persist the deadline (it must outlive restarts) and tell the owner once."""
+    try:
+        session_factory = wake._get_background_session_factory()
+        if session_factory:
+            from ...db.repositories.settings import patch_settings
+            from ...db.repository import SettingsRepository
+
+            lock = _persist_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+            # One write at a time, each of the deadline now in force, so that a
+            # slow earlier write cannot replace a later, longer one.
+            async with lock, session_factory() as session, session.begin():
+                await patch_settings(
+                    SettingsRepository(session),
+                    {eh_cooldown.setting_key(kind): eh_cooldown.until(kind)},
+                )
+                if not until:  # lifted by hand: held work need not wait it out
+                    await DownloadRepository(session).release_parked(_PARKED_PREFIX)
+                    # Tag jobs need the site, which a remaining ban still closes.
+                    if not eh_cooldown.remaining(eh_cooldown.BANNED):
+                        held = dict(eh_cooldown.held_jobs)
+                        eh_cooldown.held_jobs.clear()
+                        await BackgroundJobsRepository(session).release(
+                            BackgroundJobsRepository.JOB_TAG_SYNC, held
+                        )
+            if not until:
+                notify_new_task()
+        if fresh:
+            title = _COOLDOWN_TITLES[kind]
+            resume = datetime.fromtimestamp(until).astimezone().strftime("%m-%d %H:%M %Z")
+            logger.warning("ExHentai cooldown started", extra=log_extra(kind=kind, until=resume))
+            push_notification(f"eh_{kind}", title, resume)
+            if app_state.telegram is not None:
+                await app_state.telegram.send_message(f"🚨 {title}（{resume}）")
+    except Exception as exc:  # noqa: BLE001 - the in-memory pause already applies
+        logger.warning("cooldown publish failed", extra=log_extra(error=type(exc).__name__))
+
+
+eh_cooldown.set_listener(_on_cooldown)
+
+
+async def flush_cooldown(timeout: float = 5.0) -> None:
+    """Let pending deadline writes commit before the database engines go away."""
+    if _cooldown_publishers:
+        await asyncio.wait(set(_cooldown_publishers), timeout=timeout)
+
+
+# Marks tasks held by a pause, so that lifting it can release exactly those.
+_PARKED_PREFIX = "自动暂停：ExHentai"
+
+
+async def _park_for_cooldown(
+    session_cm: Any, task: DownloadTask, exc: BaseException, exec_task: DownloadTask | None
+) -> None:
+    """Re-queue for after the ban/quota window without spending a retry."""
+    delay = eh_cooldown.remaining() or 60  # already over: retry soon
+    kind = "IP 封禁" if isinstance(exc, EhBannedError) else "图片配额用尽"
+    try:
+        async with session_cm() as session, session.begin():
+            row = await session.get(DownloadTaskModel, task.id)
+            if row and row.status != "cancelled":
+                now = datetime.now(UTC)
+                row.status = "pending"
+                row.retry_at = now + timedelta(seconds=delay)
+                row.error_message = f"{_PARKED_PREFIX} {kind}，到期自动恢复"
+                row.updated_at = now
+                _handle_archive_fallback(row, exec_task)
+                await DownloadRepository(session).record_attempt(
+                    task.id or 0, (row.retry_count or 0) + 1, "paused", type(exc).__name__
+                )
+    except SQLAlchemyError as db_exc:
+        logger.error(
+            "download status persistence failed",
+            extra=log_extra(error=str(db_exc) or type(db_exc).__name__),
+        )
+
+
 def _classify_error(exc: BaseException) -> dict[str, Any]:
     """Classify a failed attempt for handler ordering and retry decisions."""
     gone = isinstance(exc, GalleryGoneError) or "does not exist on ExHentai" in str(exc)
@@ -406,7 +511,11 @@ def _classify_error(exc: BaseException) -> dict[str, Any]:
         "kind": kind,
         "auth_failure": "authenticat" in str(exc),
         "gone": gone,
-        "not_retryable": isinstance(exc, (ArchiveNotRetryableError, GalleryGoneError)) or gone,
+        "not_retryable": isinstance(
+            exc,
+            (ArchiveBadPagesError, ArchiveNotRetryableError, EhGpRequiredError, GalleryGoneError),
+        )
+        or gone,
         "message": GONE_DETAIL if gone else f"{type(exc).__name__}: {exc}",
     }
 
@@ -461,6 +570,9 @@ async def _apply_retry_policy(
     exec_task: DownloadTask | None = None,
 ) -> None:
     """Persist the retry/pause decision for a failed or challenged attempt."""
+    if isinstance(exc, (EhBannedError, EhQuotaExceededError)):
+        await _park_for_cooldown(session_cm, task, exc, exec_task)
+        return
     info = _classify_error(exc)
     if info["kind"] == "challenge":
         http_meta = _extract_http_meta(exc)
@@ -582,7 +694,11 @@ async def _apply_retry_policy(
             await record_download_notification(
                 "fail",
                 task.title or str(task.gid),
-                GONE_DETAIL if info["gone"] else type(exc).__name__,
+                GONE_DETAIL
+                if info["gone"]
+                else str(exc)  # names the pages
+                if isinstance(exc, ArchiveBadPagesError)
+                else type(exc).__name__,
             )
     except SQLAlchemyError as db_exc:
         logger.error(

@@ -17,7 +17,13 @@ from ..config import get_settings
 from ..db.models import Gallery
 from ..db.repository import BackgroundJobsRepository, GalleryRepository
 from ..logging import bind_log_context, log_extra
-from .eh_client import EhClientError, GalleryGoneError
+from .eh_client import (
+    EhBannedError,
+    EhClientError,
+    EhQuotaExceededError,
+    GalleryGoneError,
+    eh_cooldown,
+)
 from .eh_metadata import refresh_gdata
 from .tag_sync import TagSyncService
 from .tag_translation import load_translations, merge_translation_data
@@ -36,6 +42,8 @@ _TAG_SYNC_IDLE_SECONDS = 5.0
 
 _worker_tasks: list[asyncio.Task] = []
 _target_tag_sync_concurrency: int = 4
+# Jobs being synced right now; the batch is not over while any remains.
+_in_flight = 0
 _sync_event: asyncio.Event | None = None
 
 
@@ -260,6 +268,17 @@ def _is_public_site(url: str | None) -> bool:
     return "e-hentai.org" in host or not host
 
 
+async def _hold_for_cooldown(gallery_id: int) -> None:
+    """A ban or quota pause is not this gallery's fault: hold it until it ends."""
+    tm = app_state.task_manager
+    if tm:  # the batch must not be recorded as a success
+        tm.tag_sync_state["last_error"] = "ExHentai 暂停中，任务已改期"
+    delay = eh_cooldown.remaining() or 60  # already over: retry soon
+    until = datetime.now(UTC) + timedelta(seconds=delay)
+    eh_cooldown.held_jobs[gallery_id] = until
+    await requeue_job(JOB_TAG_SYNC, gallery_id, next_attempt_at=until)
+
+
 async def _confirm_gone(gid: int, token: str | None) -> bool | None:
     """Double-check a ``GalleryGoneError`` via gdata (``expunged``).
 
@@ -274,6 +293,8 @@ async def _confirm_gone(gid: int, token: str | None) -> bool | None:
         return None
     try:
         result = await client.fetch_gmetadata([(int(gid), str(token))])
+    except (EhBannedError, EhQuotaExceededError):
+        raise
     except Exception:  # noqa: BLE001 - transient, do not mark deleted
         return None
     entry = result.get(int(gid))
@@ -451,6 +472,9 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
             if streak >= 10 and current_interval > base_interval:
                 _sync_context["interval"] = max(base_interval, current_interval / 2)
             return True
+        except (EhBannedError, EhQuotaExceededError):
+            await _hold_for_cooldown(gallery_id)
+            return None
         except GalleryGoneError as exc:
             # Confirm via gdata before reclassifying — see category_refresh_once.
             gid_for_confirm: int | None = None
@@ -465,7 +489,11 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                 pass
             confirmed = None
             if gid_for_confirm is not None:
-                confirmed = await _confirm_gone(int(gid_for_confirm), token_for_confirm)
+                try:
+                    confirmed = await _confirm_gone(int(gid_for_confirm), token_for_confirm)
+                except (EhBannedError, EhQuotaExceededError):
+                    await _hold_for_cooldown(gallery_id)
+                    return None
             if confirmed is False:
                 # gdata says still alive → transient HTML gone, requeue for retry
                 logger.warning(
@@ -560,7 +588,7 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
 
 
 async def _tag_sync_worker() -> None:
-    global _worker_tasks
+    global _worker_tasks, _in_flight
     while True:
         current_task = asyncio.current_task()
         _worker_tasks = [t for t in _worker_tasks if not t.done()]
@@ -589,6 +617,7 @@ async def _tag_sync_worker() -> None:
         if not claimed:
             if (
                 tag_sync_state.get("running")
+                and not _in_flight  # another worker's job may still fail the batch
                 and _time.monotonic() - float(_sync_context.get("last_activity", 0.0)) >= _TAG_SYNC_IDLE_SECONDS
             ):
                 tag_sync_state["running"] = False
@@ -620,13 +649,19 @@ async def _tag_sync_worker() -> None:
             tag_sync_state["started_at"] = datetime.now(UTC).isoformat()
             tag_sync_state["completed_at"] = None
             tag_sync_state["history_recorded"] = False
+            tag_sync_state["last_error"] = None
 
         gallery_id, attempts = claimed[0]
-        tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
-        await _sync_one(gallery_id, attempts)
-        tag_sync_state["processed"] = (
-            int(tag_sync_state.get("succeeded", 0)) + int(tag_sync_state.get("failed", 0))
-        )
+        _in_flight += 1
+        try:
+            tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
+            await _sync_one(gallery_id, attempts)
+            tag_sync_state["processed"] = (
+                int(tag_sync_state.get("succeeded", 0)) + int(tag_sync_state.get("failed", 0))
+            )
+        finally:
+            _in_flight -= 1
+            _sync_context["last_activity"] = _time.monotonic()
         tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
         await asyncio.sleep(float(_sync_context.get("interval", 1.5)))
 

@@ -27,6 +27,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -41,6 +42,7 @@ from .eh_client import (
     GalleryPageData,
     ShowkeyState,
     _is_allowed_eh_host,
+    eh_cooldown,
 )
 
 logger = logging.getLogger(__name__)
@@ -242,6 +244,10 @@ async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
 async def _resolve_with_client(
     client: Any, gid: int, token: str, page: int, retry: int
 ) -> tuple[dict[str, Any], str | None]:
+    # Refuse before the preview page, not only at the image resolve after it.
+    eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
+    # Also for requests queued behind the one that runs out. Scoped to this task.
+    eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
     p_token = await _page_token(client, gid, token, page)
     viewer_url = _viewer_url(client, gid, p_token, page)
     showkey = ShowkeyState()
@@ -283,6 +289,7 @@ async def _resolve_with_client(
     if not image_url:
         raise OnlineResolveError(502, "upstream")
     if _is_509_placeholder(image_url):
+        eh_cooldown.start(eh_cooldown.QUOTA)
         raise OnlineResolveError(429, "image_limit")
     host = (urlparse(image_url).hostname or "").lower()
     if not _is_allowed_eh_host(host, _base_url(client)):

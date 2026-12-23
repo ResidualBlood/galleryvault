@@ -10,6 +10,7 @@ from ...logging import log_extra
 from ..eh_parsers import (
     _NEXT_CURSOR_RE,
     _TOPLIST_CURSOR_RE,
+    EhBannedError,
     EhClientError,
     EhSearchResult,
     _toplist_next_cursor,
@@ -151,10 +152,13 @@ async def search_galleries(
             except Exception:  # noqa: BLE001, S110
                 pass
         if cookies:
+            cookies["nw"] = "1"  # this header replaces the client's cookie jar
             cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
             req_kwargs["headers"] = {"Cookie": cookie_str}
     try:
         response = await client._request("GET", path, **req_kwargs)
+    except EhBannedError:
+        return EhSearchResult(items=[], next_cursor=None, state="ip_banned")
     except httpx.RequestError as exc:
         logger.warning("ExHentai search failed", extra=log_extra(error=type(exc).__name__))
         raise EhClientError("ExHentai request failed") from exc

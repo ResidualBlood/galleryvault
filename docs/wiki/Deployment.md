@@ -95,7 +95,7 @@ docker compose up -d
 1. **更新数据卷**：编辑 `docker-compose.yml` 中的 `backend.volumes` 并重启容器：`docker compose up -d backend`。
 2. **多库扫描目录**：打开 Web 界面进入「系统设置 → 资料库 → 库根目录」，在多行文本框中填入只读或既有画廊路径（如 `/mnt/pool2`，每行一个）并保存（需输入当前管理员密码确认），点击「扫描库」开始增量索引。
 3. **冷存储多根目录 (`archive_roots`) 与容量负载均衡**：
-   - 在「系统设置 → 资料库 → 冷归档目录」中填写多个冷存储挂载点（每行一个路径，例如 `/archive1` 与 `/archive2`）。
+   - 在「系统设置 → 归档与冷存储 → 冷存储目录」中填写多个冷存储挂载点（每行一个路径，例如 `/archive1` 与 `/archive2`）。
    - **动态空间均衡**：冷归档任务通过 `statvfs` 检查各 `archive_roots` 的剩余空间，写入剩余空间 ≥ 预估体积 × 1.2 且空闲空间最多的挂载目录。
 4. **命名规范与单卷规格**：
    - 归档文件名与目录名规范、UTF-8 字节截断及临时后缀缓冲规则详见 [兼容性与格式规范 → 格式降级与容错处理](Compatibility#格式降级与容错处理)。
@@ -214,7 +214,7 @@ vault.example.com {
 
 ## 性能调优与并发限流策略
 
-### 1. 受信代理白名单 (`TRUSTED_PROXIES`)
+### 1. 受信代理白名单 (TRUSTED_PROXIES)
 为防止恶意客户端伪造 `X-Forwarded-For` 绕过登录防爆破限速，系统默认仅信任本机环回地址。在反向代理后部署时，请在 `docker-compose.yml` 中明确指定反代所在的 IP 网段：
 
 ```yaml
@@ -231,6 +231,7 @@ vault.example.com {
 - **`exhentai_max_concurrency`（全局并发上限）**：默认 `6`，取值范围 `1-32`。系统内部硬限制，严控发往服务端的突发请求密度，保障账号安全。
 - **`GV_CHALLENGE_PROBE_INTERVAL`（302 探针间隔）**：默认 `600` 秒。遭遇防爬限制时的探测周期。
 - **`GV_MAX_CHALLENGE_PAUSES`（单任务 302 挑战上限）**：默认 `5`。单个任务触发 302 临时挑战并自动暂停的次数上限；达到上限后任务标记为失败并保留剩余重试预算，避免暂停/恢复/再挑战的无限循环。
+- **封禁与配额暂停**：无需配置。到期时间写入数据库（IP 封禁按页面给出的时间，缺省 1 小时；图片配额缺省 30 分钟），升级或重启容器不会清除。
 - **`THUMBNAIL_WORKERS`（缩略图 worker 数）**：默认 `4`，取值范围 `1-16`。
 
 ### 3. 数据库连接池与连接级超时调优
@@ -258,7 +259,7 @@ vault.example.com {
 
 配合系统的依赖注入生命周期管理与 Unit of Work（UoW）/ 事务与网络 I/O 隔离机制，连接仅在执行具体数据库操作时借出并立即归还，有效防止大规模批量任务和高并发网络 I/O 挂起并耗尽连接池。
 
-### 4. 迁移互斥锁等待上限 (`GALLERYVAULT_MIGRATION_LOCK_TIMEOUT`)
+### 4. 迁移互斥锁等待上限 (GALLERYVAULT_MIGRATION_LOCK_TIMEOUT)
 
 后端容器每次启动都会自动执行 Alembic 迁移。为避免多副本同时启动时在同一批 DDL 上竞争，迁移会先获取 PostgreSQL 会话级 advisory lock（`pg_advisory_lock`）再执行。等待该锁的上限由环境变量 `GALLERYVAULT_MIGRATION_LOCK_TIMEOUT` 控制，单位为秒，默认 `120`：
 
@@ -282,13 +283,22 @@ docker compose up -d
 
 Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更新数据库表结构与索引。升级前建议执行常规数据库备份以防异常。
 
+回退到旧版本镜像时，若两个版本之间有数据库迁移，优先恢复在目标版本上做的数据库备份。也可以先用新版本镜像降级数据库，再换回旧镜像（镜像默认入口会先执行升级，必须覆盖入口）：
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修订号>
+```
+
+例如 1.14.0 回退到 v1.13.5 时修订号是 `0041_backfill_gallery_uploader`；回退到更早版本只能恢复在该版本上做的备份。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
+
 ---
 
 ## 运维工具与离线修复脚本速查
 
 针对多端迁移历史遗留的超长文件名或 GID 叠加污染，可在离线或维护状态下使用内置的 Python 运维脚本进行修复：
 
-### 1. 冷库与本地目录全量修复 (`repair_cold_archives.py`)
+### 1. 冷库与本地目录全量修复 (repair_cold_archives.py)
 - **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，分片批量回查云端官方 GData API 并更新 `.galleryvault.json` 索引文件。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_records` 的路径/键，避免重复记录失配。
 - **参数说明**：
   - `--archive-dir`：扫描与修复的目标归档或画廊根目录路径；
@@ -312,7 +322,7 @@ Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更�
     docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
     ```
 
-### 2. CBZ 超长文件名 243 字节对齐 (`repair_cbz_filenames.py`)
+### 2. CBZ 超长文件名 243 字节对齐 (repair_cbz_filenames.py)
 - **功能**：遍历目标目录中的历史 CBZ 文件，按 243 字节文件名限制进行截断对齐，规避文件系统错误。
 - **环境要求**：脚本位于仓库根目录 `scripts/repair_cbz_filenames.py`，**未打包进 Docker 镜像**，须在宿主机直接调用 Python 执行。
 - **参数说明**：

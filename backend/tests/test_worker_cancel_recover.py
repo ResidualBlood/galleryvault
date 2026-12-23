@@ -61,7 +61,7 @@ def _patch_common(monkeypatch, module, queue: list[tuple[int, int]], consumed: l
 
     async def fake_gallery(gallery_id):
         consumed.append(gallery_id)
-        return 1, 0
+        return 1, 0, 0
 
     monkeypatch.setattr(module, "claim_jobs", fake_claim)
     monkeypatch.setattr(module, "complete_job", fake_complete)

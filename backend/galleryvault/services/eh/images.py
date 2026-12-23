@@ -12,9 +12,14 @@ import httpx
 from ...logging import log_extra
 from ...observability import observe_histogram
 from ..eh_parsers import EhClientError, EhImageSlowError, GalleryGoneError, parse_gallery_url
-from .session import _is_allowed_eh_host
+from . import cooldown
+from .session import SITE_HOSTS, EhSession, _is_allowed_eh_host, _site_limit_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
+
+def _is_509_placeholder(url: str) -> bool:
+    return urlparse(url).path.rstrip("/").endswith(("/509.gif", "/509s.gif"))
+
 
 async def download_image(client, url: str) -> bytes:
     content, _ = await client.download_image_with_metadata(url)
@@ -61,13 +66,17 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
                 wait_elapsed,
                 {"type": "image" if use_image_budget else "page"},
             )
-            client._session.ensure_redirect_hook()
+            if host in SITE_HOSTS:
+                client._session.raise_if_blocked(cooldown.BANNED)
             cover_response = await client.client.get(
                 cover_url,
                 headers={"Referer": str(response.url)},
                 timeout=httpx.Timeout(120.0, read=30.0),
                 follow_redirects=True,
             )
+            # A ban notice is short enough to pass for "no cover" below.
+            if (urlparse(str(cover_response.url)).hostname or "").lower() in SITE_HOSTS:
+                EhSession._check_limits(cover_response)
     finally:
         client._stream_count -= 1
     for redirect_resp in getattr(cover_response, "history", []):
@@ -125,8 +134,12 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
             # "509" placeholder instead of the real file. Ehviewer_CN_SXJ
             # detects it by URL suffix; without the check the placeholder
             # would be saved as a legit page.
-            if urlparse(url).path.rstrip("/").endswith(("/509.gif", "/509s.gif")):
-                raise EhImageSlowError("ExHentai rate limited (509 placeholder)")
+            if _is_509_placeholder(url):
+                raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
+            if host in SITE_HOSTS:
+                client._session.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
+            else:  # not the banned site, but a stopped download must not go on
+                cooldown.check_guard()
             # ``image_download_timeout_seconds`` is an end-to-end deadline
             # for the whole image transfer, not just a per-chunk budget:
             # the httpx timeouts above only bound individual phases, so a
@@ -146,7 +159,7 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                         timeout=timeout,
                     ) as response:
                         if response.status_code in (429, 509):
-                            raise EhClientError(
+                            raise _site_limit_error(response) or EhClientError(
                                 f"ExHentai rate limited (HTTP {response.status_code})"
                             )
                         if response.status_code in (401, 403):
@@ -164,11 +177,16 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             final_host != host
                             and not final_host.endswith("hath.network")
                             and not final_host.endswith(".ehgt.org")
-                            and final_host not in {"exhentai.org", "e-hentai.org"}
+                            and final_host not in SITE_HOSTS
                         ):
                             raise EhClientError(
                                 "image download redirected to unexpected host: "
                                 f"{final_host}"
+                            )
+                        # ``fullimg`` may redirect to the placeholder GIF.
+                        if _is_509_placeholder(str(response.url)):
+                            raise cooldown.quota_hit(
+                                "ExHentai rate limited (509 placeholder)"
                             )
                         chunks: list[bytes] = []
                         total = 0
@@ -207,6 +225,12 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             .split(";")[0]
                             .strip()
                         )
+                        if content_type.lower().startswith("text/") and final_host in SITE_HOSTS:
+                            refusal = cooldown.error_for_body(
+                                b"".join(chunks).decode(errors="ignore")
+                            )
+                            if refusal is not None:
+                                raise refusal
                         if not chunks or content_type.lower().startswith("text/"):
                             raise EhClientError("image response was not an image")
                         content_length = response.headers.get("content-length")

@@ -16,6 +16,7 @@ from ...db.session import safe_transaction
 from ...services import quota as quota_service
 from ...services import tasks as tasks_service
 from ...services.cold_archive import run_cold_archive, run_unarchive
+from ...services.eh_client import eh_cooldown
 from ...services.scan_worker import run_scan
 from ...services.settings_service import update_runtime_settings
 from ...services.tag_sync_worker import category_refresh_once, enqueue_tag_sync, jobs_count
@@ -85,6 +86,10 @@ async def set_pause(
     new_settings = settings.model_copy(update={"global_paused": paused})
     app_state.settings = new_settings
     update_runtime_settings({"global_paused": paused})
+    if not paused:
+        # "Resume" also retries after a quota pause. An IP ban stays until it
+        # expires: requests sent during one only prolong it.
+        eh_cooldown.clear(eh_cooldown.QUOTA)
     try:
         async with safe_transaction(session):
             await patch_settings(SettingsRepository(session), {"global_paused": paused})
@@ -239,7 +244,7 @@ async def trigger_thumbnail_generation() -> dict[str, object]:
 
     async def _run_seed() -> None:
         try:
-            await seed_thumbnails()
+            await seed_thumbnails(retry_failed=True)
             queued = await jobs_count("thumb")
             tm.set_task_running("thumbs", bool(queued))
             if queued == 0 and not tm.thumb_state.get("history_recorded"):

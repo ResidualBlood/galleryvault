@@ -1,6 +1,6 @@
 # Frontend Development & Build
 
-> [中文](Development) · English
+> [中文](Frontend-Development) · English
 
 Frontend architecture, development / build / test commands, the design-spec entry points, and how online reading and the companion script are implemented.
 
@@ -76,7 +76,7 @@ npm run e2e:real      # Playwright against a real test environment (GV_E2E_BASE)
 
 - `e2e:mock` derives its port from the worktree path (4200–4999, override with `GV_E2E_PORT`) so parallel worktrees do not collide; `GV_SHOTS` selects the screenshot directory.
 - `e2e:real` is run only by the test-environment owner; the password comes in via `GV_E2E_PASSWORD` and never appears in source, logs, commits, or screenshots.
-- CI currently runs backend tests and builds only; frontend E2E runs in the shared test environment before release.
+- CI runs frontend typecheck, lint, unit / contract tests, the build, and `check-dist`, `check-design`, and `check-parity`; Playwright E2E (mock / real) is not part of CI and runs in the shared test environment before release.
 - Companion script:
 
   ```bash

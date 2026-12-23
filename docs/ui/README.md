@@ -1,53 +1,84 @@
-# galleryvault 页面清单
+# GalleryVault 页面与前端代码地图
 
-> 回答“有哪些页面/屏、从哪进、数据从哪来”。路由权威源是 `frontend/src/router/routes.ts`；导航权威源是 `frontend/src/components/shell/navigation.ts`。视觉与 Token 见 [design-system.md](design-system.md)。
+> 回答“有哪些页面、从哪进、数据从哪来、代码在哪”。路由权威源是
+> `frontend/src/router/routes.ts`，导航权威源是
+> `frontend/src/components/shell/navigation.ts`；视觉与组件规范唯一出处是
+> [DESIGN.md](../../frontend/docs/design/DESIGN.md) + `frontend/src/styles/tokens.css`。
 
-## 页面与屏清单
+## 页面清单
 
-导航共 15 个目的地（`navigation.ts` 的 `navDestinations`），加登录/欢迎/详情/阅读器等子页。路径为 hash 路由（旧锚点别名保留）。
+hash 路由。导航共 15 个目的地（`navigation.ts` 的 `navDestinations`：主区 5 +
+“更多”3 + “管理”5 + 固定 2），另有登录 / 欢迎 / 详情 / 阅读器等子页。
 
-| 页面 | 入口 `#/` | 数据源（API） | 状态 |
+| 页面 | 路由 `#/` | 视图文件 | 数据源 |
 |---|---|---|---|
-| 登录 | `/login` | `POST /login` | 已实现 |
-| 浏览（首页） | `/browse` | `GET /api/galleries` + 阅读进度 | 已实现 |
-| 在线（发现） | `/online`（别名 `/discover`） | `GET /api/eh/search`、`/api/eh/status` | 已实现 |
-| 本机库 | `/library` | `GET /api/galleries` | 已实现 |
-| 画廊详情 | `/gallery/:id` | `GET /api/galleries/{id}` | 已实现 |
-| 阅读器 | `/reader/:id/:page` | `GET /api/galleries/{id}/pages/{n}` | 已实现 |
-| 在线阅读器 | `/online/g/:gid/:token/read/:page` | `GET /api/eh/galleries/...` | 已实现 |
-| 系列 | `/series` | `GET /api/series` | 已实现 |
-| 标签 | `/tags` | `GET /api/tags/search` | 已实现 |
-| 历史 | `/history` | `GET /api/history` | 已实现 |
-| 收藏 | `/favorites` | `GET /api/favorites/categories`、`/check-status` | 已实现 |
-| 下载 | `/downloads` | `GET /api/downloads` | 已实现 |
-| 更新 | `/updates`（子页 `/updates/ignored`） | `GET /api/updates` | 已实现 |
-| 查重 | `/duplicates`（子页 `/duplicates/cross-gid`、`/duplicates/favorites`） | `GET /api/scan/duplicates` 等 | 已实现 |
-| 回收站 | `/recycle` | `GET /api/galleries/trash`、`/expunged` | 已实现 |
-| 完整性 | `/integrity` | `GET /api/galleries/integrity` | 已实现 |
-| 归档 | `/archive` | `GET /api/archive`、`/api/system/storage` | 已实现 |
-| 日志 | `/logs` | `GET /api/logs`、`/api/system/logs` | 已实现 |
-| 设置 | `/settings/:group?` | `GET /api/settings` | 已实现 |
-| 欢迎（首登向导） | `/welcome` | `GET /api/onboarding/status` | 已实现 |
-| 样张（设计调试） | `/_kit` | 静态（懒加载，不进导航） | 已实现 |
+| 登录 | `/login` | `frontend/src/views/LoginView.vue` | `POST /login`（`src/api/auth.ts`） |
+| 浏览（首页） | `/browse` | `frontend/src/views/browse/BrowseView.vue` | `GET /api/galleries`；在线续读 `GET /api/eh/history`（`views/history/online/OnlineContinue.vue`） |
+| 在线 | `/online`（别名 `/discover`） | `frontend/src/views/online/list/OnlineListView.vue` | `GET /api/eh/search`、`GET /api/eh/status` |
+| 在线详情 | `/online/g/:gid/:token` | `frontend/src/views/online/detail/OnlineDetailView.vue` | `GET /api/eh/galleries/{gid}/{token}` |
+| 在线阅读器 | `/online/g/:gid/:token/read/:page` | `frontend/src/views/online/reader/OnlineReaderView.vue` | `GET /api/eh/galleries/.../pages/{n}/resolve` |
+| 本机库 | `/library` | `frontend/src/views/library/LibraryView.vue` | `GET /api/galleries` |
+| 画廊详情 | `/gallery/:id` | `frontend/src/views/gallery/GalleryDetailView.vue` | `GET /api/galleries/{id}` |
+| 阅读器 | `/reader/:id/:page` | `frontend/src/views/reader/ReaderView.vue`（壳 `ReaderShell.vue`） | `GET /api/galleries/{id}/pages/{n}` |
+| 系列 | `/series` | `frontend/src/views/series/SeriesView.vue` | `GET /api/series` |
+| 系列旧锚点 | `/series/:id` | 重定向 `/series`（`parity/waivers.json`） | — |
+| 标签 | `/tags` | `frontend/src/views/tags/TagsView.vue` | `GET /api/tags/search` |
+| 历史 | `/history` | `frontend/src/views/history/local/HistoryView.vue` | `GET /api/history` |
+| 收藏夹 | `/favorites` | `frontend/src/views/favorites/FavoritesView.vue` | `GET /api/favorites/categories`、`GET /api/favorites/check-status` |
+| 收藏单夹 | `/favorites/:id` | `frontend/src/views/favorites/FavListView.vue` | `GET /api/favorites/{id}/items` |
+| 收藏夹重复 | `/favorites/manage`（别名 `/duplicates/favorites`） | `frontend/src/views/duplicates/FavoriteDuplicatesView.vue` | 收藏重复的扫描 / 状态 / 忽略端点（`src/api/duplicates.ts`） |
+| 已忽略的收藏重复 | `/favorites/ignored` | `frontend/src/views/duplicates/FavoriteDuplicatesIgnoredView.vue` | 同上（ignored） |
+| 下载 | `/downloads` | `frontend/src/views/downloads/DownloadsView.vue` | `GET /api/downloads` |
+| 更新 | `/updates` | `frontend/src/views/updates/UpdatesView.vue` | `GET /api/updates` |
+| 更新（已忽略） | `/updates/ignored` | `frontend/src/views/updates/UpdatesIgnoredView.vue` | `GET /api/updates/ignored` |
+| 查重 | `/duplicates`（布局 `duplicates/components/DuplicatesLayout.vue`） | `frontend/src/views/duplicates/DuplicatesView.vue` | `POST /api/scan`、`GET /api/scan`、`GET /api/scan/duplicates` |
+| 跨 GID 重复 | `/duplicates/cross-gid` | `frontend/src/views/duplicates/CrossGidView.vue` | `GET /api/library/duplicates/cross-gid` |
+| 回收站 | `/recycle` | `frontend/src/views/recycle/RecycleView.vue` | `GET /api/galleries/trash`、`GET /api/galleries/expunged` |
+| 完整性 | `/integrity` | `frontend/src/views/integrity/IntegrityView.vue` | `GET /api/galleries/integrity` |
+| 归档 | `/archive` | `frontend/src/views/archive/ArchiveView.vue` | `GET /api/archive`、`GET /api/system/storage` |
+| 日志 | `/logs` | `frontend/src/views/logs/LogsView.vue` | `GET /api/logs`、`GET /api/system/logs` |
+| 设置 | `/settings/:group?` | `frontend/src/views/settings/SettingsView.vue` | `GET` / `POST /api/settings`（13 组，`parity/settings-map.json`） |
+| 欢迎（首登向导） | `/welcome` | `frontend/src/views/welcome/WelcomeView.vue` | `GET /api/onboarding/status` |
+| 样张（设计调试） | `/_kit` | `frontend/src/views/kit/KitView.vue` + `kit/sections/*.vue` | 静态（懒加载，不进导航） |
+| 兜底 | `*` | 重定向 `/browse` | — |
 
 ## 共用组件与导航
 
-| 组件/区域 | 作用 | 出现位置 |
+| 组件 / 区域 | 代码 | 出现位置 |
 |---|---|---|
-| 顶栏 | 菜单、品牌、页标题、通知、全局控制、主题/语言/退出 | 全部（reader 等沉浸页除外） |
-| 抽屉/侧轨/底栏 | 三处渲染同一导航表（`navGroups`/`navFixed`/`bottomDestinations`） | 全部非沉浸页 |
-| 维护导航 Tab | 回收站/重复副本/收藏夹重复/跨 GID 重复/缺页体检/归档 六页切换（`MaintenanceNav`/`MaintenanceTabs`） | 维护类页 |
-| 视图切换 | grid/list/table 三态，按页记忆（`useViewMode`） | 浏览类列表页 |
+| 应用壳 / 顶栏 | `frontend/src/components/AppShell.vue`、`components/shell/NavLink.vue` | 全部非沉浸页（阅读器与其设置覆盖层除外） |
+| 抽屉 / 侧轨 / 底栏 | 同一张导航表：`components/shell/navigation.ts`（`navGroups` / `navFixed` / `bottomDestinations`） | 全部非沉浸页 |
+| 维护导航 | `frontend/src/views/duplicates/components/MaintenanceNav.vue`（回收站 / 重复副本 / 收藏夹重复 / 跨 GID / 缺页体检 / 归档） | 维护类页面 |
+| 更新页 Tab | `frontend/src/views/updates/components/MaintenanceTabs.vue` | `/updates`（不是维护导航） |
+| 视图切换 | `frontend/src/composables/useViewMode.ts` + `components/gallery/ViewModeToggle.vue`，grid / list / table 按页记忆 | 浏览类列表页 |
+| 页面骨架 | `frontend/src/components/ui/{PageHeader,Toolbar,ToolbarGroup,Pager,SelectionBar}.vue` | 浏览类页面 |
+| 数据视图 | `frontend/src/components/gallery/{GalleryCollection,GalleryCard,GalleryListRow,GalleryTable}.vue` | 列表 / 网格 / 表格 |
 
-## 每页要素
+## 设计系统入口
 
-- 指标、操作、空态、错误态：各页在 `frontend/src/locales/{zh,en}/<feature>.json` 里定义文案；空态组件 `EmptyState`、错误态 `ErrorState` 统一。
-- 测试钩子：稳定 `data-testid`（`gallery-card`、`gv-page-header`、`gv-toolbar` 等），mock/real E2E 共用。
+Token 与组件规范不在这里复制：规范正文见
+[DESIGN.md](../../frontend/docs/design/DESIGN.md)，色值以
+`frontend/src/styles/tokens.css` 与 `tokens.required.json` 为准。
 
-## 设计系统
+| 项 | 位置 |
+|---|---|
+| 设计规范正文（C01–C19，编号冻结） | `frontend/docs/design/DESIGN.md` |
+| Token 来源 | `frontend/src/styles/tokens.css` |
+| 必备 Token 与对比度清单 | `frontend/docs/design/tokens.required.json` |
+| 静态样张 | `frontend/docs/design/specimen.html`（`#/_kit` 也渲染控件阶梯） |
+| 参考与许可证边界 | `frontend/docs/design/REFERENCES.md` |
+| 打包依赖许可 | `frontend/THIRD_PARTY_NOTICES.md` |
+| 守门脚本 | `frontend/scripts/check-design.mjs` |
 
-- Token、色彩/对比度、密度、状态语义统一写在 [design-system.md](design-system.md) 与 `frontend/docs/design/DESIGN.md`。
+每批 UI 的硬约束（详见 DESIGN.md §0/§5）：只用 `--gv-*` token；
+`node frontend/scripts/check-design.mjs` 退出码 0；亮 / 暗 × 1280 / 390 四张
+截图存树外，并在回执中列出对照章节。
 
-## 无障碍
+## 交付门槛
 
-- 键盘可达/焦点可见/非文本对比度：以 `frontend/scripts/check-design.mjs` 的 glyph/原生控件扫描 + E2E 审计为准；未逐页核对的写“未核对”。
+- 文案：各页在 `frontend/src/locales/{zh,en}/<feature>.json` 或页面旁的
+  `messages.ts` 定义；空态用 `EmptyState`、错误态用 `ErrorState`。
+- 测试钩子：稳定 `data-testid`（`gallery-card`、`gv-page-header`、
+  `gv-toolbar`、`view-mode-toggle` 等），mock / real E2E 共用。
+- 无障碍：键盘可达、焦点可见、非文本对比度以 `check-design.mjs` 的扫描 +
+  E2E 审计为准；未逐页核对的写“未核对”。

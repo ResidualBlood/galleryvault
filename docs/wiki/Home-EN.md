@@ -50,7 +50,7 @@ Downloads are saved to `downloads/`; cold archives are saved to configured `arch
 3. See [Manage](Manage-EN#duplicate-copies--deduplication-duplicates) and [Gallery updates](Favorites-EN#gallery-updates-updates).
 
 ### D. Cold archive
-1. Mount archive storage volumes in compose, and configure `archive_roots` under **Settings → Library**.
+1. Mount archive storage volumes in compose, and configure `archive_roots` under **Settings → Archive & cold storage** (Cold storage roots).
 2. Open **Manage → Cold archive** (`#/archive`) to execute archiving; afterward, clean up archived source directories via the Settings storage table.
 3. See [Deployment](Deployment-EN) and [Cold archive](Manage-EN#cold-archive-archive).
 
@@ -63,32 +63,10 @@ Downloads are saved to `downloads/`; cold archives are saved to configured `arch
 
 ## Index
 
-### Getting Started
+Per-chapter docs are in the sidebar; common entry points: [Usage](Usage-EN), [Features](Features-EN), [Deployment](Deployment-EN).
 
-- **[Usage](Usage-EN)** — Web routes, first-time setup wizard, recommended workflows, and legacy anchor migration table
-- **[Features](Features-EN)** — System capabilities by module, operational prerequisites, and topology
-- **[Screenshots](Screenshots-EN)** — Screenshot index of core features and primary interfaces
-
-### Usage
-
-- **[Library](Library-EN)** — Gallery library browsing, online list, local list, advanced filtering, and reading history
-- **[Online Reading](Online-Reading-EN)** — Online browsing and reading, browser-direct / server-proxy channels, privacy notes, companion script, and API token
-- **[Reading](Reading-EN)** — Gallery detail view, tag synchronization, reader modes, shortcuts, and slideshow playback
-- **[Downloads](Downloads-EN)** — Download queue, status badges, retry mechanisms, and official Archive downloads
-- **[Favorites](Favorites-EN)** — Favorite folder management, synchronization modes, deduplication, and update detection
-- **[Manage](Manage-EN)** — Duplicate copy cleanup, cross-GID deduplication, trash bin, cold archive, and integrity logs
-- **[Settings](Settings-EN)** — System settings, storage panel, Telegram Bot commands, and network operation catalog
-
-### Operations
-
-- **[Deployment](Deployment-EN)** — Compose configuration, storage topology, permission controls, tuning, and repair scripts
-- **[Compatibility](Compatibility-EN)** — Client support matrix, directory topology, metadata specifications, and naming limits
-- **[Backup](Backup-EN)** — Database backup and restore, encryption key custody, archive backup, and operational notes
-- **[Encryption](Encryption-EN)** — AES-256-GCM field encryption principles, key responsibilities, and recovery after key loss
-- **[FAQ](FAQ-EN)** — Common troubleshooting questions, root causes, and resolution steps
-- **[Frontend Development & Build](Development-EN)** — Frontend architecture, development / build / test commands, and design-spec entry points
-
-Development and API documentation live in the repository at `backend/docs/API.md` and `backend/docs/DEVELOPMENT.md`.
+- **[Frontend Development & Build](Frontend-Development-EN)** — Frontend architecture, development / build / test commands, and design-spec entry points
+- The backend development guide and API reference are generated from `backend/docs/DEVELOPMENT.md` and `backend/docs/API.md`, published as the wiki `Development` and `API` pages.
 
 ---
 

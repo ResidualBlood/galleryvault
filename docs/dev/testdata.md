@@ -7,7 +7,7 @@
 | 位置 | 内容 | 用途 |
 | :--- | :--- | :--- |
 | `backend/tests/fixtures/eh_online/` | `gallery-detail.html`、`search-list-compact.html`（E-Hentai 页面 HTML 快照） | EH 解析器单测（不联网） |
-| `backend/tests/contract/golden/` | `galleries_list.json`、`downloads_list.json`、`settings.json` 等 10 个响应快照 | 契约测试（`tests/contract/`）比对响应结构 |
+| `backend/tests/contract/golden/` | 11 个响应快照（`galleries_list.json`、`downloads_list.json`、`settings.json`、`gallery_detail.json` 等） | 契约测试（`backend/tests/contract/`）比对响应结构 |
 
 ## 测试栈数据（不进仓库）
 

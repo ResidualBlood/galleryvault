@@ -19,6 +19,7 @@ from ..eh_parsers import (
     _is_auth_failure_page,
     _is_ip_banned_page,
 )
+from . import cooldown
 
 logger = logging.getLogger("galleryvault.services.eh_client")
 
@@ -97,6 +98,19 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
         return None
     return value if value >= 0 else None
 
+# Hosts of the site itself, as opposed to H@H nodes and thumbnail CDNs.
+SITE_HOSTS = frozenset({"exhentai.org", "e-hentai.org"})
+
+
+def _site_limit_error(response: httpx.Response) -> EhQuotaExceededError | None:
+    """For a 429/509 on a transfer: pause quota work if the site itself sent it."""
+    if (urlparse(str(response.url)).hostname or "").lower() not in SITE_HOSTS:
+        return None
+    return cooldown.quota_hit(
+        f"ExHentai rate limited (HTTP {response.status_code})", _retry_after_seconds(response)
+    )
+
+
 def _quota_exceeded_error(response: httpx.Response) -> EhQuotaExceededError:
     status = response.status_code
     return EhQuotaExceededError(
@@ -150,6 +164,7 @@ class EhSession:
         # ``EhClientManager`` waits for this to reach zero before closing a
         # retired client so a settings rebuild cannot kill a running download.
         self._stream_count = 0
+        self.exit = cooldown.exit_of(self.settings)
         if client is not None:
             self.client = client
         else:
@@ -172,6 +187,8 @@ class EhSession:
             # oi: always fetch the original (full) image instead of the resample.
             cookies["uh"] = "y" if self.settings.use_hah else "n"
             cookies["oi"] = "y" if self.settings.download_quality == "original" else "n"
+            # Skip the "Content Warning" interstitial, which has no gallery title.
+            cookies["nw"] = "1"
             self.client = httpx.AsyncClient(
                 base_url=self.settings.exhentai_base_url.rstrip("/"),
                 cookies=cookies,
@@ -216,14 +233,27 @@ class EhSession:
         """Number of long-lived transfers (image / cover / archive) still running."""
         return self._stream_count
 
+    def raise_if_blocked(self, *kinds: str) -> None:
+        """The process-wide pause, a ban on this session's exit, the caller's guard."""
+        cooldown.raise_if_blocked(*kinds)
+        left = cooldown.exit_bans.get(self.exit, 0.0) - time.time()
+        if left > 0:
+            raise cooldown.banned_error(left)
+        cooldown.check_guard()
+
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        self.raise_if_blocked(cooldown.BANNED)
         t_wait_start = time.perf_counter()
         async with self._semaphore:
+            # Callers queued behind the request that got banned must not send.
+            self.raise_if_blocked(cooldown.BANNED)
             wait_elapsed = time.perf_counter() - t_wait_start
             observe_histogram("gv_ehclient_semaphore_wait_seconds", wait_elapsed, {"type": "page"})
             t_req_start = time.perf_counter()
             try:
-                return await self.client.request(method, url, **kwargs)
+                response = await self.client.request(method, url, **kwargs)
+                self._check_limits(response)
+                return response
             except httpx.HTTPStatusError as exc:
                 # ``_request`` normally returns 4xx/5xx responses and callers use
                 # ``_raise_for_status``; wrapping here keeps the "EhClient only
@@ -232,6 +262,18 @@ class EhSession:
             finally:
                 req_elapsed = time.perf_counter() - t_req_start
                 observe_histogram("gv_ehclient_request_duration_seconds", req_elapsed, {"method": method})
+
+    @staticmethod
+    def _check_limits(response: httpx.Response) -> None:
+        """Stop ban/limit notices here, before any parser can misread them."""
+        body = getattr(response, "text", "")
+        body = body if isinstance(body, str) else ""
+        if response.status_code in (429, 509):
+            cooldown.start(cooldown.QUOTA, _retry_after_seconds(response))
+        if _is_ip_banned_page(body) or body.lstrip().startswith("You have exceeded your image"):
+            refusal = cooldown.error_for_body(body)
+            if refusal is not None:
+                raise refusal
 
     @staticmethod
     def _status_error(response: httpx.Response) -> EhClientError:

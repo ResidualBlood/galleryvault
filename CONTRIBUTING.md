@@ -5,7 +5,7 @@ Thanks for your interest! This project is organized as a monorepo containing:
 | Directory | Purpose |
 |-----------|---------|
 | `backend/` | FastAPI + PostgreSQL API, scanners, services |
-| `frontend/` | Vanilla-JS SPA (no build step, no dependencies) |
+| `frontend/` | Vue 3 + Vite + TypeScript SPA (`frontend/package.json`) |
 | `docs/wiki/` | Canonical wiki documentation (bilingual) |
 | `docs-site/` | VitePress documentation website |
 | `/` | Deployment (`docker-compose.yml`), CI workflows, scripts |
@@ -30,12 +30,12 @@ Optional: install [pre-commit](https://pre-commit.com) (`pip install pre-commit 
 ## Conventions
 
 - **Python (backend)**: format/line length follows `backend/pyproject.toml` (`ruff`, line length 100). Run `ruff check .` inside `backend/` before committing.
-- **JavaScript (frontend)**: keep the vanilla-JS, no-build, no-CDN rule — new code must not add build steps or third-party runtimes. `node --check` must pass on `assets/*.js`, `assets/locales/*.js`, and `assets/views/*.js`.
+- **TypeScript/Vue (frontend)**: keep the existing Vue 3 + Vite + TypeScript setup — no UI component library, no CDN, no runtime compiler. Before committing run `npm --prefix frontend ci && npm --prefix frontend run typecheck && npm --prefix frontend run lint && npm --prefix frontend run test:unit`; scripts are defined in `frontend/package.json`.
 - **Migration**: schema changes go through Alembic (`alembic revision --autogenerate`), then `alembic upgrade head`. Never hand-edit committed migrations.
 - **Backward compatibility**: existing settings and stored data must keep working; prefer additive changes and auto-migration over breaking ones.
 - **Security**: never log cookies, tokens or secrets; sensitive values are stored via `galleryvault.secrets` (encrypted when `ENCRYPTION_KEY` is set).
 - **Tests**: add/extend tests under `backend/tests/`. The CI enforces a coverage gate (`--cov-fail-under=45`).
-- **Docs**: user-facing changes should be reflected in `docs/wiki/` or `backend/docs/`.
+- **Docs**: user-facing changes go to `docs/wiki/` (canonical, kept in Chinese/English pairs); `backend/docs/` mirrors the API and backend development pages.
 
 ## Commit messages
 
@@ -59,13 +59,8 @@ DATABASE_URL=postgresql+asyncpg://galleryvault:galleryvault@localhost:5432/galle
 pytest -q --cov=galleryvault --cov-report=term-missing --cov-fail-under=45
 ```
 
-The frontend has no build step; validate with:
-
-```bash
-cd frontend
-for f in assets/*.js assets/locales/*.js assets/views/*.js; do node --check "$f"; done
-```
+The frontend has a Node build step; the full check sequence lives in `frontend/README.md` and `docs/dev/release.md` (`npm ci`, `typecheck`, `lint`, `test:unit`, `build`).
 
 ## Releasing
 
-Maintainers tag `vX.Y.Z` on the `galleryvault` repository; CI builds both Docker Hub images (`galleryvault-backend` and `galleryvault-frontend`) and a GitHub Release is created from `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/)).
+Maintainers tag `vX.Y.Z` on this repository; CI builds both Docker Hub images (`galleryvault-backend` and `galleryvault-frontend`). The GitHub Release notes are copied **by hand** from the matching [`CHANGELOG.md`](CHANGELOG.md) section ([Keep a Changelog](https://keepachangelog.com/)); no workflow generates them.

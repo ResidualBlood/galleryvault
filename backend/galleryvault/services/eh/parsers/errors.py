@@ -23,6 +23,7 @@ __all__ = [
     'EhBannedError',
     'EhChallengeError',
     'EhClientError',
+    'EhGpRequiredError',
     'EhImageSlowError',
     'EhParseError',
     'EhQuotaExceededError',
@@ -34,6 +35,7 @@ __all__ = [
     '_is_favorites_auth_failure_page',
     '_is_ip_banned_page',
     '_is_uconfig_page',
+    'parse_ban_seconds',
     'parse_login_state',
 ]
 
@@ -113,6 +115,10 @@ class EhBannedError(EhClientError):
     """
 
 
+class EhGpRequiredError(EhClientError):
+    """The original image costs GP the account does not have; retrying is pointless."""
+
+
 class EhAuthRequiredError(EhClientError):
     """ExHentai requires a valid session (Sad Panda / expired login)."""
 
@@ -167,11 +173,26 @@ def _is_favorites_auth_failure_page(body: str) -> bool:
 
 
 def _is_ip_banned_page(body: str) -> bool:
-    """Detect the ExHentai IP-banned page."""
-    return (
-        "Your IP address has been banned" in body
-        or "Your IP address is temporarily banned" in body
+    """Detect the IP-banned page: plain text that *starts* with the notice.
+
+    The live wording is "Your IP address has been temporarily banned ...", so
+    match the prefix (as JHenTai does) rather than one exact sentence.
+    """
+    return (body or "").lstrip().startswith(("Your IP address", "This IP address"))
+
+
+_BAN_DURATION_RE = re.compile(r"(\d+)\s*(day|hour|minute|second)", re.IGNORECASE)
+_DURATION_SECONDS = {"day": 86400, "hour": 3600, "minute": 60, "second": 1}
+
+
+def parse_ban_seconds(body: str) -> float | None:
+    """Seconds announced by "The ban expires in 1 hour and 5 minutes"."""
+    _, _, tail = (body or "").partition("ban expires in")
+    total = sum(
+        int(amount) * _DURATION_SECONDS[unit.lower()]
+        for amount, unit in _BAN_DURATION_RE.findall(tail[:120])
     )
+    return float(total) or None
 
 
 def _is_auth_failure_page(body: str) -> bool:

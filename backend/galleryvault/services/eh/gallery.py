@@ -45,6 +45,7 @@ from ..eh_parsers import (
     parse_newer_gallery,
     parse_online_gallery,
 )
+from . import cooldown
 from .session import EXHENTAI_API_CHUNK_SIZE, _quota_exceeded_error
 
 logger = logging.getLogger("galleryvault.services.eh_client")
@@ -79,6 +80,8 @@ async def check_login(client) -> tuple[str, str]:
     for _ in range(2):
         try:
             response = await client._request("GET", "/uconfig.php")
+        except EhBannedError as exc:
+            return "ip_banned", str(exc)
         except httpx.RequestError as exc:
             last_error = exc
             last_response = None
@@ -223,6 +226,9 @@ async def fetch_gallery(
 ) -> GalleryData:
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
+    if resolve_urls:
+        # Resolving pages spends image quota: refuse before asking for anything.
+        cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     base = f"/g/{int(gid)}/{token}/"
     response = await client._get(base)
     # ExHentai's remoteapi.php anti-bot challenge: the /g/ URL 302s through
@@ -277,6 +283,8 @@ async def fetch_gallery(
         gdata = await client.fetch_gmetadata([(int(gid), token)])
         info = gdata.get(int(gid)) or {}
         estimate = int(info.get("file_count") or 0)
+    except (EhBannedError, EhQuotaExceededError):
+        raise
     except Exception:  # noqa: BLE001 - fall back to sequential enumeration
         estimate = 0
     gallery_pages = max(1, (estimate + 19) // 20) if estimate > 0 else 0
@@ -288,8 +296,21 @@ async def fetch_gallery(
     if gallery_pages > 1 and not truncated_by_limit:
         offsets = list(range(1, min(gallery_pages, 512)))
 
+        # Queue here rather than on the client's limiter, so that pages still
+        # waiting when one is refused are never requested.
+        gate = asyncio.Semaphore(max(1, int(client.settings.exhentai_max_concurrency)))
+        refused = False
+
         async def _fetch_page(offset: int) -> tuple[int, str]:
-            page_response = await client._get(f"{base}?p={offset}")
+            nonlocal refused
+            async with gate:
+                if refused:
+                    return offset, ""
+                try:
+                    page_response = await client._get(f"{base}?p={offset}")
+                except (EhBannedError, EhQuotaExceededError):
+                    refused = True
+                    raise
             if not str(page_response.url.path).startswith("/g/"):
                 raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
             return offset, page_response.text
@@ -300,7 +321,7 @@ async def fetch_gallery(
                 *(_fetch_page(o) for o in offsets)
             ):
                 fetched[offset] = text
-        except EhChallengeError:
+        except (EhBannedError, EhChallengeError, EhQuotaExceededError):
             raise
         except Exception:  # noqa: BLE001 - redo the range serially below
             fetched = {}
@@ -444,6 +465,8 @@ async def _resolve_gallery_pages(
             return await _resolve_page_html(href)
         try:
             info = await client._showpage(gid, page, p_token, showkey.value, absolute)
+        except (EhBannedError, EhQuotaExceededError):
+            raise
         except EhClientError:
             # API hiccup (stale showkey, throttled, changed markup): fall back
             # to the full HTML path, which re-seeds showkey if needed.
@@ -488,6 +511,7 @@ async def resolve_page(
     which H@H nodes reject with 403).  Prefers the lightweight showpage
     API when a showkey is known and falls back to full HTML otherwise.
     """
+    cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     if showkey is None:
         showkey = ShowkeyState()
     if skip_hath:
@@ -522,6 +546,8 @@ async def resolve_page(
             info = await client._showpage(
                 gid, page_num, p_token, showkey.value, absolute
             )
+        except (EhBannedError, EhQuotaExceededError):
+            raise
         except EhClientError:
             # Stale showkey / throttled API: fall back to HTML, which
             # re-seeds the showkey (same as fetch_gallery does).

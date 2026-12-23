@@ -4,14 +4,14 @@
 
 Settings groups, save rules, per-group fields, OPDS, Telegram Bot, and which operations need network access.
 
-## Settings (`#/settings`)
+## Settings (#/settings)
 
 Settings are organised into 13 groups. The group navigation sits on the left (a drawer on mobile), with a search box over key names, labels, and help text at the top.
 
 **Save rules**:
 
 - Each group saves independently and **submits only the keys changed in that group**; untouched or hidden keys keep their values instead of being written back as defaults.
-- Keys marked security-sensitive (login required, trusted proxies, download root, library roots) need the current admin password (or an explicit confirmation when no password is set); otherwise the API returns `428`.
+- Keys marked security-sensitive (login required, download root, library roots, and so on) need the current admin password; `trusted_proxies` is also security-sensitive for the API but is not exposed in the UI and can only be set through the environment. An explicit confirmation is required when no password is set; otherwise the API returns `428`.
 - Credential fields (EH cookies, Telegram bot token, API token) are write-only; the UI shows configured / not configured instead of the value.
 - Action buttons (test login, generate thumbnails, sync tags, generate token, …) are separated from value fields; feature pages keep their own shortcuts.
 
@@ -21,7 +21,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | 2 Reader | Reading mode, fit, slideshow interval, online image channel | Browser |
 | 3 E-Hentai site & network | Site URL, cookies, proxies, H@H toggle, online concurrency/cache, page concurrency cap | Backend / env |
 | 4 Online browsing & quick actions | Default favorite folder, online list defaults | Browser |
-| 5 Library | Library roots, duplicate policy, thumbnail generation | Backend |
+| 5 Library | Library roots, duplicate policy, thumbnail generation, cloud item open mode | Backend |
 | 6 Downloads | Download root, concurrency, quality, title naming, slow-transfer thresholds, global pause mirror | Backend |
 | 7 Favorite sync | Favorite auto-download, archive toggle and page threshold; per-folder settings stay on the Favorites page | Backend |
 | 8 Archive & cold storage | Archive roots, auto archive, delete source after archiving, archive quality and fallback pages | Backend |
@@ -54,9 +54,9 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Setting | Parameter / field | Notes and defaults |
 | :--- | :--- | :--- |
 | ExHentai base URL | `exhentai_base_url` | Only `exhentai.org` / `e-hentai.org` and their subdomains. |
-| Cookie authentication | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | Verified with “Test login”; fields are write-only and the status is exposed as `exhentai_cookie_configured`. See [Usage → ExHentai cookie setup](Usage-EN#configure-exhentai-cookies). |
-| Connectivity probe | Periodic | At startup and every 30 minutes; invalid cookie / no ExHentai access / banned IP shows a red bar, network failure an orange bar, both linking to Settings. |
-| Network proxy | `http_proxy` / `socks5_proxy` | Mutually exclusive; filling both is rejected. |
+| Cookie authentication | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | Verified with “Test login”; fields are write-only and the status is exposed as `exhentai_cookie_configured`. See [Usage → ExHentai cookie setup](Usage-EN#configuring-exhentai-cookies). |
+| Connectivity probe | Periodic | At startup and every 30 minutes; invalid cookie / no ExHentai access / banned IP shows a dismissible warning banner (network failures do not), and clicking it opens Settings. |
+| Network proxy | `http_proxy` / `socks5_proxy` | Mutually exclusive; filling both is rejected. Switching to a different effective proxy lifts the current IP-ban / image-quota pause (see [Downloads](Downloads-EN#execution-control--risk-safeguards)). |
 | Use H@H nodes | `use_hah` | Whether EH requests carry the H@H preference (`uh` cookie), deciding whether images come from H@H nodes or the main site. |
 | Online concurrency | `online_reader_concurrency` | Shared cap for online resolve and proxy, default 3 (1–16). |
 | Online cache limit | `online_cache_max_mb` | Image cache used only by the proxy fallback, default 512 MB. |
@@ -78,7 +78,8 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Library roots | `library_roots` | One path per line; defaults to `/library` and `/downloads`. A trailing slash does not affect deduplication; a scan root itself is never a valid deletion target. Read-only warnings are exposed via `library_root_warnings`. |
 | Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer`, plus manual selection); the duplicates page links here. |
-| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). |
+| Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and the background task does not re-queue it (the thumbnail fails to load in the UI) until its source file changes; “Generate now” forgets those records and retries every missing page. |
+| Cloud item open mode | `favorites_cloud_open` | Where an un-downloaded cloud item in Favorites opens: `app` (default, in-app online detail) or `external` (new browser tab). |
 | Archives and documents | `.7z` / `.pdf` | `.7z` indexes images only and decompresses pages in memory (128 MB per page); `.pdf` extracts embedded images and skips images over 128 MB or failed extractions. |
 
 ### 6. Downloads
@@ -112,7 +113,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Delete source after archiving | `archive_delete_source` | Off by default. |
 | Cold archive limits | Fixed | A single volume holds **500 pages and 2 GiB** (AND); beyond that a cold directory is created instead of one CBZ. CBZ path `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz` with `.galleryvault.json` inside. Entry point: **Manage → Cold archive** (`#/archive`). |
 | Archive quality | `archive_quality` | Default quality tier for official archive downloads. |
-| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. |
+| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download (no archive GP; original-quality pages may still cost GP). When off, later archive failures no longer fall back (a task that already fell back stays per-page; see [Downloads](Downloads-EN#re-packaging) for what happens to the paid link); bad archive pages never fall back. |
 | Purge leftovers | Storage action | Removes leftover files from archived source directories, skipping pending / downloading tasks. |
 
 ### 9. Tags
@@ -149,7 +150,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Login required | `auth_required` | Toggles authentication; security-sensitive. |
 | Change password | — | Revokes every logged-in session. |
-| Session lifetime | `galleryvault_session`<br>`galleryvault_csrf` | Default 10 years (`315360000` s); changing the password or resetting the signing key invalidates existing sessions. |
+| Session lifetime | `galleryvault_session`<br>`galleryvault_csrf` | Default 30 days (`2592000` s, controlled by `auth_session_ttl`); changing the password or resetting the signing key invalidates existing sessions. |
 | Security confirmation | Current password / explicit confirmation | Changing login required, trusted proxies, download root, or library roots needs the admin password, or an explicit confirmation when no password is configured (otherwise `428`). |
 | Login protection | `429` / `Retry-After` | Five consecutive failures start exponential backoff (5 s up to 15 min); a separate per-IP limit allows 10 attempts per minute. Counters are per process and reset on restart. |
 | Companion script API token | Generate / revoke | Bearer authentication for the companion userscript. Plaintext is shown once (`POST /api/auth/api-token`); `GET` reports configured state and creation time; `DELETE` revokes immediately. Only a logged-in session may manage it — a Bearer token cannot create or revoke tokens. See [Online Reading → Companion script](Online-Reading-EN#companion-script-optional-zero-server-quota). |
@@ -184,7 +185,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | | Official archive downloads | Spends GP or quota and fetches the site's archive directly. |
 | | Tag and metadata sync | Batched gdata calls for metadata, online categories, and quality probes. |
 | | Two-way favorite management | Periodically pulls cloud folders, counts, and lists; submits add / remove / move / note changes to the cloud. |
-| | Cookie probe and quota check | At startup and every 30 minutes; only a valid session page (`/uconfig.php` member page) counts as healthy; anti-bot challenges (Challenge / 509) trigger recovery probes. |
+| | Cookie probe and quota check | At startup and every 30 minutes; only a valid session page (`/uconfig.php` member page) counts as healthy; after a 302 challenge pause, periodic probes resume work once it clears. |
 | | New-version downloads | Fetching the new GID's gallery data when an update task is created. |
 | **GitHub API (`api.github.com`)** | EhTag translation database | Checks for and downloads EhTag updates. |
 | **Telegram Bot API (`api.telegram.org`)** | Notifications and interaction | Push notifications and long-polling bot commands (requires a bot token). |

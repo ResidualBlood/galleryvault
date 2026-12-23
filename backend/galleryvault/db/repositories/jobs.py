@@ -1,11 +1,12 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import BackgroundJob
+from .base import _chunked
 
 
 class BackgroundJobsRepository:
@@ -85,6 +86,20 @@ class BackgroundJobsRepository:
                 job_type,
                 gallery_id,
                 next_attempt_at=next_attempt_at,
+            )
+
+    async def release(self, job_type: str, held: Mapping[int, datetime]) -> None:
+        """Make due the pending jobs still deferred to the time given in ``held``."""
+        # Chunked: one statement takes at most 32767 bind arguments.
+        for chunk in _chunked(list(held.items())):
+            await self.session.execute(
+                update(BackgroundJob)
+                .where(
+                    BackgroundJob.job_type == job_type,
+                    tuple_(BackgroundJob.gallery_id, BackgroundJob.next_attempt_at).in_(chunk),
+                    BackgroundJob.status == "pending",
+                )
+                .values(next_attempt_at=None)
             )
 
     async def claim(

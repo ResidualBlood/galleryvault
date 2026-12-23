@@ -15,7 +15,7 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.downloader import Downloader
-from ..services.eh_client import EhClient
+from ..services.eh_client import EhClient, eh_cooldown
 from ..services.favorites import FavoritesService
 from ..services.favorites_worker import FavoriteDownloadQueue, FavoritesRepositoryProxy
 from ..services.telegram import TelegramNotifier
@@ -337,6 +337,14 @@ async def refresh_services() -> None:
         ("favorites_service", favorites_service),
     ):
         setattr(app_st, key, obj)
+
+    # A different proxy means a different IP: a ban on the old one no longer
+    # applies. Only once the new client is in place, or the old IP is still used.
+    previous = getattr(old_client, "settings", None)
+    if previous is not None:
+        old_exit, new_exit = eh_cooldown.exit_of(previous), eh_cooldown.exit_of(settings)
+        if old_exit != new_exit:
+            eh_cooldown.switch_exit(old_exit, new_exit)
 
     from ..app.state import sync_state
 

@@ -24,7 +24,7 @@ from ..db.repository import (
 from ..db.session import safe_transaction
 from ..logging import log_extra
 from .download_worker import infer_image_quality, notify_new_task
-from .eh_client import EXHENTAI_API_CHUNK_SIZE
+from .eh_client import EXHENTAI_API_CHUNK_SIZE, eh_cooldown
 from .eh_metadata import refresh_gdata
 from .favorites import poll as _poll
 from .favorites.counts import (
@@ -259,6 +259,7 @@ async def favorite_size_sync(favcat: int) -> None:
             pairs = [(gid, token) for gid, token, _thumb in folder_items if token]
             tracker.update(total=len(pairs), done=0, stage="fetching")
             fetched: dict[int, dict[str, Any]] = {}
+            blocked: list[Exception] = []
             if pairs:
                 async with session_factory() as session:
                     if hasattr(session, "scalars"):
@@ -270,6 +271,7 @@ async def favorite_size_sync(favcat: int) -> None:
                             pairs,
                             client=app_state.eh_client,
                             batch_size=EXHENTAI_API_CHUNK_SIZE,
+                            blocked=blocked,
                         )
                     elif app_state.eh_client:
                         # Only reached for session doubles without ``scalars``.
@@ -360,6 +362,11 @@ async def favorite_size_sync(favcat: int) -> None:
             applied = 0
             for _ in range(100):
                 if tm.is_cancelled("metadata"):
+                    break
+                # After a ban nothing is stamped synced; nor is it while the
+                # cache holds rows never fetched. The next run retries.
+                if blocked or eh_cooldown.remaining(eh_cooldown.BANNED):
+                    tracker.update(last_error="ExHentai 暂停中，元数据未套用")
                     break
                 async with session_factory() as session, session.begin():
                     gal = GalleryRepository(session)

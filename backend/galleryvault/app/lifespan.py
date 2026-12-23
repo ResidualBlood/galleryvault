@@ -29,6 +29,8 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.api_token import lock_runtime_auth
+from ..services.downloader import holds_paid_archive
+from ..services.eh_client import eh_cooldown
 from ..services.settings_service import (
     decrypt_user_settings,
     start_telegram_bot,
@@ -84,7 +86,9 @@ async def cleanup_partial_downloads(download_root: str | Path, session_factory: 
             gid_text = child.name[len(".gv-") :] if child.name.startswith(".gv-") else ""
             if gid_text.isdigit() and int(gid_text) in keep_gids:
                 continue
-            if child.is_dir():
+            # A failed archive task may keep its paid link; deleting or
+            # cancelling the task removes it.
+            if child.is_dir() and not holds_paid_archive(child):
                 from ..services.storage_usage import safe_stat_size, storage_tracker
 
                 sz = safe_stat_size(child)
@@ -221,6 +225,7 @@ async def startup() -> None:
         if app_state.session_factory:
             async with app_state.session_factory() as session:
                 persisted = await SettingsRepository(session).get()
+            eh_cooldown.restore(persisted)
             update_runtime_settings(decrypt_user_settings(persisted))
     except Exception:  # noqa: BLE001
         logger.warning("user settings could not be loaded at startup")
@@ -334,6 +339,9 @@ async def shutdown() -> None:
 
     with contextlib.suppress(Exception):
         await stop_download_workers()
+    from ..services.download.attempt import flush_cooldown
+
+    await flush_cooldown()
     if app_state.telegram is not None:
         if hasattr(app_state.telegram, "flush_summary") and callable(
             app_state.telegram.flush_summary

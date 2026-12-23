@@ -12,8 +12,10 @@ import re
 import shutil
 import struct
 import tempfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
@@ -24,26 +26,35 @@ from ..metadata.sidecar import write_galleryvault_json
 from ..scanners.ehviewer import natural_key, strip_gid_prefix
 from .eh_client import (
     ArchiveExpiredError,
+    EhBannedError,
+    EhGpRequiredError,
     EhImageSlowError,
+    EhQuotaExceededError,
     GalleryData,
     GalleryGoneError,
     GalleryPageData,
     GalleryReplacedError,
     ShowkeyState,
+    eh_cooldown,
 )
 from .storage_usage import storage_tracker
+from .thumbnails import truncated_images
 
 logger = logging.getLogger(__name__)
 
 ProgressCallback = "callable[[int, int], object]"
 
 _ARCHIVE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
+_TOO_LARGE = "image is too large to verify"
 
 # Number of in-page attempts for a single image. NOTE: AGENTS.md documents
 # "页内重试 3 次" (3 in-page retries) but the shipped behaviour has always been
 # 5 rounds; the count is intentionally kept as-is and the documentation should
 # be updated to match (see P2-7 in the download-worker review).
 _PAGE_ATTEMPTS = 5
+
+# Errors every remaining page would hit too: stop asking the site.
+_STOP_ERRORS = (EhBannedError, EhGpRequiredError, EhQuotaExceededError)
 
 # Live speed/ETA stats are module-level (keyed by gid) instead of per-instance:
 # ``create_services``/settings reload builds a new ``Downloader`` while old
@@ -180,6 +191,33 @@ class DownloadClient(Protocol):
     ) -> int: ...
 
 
+class ArchiveBadPagesError(Exception):
+    """The archive holds pages that cannot be stored.
+
+    The task fails for the user to decide; there is no page-by-page fallback.
+    """
+
+
+def holds_paid_archive(temp: Path) -> bool:
+    """Whether the temp dir still has the link of an archive that GP paid for."""
+    try:
+        state = json.loads((temp / ".archive.json").read_text(encoding="utf-8"))
+        return bool(state["zip_url"])
+    except (OSError, ValueError, LookupError, TypeError):
+        return False
+
+
+def _page_ranges(numbers: list[int]) -> str:
+    """``[2, 3, 4, 9]`` as ``2-4, 9``, so that any number of pages fits a message."""
+    spans: list[list[int]] = []
+    for number in numbers:
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+
+
 def follow_download_updates(mode: str | None) -> bool:
     """Page-by-page / archive / favorites follow replacement chains; not 'this copy'."""
     return not str(mode or "").startswith("gallery")
@@ -275,6 +313,141 @@ def _is_valid_image_magic(data: bytes) -> bool:
     if window == b"\x00" * 20:
         return False
     return window.startswith(IMAGE_MAGIC_PREFIXES)
+
+
+def _has_jpeg_end(data: bytes) -> bool:
+    """Whether the end-of-image marker closes the file, ignoring zero padding."""
+    return b"\xff\xd9" in data[-1024:] or b"\xff\xd9" in data.rstrip(b"\x00")[-1024:]
+
+
+def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
+    """Rename damaged old files that would shadow a freshly downloaded page.
+
+    Ingest keeps one file per page number and prefers the original formats, so
+    a damaged ``.jpg`` would otherwise win over the new ``.webp``.
+    """
+    stems = {Path(name).stem for name in fresh}
+    for old in target.iterdir():
+        if (
+            old.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
+            and old.stem in stems
+            and old.name not in fresh
+            and old.is_file()
+            and (problem := _image_problem(old.read_bytes(), decode_small=True))
+            and not problem.startswith(_TOO_LARGE)
+        ):
+            aside = old.with_name(f"{old.name}.damaged")
+            number = 1
+            while os.path.lexists(aside):
+                number += 1
+                aside = old.with_name(f"{old.name}.damaged{number}")
+            old.replace(aside)
+
+
+def _is_avif(data: bytes) -> bool:
+    """Whether the ``ftyp`` box names AVIF as its major or a compatible brand."""
+    if data[4:8] != b"ftyp":
+        return False
+    end = min(int.from_bytes(data[:4], "big"), len(data))
+    brands = {data[8:12], *(data[i : i + 4] for i in range(16, end, 4))}
+    return not brands.isdisjoint((b"avif", b"avis"))
+
+
+def _png_complete(data: bytes) -> bool:
+    """Whether the chunks are intact through ``IEND`` and ``IDAT`` holds every row.
+
+    Pillow accepts a stream or a file that ends early, and refuses to open very
+    large images at all.
+    """
+    try:
+        width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
+        bits = depth * {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+        passes = (
+            ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+             (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+            if interlace
+            else ((0, 0, 1, 1),)
+        )
+        missing = 0
+        for x, y, dx, dy in passes:
+            columns, rows = (width - x + dx - 1) // dx, (height - y + dy - 1) // dy
+            if columns and rows:
+                missing += rows * (1 + (columns * bits + 7) // 8)
+        inflater = zlib.decompressobj()
+        position = 8
+        while position + 12 <= len(data):
+            length, kind = struct.unpack(">I4s", data[position : position + 8])
+            end = position + 8 + length
+            if data[end : end + 4] != zlib.crc32(data[position + 4 : end]).to_bytes(4, "big"):
+                return False
+            if kind == b"IEND":
+                return missing <= 0 and inflater.eof  # eof: checksum arrived and matched
+            if kind == b"IDAT":
+                chunk = data[position + 8 : end]
+                # Bounded output: a huge image must not be held in memory.
+                while output := inflater.decompress(chunk, 1 << 20):
+                    missing -= len(output)
+                    if missing < -(1 << 20):
+                        return False  # far more data than the image holds
+                    chunk = inflater.unconsumed_tail
+            position = end + 4
+    except (struct.error, KeyError, zlib.error):
+        return False
+    return False
+
+
+def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
+    """Why ``data`` cannot be stored as a page image, or ``None`` if it can.
+
+    Payloads of 512 bytes or less only get the magic check unless
+    ``decode_small`` is set.
+    """
+    if not data:
+        return "image response is invalid: 0 bytes received"
+    avif = _is_avif(data)
+    if data[:20].lstrip().lower().startswith((b"<html", b"<!doctype")):
+        return "image response is invalid: html response detected"
+    if not avif and not _is_valid_image_magic(data):
+        return f"image response is invalid: unrecognized magic prefix {data[:16].hex()}"
+    large = len(data) > 512
+    if large or decode_small:
+        if data[:2] == b"\xff\xd8" and not _has_jpeg_end(data):
+            return "image integrity check failed: JPEG file is truncated (missing EOI)"
+        if data.startswith(b"GIF"):
+            if not data.rstrip(b"\x00").endswith(b";"):
+                return "image integrity check failed: GIF file is truncated (missing trailer)"
+        elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            expected_len = struct.unpack("<I", data[4:8])[0] + 8
+            if len(data) < expected_len:
+                return "image integrity check failed: WebP file is truncated (payload size mismatch)"
+    # A small PNG with a real header is checked too; magic-only stubs are not.
+    if large or decode_small or avif or data[12:16] == b"IHDR":
+        if data.startswith(b"\x89PNG") and not _png_complete(data):
+            return "image integrity check failed: PNG file is truncated or corrupt"
+        try:
+            with truncated_images.strict():
+                with PILImage.open(io.BytesIO(data)) as image:
+                    image.verify()
+                # verify() does not read the bitstream of JPEG or WebP.
+                with PILImage.open(io.BytesIO(data)) as image:
+                    image.load()
+        except PILImage.DecompressionBombError as exc:
+            # Too large to decode. Only a PNG has had its pixels counted above.
+            if not data.startswith(b"\x89PNG"):
+                return f"{_TOO_LARGE}: {exc}"
+        except Exception as exc:  # noqa: BLE001 - any decode error means unusable
+            return f"image integrity check failed: {exc}"
+    return None
+
+
+def _unusable_members(images: list[Path]) -> dict[int, str]:
+    """Extracted archive members that must not be ingested, by page index."""
+    bad: dict[int, str] = {}
+    for index, image in enumerate(images):
+        problem = _image_problem(image.read_bytes(), decode_small=True)
+        if problem:
+            bad[index] = problem
+    return bad
 
 
 def _verify_image_file(path: Path) -> bool:
@@ -469,10 +642,13 @@ class Downloader:
     ) -> DownloadResult:
         if not await self.enqueue(task):
             raise RuntimeError("an active download already exists for this gid")
+        # Every request of a download spends quota, also one queued before it ran out.
+        guard = eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
         try:
             async with self.semaphore:
                 return await self._execute_with_retries(task, progress)
         finally:
+            eh_cooldown.guard.reset(guard)
             async with self._lock:
                 self._gids.discard(task.gid)
                 self._tasks.pop(task.gid, None)
@@ -591,6 +767,7 @@ class Downloader:
         worker_semaphore = asyncio.Semaphore(self.page_concurrency)
         downloaded: set[int] = set()
         first_error: Exception | None = None
+        stop_error: Exception | None = None
         first_error_lock = asyncio.Lock()
         done_count = 0
         done_lock = asyncio.Lock()
@@ -636,6 +813,14 @@ class Downloader:
 
         supports_skip_hath = _accepts_skip_hath(self.client)
 
+        def _refuse() -> None:
+            eh_cooldown.raise_if_blocked(eh_cooldown.QUOTA)
+            if stop_error is not None:
+                raise stop_error
+
+        # Page tasks inherit this, including the fallbacks inside resolve_page.
+        eh_cooldown.guard.set(_refuse)
+
         async def _download_page(index: int, page: GalleryPageData) -> None:
             nonlocal first_error
 
@@ -671,6 +856,8 @@ class Downloader:
                         raise DownloadCancelledError("download was cancelled")
                     if _paused():
                         continue
+                    if stop_error is not None:
+                        return
                     last_error: Exception | None = None
                     current: GalleryPageData = page
                     # Lazy URL resolution + self-healing retries (mirrors
@@ -681,6 +868,9 @@ class Downloader:
                     # backoff.  A persistent failure still escalates to the
                     # task-level retry so the gallery stays complete.
                     for attempt in range(_PAGE_ATTEMPTS):
+                        # Another page may have hit a ban or limit during the backoff.
+                        if stop_error is not None:
+                            return
                         try:
                             if supports_skip_hath:
                                 current = await self.client.resolve_page(
@@ -693,6 +883,9 @@ class Downloader:
                                 current = await self.client.resolve_page(
                                     gallery.gid, current, showkey
                                 )
+                            # The task may have stopped while this one resolved.
+                            if stop_error is not None:
+                                return
                             url = self._resolve_image_url(current, quality)
                             content_type = ""
                             fetch_with_type = getattr(
@@ -702,42 +895,9 @@ class Downloader:
                                 data, content_type = await fetch_with_type(url)
                             else:
                                 data = await self.client.download_image(url)
-                            if not data:
-                                raise ValueError(
-                                    f"image response is invalid: 0 bytes received (url={url})"
-                                )
-                            if data[:20].lstrip().lower().startswith(
-                                (b"<html", b"<!doctype")
-                            ):
-                                raise ValueError(
-                                    f"image response is invalid: html response detected (url={url})"
-                                )
-                            if not _is_valid_image_magic(data):
-                                raise ValueError(
-                                    f"image response is invalid: unrecognized magic prefix {data[:16].hex()} (url={url})"
-                                )
-                            if len(data) > 512:
-                                if data[:2] == b"\xff\xd8" and b"\xff\xd9" not in data[-1024:]:
-                                    raise ValueError(
-                                        "image integrity check failed: JPEG file is truncated (missing EOI)"
-                                    )
-                                if data.startswith(b"GIF"):
-                                    if not data.rstrip(b"\x00").endswith(b";"):
-                                        raise ValueError(
-                                            "image integrity check failed: GIF file is truncated (missing trailer)"
-                                        )
-                                elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-                                    expected_len = struct.unpack("<I", data[4:8])[0] + 8
-                                    if len(data) < expected_len:
-                                        raise ValueError(
-                                            "image integrity check failed: WebP file is truncated (payload size mismatch)"
-                                        )
-                                try:
-                                    PILImage.open(io.BytesIO(data)).verify()
-                                except Exception as exc:
-                                    raise ValueError(
-                                        f"image integrity check failed: {exc}"
-                                    ) from exc
+                            problem = await asyncio.to_thread(_image_problem, data)
+                            if problem:
+                                raise ValueError(f"{problem} (url={url})")
                             extension = {
                                 "image/jpeg": ".jpg",
                                 "image/png": ".png",
@@ -762,7 +922,7 @@ class Downloader:
                             await self._record_bytes(gallery.gid, len(data), 1)
                             last_error = None
                             break
-                        except DownloadCancelledError:
+                        except (DownloadCancelledError, *_STOP_ERRORS):
                             raise
                         except EhImageSlowError as exc:
                             err_msg = str(exc).lower()
@@ -789,12 +949,14 @@ class Downloader:
             await _report_progress()
 
         async def _worker(pair: tuple[int, object]) -> None:
-            nonlocal first_error
+            nonlocal first_error, stop_error
             index, page = pair
             try:
                 await _download_page(index, page)
             except DownloadCancelledError:
                 raise
+            except _STOP_ERRORS as exc:
+                stop_error = first_error = exc
             except Exception as exc:  # noqa: BLE001 - record and keep going
                 async with first_error_lock:
                     if first_error is None:
@@ -918,6 +1080,8 @@ class Downloader:
             # copied into temp during resume) instead of deleting it, so files
             # a previous run or the user left behind are preserved.
             await asyncio.to_thread(shutil.copytree, temp, target, dirs_exist_ok=True)
+            # Only after the copy: a failed publish leaves the old files as they were.
+            await asyncio.to_thread(_set_aside_damaged, target, new_files)
             await asyncio.to_thread(shutil.rmtree, temp)
         else:
             await asyncio.to_thread(shutil.move, str(temp), str(target))
@@ -980,6 +1144,12 @@ class Downloader:
         # already spent): a retry resumes the zip without re-checking funds or
         # re-charging.  Only a fresh request needs the info page + funds gate.
         tier = "original" if quality == "original" else "resample"
+
+        def _discard_link() -> None:
+            # With no page fallback a retry has nothing but the paid link.
+            if getattr(settings, "archive_fallback_pages", True):
+                state_file.unlink(missing_ok=True)
+
         zip_url = state.get("zip_url")
         if zip_url and state.get("quality") != tier:
             # The user changed download_quality between attempts. Reusing the
@@ -1009,6 +1179,9 @@ class Downloader:
             funds = getattr(info, "funds", None)
             if funds is None and hasattr(self.client, "fetch_gp_balance"):
                 funds = await self.client.fetch_gp_balance()
+            # The balance query swallows errors; a limit it hit must stop here,
+            # before the spend and before falling back to page-by-page.
+            eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
             if cost and funds is not None and funds < cost:
                 raise ArchiveNotRetryableError(
                     f"insufficient GP for archive download ({cost} GP needed, {funds} GP available)"
@@ -1061,7 +1234,7 @@ class Downloader:
             await asyncio.to_thread(self._extract_zip, zip_path, unzip_dir)
         except Exception:
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            _discard_link()
             if unzip_dir.exists():
                 await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise
@@ -1079,16 +1252,34 @@ class Downloader:
         )
         if not images:
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            _discard_link()
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError("archive contained no images")
+        bad = await asyncio.to_thread(_unusable_members, images)
+        if bad:
+            # Nothing is published: the task fails, and a retry downloads the
+            # zip again from the link already paid for.
+            zip_path.unlink(missing_ok=True)
+            await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
+            numbers = _page_ranges([index + 1 for index in bad])
+            logger.warning(
+                "archive has unusable pages",
+                extra=log_extra(
+                    gid=task.gid, count=len(bad), pages=numbers, reason=next(iter(bad.values()))
+                ),
+            )
+            message = f"归档有 {len(bad)} 个坏页，未入库：第 {numbers} 页"
+            if len(images) != len(pages):  # numbers follow the archive's order
+                message += f"（归档 {len(images)} 页，画廊 {len(pages)} 页）"
+            raise ArchiveBadPagesError(message)
         if len(images) != len(pages):
             zip_path.unlink(missing_ok=True)
-            state_file.unlink(missing_ok=True)
+            _discard_link()
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             raise ArchiveNotRetryableError(
                 f"archive image count {len(images)} != gallery page count {len(pages)}"
             )
+        logger.info("archive pages checked", extra=log_extra(gid=task.gid, count=len(images)))
         for index, image in enumerate(images):
             extension = image.suffix.casefold() or ".jpg"
             image.rename(temp / f"{index + 1:08d}{extension}")
@@ -1105,6 +1296,7 @@ class Downloader:
         """Extract an archive zip into ``dest`` safely without Zip Slip or Symlink escape."""
         import shutil
         import zipfile
+        import zlib
 
         from ..scanners.archive import _is_symlink, _is_unsafe_path
 
@@ -1130,8 +1322,13 @@ class Downloader:
                     target.mkdir(parents=True, exist_ok=True)
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(member, "r") as src, open(target, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    try:
+                        with archive.open(member, "r") as src, open(target, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                    except (zipfile.BadZipFile, zlib.error, EOFError):
+                        # One broken member is one bad page, not a reason to buy the
+                        # archive again; the page check rejects the empty file.
+                        target.write_bytes(b"")
 
     @staticmethod
     def _resolve_image_url(page, quality: str) -> str:

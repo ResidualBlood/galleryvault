@@ -1,12 +1,15 @@
 # API Reference
 
-> Interactive schema: `docs/openapi.json` (auto-exported via
-> `python scripts/export_openapi.py`, viewable with any OpenAPI viewer).
+> Machine-readable schema: `backend/docs/openapi.json` (auto-exported via
+> `python backend/scripts/export_openapi.py`). The complete endpoint index
+> (method / path / router) lives in `docs/api/README.md`; this page documents
+> authentication, semantics, error codes and examples, and is mirrored to the
+> wiki as `API.md`.
 
-All endpoints (except `/healthz`, `/login`, `/logout`) require an
-authenticated session cookie. Unauthenticated `/api/*` requests receive
-`401 {"detail":"Authentication required"}`. The SPA obtains the cookie via
-`POST /login`.
+All routes require an authenticated session cookie except `/healthz`, `GET` /
+`POST /login` and `POST /logout`. Unauthenticated `/api/*` requests receive
+`401 {"detail":"Authentication required"}`; other paths (including `/metrics`)
+are redirected (`303`) to `/login`. The SPA obtains the cookie via `POST /login`.
 
 - **Base URL**: `http://<host>:8001`
 - **Content-Type**: `application/json` (except `POST /login`, which is
@@ -20,21 +23,38 @@ authenticated session cookie. Unauthenticated `/api/*` requests receive
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
 | GET | `/healthz` | no | `{status: "ok"}` — liveness probe (used by the compose healthcheck). `503` when the database is unreachable. |
-| GET | `/metrics` | no | Prometheus-text request counters (`gv_http_requests_total`, `gv_http_errors_total`). Label values are escaped per the Prometheus text format (backslash, quote, newline). |
-| GET | `/api/auth/session` | yes | `{authenticated, auth_required, must_change_password}` or `401`. |
+| GET | `/metrics` | session | Prometheus-text request counters (`gv_http_requests_total`, `gv_http_errors_total`). Label values are escaped per the Prometheus text format (backslash, quote, newline). This is a non-`/api` path: an unauthenticated request gets `303` to `/login` (not `401`). |
+| GET | `/api/auth/session` | yes | `{authenticated, auth_required, must_change_password, cookie_health}` or `401`. |
 | GET | `/api/onboarding/status` | yes | `{password_default, exhentai_configured, library_count}` — setup progress for the first-run wizard. |
-| GET | `/login` | no | Returns the HTML login page. Redirects to `/` if already authenticated. |
+| GET | `/login` | no | Redirects (`303`) to `/`; the SPA serves the login form. |
 | POST | `/login` | no | Form field `password`. Success sets the session cookie and redirects (`303`) to `/`; failure redirects to `/login?error=1`. After 5 consecutive failures for the administrator account, exponential backoff applies (5s up to 15 min) and login returns `429` with a `Retry-After` header; a separate per-IP window allows 10 attempts per minute (`429` when exceeded). Counters are process-local. |
 | POST | `/logout` | no | Clears the session cookie, redirects to `/login`. |
 | POST | `/api/auth/change-password` | yes | JSON `{current, new}`. `403` if current is wrong; `204` on success. Persists the new hash in the DB so it survives restarts. |
 
 Login is **password-only**. `must_change_password` is `true` when login is
-required and no password hash is configured anywhere (the built-in default
-`p1a2s3s4` is in effect); the SPA shows a banner that links to Settings.
-Turning off login entirely is done by disabling `auth_required` in Settings (or
-`AUTH_REQUIRED=false` in the environment), which lets the API through without a
-session —
-in that mode `must_change_password` is always `false`.
+required and either no password hash is configured anywhere (the built-in
+default `p1a2s3s4` is in effect) or the configured password is still the
+default; the SPA flags it on the login and settings pages but does not force a
+redirect (`#/welcome` is opened manually). Turning off login entirely is done by
+disabling `auth_required` in Settings (or `AUTH_REQUIRED=false` in the
+environment), which lets the API through without a session — in that mode
+`must_change_password` is always `false`.
+
+### API tokens (companion scripts)
+
+A single companion-script token can be generated from Settings. It is accepted
+only through `Authorization: Bearer <token>` and only on the routes in
+`_BEARER_ALLOWED_ROUTES` (`app/middleware.py`): `GET /api/auth/session`,
+`GET /api/eh/status`, `GET /api/favorites/categories`, `POST /api/favorites/add`,
+`POST /api/favorites/remove`, `POST /api/downloads`, `GET /api/downloads`. Any
+other endpoint returns `403` when a Bearer token is used; token management itself
+requires the session cookie.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| POST | `/api/auth/api-token` | Generate or replace the single token. The plaintext is returned **once** as `{token}`. |
+| GET | `/api/auth/api-token` | `{configured, created_at}`; the token/hash is never returned. |
+| DELETE | `/api/auth/api-token` | Revoke the current token (`204`); a later Bearer request fails with `401`. |
 
 Example login (curl):
 
@@ -158,8 +178,10 @@ manual cleanup on the *Duplicate copies* page). All duplicates are recorded in
 `archive_roots` specifies multiple cold storage directories (multi-line string in Settings UI).
 When cold archiving is triggered, the archiver queries remaining free disk space across all
 configured roots via `statvfs` and automatically balances archives onto the mount point with the
-most available space. Cold CBZ archives strictly enforce English/ASCII canonical filenames
-(`gid-gallery.title.cbz`) to guarantee cross-filesystem and network backup compatibility.
+most available space. Cold CBZ archives land under a two-level hash partition
+(`cbz/{hh}/{ii}/{gid}-{safe_title}.cbz`, see `compute_cold_path` in
+`services/cold/paths.py`); the title is only sanitized (unsafe characters replaced), not
+transliterated.
 
 ## ExHentai search (discover)
 
@@ -167,16 +189,36 @@ most available space. Cold CBZ archives strictly enforce English/ASCII canonical
 | ------ | ---- | ----------- |
 | GET | `/api/eh/search` | Live ExHentai listing. Query: `q`, `category` (`f_cats` 0–1023 or comma-separated names), `min_rating` (`f_srdd`), `next` (`gid-ts` cursor), `list` (`search` default / `popular` / `watched` / `toplist`), `tl` for toplist (11 yesterday / 12 month / 13 year / 15 all-time). Paths: `/`, `/popular`, `/watched`, `/toplist.php?tl=`. **Never** `page=N`. Response `{state, items, next, list, tl}`. `state` is `ok` / `empty` / `not_logged_in` / `no_exhentai_access` / `challenge` / `rate_limited`. A 302 through `remoteapi.php` is `challenge`, not cookie failure. Items include local badges from `galleries` + `favorite_items`. EH payload cached 90s (errors 15s) keyed by query+list+cursor. Download/favorite reuse `POST /api/downloads` and `POST /api/favorites/add`. |
 
+## Online reading (ExHentai, no local copy)
+
+Browsing a gallery without downloading it. Direct H@H URLs are the primary
+path; the image endpoint is a per-device server-side fallback. Except
+`GET /api/eh/status` (allowed with a Bearer token), these routes are
+session-cookie only. Invalid `gid`/`token` return `422`; upstream failures
+return `502`.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/eh/galleries/{gid}/{token}` | Online gallery detail, cached briefly. Returns `{state, gallery}`; `gallery` also carries local flags `in_library`, `gallery_id`, `favorited`, `favcat`, `download` when known. `state` is `ok`, `challenge`, `banned`, `auth` (not logged in), or `error`. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages` | Preview page listing. Query `p` (0-based page of the preview, default 0). Returns `{state, p, per_page, total, items: [{index, thumb}]}`; `total` is `null` when unknown, and `per_page` falls back to the cached first-page size. `state` uses the same values as the detail route. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages/{n}/resolve` | Resolve one 1-based page `n` to a direct H@H image URL. Query `retry` (0–2) retries through the alternate node. Returns `{state, page, url, width, height, expires_at}`. Errors use `{detail: {code}}`: `404 page_out_of_range`, `429 image_limit`, `502 upstream` / `host_not_allowed`, `503 banned` / `auth` / `challenge`. |
+| GET | `/api/eh/galleries/{gid}/{token}/pages/{n}/image` | Server-side image proxy (fallback when the browser cannot reach image hosts). Serves bytes from a private disk cache with `ETag` and `Cache-Control: private`; supports `If-None-Match` → `304`. Shares the `online_reader_concurrency` limit with resolve. |
+| GET | `/api/eh/galleries/{gid}/{token}/progress` | Online reading progress; `404` when none is stored. |
+| PUT | `/api/eh/galleries/{gid}/{token}/progress` | Body `{page (1-based), total_pages?, title?, thumb?}`. Saves the cursor plus display metadata; `422` when `page > total_pages` or `thumb` points at a non-EH host. Oversized `title`/`thumb` values are dropped rather than failing the save. |
+| GET | `/api/eh/history` | Recently read online galleries (newest first). Query `page`, `page_size` (≤100). |
+| GET | `/api/eh/status` | Local state for up to 100 comma-separated `gids`. Returns `{items: [{gid, in_library, gallery_id, favorited, favcat, download_status}]}`; invalid or >100 gids return `422`. |
+
 ## Downloads
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | POST | `/api/downloads` | Enqueue a gallery. Body: `{gid, token, title, mode, max_pages?, quality?}`. `max_pages` (int) requests a partial/sample download — only the first N pages are fetched; it is persisted and honored by the background worker. `quality` (`resample`/`original`) overrides the global `download_quality` for this task (page-by-page original downloads ignore H@H and fetch full-size images). Returns `202 {id, gid, status}`. |
-| GET | `/api/downloads` | List tasks. Query: `page`, `page_size` (≤500), `status` (pending/downloading/success/failed/cancelled; any other value returns `422`). Items include `current_page`/`total_pages` progress, `retry_count`/`max_retries`, `archive_fallback` (boolean indicating whether an archive task fell back to page-by-page H@H mode), and `ingest_status` (`null`/`pending`/`done`/`failed`). Downloading and importing are separate phases: the task stays `downloading` with `ingest_status=pending` after the files are written, `success` is only recorded once the import finishes (`ingest_status=done`), and an import failure ends the task as `failed` with `ingest_status=failed` and an `error_message` starting with `ingest:`. Backed by the `idx_download_tasks_status_id` composite index to eliminate N+1 filesystem checks. |
+| GET | `/api/downloads` | List tasks. Query: `page`, `page_size` (≤500), `status` (pending/downloading/success/failed/cancelled; any other value returns `422`). Items include `current_page`/`total_pages` progress, `retry_count`/`max_retries`, `archive_fallback` (boolean indicating whether an archive task fell back to page-by-page H@H mode), and `ingest_status` (`null`/`pending`/`done`/`failed`). Downloading and importing are separate phases: the task stays `downloading` with `ingest_status=pending` after the files are written, `success` is only recorded once the import finishes (`ingest_status=done`), and an import failure ends the task as `failed` with `ingest_status=failed` and an `error_message` starting with `ingest:`. Backed by the `idx_download_tasks_status_id` composite index to eliminate N+1 filesystem checks. A running task that hits an IP ban or an exhausted image quota goes back to `pending` with an `error_message` starting with `自动暂停：ExHentai` and spends no retry; tasks already queued are simply not claimed until the pause ends. |
 | POST | `/api/downloads/{task_id}/cancel` | Cancel a pending or downloading task. An in-flight download is interrupted (page writes stop, partial files are removed; the worker does not write to disk upon cancellation). Cancel latency is bounded by the page-progress ticks (at most one in-flight page finishes first). A task that already reached a terminal state returns `409` with `detail: {status: "<real status>", message: "task already finished"}`. |
 | POST | `/api/downloads/{task_id}/retry` | Re-queue a failed/cancelled/successful task (`{id, status:pending}`) and reset its retry counter. Returns `409` when another active task already exists for the same gid (`detail: "An active download already exists for this gid"`). A task that failed during import (`ingest_status=failed`) whose downloaded directory is still on disk is retried as `downloading` + `ingest_status=pending`: only the import runs again, with no network request and no GP spent. Otherwise the task goes back to `pending` with the ingest state cleared for a normal re-download. Transient failures re-queue automatically with exponential backoff up to `max_retries` (default 10); there is **no** automatic sweep that resurrects exhausted/failed tasks — recovery is manual retry (single or `/retry-all`). |
 | DELETE | `/api/downloads/{task_id}` | `204` – permanently remove a download task and its attempt log. |
 | POST | `/api/downloads/clear-success` | Remove every task with `status=success`. Returns `{deleted}`. Does not delete ingested gallery files. |
+| POST | `/api/downloads/retry-all` | Re-queue pending/failed/cancelled tasks and reset their retry counters: at most one task per gid, gids already downloading are skipped, and an import failure whose files are still on disk only re-runs the import. Returns `{retried_count, count, task_ids}`. |
 | POST | `/api/downloads/batch` | `202` — batch enqueue downloads. Body: `{items: [{gid, token, title?, mode?, quality?, max_pages?}], mode?, quality?, max_pages?}`. |
 
 ```bash
@@ -224,8 +266,15 @@ download. If the task's quality tier changes between attempts, the cached URL an
 partial zip are discarded and the archive is requested again for the new tier
 (which may charge GP again). Streaming is capped at 2 concurrent archive
 transfers and aborts when throughput stays below the low-speed floor (default
-10KB/s after a 30s warm-up). Insufficient GP fails the task immediately without
-retries.
+10KB/s after a 30s warm-up). Insufficient GP, a missing tier or an expired link
+falls back to page-by-page download, or fails the task without retries when
+`archive_fallback_pages` is off.
+
+Every extracted page is verified before anything is published. Any bad page fails
+the task (`error_message` starts with `ArchiveBadPagesError:` and lists the page
+numbers), nothing is ingested, there is no fallback or automatic retry, and the
+paid URL is kept so that a manual retry downloads the zip again without a new
+charge while the link is valid.
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
@@ -326,7 +375,7 @@ refresh is available via the button in Settings. Markdown icon syntax
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | GET | `/api/pause` | Get current global background tasks pause status: `{paused: bool}`. |
-| POST | `/api/pause` | Set or toggle global pause status. Body: `{paused: bool}`. (200 JSON, 422). |
+| POST | `/api/pause` | Set or toggle global pause status. Body: `{paused: bool}`. `paused: false` also lifts an image-quota pause; an ExHentai IP ban stays until it expires. (200 JSON, 422). |
 | GET | `/api/archive` | Get cold archive status and statistics. (200 JSON). |
 | POST | `/api/archive` | Trigger cold archive packaging/migration run. (202 JSON, 422). |
 | POST | `/api/archive/restore` | Body `{ids: [...]}`. `202` – move the given cold galleries back to the download root as a background task (`unarchive`, cancellable, recorded in `#/logs`). Returns `{status: started\|running, total}`; `422` when `ids` is empty. Restore is a move: pages are re-materialised as `0001.ext` under `download_root/<gid>-<title>`, the pointer is switched in one short transaction, and the cold pack is deleted after commit. A per-gallery failure leaves that cold pack and DB row unchanged. |
@@ -355,7 +404,7 @@ refresh is available via the button in Settings. Markdown icon syntax
 | POST | `/api/tag-sync/refresh-categories` | `202` – run a one-time category backfill: galleries in the generic bucket that have ExHentai coordinates but were never category-refreshed are re-fetched and classified; galleries 404 on ExHentai are moved to `deleted`. Status is visible via `category_refreshed`/`category_refresh_running` on `/api/tag-sync/status`. |
 | POST | `/api/tag-sync/repair-categories` | `200` — Fast local category self-healing: synchronizes category fields in the local database directly from existing `.galleryvault.json` or cached metadata, instantly repairing galleries mistakenly lumped into `Misc` or `Other` without external network requests to ExHentai. Returns `{repaired: int, total: int}`. |
 | GET | `/api/thumbs/status` | Thumbnail generation worker status (`running`, `queued`, `processed`, `succeeded`, `failed`, `total`, `last_error`). |
-| POST | `/api/thumbs/generate` | `202` – queue every gallery missing a cover thumbnail for background generation. |
+| POST | `/api/thumbs/generate` | `202` – queue every gallery with missing thumbnails for background generation. Also forgets recorded decode failures, so those pages are tried again. |
 | GET | `/api/notifications` | In-app notification ring (maxlen 100): `{items, unread_count}`. Loaded from `cache/notifications.json` on startup and rewritten on change; write failures are logged only. |
 | POST | `/api/notifications/read` | Mark every item read; returns the same shape as GET with `unread_count: 0`. |
 | POST | `/api/notifications/clear` | Clear every notification; returns `{items: [], unread_count: 0}`. |
@@ -381,7 +430,8 @@ refresh is available via the button in Settings. Markdown icon syntax
 ## Errors
 
 - `400`/`422` – invalid input (validation).
-- `401` – authentication required (API routes).
+- `401` – authentication required (API routes), or an invalid/revoked Bearer token.
+- `403` – Bearer token used on a non-whitelisted endpoint, or a CSRF / cross-origin rejection.
 - `404` – resource not found.
 - `409` – conflict (e.g. download already queued, a batch/rebuild task is already running, or a favorites metadata sync is already running).
 - `428` – security-sensitive settings change without confirmation (see `POST /api/settings`).

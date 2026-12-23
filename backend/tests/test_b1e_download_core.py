@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from galleryvault.app.core.task_dispatcher import TaskDispatcher
 from galleryvault.app.state import AppState, app_state
@@ -38,6 +39,16 @@ from galleryvault.services.eh_client import (
 from galleryvault.services.tasks import TaskManager
 
 VALID_JPG = b"\xff\xd8\xff" + b"\x00" * 64
+
+
+def _real_jpg() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buffer, "JPEG")
+    return buffer.getvalue()
+
+
+# Archive members are decoded before ingest, so they must be real images.
+ARCHIVE_JPG = _real_jpg()
 
 
 # --------------------------------------------------------------------------- #
@@ -131,7 +142,7 @@ class _ArchiveClient:
 
     async def download_archive(self, url: str, dest: Path, cb=None) -> int:
         self.urls.append(url)
-        data = _build_zip([("a.jpg", VALID_JPG), ("b.jpg", VALID_JPG)])
+        data = _build_zip([("a.jpg", ARCHIVE_JPG), ("b.jpg", ARCHIVE_JPG)])
         dest.write_bytes(data)
         if cb is not None:
             await cb(len(data), len(data))

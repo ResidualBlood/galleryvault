@@ -4,7 +4,7 @@
 
 Browse ExHentai galleries online and read them while keeping server-side EH image usage at zero.
 
-## Online browsing (`#/online`)
+## Online browsing (#/online)
 
 The legacy link `#/discover` opens the same page.
 
@@ -17,7 +17,7 @@ The legacy link `#/discover` opens the same page.
 - **State messages**: no results, login required, human verification, banned IP, and exhausted image quota each get an inline explanation and a link to Settings; errors are never treated as an empty result and paged through.
 - **API fields**: each `GET /api/eh/search` result carries `tags[]` (each with `namespace` / `name` / `display`), `posted`, and `uploader` in addition to `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` and the local badges. All of them come from the same listing parse with no extra EH request; `tags[]` may be empty for the reason above.
 
-## Online detail (`#/online/g/<gid>/<token>`)
+## Online detail (#/online/g/<gid>/<token>)
 
 Cover and both titles, category / uploader / posted / pages / size / rating, then the action row (read · continue · favorite · download), namespace-grouped tags, and thumbnails.
 
@@ -38,7 +38,7 @@ The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “re
 - Concurrency and preload: resolve and proxy share the “online concurrency” cap (default 3, `online_reader_concurrency`); the reader preloads at most 2 pages, so page turns cannot amplify resolve requests.
 - Resolved URLs are cached server-side for 10 minutes (the H@H signature lives 15 minutes); an expired or failed image is resolved again, and a failure is retried twice on another node.
 - Still failing: the page offers “use the server proxy on this device” and “open on the official page”; the reader never falls back silently.
-- Image quota exhausted (509 / 429): preloading pauses and shows quota usage; it resumes afterwards instead of retrying in a loop.
+- Image quota exhausted (509 / 429): quota usage is shown, without retrying in a loop. Direct mode stops resolving new pages: after the quota recovers, reopen the reader or switch the image channel; in proxy mode just retry the failed page. The server also enters the quota pause (see [Downloads](Downloads-EN#execution-control--risk-safeguards)) and sends no image requests meanwhile; during an IP ban, online browsing and reading report the ban.
 - Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN).
 
 ## Privacy and network

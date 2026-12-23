@@ -16,16 +16,21 @@ Cross-gallery duplicate detection uses the [`gallery-dedup`](https://pypi.org/pr
 ## Default password
 
 On a fresh install (no `AUTH_PASSWORD_HASH` configured) the built-in default
-password is **`p1a2s3s4`**. The SPA prompts you to change it in Settings after
-login; once changed it is persisted to PostgreSQL.
+password is **`p1a2s3s4`**. The SPA flags it on the login and settings pages;
+once changed in Settings it is persisted to PostgreSQL (changing it revokes
+existing sessions).
 
 ## Configuration
 
-All settings live in the *Settings* page (persisted to PostgreSQL); secrets
-can be protected with optional at-rest encryption via `ENCRYPTION_KEY`.
+All settings live in the *Settings* page (persisted to PostgreSQL); the full
+key/default list is `docs/dev/config.md` at the repository root. Secrets can be
+encrypted at rest with `ENCRYPTION_KEY`.
 
 ## Documentation
 
-- Endpoints: `docs/API.md`
-- Architecture / development: `docs/DEVELOPMENT.md`
+- Endpoint index (method/path/router): `docs/api/README.md` (repo root)
+- Endpoint semantics, error codes, curl examples: `backend/docs/API.md`
+- Backend development guide: `backend/docs/DEVELOPMENT.md`
+- Architecture and module map: `docs/dev/architecture.md` (repo root)
+- Machine-readable schema: `backend/docs/openapi.json`
 - Full user docs: [GalleryVault Wiki](https://github.com/ResidualBlood/galleryvault/wiki)
