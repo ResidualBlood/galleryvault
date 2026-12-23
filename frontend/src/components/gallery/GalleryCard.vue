@@ -189,10 +189,7 @@ const detailTo = computed(() => {
 
 const canQuickRead = computed(() => props.source === "local" && props.item.id > 0);
 
-const readerTo = computed(() => ({
-  name: "reader",
-  params: { id: props.item.id, page: readerPageIndex.value },
-}));
+const readerTo = computed(() => `/reader/${props.item.id}/${readerPageIndex.value}`);
 
 const ariaLabel = computed(
   () => `${props.item.title} (${categoryLabel.value}, ${props.item.page_count}P)`,
