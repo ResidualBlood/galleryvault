@@ -5,15 +5,23 @@ batches only add code, so they cannot collide on revisions.
 
 * ``gallery_fingerprints`` - per-gallery evidence and the keys candidates are
   looked up by; ``revision`` / ``links_revision`` tell the worker what is stale.
+  Both counters change on every recompute, so nothing indexes them and the
+  table leaves room in each page: those updates stay heap-only instead of
+  rewriting the five GIN indexes (spec §4.1).
 * ``duplicate_links`` - the relation of one pair of gids, replaced on recompute.
 * ``duplicate_decisions`` - what the user decided about a pair; never written
   by a recompute.
 * ``series_item_removals`` / ``series_tombstones`` - manual series edits a
-  rebuild must respect.
+  rebuild must respect.  Both are keyed by gid, not by gallery row: a version
+  update or a re-download gives the gallery a new row, and a series can have
+  members that only exist in the cloud.
+* ``series_cloud_items.source`` - the one change to an existing table: tells
+  cloud members added by hand from the ones a rebuild may recompute.
 
-Schema only.  Existing ``duplicate_groups`` rows are not read or changed here:
-dismissed groups are imported into ``duplicate_decisions`` by the application
-(spec §7.3), so ``downgrade()`` is a plain drop of the five tables.
+Schema only.  Existing rows are not read or changed (``source`` is filled by
+its default).  Dismissed groups are imported into ``duplicate_decisions`` by
+the application (spec §7.3), so ``downgrade()`` drops the column and the five
+tables.
 
 Revision ID: 0047_dedup_content
 Revises: 0046_task_runs
@@ -30,7 +38,7 @@ down_revision = "0046_task_runs"
 branch_labels = None
 depends_on = None
 
-_STALE_LINKS = "links_revision IS DISTINCT FROM revision"
+_FINGERPRINT_FILLFACTOR = 70
 
 
 def _empty(kind: str) -> sa.TextClause:
@@ -100,6 +108,7 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
+        postgresql_with={"fillfactor": _FINGERPRINT_FILLFACTOR},
     )
     for column in ("page_keys", "size_pairs", "band_keys", "title_keys", "author_keys"):
         op.create_index(
@@ -108,12 +117,6 @@ def upgrade() -> None:
             [column],
             postgresql_using="gin",
         )
-    op.create_index(
-        "idx_gallery_fingerprints_stale_links",
-        "gallery_fingerprints",
-        ["gallery_id"],
-        postgresql_where=sa.text(_STALE_LINKS),
-    )
 
     op.create_table(
         "duplicate_links",
@@ -182,12 +185,7 @@ def upgrade() -> None:
             sa.ForeignKey("series.id", ondelete="CASCADE"),
             primary_key=True,
         ),
-        sa.Column(
-            "gallery_id",
-            sa.BigInteger(),
-            sa.ForeignKey("galleries.id", ondelete="CASCADE"),
-            primary_key=True,
-        ),
+        sa.Column("gid", sa.BigInteger(), primary_key=True),
         sa.Column(
             "removed_at",
             sa.DateTime(timezone=True),
@@ -195,16 +193,14 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
-    op.create_index(
-        "idx_series_item_removals_gallery_id", "series_item_removals", ["gallery_id"]
-    )
+    op.create_index("idx_series_item_removals_gid", "series_item_removals", ["gid"])
 
     op.create_table(
         "series_tombstones",
         sa.Column("id", sa.BigInteger(), sa.Identity(), primary_key=True),
         sa.Column("match_key", sa.String(length=512), nullable=False),
         sa.Column(
-            "member_gallery_ids",
+            "member_gids",
             postgresql.ARRAY(sa.BigInteger()),
             nullable=False,
             server_default=_empty("bigint"),
@@ -216,19 +212,24 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
-    op.create_index("idx_series_tombstones_match_key", "series_tombstones", ["match_key"])
+
+    op.add_column(
+        "series_cloud_items",
+        sa.Column(
+            "source", sa.String(length=16), nullable=False, server_default=sa.text("'auto'")
+        ),
+    )
 
 
 def downgrade() -> None:
-    op.drop_index("idx_series_tombstones_match_key", table_name="series_tombstones")
+    op.drop_column("series_cloud_items", "source")
     op.drop_table("series_tombstones")
-    op.drop_index("idx_series_item_removals_gallery_id", table_name="series_item_removals")
+    op.drop_index("idx_series_item_removals_gid", table_name="series_item_removals")
     op.drop_table("series_item_removals")
     op.drop_index("idx_duplicate_decisions_gid_b", table_name="duplicate_decisions")
     op.drop_table("duplicate_decisions")
     op.drop_index("idx_duplicate_links_gid_b", table_name="duplicate_links")
     op.drop_table("duplicate_links")
-    op.drop_index("idx_gallery_fingerprints_stale_links", table_name="gallery_fingerprints")
     for column in ("author_keys", "title_keys", "band_keys", "size_pairs", "page_keys"):
         op.drop_index(f"idx_gallery_fingerprints_{column}", table_name="gallery_fingerprints")
     op.drop_table("gallery_fingerprints")
