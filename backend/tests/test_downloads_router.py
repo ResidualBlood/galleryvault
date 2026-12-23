@@ -547,9 +547,9 @@ async def test_downloads_repo_retry_all_respects_statuses_filter():
     ids = await repo.retry_all(statuses=["failed"])
     assert ids == [51]
     select_sql = str(executed[0].compile(compile_kwargs={"literal_binds": True}))
-    assert "'failed'" in select_sql
+    assert "download_tasks.status IN ('failed')" in select_sql
     assert "'cancelled'" not in select_sql
-    assert "'pending'" not in select_sql
+    assert "('downloading', 'pending')" in select_sql
 
 
 @pytest.mark.asyncio
