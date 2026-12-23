@@ -182,7 +182,10 @@ class Library:
 
     async def row(self, gallery_id: int) -> GalleryFingerprint | None:
         async with self.factory() as session:
-            return await session.get(GalleryFingerprint, gallery_id)
+            row = await session.get(GalleryFingerprint, gallery_id)
+        # gallery-dedup reads any other length as evidence missing.
+        assert row is None or len(row.page_keys) == row.page_count
+        return row
 
     async def rows(self) -> dict[int, GalleryFingerprint]:
         async with self.factory() as session:
@@ -498,7 +501,7 @@ async def test_a_missing_file_is_retried_after_the_interval(library) -> None:
 
     assert await library.refresh() == 1
     row = await library.row(gallery)
-    assert (row.error, row.page_keys, row.page_count, row.revision) == ("missing", [], 5, 1)
+    assert (row.error, row.page_keys, row.page_count, row.revision) == ("missing", [0] * 5, 5, 1)
     assert row.looks_count == row.page_count  # complete, so only the error makes it stale
 
     hidden.rename(path)
@@ -530,6 +533,18 @@ async def test_a_damaged_complete_gallery_keeps_its_evidence_and_is_retried(libr
     assert await library.refresh() == 1
     row = await library.row(gallery)
     assert (row.error, row.looks, row.looks_count) == (None, before.looks, 5)
+
+
+async def test_a_page_list_that_changed_while_unreadable_keeps_no_old_keys(library) -> None:
+    gallery = await library.add(529, PAGES[:5])
+    await library.refresh()
+
+    await library.replace(gallery, PAGES[:6])
+    (library.root / "529.cbz").write_bytes(b"not a zip")
+    await library.refresh()
+
+    row = await library.row(gallery)
+    assert (row.error, row.page_count, row.page_keys) == ("unreadable", 6, [0] * 6)
 
 
 async def test_thumbnails_of_a_gallery_first_seen_as_missing_are_not_lost(library) -> None:
