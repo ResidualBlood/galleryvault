@@ -1,5 +1,7 @@
 {
   "count": "<value>",
+  "counts": "<value>",
+  "engine": "<value>",
   "groups": [
     {
       "artist": "<value>",
@@ -23,5 +25,9 @@
       "status": "<value>"
     }
   ],
-  "ready": "<value>"
+  "page": "<value>",
+  "page_size": "<value>",
+  "ready": "<value>",
+  "stale": "<value>",
+  "total_groups": "<value>"
 }

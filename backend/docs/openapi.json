@@ -3292,17 +3292,95 @@
     "/api/favorites/duplicates/status": {
       "get": {
         "summary": "Duplicates Status",
-        "description": "Progress from the task manager, groups from ``kind='favorites'`` rows.",
+        "description": "Progress from the task manager, groups from ``kind='favorites'`` rows.\n\nUnder the content engine both come from the worker's state.",
         "operationId": "duplicates_status_api_favorites_duplicates_status_get",
+        "parameters": [
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "deletable",
+                    "version",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tier"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 200,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Size"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Duplicates Status Api Favorites Duplicates Status Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -4441,7 +4519,7 @@
     "/api/library/duplicates/cross-gid": {
       "get": {
         "summary": "List Cross Gid Groups",
-        "description": "List persisted cross-GID groups (T5.3: ``kind='cross_gid'`` rows).\n\n``ready`` means the scan has completed at least once for this kind.  Rows a\nscan no longer finds keep ``present=false``; dismissed ones stay restorable,\nopen ones are dropped by the sync, so ``present`` only hides stale payloads.",
+        "description": "Cross-GID groups: stored relations, or the title engine's rows.\n\nThe title engine ignores ``tier`` and ``q`` and lists the persisted\n``kind='cross_gid'`` rows (T5.3); for those ``ready`` means the scan has completed at least once for this kind.  Rows a\nscan no longer finds keep ``present=false``; dismissed ones stay restorable,\nopen ones are dropped by the sync, so ``present`` only hides stale payloads.",
         "operationId": "list_cross_gid_groups_api_library_duplicates_cross_gid_get",
         "parameters": [
           {
@@ -4456,6 +4534,72 @@
               "type": "string",
               "default": "open",
               "title": "Status"
+            }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "deletable",
+                    "version",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tier"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 200,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Size"
             }
           }
         ],
@@ -4584,6 +4728,134 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Refresh Cross Gid Groups Api Library Duplicates Cross Gid Refresh Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/library/duplicates/decisions": {
+      "post": {
+        "summary": "Write Pair Decisions",
+        "operationId": "write_pair_decisions_api_library_duplicates_decisions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Write Pair Decisions Api Library Duplicates Decisions Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/library/duplicates/decisions/revoke": {
+      "post": {
+        "summary": "Revoke Pair Decisions",
+        "operationId": "revoke_pair_decisions_api_library_duplicates_decisions_revoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object",
+                  "title": "Response Revoke Pair Decisions Api Library Duplicates Decisions Revoke Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/library/duplicates/engine": {
+      "get": {
+        "summary": "Dedup Engine Status",
+        "operationId": "dedup_engine_status_api_library_duplicates_engine_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Dedup Engine Status Api Library Duplicates Engine Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/library/duplicates/verify": {
+      "post": {
+        "summary": "Start Dedup Verify",
+        "operationId": "start_dedup_verify_api_library_duplicates_verify_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Start Dedup Verify Api Library Duplicates Verify Post"
                 }
               }
             }
@@ -6919,6 +7191,11 @@
           "delete_others": {
             "type": "boolean",
             "title": "Delete Others",
+            "default": false
+          },
+          "confirm_not_contained": {
+            "type": "boolean",
+            "title": "Confirm Not Contained",
             "default": false
           }
         },

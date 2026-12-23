@@ -17,7 +17,8 @@
           "title_jpn": "<value>"
         }
       ],
-      "gid": "<value>"
+      "gid": "<value>",
+      "suggestion": "<value>"
     }
   ]
 }

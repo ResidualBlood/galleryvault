@@ -1,5 +1,11 @@
+import asyncio
+import os
+import sys
+import zipfile
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +25,12 @@ from galleryvault.app.routers.duplicates import (
     restore_duplicate,
 )
 from galleryvault.db.models import Gallery, GalleryFingerprint, TaskRun
+from galleryvault.services.deletion import (
+    DeleteLock,
+    LocalDeleteBusy,
+    LocalDeleteLockLost,
+    local_delete_lock,
+)
 
 __all__ = ["api"]
 
@@ -648,4 +660,220 @@ async def test_the_deletion_suggestion_shows_only_under_the_content_engine(
     body = await api.get("/api/scan/duplicates")
 
     assert body["groups"][0]["suggestion"] == expected
+
+
+# -- resolving same-gid copies (spec §8.6, §13.4) --------------------------------
+
+RESOLVE = "/api/scan/duplicates/7/resolve"
+
+
+def _cbz(path: Path, *pages: str) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for number, content in enumerate(pages):
+            archive.writestr(f"{number:03}.jpg", f"made up page {content}")
+    return path
+
+
+@pytest.fixture
+def copies(api, monkeypatch, tmp_path):
+    """Serve ``paths`` as the copies of one gid; reports what was done with them."""
+    done = {"ingested": [], "forgotten": []}
+    paths: list[Path] = []
+
+    class Repo:
+        def __init__(self, session) -> None:
+            pass
+
+        async def list_duplicates(self):
+            records = [
+                {"path": str(path), "storage_type": path.suffix[1:], "page_count": 3}
+                for path in paths
+            ]
+            return [{"gid": 7, "copies": records}]
+
+        async def delete_duplicate(self, gid) -> None:
+            done["forgotten"].append(gid)
+
+    class Ingest:
+        def __init__(self, session) -> None:
+            pass
+
+        async def ingest(self, metas) -> None:
+            done["ingested"] += metas
+
+    async def scan_copy(path):
+        return path
+
+    monkeypatch.setattr(duplicates, "GalleryRepository", Repo)
+    monkeypatch.setattr(duplicates, "GalleryIngestService", Ingest)
+    monkeypatch.setattr(duplicates, "_scan_copy", scan_copy)
+    monkeypatch.setattr(duplicates, "_scan_roots", lambda: [str(tmp_path)])
+    api.use("content")
+    done["paths"] = paths
+    return done
+
+
+def _request(path: Path, **more) -> dict:
+    return {"path": str(path), "delete_others": True, **more}
+
+
+async def test_resolve_deletes_copies_the_keeper_holds(api, copies, tmp_path) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    smaller = _cbz(tmp_path / "smaller.cbz", "a", "b")
+    copies["paths"] += [keep, smaller]
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == []
+    assert body["groups"][0]["suggestion"] is None
+    assert keep.exists() and not smaller.exists()
+    assert (copies["ingested"], copies["forgotten"]) == ([keep], [7])
+
+
+async def test_resolve_asks_before_deleting_pages_the_keeper_lacks(api, copies, tmp_path) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b")
+    other = _cbz(tmp_path / "other.cbz", "a", "x", "y")
+    broken = tmp_path / "broken.cbz"
+    broken.write_bytes(b"not an archive")
+    copies["paths"] += [keep, other, broken]
+
+    refused = await api.post(RESOLVE, _request(keep), status=409)
+
+    assert refused["detail"]["code"] == "not_contained"
+    # an unreadable copy lacks everything it says it has
+    assert refused["detail"]["copies"] == [
+        {"path": str(other), "missing_pages": 2},
+        {"path": str(broken), "missing_pages": 3},
+    ]
+    assert other.exists() and broken.exists()
+    assert (copies["ingested"], copies["forgotten"]) == ([], [])
+
+    body = await api.post(RESOLVE, _request(keep, confirm_not_contained=True))
+
+    assert body["failed_paths"] == []
+    assert keep.exists() and not other.exists() and not broken.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "message"), [("keep.cbz", "The copy to keep cannot be read"), ("keep.rar", "格式不支持")]
+)
+async def test_resolve_never_deletes_behind_an_unreadable_keeper(
+    api, copies, tmp_path, name, message
+) -> None:
+    keep = tmp_path / name
+    keep.write_bytes(b"not an archive")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+
+    refused = await api.post(RESOLVE, _request(keep, confirm_not_contained=True), status=409)
+
+    assert (refused["detail"]["code"], refused["detail"]["message"]) == (
+        "keeper_unreadable",
+        message,
+    )
+    assert other.exists()
+
+
+async def test_resolve_never_deletes_a_copy_that_is_the_keeper(api, copies, tmp_path) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    same_file = tmp_path / "again.cbz"
+    os.link(keep, same_file)
+    copies["paths"] += [keep, same_file]
+
+    refused = await api.post(RESOLVE, _request(keep, confirm_not_contained=True), status=409)
+
+    assert refused["detail"]["code"] == "same_file"
+    assert refused["detail"]["copies"] == [{"path": str(same_file)}]
+    assert keep.exists() and same_file.exists()
+
+
+@pytest.mark.parametrize("engine", ["title", "content"])
+async def test_resolve_waits_for_the_delete_lock_and_gives_up(
+    api, copies, monkeypatch, tmp_path, engine
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+    api.use(engine)
+    monkeypatch.setattr(
+        duplicates, "local_delete_lock", partial(local_delete_lock, timeout=0.3), raising=False
+    )
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def another_deletion() -> None:
+        async with local_delete_lock():
+            held.set()
+            await release.wait()
+
+    holder = asyncio.create_task(another_deletion())
+    await held.wait()
+    try:
+        # the application turns this into 409 ``delete_busy``
+        with pytest.raises(LocalDeleteBusy):
+            await api.post(RESOLVE, _request(keep))
+    finally:
+        release.set()
+        await holder
+    assert other.exists() and copies["ingested"] == []
+
+
+async def test_resolve_stops_deleting_when_the_lock_is_lost(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+
+    async def lost(self) -> None:
+        raise LocalDeleteLockLost
+
+    monkeypatch.setattr(DeleteLock, "ensure_held", lost)
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(other)]
+    assert other.exists() and copies["forgotten"] == []
+
+
+# -- engine status and check (spec §8.2) ----------------------------------------
+
+ENGINE = "/api/library/duplicates/engine"
+VERIFY = "/api/library/duplicates/verify"
+
+
+async def test_the_engine_status_reports_the_current_switches(api, monkeypatch) -> None:
+    async def engine_status(session, *, engine, worker_enabled):
+        return {"engine": engine, "worker_enabled": worker_enabled}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "galleryvault.services.dedup.status",
+        SimpleNamespace(engine_status=engine_status),
+    )
+    api.use("content", worker=False)
+
+    assert await api.get(ENGINE) == {"engine": "content", "worker_enabled": False}
+
+
+@pytest.mark.parametrize("refusal", [None, "task_running", "links_stale", "worker_disabled"])
+async def test_a_check_is_started_or_refused_with_its_code(api, monkeypatch, refusal) -> None:
+    asked = []
+
+    async def start_verify(session_factory, *, worker_enabled, spawn):
+        asked.append(worker_enabled)
+        return refusal
+
+    monkeypatch.setitem(
+        sys.modules,
+        "galleryvault.services.dedup.verify",
+        SimpleNamespace(start_verify=start_verify),
+    )
+
+    body = await api.post(VERIFY, status=409 if refusal else 202)
+
+    assert asked == [True]
+    if refusal:
+        assert body["detail"]["code"] == refusal
+    else:
+        assert body == {"started": True}
 

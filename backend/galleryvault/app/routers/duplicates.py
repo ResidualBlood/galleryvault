@@ -24,8 +24,15 @@ from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repository import GalleryRepository
 from ...db.session import safe_transaction
 from ...scanners import registry
+from ...services.dedup.copies import REVIEWABLE_TYPES, review_copies
 from ...services.dedup.links import mark_all_stale
-from ...services.deletion import _scan_roots_default, in_scan_roots
+from ...services.deletion import (
+    DeleteLock,
+    LocalDeleteLockLost,
+    _scan_roots_default,
+    in_scan_roots,
+    local_delete_lock,
+)
 from ...services.duplicate_groups import (
     COMPUTE_TASK,
     content_groups,
@@ -74,7 +81,8 @@ def group_not_found() -> HTTPException:
 
 
 def content_engine() -> bool:
-    return get_current_settings().dedup_engine == "content"
+    # Settings stubbed with only the paths mean the default engine.
+    return getattr(get_current_settings(), "dedup_engine", "title") == "content"
 
 
 def _engine_mismatch() -> HTTPException:
@@ -86,6 +94,8 @@ def _engine_mismatch() -> HTTPException:
 class DuplicateResolveRequest(BaseModel):
     path: str
     delete_others: bool = False
+    #: Delete copies holding pages the kept one lacks; the user has seen how many.
+    confirm_not_contained: bool = False
 
 
 def _scan_roots() -> list[str]:
@@ -157,16 +167,94 @@ async def list_duplicates(
     return {"groups": groups, "count": len(groups)}
 
 
-@router.post("/api/scan/duplicates/{gid}/resolve")
-async def resolve_duplicate(
+def _delete_path(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+async def _require_contained(
+    chosen: Path, copies: list[dict[str, Any]], *, confirmed: bool
+) -> None:
+    """Read every copy now and refuse what would lose something (§13.4).
+
+    Nothing overrides an unreadable keeper or a copy that shares its files.
+    """
+    records = {Path(str(copy.get("path"))).resolve(): copy for copy in copies}
+
+    def typed(path: Path) -> tuple[Path, str]:
+        return path, str(records[path].get("storage_type") or "")
+
+    keep = typed(chosen)
+    others = [typed(path) for path in records if path != chosen and _in_roots(path)]
+    review = await run_in_threadpool(review_copies, keep, others)
+
+    def named(path: Path) -> str:
+        return str(records[path]["path"])
+
+    if not review.keeper_readable:
+        readable_format = keep[1] in REVIEWABLE_TYPES
+        raise api_error(
+            409,
+            "keeper_unreadable",
+            "The copy to keep cannot be read" if readable_format else "格式不支持",
+        )
+    if review.shares_keeper:
+        raise api_error(
+            409,
+            "same_file",
+            "Deleting these would delete the copy to keep",
+            copies=[{"path": named(path)} for path in review.shares_keeper],
+        )
+    if review.not_contained and not confirmed:
+        raise api_error(
+            409,
+            "not_contained",
+            "The copy to keep lacks pages of the others",
+            copies=[
+                {
+                    "path": named(path),
+                    # An unreadable copy proves nothing, so all of it counts.
+                    "missing_pages": missing
+                    if missing is not None
+                    else records[path].get("page_count") or 1,
+                }
+                for path, missing in review.not_contained
+            ],
+        )
+
+
+async def _delete_copies(
+    chosen: Path, copies: list[dict[str, Any]], lock: DeleteLock
+) -> list[str]:
+    """Delete every other copy inside the roots; returns those that are still there."""
+    failed_paths: list[str] = []
+    for copy in copies:
+        target = Path(str(copy.get("path"))).resolve()
+        if target == chosen or not _in_roots(target):
+            continue
+        try:
+            await lock.ensure_held()
+            await run_in_threadpool(_delete_path, target)
+        except (OSError, LocalDeleteLockLost) as exc:
+            logger.warning(
+                "duplicate copy deletion failed",
+                extra={"path": str(target), "error": str(exc) or type(exc).__name__},
+            )
+            failed_paths.append(str(target))
+    return failed_paths
+
+
+async def _resolve_copy(
+    session: AsyncSession,
     gid: int,
-    body: DuplicateResolveRequest,
-    session: AsyncSession = Depends(get_session),  # noqa: B008
+    chosen: Path,
+    *,
+    lock: DeleteLock | None,
+    confirmed: bool,
 ) -> dict[str, object]:
-    session = await resolve_session(session, fallback_dep=get_session)
-    chosen = Path(body.path).resolve()
-    if not _in_roots(chosen):
-        raise HTTPException(status_code=422, detail="path is outside the scan roots")
+    """Take ``chosen`` into the library; with ``lock`` also delete the other copies."""
     groups = await GalleryRepository(session).list_duplicates()
     group = next((g for g in groups if int(g["gid"]) == gid), None)
     if group is None:
@@ -175,31 +263,18 @@ async def resolve_duplicate(
     if not any(Path(str(copy.get("path"))).resolve() == chosen for copy in copies):
         raise HTTPException(status_code=422, detail="path is not a copy in this group")
 
+    if lock is not None and content_engine():
+        # The review reads whole archives; no transaction stays open meanwhile.
+        await release_session(session)
+        await _require_contained(chosen, copies, confirmed=confirmed)
+
     meta = await _scan_copy(chosen)
     async with safe_transaction(session):
         await GalleryIngestService(session).ingest([meta])
 
     failed_paths: list[str] = []
-    if body.delete_others:
-
-        def _delete_path(path: Path) -> None:
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-
-        for copy in copies:
-            target = Path(str(copy.get("path"))).resolve()
-            if target == chosen or not _in_roots(target):
-                continue
-            try:
-                await run_in_threadpool(_delete_path, target)
-            except OSError as exc:
-                logger.warning(
-                    "duplicate copy deletion failed",
-                    extra={"path": str(target), "error": str(exc)},
-                )
-                failed_paths.append(str(target))
+    if lock is not None:
+        failed_paths = await _delete_copies(chosen, copies, lock)
         if failed_paths:
             # Keep the duplicate record when a copy survived on disk: deleting it
             # would leave that copy both untracked and invisible on the dedupe page.
@@ -211,12 +286,31 @@ async def resolve_duplicate(
             async with safe_transaction(session):
                 await GalleryRepository(session).delete_duplicate(gid)
 
-    refreshed = await GalleryRepository(session).list_duplicates()
+    refreshed = _with_suggestions(await GalleryRepository(session).list_duplicates())
     return {
         "groups": refreshed,
         "count": len(refreshed),
         "failed_paths": failed_paths,
     }
+
+
+@router.post("/api/scan/duplicates/{gid}/resolve")
+async def resolve_duplicate(
+    gid: int,
+    body: DuplicateResolveRequest,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+) -> dict[str, object]:
+    session = await resolve_session(session, fallback_dep=get_session)
+    chosen = Path(body.path).resolve()
+    if not _in_roots(chosen):
+        raise HTTPException(status_code=422, detail="path is outside the scan roots")
+    if not body.delete_others:
+        return await _resolve_copy(session, gid, chosen, lock=None, confirmed=False)
+    # §13.4: held from before the group is read until the last copy is gone.
+    async with local_delete_lock() as lock:
+        return await _resolve_copy(
+            session, gid, chosen, lock=lock, confirmed=body.confirm_not_contained
+        )
 
 
 @router.post("/api/scan/duplicates/{gid}/dismiss")
