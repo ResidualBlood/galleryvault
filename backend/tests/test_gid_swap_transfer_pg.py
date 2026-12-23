@@ -13,11 +13,19 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from test_series_plan import add_galleries, members, snapshot, throwaway_database
+from test_series_plan import (
+    add_galleries,
+    call,
+    members,
+    snapshot,
+    throwaway_database,
+)
 
+from galleryvault.app.routers.series import delete_series, list_series_tombstones
 from galleryvault.app.state import app_state
 from galleryvault.config import get_settings
 from galleryvault.db.models import (
+    DuplicateDecision,
     Gallery,
     GalleryUpdate,
     LocalList,
@@ -247,3 +255,71 @@ async def test_a_removal_follows_the_new_gid() -> None:
         await rebuild_series_groups(factory)
 
         assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+async def _new_version(factory, old_id: int, old_gid: int, new_id: int, new_gid: int):
+    """What finalize does to the database: transfer, then drop the old row."""
+    async with factory() as session, session.begin():
+        moved = await GalleryRepository(session).transfer_user_data(
+            old_id, new_id, old_gid, new_gid
+        )
+        await session.execute(delete(Gallery).where(Gallery.id == old_id))
+    return moved
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_series_stays_deleted_after_new_versions() -> None:
+    """docs/specs/dedup-series.md §6.2: tombstones learn the new gids."""
+    async with throwaway_database() as (_, factory):
+        titles = {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        g = await add_galleries(factory, titles)
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        assert (await call(factory, delete_series, series_id))["tombstoned"] is True
+
+        # Both volumes are replaced by newer uploads: no old gid is left.
+        new = await add_galleries(factory, {3: titles[1], 4: titles[2]})
+        for old, newer in ((1, 3), (2, 4)):
+            moved = await _new_version(
+                factory, g[old], 1000 + old, new[newer], 1000 + newer
+            )
+            assert moved["series_tombstones"] == 1
+        await rebuild_series_groups(factory)
+
+        assert await snapshot(factory) == {}
+        [stone] = await call(factory, list_series_tombstones)
+        assert sorted(stone["member_gids"]) == [1001, 1002, 1003, 1004]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_decisions_follow_the_new_gid() -> None:
+    """docs/specs/dedup-series.md §6.1: what was judged holds for the new version."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Unrelated Work {n}" for n in (1, 3)}
+        )
+        before = {
+            (900, 1001): ("same", "migrated"),  # the other gid stays the smaller one
+            (1001, 1005): ("distinct", "user"),
+            (1001, 1007): ("distinct", "user"),
+            (1001, 1003): ("distinct", "user"),  # would pair the new gid with itself
+            (1003, 1007): ("same", "user"),  # already decided for the new gid
+        }
+        async with factory() as session, session.begin():
+            session.add_all(
+                DuplicateDecision(gid_a=a, gid_b=b, verdict=verdict, source=source)
+                for (a, b), (verdict, source) in before.items()
+            )
+
+        moved = await _new_version(factory, g[1], 1001, g[3], 1003)
+
+        assert moved["duplicate_decisions"] == 1
+        async with factory() as session:
+            after = {
+                (d.gid_a, d.gid_b): (d.verdict, d.source)
+                for d in await session.scalars(select(DuplicateDecision))
+            }
+        assert after == before | {
+            (900, 1003): ("same", "migrated"),
+            (1003, 1005): ("distinct", "user"),
+        }

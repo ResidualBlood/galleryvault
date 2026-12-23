@@ -171,8 +171,15 @@ async def test_alembic_0047_upgrade_downgrade_upgrade_and_constraints():
             await conn.commit()
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
             assert await _tables(conn, schema_name) == TABLES
-            # Existing cloud members count as computed; hand-added ones are marked on insert.
-            assert await conn.scalar(text("SELECT source FROM series_cloud_items")) == "auto"
+            # Nothing tells which existing cloud members were added by hand, so all
+            # are kept as such; rows written afterwards are computed by default (§4.2).
+            assert await conn.scalar(text("SELECT source FROM series_cloud_items")) == "manual"
+            await conn.execute(
+                text("INSERT INTO series_cloud_items (series_id, gid) VALUES (:s, 901)"),
+                {"s": series_id},
+            )
+            later = text("SELECT source FROM series_cloud_items WHERE gid = 901")
+            assert await conn.scalar(later) == "auto"
 
             indexes = {
                 row[0]: row[1]

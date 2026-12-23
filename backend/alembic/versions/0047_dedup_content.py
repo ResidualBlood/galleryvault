@@ -18,10 +18,11 @@ batches only add code, so they cannot collide on revisions.
 * ``series_cloud_items.source`` - the one change to an existing table: tells
   cloud members added by hand from the ones a rebuild may recompute.
 
-Schema only.  Existing rows are not read or changed (``source`` is filled by
-its default).  Dismissed groups are imported into ``duplicate_decisions`` by
-the application (spec §7.3), so ``downgrade()`` drops the column and the five
-tables.
+The only data written is that new column: every cloud member already stored is
+marked ``manual``.  Nothing records which of them the user added, and a rebuild
+deletes the ones marked ``auto``, so they are all kept (spec §6.2).  Dismissed
+groups are imported into ``duplicate_decisions`` by the application (spec
+§7.3), so ``downgrade()`` drops the column and the five tables.
 
 Revision ID: 0047_dedup_content
 Revises: 0046_task_runs
@@ -219,6 +220,8 @@ def upgrade() -> None:
             "source", sa.String(length=16), nullable=False, server_default=sa.text("'auto'")
         ),
     )
+    # Runs before the first rebuild that knows the column (spec §6.2).
+    op.execute("UPDATE series_cloud_items SET source = 'manual'")
 
 
 def downgrade() -> None:
