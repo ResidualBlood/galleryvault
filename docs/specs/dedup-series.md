@@ -47,8 +47,8 @@
 
 | 条件 | 级别 | 类型 `kind` | 含义 |
 |---|---|---|---|
-| 双方都有 CRC，页面集合完全相同 | 可删 | `identical` | 字节完全相同 |
-| 双方都有 CRC，一方每一页都在另一方里 | 可删 | `contained` | 被完全包含，被包含方多余 |
+| 双方都有 CRC，共有页不少于 `MIN_SHARED_PAGES`，页面集合完全相同 | 可删 | `identical` | 字节完全相同 |
+| 双方都有 CRC，共有页不少于 `MIN_SHARED_PAGES`，一方每一页都在另一方里 | 可删 | `contained` | 被完全包含，被包含方多余 |
 | CRC 重合达 `NEAR_RATIO`，且占较大一方达 `MUTUAL_RATIO` | 版本 | `near` | 同一作品，个别页不同 |
 | CRC 重合达 `NEAR_RATIO`，但只占较大一方的小部分 | 版本（单向） | `near_part` | 较小者基本在较大者里 |
 | 全页比对：占较大一方达 `DENSE_SAME` | 版本 | `visual_dense` | 同一作品的不同版本（翻译、无修、重扫、重编码） |
@@ -61,6 +61,10 @@
 | 标题提名，内容无法比较 | 待确认 | `title` | 例如只在云端收藏夹里的条目 |
 | 其余，包括标题或作者提名但比过内容、确认不同 | 不提示 | | |
 
+表的顺序就是判定顺序。版本链先于抽样页外观：同一条链上、抽样页也相像的一对记为 `chain`（双向），
+不因页数相差一倍而记成单向的 `visual_part`。
+共有页不足 `MIN_SHARED_PAGES` 的一对不进可删级，哪怕一方被另一方完全包含；这个下限只在 `relate` 里，
+`contains` 和 `resolve_copies` 没有，删除复核（第 13 节）与同 GID 副本（3.4）照常按字节判断。
 只有全页比对能推翻抽样页的结论：开头几页相同、之后不同的两个画廊不是版本。
 用户写的 `same` 决定在展示时表现为版本级、类型 `manual`（6.1），不由 `relate` 产生。
 
@@ -507,7 +511,12 @@
 | `links` | 对象数组 | 组内每条关系：`gid_a`、`gid_b`、`tier`、`kind`、`redundant_gid`、`inside_gid`、`shared`、`a_in_b`、`b_in_a`、`looks_matched`、`coverage`、`decision`（null 或 `same`） |
 | `items` | 对象数组 | 成员，保留者或较大画廊在前，其余按 gid 升序 |
 
-- 排序固定：级别（可删、版本、待确认）→ 组内最小 gid → `key`。分页参数 `page`（从 1 起）和 `page_size`（1 到 200）；
+- 排序固定：先按级别（可删、版本、待确认）。可删和版本组按组内最小 gid → `key`。
+  待确认按证据强弱：类型依次为 `size_match`、`partial`、`partial_look`、`title`，同一类型里 `shared` 多的在前，
+  其次 `coverage` 大的在前，最后按 `key`。类型的先后取自实测中「确有关系」的比例：
+  `size_match` 275 对全部是包含或同一作品，`partial` 106 对全部是部分重合或包含，`partial_look` 591 对里 77 对存疑，
+  `title` 41 对里 35 对存疑、6 对是不同作品。待确认在实测库上有 1012 对（跨 GID），列表按这个量级设计，必须分页。
+  分页参数 `page`（从 1 起）和 `page_size`（1 到 200）；
   不传 `page_size` 即不分页（现有行为）。
 
 ### 8.2 引擎状态与核对
@@ -701,7 +710,7 @@
 
 | 页面 | 现在 | 内容引擎下 |
 |---|---|---|
-| `views/duplicates/CrossGidView.vue` | 全量取组、本地过滤分页；按 `group.id` 忽略、恢复；删除走 `removeFavorites` | 按 `engine` 分支。级别三个分区（带 `counts`、`total_groups`），服务端分页和 `q`；整组忽略、恢复走 8.4 的按组键形式，收到 409 `group_changed` 就重新拉列表；删除只出现在可删组，走 8.5，按字节分批、单独的超时、超时后重新拉列表，`has_copies` 时引导去「重复副本」页；待确认行两个按钮：「不是重复 / 都保留」（`distinct`）、「是同一作品」（`same`，点完这一行转到版本分区），走 8.4 的按 gid 形式；`stale` 时提示结果可能不完整 |
+| `views/duplicates/CrossGidView.vue` | 全量取组、本地过滤分页；按 `group.id` 忽略、恢复；删除走 `removeFavorites` | 按 `engine` 分支。级别三个分区（带 `counts`、`total_groups`），服务端分页（每页 50）和 `q`，待确认分区沿用服务端给的顺序、不在前端重排；整组忽略、恢复走 8.4 的按组键形式，收到 409 `group_changed` 就重新拉列表；删除只出现在可删组，走 8.5，按字节分批、单独的超时、超时后重新拉列表，`has_copies` 时引导去「重复副本」页；待确认行两个按钮：「不是重复 / 都保留」（`distinct`）、「是同一作品」（`same`，点完这一行转到版本分区），走 8.4 的按 gid 形式；`stale` 时提示结果可能不完整 |
 | `views/duplicates/FavoriteDuplicatesView.vue`、`FavoriteDuplicatesIgnoredView.vue` | 按 `key` 忽略 | 同上，数据来自 8.6 |
 | `views/duplicates/DuplicatesView.vue` | 选一份保留、删其余 | 显示 `suggestion`；收到 409 `not_contained` 时列出缺页数并二次确认；409 `delete_busy` 时提示稍后再试 |
 | `views/series/SeriesView.vue` | | 成员（含云端成员）显示 `source`；删除自动系列时说明「重建不会再生成」；墓碑列表与撤销 |
@@ -747,7 +756,8 @@
 4. 非可删级的关系不带 `redundant_gid`（表上有约束）；翻译版、无修版、重编码版只会落在版本级或更低。
 5. 一本合集的两个互不相交的部分之间没有关系：它们只作为被合集包含的成员列在以合集为首的组里。
 6. 被忽略的对在重算后不再出现；有新画廊加入时，已判过的对不重新出现，只出现涉及新画廊的对。
-7. 同 GID 副本：截断、重编码、缺一页三种情形下不给删除建议；完全相同或被完全包含时给出，且保留者包含全部页面。
+7. 同 GID 副本：一份完整、另一份残缺（截断、缺一页）时，完整的那份是保留者、残缺的那份可删；两份完全相同时给出建议；
+   重编码、或两份各有对方没有的页时不给建议。给出建议时保留者包含其余每一份的全部页面。
    入库选中的那一份与现有 `duplicate_policy` 选的相同，不随内容判断和引擎变化：两份都是新扫到、内容不同的副本照常入库一份。
    建议随组落库，由接口返回。
 8. 系列重建后：
@@ -758,7 +768,13 @@
    - 手动删除的自动系列不重建，多出一话也不重建；纯云端的聚类、同键而成员不相交的另一个系列不受墓碑影响；撤销墓碑后重建。
    - 判过 `distinct` 的对不把画廊带进系列。
 9. 作者（标签加标题解析）不同且无共同社团的两个画廊不因同名同原作连边；只有一方靠标题解析出作者时闸门同样生效。
-10. 评测脚本对真实实现（安装的包加主仓服务）退出码为 0。
+10. 评测脚本对真实实现（安装的包加主仓服务）退出码为 0。它要求：可删级误判 0；自动级（可删加版本）的精确率，
+    跨 GID 和收藏夹都不低于 98.5%；自动级的召回，跨 GID 不低于 60.4%（分母 1306，即证实的对不少于 789），
+    收藏夹不低于 56.4%（分母 1089，不少于 615 对）。召回下限是原型阶段的下限（68% × 1161、64% × 960）换到包评测的分母上：
+    分母是评测集里已证实有关系的对，包多了同作者提名、找到的对更多，分母随之从 1161、960 变成 1306、1089。
+    包 0.3.0 在这份库上的实测：跨 GID 99.0% / 71.3%，收藏夹 99.3% / 67.7%，可删误判 0。
+    跨 GID 扣掉的精确率来自一个 8 个成员的版本组里经传递带进来的 4 对「部分重合」，其中没有不同的作品，直接关系无误；
+    不为它调阈值。
 11. 标题引擎下忽略的组，切到内容引擎后对应的对不出现；内容引擎下忽略的对，切回标题引擎后成员都在其中的组是已忽略状态；
     任一引擎下恢复后，另一引擎下也是恢复的；内容引擎下忽略、恢复之后，旧组行的 `status` 与决定一致。
 12. 条件不满足时改 `dedup_engine=content` 被拒，`blockers` 逐项对应 7.2（含读不了的画廊超过比例时的 `errors_high`）；
@@ -823,7 +839,7 @@
 |---|---|
 | 0 | `alembic upgrade head && alembic downgrade 0046_task_runs && alembic upgrade head && alembic check` :: 退出码 0（19） |
 | 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0047.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（4、19） |
-| A | `pytest -q tests/test_content.py` :: 全部通过，含：换顺序与哈希种子结果相同（1）、大小提名的三种组合在 `candidate_pairs` 与 `relate` 里一致（2）、可删必被 `contains` 证实（3）、非可删不带 `redundant`（4）、两个不相交部分无关系（5）、`apply_decisions`（6）及 `same` 提升待确认（14）、`resolve_copies` 五种情形（7） |
+| A | `pytest -q tests/test_content.py` :: 全部通过，含：换顺序与哈希种子结果相同（1）、大小提名的三种组合在 `candidate_pairs` 与 `relate` 里一致（2）、可删必被 `contains` 证实（3）、非可删不带 `redundant`（4）、两个不相交部分无关系（5）、`apply_decisions`（6）及 `same` 提升待确认（14）、`resolve_copies` 的各情形：完全相同、完整含残缺、重编码、各有独有页、没有 CRC（7） |
 | A | `python -c "import gallery_dedup as g; print(g.ALGO_VERSION, g.AUTHOR_BLOCK_LIMIT)"` :: `1 1000` |
 | F | `pytest -q -p no:cacheprovider tests/test_series_plan.py tests/test_series_author_gate.py tests/test_gid_swap_transfer_pg.py` :: 全部通过，断言 8 的六项各有用例（8、9） |
 | B | `pytest -q -p no:cacheprovider tests/test_dedup_fingerprints.py` :: 全部通过，含作者键超限写入 `author_skipped`、跨限后全员 `revision` 变化（16）、回收后指纹行和关系被删而恢复后重建（2）、`algo` 变化使 `revision` 加 1、出错重试、文件夹补 CRC 不被读不了的画廊堵住（21）、外观不反复重算、换文件后不采用旧缩略图（23） |
@@ -972,7 +988,9 @@ def look_hash(gray: bytes) -> int
     # gray：LOOK_GRID 尺寸的灰度像素，行优先，272 字节；长度不对抛 ValueError
 def sampled_pages(page_count: int) -> list[int]
 def band_keys(looks: Iterable[int]) -> list[int]
-    # 抽样页哈希的分段键：段号 << 16 | 段值，只取置位数不少于 BAND_MIN_POPCOUNT 的段，去重升序
+    # 抽样页哈希的分段键：段号 << 16 | 段值，去重升序。只取置位数在 BAND_MIN_POPCOUNT 与
+    # BAND_BITS - BAND_MIN_POPCOUNT 之间（含两端）的段：近乎全 0 或全 1 的段在无关的页之间也相同。
+    # 接近全黑全白的页（LOOK_MIN_POPCOUNT，两端对称）不出键
 def title_tokens(title: str, title_jpn: str | None = None, gid: int | None = None) -> TitleTokens
     # stored：主核加前缀 "p:"、备选核加前缀 "a:"；lookup 保证「至少一方是主核」才匹配
 def make_item(*, gid: int, title: str = "", title_jpn: str | None = None,
