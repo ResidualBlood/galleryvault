@@ -4831,9 +4831,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Dedup Engine Status Api Library Duplicates Engine Get"
+                  "$ref": "#/components/schemas/DedupEngineStatus"
                 }
               }
             }
@@ -6861,6 +6859,279 @@
           "new"
         ],
         "title": "ChangePasswordRequest"
+      },
+      "DedupEngineStatus": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "worker_enabled": {
+            "type": "boolean",
+            "title": "Worker Enabled"
+          },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/DedupProgress"
+          },
+          "nomination": {
+            "$ref": "#/components/schemas/DedupNomination"
+          },
+          "verify": {
+            "$ref": "#/components/schemas/DedupVerify"
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/DedupWorker"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "worker_enabled",
+          "ready",
+          "blockers",
+          "progress",
+          "nomination",
+          "verify",
+          "imported",
+          "worker"
+        ],
+        "title": "DedupEngineStatus"
+      },
+      "DedupLinkTiers": {
+        "properties": {
+          "deletable": {
+            "type": "integer",
+            "title": "Deletable"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "review": {
+            "type": "integer",
+            "title": "Review"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deletable",
+          "version",
+          "review"
+        ],
+        "title": "DedupLinkTiers"
+      },
+      "DedupNomination": {
+        "properties": {
+          "author_block_limit": {
+            "type": "integer",
+            "title": "Author Block Limit"
+          },
+          "skipped_galleries": {
+            "type": "integer",
+            "title": "Skipped Galleries"
+          },
+          "skipped_authors": {
+            "items": {
+              "$ref": "#/components/schemas/DedupSkippedAuthor"
+            },
+            "type": "array",
+            "title": "Skipped Authors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "author_block_limit",
+          "skipped_galleries",
+          "skipped_authors"
+        ],
+        "title": "DedupNomination"
+      },
+      "DedupProgress": {
+        "properties": {
+          "galleries": {
+            "type": "integer",
+            "title": "Galleries"
+          },
+          "fingerprints": {
+            "type": "integer",
+            "title": "Fingerprints"
+          },
+          "fingerprints_stale": {
+            "type": "integer",
+            "title": "Fingerprints Stale"
+          },
+          "links_stale": {
+            "type": "integer",
+            "title": "Links Stale"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "errors_retrying": {
+            "type": "integer",
+            "title": "Errors Retrying"
+          },
+          "look_complete": {
+            "type": "integer",
+            "title": "Look Complete"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          }
+        },
+        "type": "object",
+        "required": [
+          "galleries",
+          "fingerprints",
+          "fingerprints_stale",
+          "links_stale",
+          "errors",
+          "errors_retrying",
+          "look_complete",
+          "running"
+        ],
+        "title": "DedupProgress"
+      },
+      "DedupSkippedAuthor": {
+        "properties": {
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "galleries": {
+            "type": "integer",
+            "title": "Galleries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "author",
+          "galleries"
+        ],
+        "title": "DedupSkippedAuthor"
+      },
+      "DedupVerify": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "none",
+              "running",
+              "passed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "deletable_checked": {
+            "type": "integer",
+            "title": "Deletable Checked"
+          },
+          "deletable_failed": {
+            "type": "integer",
+            "title": "Deletable Failed"
+          },
+          "dismissed_groups": {
+            "type": "integer",
+            "title": "Dismissed Groups"
+          },
+          "dismissed_pairs_missing": {
+            "type": "integer",
+            "title": "Dismissed Pairs Missing"
+          },
+          "links": {
+            "$ref": "#/components/schemas/DedupLinkTiers"
+          },
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "completed_at",
+          "deletable_checked",
+          "deletable_failed",
+          "dismissed_groups",
+          "dismissed_pairs_missing",
+          "links",
+          "by_kind"
+        ],
+        "title": "DedupVerify"
+      },
+      "DedupWorker": {
+        "properties": {
+          "alive": {
+            "type": "boolean",
+            "title": "Alive"
+          },
+          "failures": {
+            "type": "integer",
+            "title": "Failures"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alive",
+          "failures",
+          "last_error",
+          "retry_at"
+        ],
+        "title": "DedupWorker",
+        "description": "The worker subprocess as the backend sees it."
       },
       "DownloadBatchRequest": {
         "properties": {

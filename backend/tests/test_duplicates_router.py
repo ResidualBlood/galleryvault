@@ -1,18 +1,17 @@
 import asyncio
 import os
-import sys
 import zipfile
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from gallery_dedup import AUTHOR_BLOCK_LIMIT
 from sqlalchemy import select, update
-from test_dedup_decisions import CROSS, FAVORITES, TITLE, api
+from test_dedup_decisions import CROSS, FAVORITES, TITLE, api, versions
 from test_dedup_links import Book, Cloud, pages
 
 from galleryvault.app.routers import duplicates
@@ -33,6 +32,7 @@ from galleryvault.db.models import (
     TaskRun,
 )
 from galleryvault.db.repositories.favorites import FavoritesRepository
+from galleryvault.services.dedup.worker import worker_state
 from galleryvault.services.deletion import (
     DeleteLock,
     LocalDeleteBusy,
@@ -1031,39 +1031,110 @@ ENGINE = "/api/library/duplicates/engine"
 VERIFY = "/api/library/duplicates/verify"
 
 
-async def test_the_engine_status_reports_the_current_switches(api, monkeypatch) -> None:
-    async def engine_status(session, *, engine, worker_enabled):
-        return {"engine": engine, "worker_enabled": worker_enabled}
-
-    monkeypatch.setitem(
-        sys.modules,
-        "galleryvault.services.dedup.status",
-        SimpleNamespace(engine_status=engine_status),
-    )
+async def test_the_engine_status_has_the_contract_shape(api, monkeypatch) -> None:
+    await api.fill(books=versions(10, 11), clouds=())
+    await api.settle()
     api.use("content", worker=False)
 
-    assert await api.get(ENGINE) == {"engine": "content", "worker_enabled": False}
+    body = await api.get(ENGINE)
 
-
-@pytest.mark.parametrize("refusal", [None, "task_running", "links_stale", "worker_disabled"])
-async def test_a_check_is_started_or_refused_with_its_code(api, monkeypatch, refusal) -> None:
-    asked = []
-
-    async def start_verify(session_factory, *, worker_enabled, spawn):
-        asked.append(worker_enabled)
-        return refusal
-
-    monkeypatch.setitem(
-        sys.modules,
-        "galleryvault.services.dedup.verify",
-        SimpleNamespace(start_verify=start_verify),
+    assert (body["engine"], body["worker_enabled"], body["ready"], body["imported"]) == (
+        "content",
+        False,
+        False,
+        True,
     )
+    assert body["blockers"] == ["worker_disabled", "verify_missing"]
+    assert body["progress"] == {
+        "galleries": 2,
+        "fingerprints": 2,
+        "fingerprints_stale": 0,
+        "links_stale": 0,
+        "errors": 0,
+        "errors_retrying": 0,
+        "look_complete": 2,
+        "running": False,
+    }
+    assert body["nomination"] == {
+        "author_block_limit": AUTHOR_BLOCK_LIMIT,
+        "skipped_galleries": 0,
+        "skipped_authors": [],
+    }
+    assert body["verify"] == {
+        "status": "none",
+        "completed_at": None,
+        "deletable_checked": 0,
+        "deletable_failed": 0,
+        "dismissed_groups": 0,
+        "dismissed_pairs_missing": 0,
+        "links": {"deletable": 0, "version": 0, "review": 0},
+        "by_kind": {},
+    }
+    assert body["worker"] == {"alive": False, "failures": 0, "last_error": None, "retry_at": None}
 
-    body = await api.post(VERIFY, status=409 if refusal else 202)
+    crashed = datetime(2030, 1, 2, tzinfo=UTC)
+    monkeypatch.setattr(worker_state, "failures", 2)
+    monkeypatch.setattr(worker_state, "last_error", "exit code 1")
+    monkeypatch.setattr(worker_state, "retry_at", crashed)
 
-    assert asked == [True]
-    if refusal:
-        assert body["detail"]["code"] == refusal
-    else:
-        assert body == {"started": True}
+    assert (await api.get(ENGINE))["worker"] == {
+        "alive": False,
+        "failures": 2,
+        "last_error": "exit code 1",
+        "retry_at": crashed.isoformat(),
+    }
 
+
+async def _checked(api) -> dict:
+    """The ``verify`` object once the check started just now has ended."""
+    async with asyncio.timeout(20):
+        while (found := (await api.get(ENGINE))["verify"])["status"] == "running":
+            await asyncio.sleep(0.05)
+    return found
+
+
+async def test_a_started_check_runs_and_reports(api) -> None:
+    await api.fill(books=versions(10, 11), clouds=())
+    await api.settle()
+    api.use("content")
+
+    assert await api.post(VERIFY, status=202) == {"started": True}
+
+    found = await _checked(api)
+    assert (found["status"], found["deletable_checked"], found["links"]["version"]) == (
+        "passed",
+        0,
+        1,
+    )
+    assert "verify_missing" not in (await api.get(ENGINE))["blockers"]
+
+
+async def test_a_check_fails_when_a_deletable_pair_cannot_be_read(api) -> None:
+    # the made-up galleries have no files behind them
+    await api.fill(books=(Book(10, pages("a", 12)), Book(11, pages("a", 12))), clouds=())
+    await api.settle()
+    api.use("content")
+
+    await api.post(VERIFY, status=202)
+
+    found = await _checked(api)
+    assert (found["status"], found["deletable_checked"], found["deletable_failed"]) == (
+        "failed",
+        1,
+        1,
+    )
+    assert "verify_failed" in (await api.get(ENGINE))["blockers"]
+
+
+async def test_a_check_that_cannot_start_says_why(api) -> None:
+    await api.fill(books=versions(10, 11), clouds=())
+    api.use("content", worker=False)
+    assert (await api.post(VERIFY, status=409))["detail"]["code"] == "worker_disabled"
+
+    api.use("content")
+    assert (await api.post(VERIFY, status=409))["detail"]["code"] == "links_stale"
+
+    await api.settle()
+    async with api.factory() as session, session.begin():
+        session.add(TaskRun(name="dedup-verify", run_id="made-up", status="running"))
+    assert (await api.post(VERIFY, status=409))["detail"]["code"] == "task_running"

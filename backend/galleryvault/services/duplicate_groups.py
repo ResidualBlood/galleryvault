@@ -42,7 +42,8 @@ from ..metadata.sidecar import normalize_tags
 from .dedup.views import load_groups
 from .tag_translation import translated_tag
 
-#: The worker's run in ``task_runs`` while relations are pending (§5.5).
+#: The worker's run in ``task_runs`` while relations are pending (§5.5): its
+#: ``TASK_NAME``, which cannot be imported here without an import cycle.
 COMPUTE_TASK = "dedup-compute"
 
 # ``ready`` for the cross-GID page now derives from the durable task ledger

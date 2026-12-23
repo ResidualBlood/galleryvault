@@ -26,6 +26,8 @@ from ...db.session import safe_transaction
 from ...scanners import registry
 from ...services.dedup.copies import review_copies, shares_files, unsupported
 from ...services.dedup.links import mark_all_stale
+from ...services.dedup.status import engine_status
+from ...services.dedup.verify import start_verify
 from ...services.deletion import (
     DeleteLock,
     LocalDeleteLockLost,
@@ -54,6 +56,7 @@ from ..dependencies import (
     resolve_session,
     spawn_task,
 )
+from ..schemas.dedup import DedupEngineStatus
 from ..state import app_state
 
 logger = logging.getLogger(__name__)
@@ -749,12 +752,10 @@ async def revoke_pair_decisions(
     return {"pairs": pairs, "removed": removed}
 
 
-@router.get("/api/library/duplicates/engine")
+@router.get("/api/library/duplicates/engine", response_model=DedupEngineStatus)
 async def dedup_engine_status(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> dict[str, Any]:
-    from ...services.dedup.status import engine_status
-
     session = await resolve_session(session, fallback_dep=get_session)
     settings = get_current_settings()
     return await engine_status(
@@ -766,8 +767,6 @@ async def dedup_engine_status(
 
 @router.post("/api/library/duplicates/verify", status_code=202)
 async def start_dedup_verify() -> dict[str, bool]:
-    from ...services.dedup.verify import start_verify
-
     session_factory = app_state.background_session_factory or app_state.session_factory
     if not session_factory:
         raise HTTPException(status_code=503, detail="Database not available")
