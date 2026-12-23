@@ -105,3 +105,13 @@ def test_clusters_do_not_depend_on_input_order() -> None:
 
     assert ids(forward[0]) == ids(backward[0]) == [[1, 10], [2, 11]]
     assert forward[1] == backward[1] == 4
+
+
+def test_a_japanese_and_a_romanised_name_count_as_different_authors() -> None:
+    """Kept deliberately: nothing tells whether the two are one person, and
+    letting such pairs join only added different authors to series."""
+    a = feat(1, "[Alpha] Quiet Harbor 1", PARODY)
+    b = feat(2, "[アルファ] Quiet Harbor 2", PARODY)
+    assert calculate_series_score(a, b)[1] is True
+    clusters, blocked = cluster_series([a, b])
+    assert (ids(clusters), blocked) == ([], 1)
