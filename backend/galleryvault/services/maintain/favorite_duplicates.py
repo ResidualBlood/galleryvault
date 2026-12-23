@@ -52,6 +52,9 @@ async def run_duplicates_scan() -> None:
             tracker.update(stage="enriching")
             gmeta = await favorites_metadata(cloud_pairs) if cloud_pairs else {}
             for it in group_items:
+                # The groups are stored as JSON.
+                if isinstance(it.get("first_seen_at"), datetime):
+                    it["first_seen_at"] = it["first_seen_at"].isoformat()
                 if it["gallery_id"] is not None:
                     en_title, jp_title = gallery_titles.get(it["gid"], (None, None))
                     it["title_jpn"] = jp_title

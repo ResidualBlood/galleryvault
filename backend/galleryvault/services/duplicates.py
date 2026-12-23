@@ -85,7 +85,15 @@ async def _artist_tag_map(fav_repo: Any, gallery_ids: list[int]) -> dict[int, li
 async def scan_library_cross_gid_groups(
     session_factory: Any = None,
 ) -> list[dict[str, Any]]:
-    """Scan library galleries and uningested favorites across gids and cache result in app_state."""
+    """Scan library galleries and uningested favorites across gids and cache result in app_state.
+
+    Does nothing under the content engine: its lists come from the stored
+    relations, and the title rows keep their members for a switch back (§7.4).
+    """
+    from ..app.dependencies import get_current_settings
+
+    if get_current_settings().dedup_engine == "content":
+        return []
     if session_factory is None:
         from ..app.state import app_state
 

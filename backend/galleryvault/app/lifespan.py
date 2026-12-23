@@ -259,6 +259,7 @@ async def startup() -> None:
     # Background tasks.  Long-lived loops run under the registry, which restarts
     # them with backoff when they crash or return unexpectedly; one-shot startup
     # work keeps using ``spawn_task`` so it is not restarted.
+    from ..services.dedup.worker import supervise as dedup_supervise
     from ..services.download_worker import (
         download_worker_loop,
         ingest_pump_loop,
@@ -279,8 +280,13 @@ async def startup() -> None:
     )
     from ..services.updates_worker import gallery_updates_finalize_loop
 
+    def dedup_enabled() -> bool:
+        return bool(app_state.settings and app_state.settings.dedup_worker_enabled)
+
     workers = app_state.workers
     for name, factory in (
+        # Only watches the setting until it is switched on (spec §7.1).
+        ("dedup_worker", lambda: dedup_supervise(dedup_enabled, app_state.background_session_factory)),
         ("favorites_poll", favorites_poll_loop),
         ("cookie_health", lambda: cookie_health_loop(1800)),
         ("download_worker", download_worker_loop),

@@ -16,7 +16,13 @@ database.  The rules (Batch 5 of PLAN-backend-hardening):
 * dismissed rows that are missing from the scan are kept with
   ``present=false``; open rows that are missing are deleted;
 * a new member joining a dismissed group reopens it;
-* the three kinds never share state, even when their ``group_key``s collide.
+* the three kinds never share rows, even when their ``group_key``s collide.
+
+The status of the ``cross_gid`` and ``favorites`` groups a scan finds is not
+taken from the row: it follows the pair decisions, which both engines share
+(docs/specs/dedup-series.md §7.3).
+
+The read queries behind the content engine's group lists are here too.
 """
 
 from __future__ import annotations
@@ -24,14 +30,27 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import combinations
 from typing import Any
 
-from sqlalchemy import select
+from gallery_dedup import DISTINCT
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import DuplicateGroup
+from ..models import (
+    DuplicateGroup,
+    FavoriteItem,
+    Gallery,
+    GalleryFingerprint,
+    GalleryMetadata,
+    TaskRun,
+)
+from .base import _chunked
+from .dedup_fingerprints import ACTIVE_GALLERY
 
 KINDS: tuple[str, ...] = ("same_gid", "cross_gid", "favorites")
+#: Kinds whose dismissal is a statement about pairs of galleries.
+PAIR_KINDS: tuple[str, ...] = ("cross_gid", "favorites")
 STATUSES: tuple[str, ...] = ("open", "dismissed")
 
 _SAME_GID_FIELDS = ("policy", "winner_path", "copies")
@@ -241,6 +260,23 @@ def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable
     return plan
 
 
+def derive_statuses(plan: SyncPlan, decisions: Mapping[tuple[int, int], str]) -> None:
+    """Dismissed: two or more members, every pair of them ``distinct`` (§7.3).
+
+    Rows the scan no longer finds are left as they are.
+    """
+    for upsert in plan.upserts:
+        if not upsert.present:
+            continue
+        ignored = len(upsert.member_gids) >= 2 and all(
+            decisions.get(pair) == DISTINCT for pair in combinations(upsert.member_gids, 2)
+        )
+        upsert.status = "dismissed" if ignored else "open"
+        upsert.dismissed_at = (
+            upsert.dismissed_at or datetime.now(UTC) if ignored else None
+        )
+
+
 class DuplicateGroupRepository:
     """Read/write access to the converged ``duplicate_groups`` table."""
 
@@ -254,6 +290,13 @@ class DuplicateGroupRepository:
         Returns the rows that are present in this scan, in scan order.
         """
         _validate_kind(kind)
+        if kind in PAIR_KINDS:
+            # Imported here: that module builds on this one.
+            from .dedup_decisions import import_dismissed_groups, load_decisions
+
+            # Before any member list is rewritten.  A failure takes the whole
+            # sync with it: without the pairs a dismissed group would reopen.
+            await import_dismissed_groups(self.session)
         rows = list(
             (
                 await self.session.scalars(
@@ -262,6 +305,8 @@ class DuplicateGroupRepository:
             ).all()
         )
         plan = plan_sync(kind, groups, rows)
+        if kind in PAIR_KINDS:
+            derive_statuses(plan, await load_decisions(self.session))
         by_id = {row.id: row for row in rows}
         now = datetime.now(UTC)
 
@@ -333,3 +378,115 @@ class DuplicateGroupRepository:
         await self.session.delete(row)
         await self.session.flush()
         return True
+
+    # -- content engine ------------------------------------------------------
+
+    async def member_details(self, gids: Iterable[int]) -> dict[int, dict[str, Any]]:
+        """The list fields of §8.1 for galleries and cloud-only favourites."""
+        wanted = sorted(set(gids))
+        local: dict[int, Any] = {}
+        favorites: dict[int, Any] = {}
+        cached: dict[int, Any] = {}
+        for chunk in _chunked(wanted):
+            stmt = select(
+                Gallery.gid,
+                Gallery.id,
+                Gallery.title,
+                Gallery.title_jpn,
+                Gallery.token,
+                Gallery.category,
+                Gallery.page_count,
+                Gallery.file_count,
+                Gallery.file_size,
+                Gallery.storage_type,
+                Gallery.storage_path,
+            ).where(ACTIVE_GALLERY, Gallery.gid.in_(chunk))
+            local.update((row.gid, row) for row in await self.session.execute(stmt))
+            stmt = (
+                select(
+                    FavoriteItem.gid,
+                    FavoriteItem.favcat,
+                    FavoriteItem.token,
+                    FavoriteItem.title,
+                    FavoriteItem.url,
+                    FavoriteItem.file_size,
+                )
+                .where(FavoriteItem.gid.in_(chunk))
+                .order_by(FavoriteItem.gid, FavoriteItem.favcat)
+            )
+            for row in await self.session.execute(stmt):
+                favorites.setdefault(row.gid, row)
+            stmt = select(
+                GalleryMetadata.gid,
+                GalleryMetadata.title_jpn,
+                GalleryMetadata.category,
+                GalleryMetadata.file_count,
+                GalleryMetadata.file_size,
+            ).where(GalleryMetadata.gid.in_([gid for gid in chunk if gid not in local]))
+            cached.update((row.gid, row) for row in await self.session.execute(stmt))
+        return {
+            gid: _member(gid, local.get(gid), favorites.get(gid), cached.get(gid))
+            for gid in wanted
+        }
+
+    async def cached_tags(self, gids: Iterable[int]) -> dict[int, Any]:
+        """The stored gdata tags of galleries that are not in the library."""
+        found: dict[int, Any] = {}
+        for chunk in _chunked(sorted(set(gids))):
+            stmt = select(GalleryMetadata.gid, GalleryMetadata.tags).where(
+                GalleryMetadata.gid.in_(chunk)
+            )
+            found.update((row.gid, row.tags) for row in await self.session.execute(stmt))
+        return found
+
+    async def links_stale(self) -> bool:
+        """Is there a gallery whose relations still have to be recomputed?"""
+        stale = exists().where(
+            GalleryFingerprint.links_revision.is_distinct_from(GalleryFingerprint.revision)
+        )
+        return bool(await self.session.scalar(select(stale)))
+
+    async def task_succeeded(self, name: str) -> bool:
+        done = exists().where(TaskRun.name == name, TaskRun.status == "success")
+        return bool(await self.session.scalar(select(done)))
+
+    async def unknown_gids(self, gids: Iterable[int]) -> list[int]:
+        """Those that are neither a gallery here nor a favourite."""
+        wanted = set(gids)
+        known: set[int] = set()
+        for column in (Gallery.gid, FavoriteItem.gid):
+            for chunk in _chunked(sorted(wanted - known)):
+                stmt = select(column).where(column.in_(chunk))
+                known.update((await self.session.scalars(stmt)).all())
+        return sorted(wanted - known)
+
+
+def _of(row: Any, name: str) -> Any:
+    return getattr(row, name, None)
+
+
+def _member(gid: int, gallery: Any, favorite: Any, cached: Any) -> dict[str, Any]:
+    """One entry of a group's ``items``; ``storage_path`` only names the folder."""
+    pages = (
+        gallery.page_count or gallery.file_count
+        if gallery is not None
+        else _of(cached, "file_count")
+    )
+    return {
+        "gid": gid,
+        "gallery_id": _of(gallery, "id"),
+        "title": _of(gallery, "title") or _of(favorite, "title") or f"gid {gid}",
+        "title_jpn": _of(gallery, "title_jpn") or _of(cached, "title_jpn"),
+        "url": _of(favorite, "url"),
+        "token": _of(gallery, "token") or _of(favorite, "token"),
+        "favorited": favorite is not None,
+        "category": _of(gallery, "category") or _of(cached, "category"),
+        "favcat": _of(favorite, "favcat"),
+        "pages": pages or None,
+        "page_count": pages or None,
+        "file_size": _of(gallery, "file_size")
+        or _of(favorite, "file_size")
+        or _of(cached, "file_size"),
+        "storage_type": _of(gallery, "storage_type"),
+        "storage_path": _of(gallery, "storage_path"),
+    }
