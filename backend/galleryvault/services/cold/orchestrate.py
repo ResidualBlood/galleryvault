@@ -262,13 +262,12 @@ async def _do_archive_locked(
             rating=gallery_rating,
             file_count=gallery_file_count,
             file_size=gallery_file_size or gallery_storage_size,
-            delete_source=False,
         )
     except ColdAlreadyArchivedError as exc:
         logger.info("Skipping gallery %s: %s", gallery_id, exc)
         return None
     except ColdDestinationExistsError as exc:
-        if exc.dest_path and may_delete_copy(exc.dest_path, source_path):
+        if exc.dest_path and await asyncio.to_thread(may_delete_copy, exc.dest_path, source_path):
             logger.info(
                 "Adopting existing cold destination for gallery %s: %s",
                 gallery_id,
@@ -394,7 +393,7 @@ async def _do_archive_locked(
 
     # DB 更新提交成功后，按设置决定是否删除 SSD 源
     if delete_source:
-        if may_delete_copy(dest_path, source_path):
+        if await asyncio.to_thread(may_delete_copy, dest_path, source_path):
             try:
                 from ..storage_usage import safe_stat_size, storage_tracker
 
@@ -615,9 +614,16 @@ async def purge_archived_sources_internal(
                 if is_under_cold(cur_dir, cold_roots):
                     continue
 
-                # Clean leftover .log and .nomedia waste files
+                # Clean leftover .log and .nomedia waste files. A .log in a
+                # library root is the user's, so only the download root's go.
+                own_logs = (
+                    dl_root is not None
+                    and cur_dir.is_relative_to(dl_root)
+                    and not any(cur_dir.is_relative_to(r) for r in lib_roots)
+                )
                 for fname in filenames:
-                    if fname.lower().endswith(".log") or fname.lower() == ".nomedia":
+                    low = fname.lower()
+                    if low == ".nomedia" or (own_logs and low.endswith(".log")):
                         waste_file = cur_dir / fname
                         try:
                             waste_file.unlink(missing_ok=True)

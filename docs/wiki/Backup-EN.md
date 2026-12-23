@@ -49,7 +49,7 @@ GalleryVault supports distributing cold CBZ archives across multiple disks or NA
 
 ### 1. Multi-Root Storage & Dynamic Capacity Balancing (statvfs)
 - Configuration of multiple archive mount points, `archive_roots` settings, `statvfs`-based dynamic capacity balancing, and safe source cleanup are detailed in [Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting).
-- When running safe source purging (`POST /api/system/purge-archived-sources`), the system skips tasks in active downloading states and removes unpacked source images only after cold archives are verified.
+- When running safe source purging (`POST /api/system/purge-archived-sources`), the system skips tasks in active downloading states and removes unpacked source images only after cold archives are verified. Sources holding content the cold copy lacks are kept.
 
 ### 2. Canonical English Naming & 243-Byte Boundary (gid-gallery.title.cbz)
 - Cold archives use official English/Romanized titles to maintain compatibility across operating systems and network transfer protocols (SMB, NFS, WebDAV, rsync).

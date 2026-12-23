@@ -328,7 +328,6 @@ def test_failure_cleans_partial_and_does_not_delete_source(tmp_path: Path, monke
             cold_root=cold_root,
             gid=777,
             title="Fail Gallery",
-            delete_source=True,  # Even with delete_source=True, failure MUST NOT delete source
         )
 
     # Destination MUST NOT exist
@@ -366,7 +365,6 @@ def test_failure_on_directory_pack_cleans_partial_dir(tmp_path: Path, monkeypatc
             gid=888,
             title="Fail Dir Gallery",
             max_cbz_bytes=1,  # Force directory
-            delete_source=True,
         )
 
     dest = compute_cold_path(cold_root, is_cbz=False, gid=888, title="Fail Dir Gallery")
@@ -1856,7 +1854,7 @@ async def test_archive_one_adopts_existing_cold_destination_and_unlocks(tmp_path
     dest = compute_cold_path(cold_root, is_cbz=True, gid=201, title="Existing Cold Gallery")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest, "w") as zf:
-        zf.writestr("0001.jpg", b"page1_cold")
+        zf.writestr("0001.jpg", b"page1")
         zf.writestr("ComicInfo.xml", b"<xml/>")
 
     class FakeGallery:

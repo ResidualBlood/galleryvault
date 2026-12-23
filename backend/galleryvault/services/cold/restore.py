@@ -308,7 +308,7 @@ async def _do_unarchive_locked(
 
     # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
-        _remove_cold_pack(cold_path, target)
+        await asyncio.to_thread(_remove_cold_pack, cold_path, target)
     except OSError as exc:
         logger.warning("Failed to remove cold pack %s after unarchive: %s", cold_path, exc)
 

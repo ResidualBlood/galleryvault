@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import re
 import zipfile
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
+from xml.etree import ElementTree
 
 from ...scanners.ehviewer import IMAGE_EXTENSIONS
-from ._util import _IGNORED_NAMES, logger
+from ._util import _IGNORED_NAMES, _is_page_name, _read_copy, logger
 from .pack import _collect_pages_from_dir
 from .paths import cold_partition
 
@@ -56,13 +59,7 @@ def _count_zip_image_pages(path: Path) -> int | None:
         with zipfile.ZipFile(path, "r") as zf:
             if zf.testzip() is not None:
                 return None
-            return sum(
-                1
-                for n in zf.namelist()
-                if not n.startswith(".")
-                and Path(n).suffix.lower() in IMAGE_EXTENSIONS
-                and Path(n).name.lower() not in _IGNORED_NAMES
-            )
+            return sum(1 for n in zf.namelist() if _is_page_name(n))
     except (OSError, zipfile.BadZipFile):
         return None
 
@@ -96,31 +93,92 @@ def _count_source_image_pages(source: Path) -> int | None:
     return None
 
 
-def cold_copy_covers_source(source: Path, dest: Path) -> bool:
-    """Return True only when ``dest`` provably covers every ``source`` page.
+# Files this project writes into gallery folders and can produce again, plus OS
+# leftovers. Anything else that did not make it into the cold copy is user content.
+_REGENERABLE_NAMES = {
+    ".ehviewer", ".galleryvault.json", ".archive.json", ".archive_fallback",
+    ".download-manifest.json", ".nomedia", ".thumb", "thumbs.db", ".ds_store",
+}
+# Leftover of an interrupted atomic page write (downloader._write_page_atomic).
+_PAGE_PARTIAL = re.compile(r"^\d{8}\.\w+\..+\.partial$")
 
-    Fail-closed guard shared by destination adoption and source purging: the cold
-    copy must exist and be readable, pass zip CRC checks, contain real image pages
-    (a metadata-only directory does not count), and have at least as many pages as
-    the source. Unknown page counts never authorize deleting the only source.
+
+def _is_regenerable(name: str) -> bool:
+    path = Path(name)
+    return (
+        path.name.lower() in _REGENERABLE_NAMES
+        or path.name.startswith("._")
+        or "__MACOSX" in path.parts
+        or _PAGE_PARTIAL.match(path.name) is not None
+    )
+
+
+def _comic_fields(copy: Path, name: str) -> set[tuple[str, str, str]] | None:
+    """Every element with content in a ComicInfo.xml, PageCount aside.
+
+    ``set()`` when the copy has no such file, ``None`` when it cannot be parsed.
     """
     try:
-        if not dest.exists() or not os.access(dest, os.R_OK):
-            return False
-    except OSError:
-        return False
+        if copy.is_dir():
+            data = (copy / name).read_bytes()
+        else:
+            with zipfile.ZipFile(copy, "r") as zf:
+                data = zf.read(name)
+        root = ElementTree.fromstring(data)
+    except (FileNotFoundError, KeyError):
+        return set()
+    except (OSError, zipfile.BadZipFile, ElementTree.ParseError):
+        return None
+    return {
+        (el.tag, (el.text or "").strip(), str(sorted(el.attrib.items())))
+        for el in root.iter()
+        if el.tag != "PageCount" and ((el.text or "").strip() or el.attrib)
+    }
 
-    source_pages = _count_source_image_pages(source)
-    if source_pages is None or source_pages <= 0:
-        return False
 
-    if dest.is_file():
-        dest_pages = _count_zip_image_pages(dest)
+def _unpreserved(source: Path, dest: Path) -> str | None:
+    """Why deleting ``source`` would lose something ``dest`` does not hold.
+
+    ``None`` means every page of ``source`` is in ``dest`` with the same size and
+    CRC, and every other file is either in there too or can be produced again.
+    """
+    try:
+        if dest.resolve().is_relative_to(source.resolve()):
+            return f"cold copy {dest} is inside it"
+    except (OSError, RuntimeError, ValueError):
+        return f"cannot resolve cold copy {dest}"
+    files, kept = _read_copy(source), _read_copy(dest)
+    if files is None or kept is None:
+        return f"it or cold copy {dest} is unreadable or has repeated member names"
+    if source.is_dir():
+        pages = {p.relative_to(source).as_posix() for p in _collect_pages_from_dir(source)}
     else:
-        dest_pages = _count_dir_image_pages(dest)
-    if dest_pages is None or dest_pages <= 0:
-        return False
-    return dest_pages >= source_pages
+        pages = {name for name in files if _is_page_name(name)}
+    held = Counter(sig for name, sig in kept.items() if _is_page_name(name))
+    if not pages or not held:
+        return f"no pages to compare with cold copy {dest}"
+    missing = sum((Counter(files[name] for name in pages) - held).values())
+    if missing:
+        return f"{missing} page(s) differ from or are absent in cold copy {dest}"
+    extras = []
+    for name, sig in files.items():
+        if name in pages or sig in held or _is_regenerable(name):
+            continue
+        if Path(name).name.lower() == "comicinfo.xml":
+            ours = _comic_fields(source, name)
+            theirs = _comic_fields(dest, "ComicInfo.xml")
+            if ours is not None and theirs is not None and ours <= theirs:
+                continue
+        extras.append(name)
+    if extras:
+        kinds = sorted({Path(n).suffix.lower() or Path(n).name for n in extras})
+        return f"{len(extras)} file(s) are not in cold copy {dest} ({', '.join(kinds[:5])})"
+    return None
+
+
+def cold_copy_covers_source(source: Path, dest: Path) -> bool:
+    """Return True only when nothing is lost by keeping ``dest`` instead of ``source``."""
+    return _unpreserved(source, dest) is None
 
 
 def _is_online_cold_root(root: Path) -> bool:
@@ -223,21 +281,28 @@ def may_delete_copy(
     cold pack, deleting the hot source after a successful archive, purging
     leftovers of archived galleries and dropping a cold pack after a restore.
     ``keep`` is the copy that stays behind, so a deletion is allowed only when
-    :func:`cold_copy_covers_source` proves that ``keep`` holds at least every page
-    of ``drop`` and both point at different locations.  When the retained location
+    :func:`cold_copy_covers_source` proves that nothing in ``drop`` would be lost
+    and both point at different locations.  When the retained location
     is not known but ``gid``/``cold_roots`` are supplied, any physically archived
-    copy of that gallery covering ``drop`` counts instead.  Unknown page counts,
-    unreadable copies or a missing argument never authorize a deletion.
+    copy of that gallery covering ``drop`` counts instead.
+    Unreadable copies or a missing argument never authorize a deletion.
     """
     if drop is None:
         return False
     drop_path = Path(drop)
 
+    reason = None
     if keep is not None:
         keep_path = Path(keep)
-        if not _same_path(keep_path, drop_path) and cold_copy_covers_source(drop_path, keep_path):
-            return True
+        if not _same_path(keep_path, drop_path):
+            reason = _unpreserved(drop_path, keep_path)
+            if reason is None:
+                return True
 
-    if gid is not None and cold_roots:
-        return _check_physically_archived(gid, cold_roots, source=drop_path)
+    if gid is not None and cold_roots and _check_physically_archived(
+        gid, cold_roots, source=drop_path
+    ):
+        return True
+    if reason:
+        logger.warning("Keeping %s: %s", drop_path, reason)
     return False

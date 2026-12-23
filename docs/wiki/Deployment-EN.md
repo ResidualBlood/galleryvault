@@ -102,7 +102,7 @@ To mount multiple storage pools on your NAS, use existing download directories a
    - Single-volume threshold is **500 pages and 2GiB** (packaged as CBZ only when both limits are respected). Exceeding either limit results in a directory-based cold archive rather than a multi-volume CBZ.
 5. **Safe Source Purge (`purge-archived-sources`)**:
    - After galleries are archived to cold storage, click **Purge archived sources** in *Settings → Storage* (`POST /api/system/purge-archived-sources`).
-   - The system verifies gallery GIDs between hot and cold storage, actively skips tasks in `pending` or `downloading` states, and deletes loose image folders from the download root to reclaim disk space.
+   - The system verifies gallery GIDs between hot and cold storage, actively skips tasks in `pending` or `downloading` states, and deletes loose image folders from the download root to reclaim disk space. Folders holding content the cold copy lacks are kept (see [Manage](Manage-EN)).
 
 ---
 

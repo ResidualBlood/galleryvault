@@ -146,7 +146,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 
 ### 7. How does multi-root cold storage (archive_roots) balance capacity across multiple disks?
 - **Balancing**: Configure multiple paths under Settings → Archive & cold storage → Cold storage roots. Archiving inspects available disk space using `statvfs` and writes new CBZs to the volume with the largest free capacity. Single archives are capped at 500 pages and 2GiB, exceeding which generates an uncompressed cold directory.
-- **Purge Source Directories**: Select the purge button in the Storage panel (`POST /api/system/purge-archived-sources`). Pending/downloading tasks are skipped; loose images are removed only when complete CBZs exist in cold roots.
+- **Purge Source Directories**: Select the purge button in the Storage panel (`POST /api/system/purge-archived-sources`). Pending/downloading tasks are skipped; loose images are removed only when complete CBZs exist in cold roots. Folders holding content the cold copy lacks are kept.
 - **Details**: Mount patterns are documented in **[Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting)**.
 
 ### 8. How do I detect missing pages or corrupted image archives in the library?
