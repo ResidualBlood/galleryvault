@@ -153,6 +153,7 @@
     "paused": "已暂停",
     "scan": "扫描资料库",
     "scanning": "扫描中…",
+    "scanningCount": "扫描中 · 已扫 {n}",
     "scanStarted": "扫描已启动",
     "purge": "清理已归档源目录",
     "purgeTitle": "清理已归档源目录？",

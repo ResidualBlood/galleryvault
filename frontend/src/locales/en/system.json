@@ -153,6 +153,7 @@
     "paused": "Paused",
     "scan": "Scan library",
     "scanning": "Scanning…",
+    "scanningCount": "Scanning · {n} scanned",
     "scanStarted": "Scan started",
     "purge": "Purge archived sources",
     "purgeTitle": "Purge archived source directories?",

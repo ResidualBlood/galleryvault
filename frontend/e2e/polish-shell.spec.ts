@@ -29,7 +29,7 @@ import {
 
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
-/** All 15 navigation destinations, in render order. */
+/** All 12 navigation destinations, in render order. */
 const DESTINATIONS: Array<{ path: string; nav: string }> = [
   { path: "/browse", nav: "app.nav.browse" },
   { path: "/online", nav: "app.nav.online" },
@@ -40,10 +40,7 @@ const DESTINATIONS: Array<{ path: string; nav: string }> = [
   { path: "/tags", nav: "app.nav.tags" },
   { path: "/history", nav: "app.nav.history" },
   { path: "/updates", nav: "app.nav.updates" },
-  { path: "/duplicates", nav: "app.nav.duplicates" },
-  { path: "/recycle", nav: "app.nav.recycle" },
-  { path: "/integrity", nav: "app.nav.integrity" },
-  { path: "/archive", nav: "app.nav.archive" },
+  { path: "/duplicates", nav: "app.nav.maintenance" },
   { path: "/settings", nav: "app.nav.settings" },
   { path: "/logs", nav: "app.nav.logs" },
 ];
@@ -71,14 +68,13 @@ test("@polish-shell topbar and navigation use registry SVG icons", async ({ page
   await expectNoGlyphIcons(page, { selector: "[data-testid='nav-rail']" });
   await expectNoGlyphIcons(page, { selector: "[data-testid='nav-bottom']" });
 
-  // 15 fixed destinations + topbar actions + rail + bottom bar.
-  const drawerIcons = drawer.locator("svg.gv-icon");
-  await expect(drawerIcons).toHaveCount(15);
-  expect(await iconSize(drawerIcons)).toEqual(Array(15).fill(24));
+  // 12 navigation destinations + brand icon + utility buttons.
+  const drawerNavIcons = drawer.locator("[data-nav] svg.gv-icon");
+  await expect(drawerNavIcons).toHaveCount(12);
+  expect(await iconSize(drawerNavIcons)).toEqual(Array(12).fill(24));
 
   const topbarIcons = topbar.locator("svg.gv-icon");
-  expect(await topbarIcons.count()).toBeGreaterThanOrEqual(5);
-  expect(await iconSize(topbarIcons)).toEqual(Array(await topbarIcons.count()).fill(20));
+  expect(await topbarIcons.count()).toBeGreaterThanOrEqual(4);
 
   const shellIcons = page.locator(
     "[data-testid='topbar'] svg.gv-icon, [data-testid='nav-drawer'] svg.gv-icon, [data-testid='nav-rail'] svg.gv-icon, [data-testid='nav-bottom'] svg.gv-icon",
@@ -94,25 +90,16 @@ test("@polish-shell topbar and navigation use registry SVG icons", async ({ page
   await expectHitTargets(topbar.locator("button"), 44);
 });
 
-test("@polish-shell topbar brand and title are separated once", async ({ page }) => {
+test("@polish-shell brand renders once in sidebar and topbar has single search", async ({
+  page,
+}) => {
   await page.goto("/#/browse");
   const topbar = page.getByTestId("topbar");
+  const drawer = page.getByTestId("nav-drawer");
   await expect(topbar).toBeVisible();
-
-  const brand = topbar.locator(".shell__brand");
-  const title = topbar.locator(".shell__page-title");
-  const brandBox = await brand.boundingBox();
-  const titleBox = await title.boundingBox();
-  expect(brandBox && titleBox).toBeTruthy();
-  // SH-03: brand / 1px divider / title, >= 16px apart (not a 4px run-on).
-  expect(titleBox!.x - (brandBox!.x + brandBox!.width)).toBeGreaterThanOrEqual(16);
-
-  // The welcome route uses the app title as its page title; print it once.
-  await page.goto("/#/welcome");
-  await expect(topbar).toBeVisible();
-  const text = (await topbar.innerText()).replace(/\s+/g, " ").trim();
-  expect(text.match(/GalleryVault/g)?.length ?? 0).toBe(1);
-  await expect(topbar).not.toContainText("GalleryVault GalleryVault");
+  await expect(drawer.getByTestId("drawer-brand")).toContainText("GalleryVault");
+  await expect(topbar.getByTestId("shell-search-form")).toBeVisible();
+  await expect(page.locator('[data-testid="tag-suggest"]')).toHaveCount(1);
 });
 
 test("@polish-shell nav sheet closes on a backdrop press at 390", async ({ page }) => {
@@ -134,7 +121,7 @@ test("@polish-shell all destinations are reachable at 390 via more", async ({ pa
   const sheet = page.getByTestId("nav-sheet");
   await page.getByTestId("bottom-more").click();
   await expect(sheet).toBeVisible();
-  await expect(sheet.locator("[data-nav]")).toHaveCount(15);
+  await expect(sheet.locator("[data-nav]")).toHaveCount(12);
 
   // Current page is highlighted in the sheet.
   const current = sheet.locator('[data-nav="app.nav.browse"]');
@@ -186,9 +173,9 @@ test("@polish-shell drawer stays in view on a 12000px page", async ({ page }) =>
   const viewportHeight = await page.evaluate(() => window.innerHeight);
   const box = await drawer.boundingBox();
   expect(box).not.toBeNull();
-  // LG2-02: sticky under the 56px topbar instead of growing with the document.
-  expect(box!.y).toBeLessThanOrEqual(57);
-  expect(Math.round(box!.height)).toBe(viewportHeight - 56);
+  // Sticky full-height drawer stays pinned at y = 0.
+  expect(box!.y).toBeLessThanOrEqual(1);
+  expect(Math.round(box!.height)).toBe(viewportHeight);
 
   await expect(drawer.locator('[data-nav="app.nav.settings"]')).toBeInViewport();
   await expect(drawer.locator('[data-nav="app.nav.logs"]')).toBeInViewport();

@@ -19,8 +19,15 @@ import {
   navFixed,
   navGroups,
   navScrollable,
+  rememberMaintenancePath,
 } from "@/components/shell/navigation";
+import TagSuggest from "@/views/library/TagSuggest.vue";
+import { appendTagCondition, firstQuery } from "@/views/library/filters";
+import { fetchRandomGallery, type TagSuggestion } from "@/api/library";
+import { fetchScanStatus, type ScanState } from "@/api/system";
 import { useAuthStore } from "@/stores/auth";
+import { useDownloadsStore } from "@/stores/downloads";
+import { useUiStore } from "@/stores/ui";
 
 // The shell owns the notification / cookie / global widgets, so it registers
 // their `system` namespace on first mount (views do the same for standalone use).
@@ -29,9 +36,11 @@ ensureSystemMessages();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const downloads = useDownloadsStore();
+const ui = useUiStore();
 const { t } = useI18n();
 
-/** >= 840px keeps the persistent drawer and the full topbar action row. */
+/** >= 840px keeps the persistent 220px drawer and full desktop topbar. */
 const wide = ref(
   typeof window === "undefined" ? true : window.matchMedia("(min-width: 840px)").matches,
 );
@@ -42,9 +51,9 @@ function onMediaChange(event: MediaQueryListEvent): void {
 }
 
 /**
- * SH-06: below 600 only the menu + notifications stay in the topbar. Global
- * controls move into the navigation sheet, next to theme / language / logout, so
- * the audit's "3 ungrouped actions squeezed into 390" row is gone.
+ * Below 600px (compact / 390px): 52px single-search topbar (menu + search +
+ * notifications) and 5-slot bottom bar; GlobalControls + theme/language/logout
+ * live in the navigation sheet.
  */
 const compact = ref(
   typeof window === "undefined" ? false : window.matchMedia("(max-width: 599px)").matches,
@@ -57,6 +66,13 @@ function onCompactChange(event: MediaQueryListEvent): void {
 
 const drawerOpen = ref(true);
 const sheetOpen = ref(false);
+const searchTerm = ref("");
+const searchRef = ref<InstanceType<typeof TagSuggest> | null>(null);
+const randomBusy = ref(false);
+const scan = ref<ScanState>({});
+let scanTimer: number | null = null;
+
+const isLibraryRoute = computed(() => route.name === "library");
 
 /** Reader routes render their own chrome: no shell bars, no shell padding. */
 const immersive = computed(() => Boolean(route.meta.immersive));
@@ -70,21 +86,24 @@ const showCookieBanner = computed(() => {
   return Boolean(state) && state !== "ok";
 });
 
-const pageTitle = computed(() => {
-  const meta = route.meta.title;
-  return t(typeof meta === "string" ? meta : "app.title");
-});
-
-/**
- * SH-03: the welcome / kit routes use the app title as their page title, which
- * printed "GalleryVault GalleryVault" in the topbar. Show the brand once.
- */
-const showPageTitle = computed(() => pageTitle.value !== t("app.title"));
-
 const globalControlsLabel = computed(
   () =>
     `${t("system.global.controls")}: ${t("system.global.pause")} / ${t("system.global.scan")}`,
 );
+
+const scanStatusLabel = computed(() => {
+  if (!scan.value.running) return "";
+  const count = typeof scan.value.scanned === "number" ? scan.value.scanned : 0;
+  return count > 0
+    ? t("system.global.scanningCount", { n: count })
+    : t("system.global.scanning");
+});
+
+const searchShortcut = computed(() => {
+  if (compact.value) return "";
+  if (typeof navigator !== "undefined" && /mac/i.test(navigator.platform)) return "Cmd+K";
+  return "Ctrl+K";
+});
 
 function toggleNav(): void {
   if (wide.value) drawerOpen.value = !drawerOpen.value;
@@ -101,17 +120,113 @@ async function signOut(): Promise<void> {
   await router.replace({ name: "login" });
 }
 
+function submitSearch(): void {
+  const trimmed = searchTerm.value.trim();
+  if (isLibraryRoute.value) {
+    const nextQuery: Record<string, string> = {};
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key === "q") continue;
+      const val = firstQuery(value);
+      if (val) nextQuery[key] = val;
+    }
+    if (trimmed) nextQuery.q = trimmed;
+    void router.push({ name: "library", query: nextQuery });
+    return;
+  }
+  void router.push({ name: "library", query: trimmed ? { q: trimmed } : {} });
+}
+
+function clearSearch(): void {
+  searchTerm.value = "";
+  if (isLibraryRoute.value && firstQuery(route.query.q)) {
+    submitSearch();
+  }
+}
+
+function onSelectTag(tag: TagSuggestion): void {
+  if (isLibraryRoute.value) {
+    const existingTags = firstQuery(route.query.tags);
+    const merged = appendTagCondition(existingTags, tag);
+    const nextQuery: Record<string, string> = {};
+    for (const [key, value] of Object.entries(route.query)) {
+      if (key === "q" || key === "tags" || key === "tag_mode") continue;
+      const val = firstQuery(value);
+      if (val) nextQuery[key] = val;
+    }
+    nextQuery.tags = merged.tags;
+    nextQuery.tag_mode = merged.tag_mode;
+    searchTerm.value = "";
+    void router.push({ name: "library", query: nextQuery });
+    return;
+  }
+  const key = tag.namespace ? `${tag.namespace}:${tag.name}` : tag.name;
+  searchTerm.value = "";
+  void router.push({ name: "library", query: { tags: key, tag_mode: "and" } });
+}
+
+async function openRandom(): Promise<void> {
+  if (randomBusy.value) return;
+  randomBusy.value = true;
+  try {
+    const data = await fetchRandomGallery();
+    await router.push({ name: "gallery", params: { id: data.id } });
+  } catch {
+    ui.error(t("app.actions.randomFailed"));
+  } finally {
+    randomBusy.value = false;
+  }
+}
+
+async function pollScanStatus(): Promise<void> {
+  if (immersive.value || document.visibilityState === "hidden") return;
+  try {
+    scan.value = await fetchScanStatus();
+  } catch {
+    /* non-blocking background status */
+  }
+  if (scanTimer !== null) {
+    window.clearTimeout(scanTimer);
+    scanTimer = null;
+  }
+  if (scan.value.running) {
+    scanTimer = window.setTimeout(() => void pollScanStatus(), 3000);
+  }
+}
+
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (immersive.value) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    searchRef.value?.focus();
+  }
+}
+
 watch(wide, (value) => {
   if (value) sheetOpen.value = false;
   else drawerOpen.value = true;
 });
 
-// Navigating always closes the mobile sheet, including browser back/forward.
+// Navigating always closes the mobile sheet and records maintenance sub-pages.
 watch(
   () => route.fullPath,
   () => {
     sheetOpen.value = false;
+    rememberMaintenancePath(route.path);
   },
+  { immediate: true },
+);
+
+// Single-search-bar principle: on /library keep the topbar search bound to route.query.q.
+watch(
+  [() => route.name, () => route.query.q],
+  ([name, q]) => {
+    if (name === "library") {
+      searchTerm.value = firstQuery(q);
+    } else if (searchTerm.value) {
+      searchTerm.value = "";
+    }
+  },
+  { immediate: true },
 );
 
 // RD-08: the reader is a fixed overlay; the document behind it must not scroll.
@@ -128,11 +243,15 @@ onMounted(() => {
   compactMedia = window.matchMedia("(max-width: 599px)");
   compact.value = compactMedia.matches;
   compactMedia.addEventListener("change", onCompactChange);
+  window.addEventListener("keydown", onGlobalKeydown);
+  if (!immersive.value) void pollScanStatus();
 });
 
 onBeforeUnmount(() => {
   media?.removeEventListener("change", onMediaChange);
   compactMedia?.removeEventListener("change", onCompactChange);
+  window.removeEventListener("keydown", onGlobalKeydown);
+  if (scanTimer !== null) window.clearTimeout(scanTimer);
   document.documentElement.classList.remove("gv-shell-immersive");
 });
 </script>
@@ -141,70 +260,20 @@ onBeforeUnmount(() => {
   <div class="shell" :class="{ 'shell--immersive': immersive }">
     <CookieHealthBanner v-if="showCookieBanner && !immersive" />
 
-    <header v-if="!immersive" class="shell__topbar" data-testid="topbar">
-      <IconButton
-        class="shell__menu"
-        name="menu"
-        :label="t('app.actions.menu')"
-        data-testid="drawer-toggle"
-        @click="toggleNav"
-      />
-      <RouterLink to="/browse" class="shell__brand">{{ t("app.title") }}</RouterLink>
-      <template v-if="showPageTitle">
-        <span class="shell__divider" aria-hidden="true" />
-        <span class="shell__page-title">{{ pageTitle }}</span>
-      </template>
-      <span class="shell__spacer" />
-      <div class="shell__actions">
-        <span class="shell__divider shell__divider--actions" aria-hidden="true" />
-        <Popover align="end">
-          <template #trigger>
-            <IconButton
-              name="notifications"
-              :label="t('app.actions.notifications')"
-              data-testid="notifications"
-            />
-          </template>
-          <NotificationPanel :poll-ms="0" />
-        </Popover>
-        <Popover v-if="!compact" align="end">
-          <template #trigger>
-            <IconButton
-              name="global-controls"
-              :label="globalControlsLabel"
-              data-testid="global-controls-toggle"
-            />
-          </template>
-          <GlobalControls class="shell__controls-popover" />
-        </Popover>
-        <template v-if="wide">
-          <span class="shell__divider shell__divider--actions" aria-hidden="true" />
-          <ThemeToggle />
-          <LangToggle />
-          <IconButton
-            name="logout"
-            :label="t('app.actions.logout')"
-            data-testid="logout"
-            @click="signOut"
-          />
-        </template>
-      </div>
-    </header>
-
-    <div v-if="!immersive" class="shell__body">
+    <div v-if="!immersive" class="shell__layout">
       <aside class="shell__rail" data-testid="nav-rail" :aria-label="t('app.nav.aria')">
         <div class="rail__scroll">
           <nav class="rail__group" :aria-label="t('app.nav.aria')">
             <NavLink
               v-for="item in navScrollable"
-              :key="item.to"
+              :key="item.labelKey"
               :item="item"
               variant="rail"
             />
           </nav>
         </div>
         <nav class="rail__group rail__group--fixed" :aria-label="t('app.nav.aria')">
-          <NavLink v-for="item in navFixed" :key="item.to" :item="item" variant="rail" />
+          <NavLink v-for="item in navFixed" :key="item.labelKey" :item="item" variant="rail" />
         </nav>
       </aside>
 
@@ -213,8 +282,16 @@ onBeforeUnmount(() => {
         :class="{ 'shell__drawer--closed': !drawerOpen }"
         data-testid="nav-drawer"
       >
+        <div class="drawer__head">
+          <RouterLink to="/browse" class="drawer__brand" data-testid="drawer-brand">
+            <span class="drawer__logo" aria-hidden="true">
+              <Icon name="library" size="md" />
+            </span>
+            <span class="drawer__brand-name">{{ t("app.title") }}</span>
+          </RouterLink>
+        </div>
+
         <div class="drawer__scroll">
-          <RouterLink to="/browse" class="drawer__brand">{{ t("app.title") }}</RouterLink>
           <nav
             v-for="group in navGroups"
             :key="group.id"
@@ -222,17 +299,116 @@ onBeforeUnmount(() => {
             :aria-label="group.headingKey ? t(group.headingKey) : t('app.nav.aria')"
           >
             <p v-if="group.headingKey" class="drawer__heading">{{ t(group.headingKey) }}</p>
-            <NavLink v-for="item in group.items" :key="item.to" :item="item" />
+            <NavLink v-for="item in group.items" :key="item.labelKey" :item="item" />
           </nav>
         </div>
-        <nav class="drawer__group drawer__group--fixed" :aria-label="t('app.nav.aria')">
-          <NavLink v-for="item in navFixed" :key="item.to" :item="item" />
-        </nav>
+
+        <footer class="drawer__footer">
+          <nav class="drawer__group drawer__group--fixed" :aria-label="t('app.nav.aria')">
+            <NavLink v-for="item in navFixed" :key="item.labelKey" :item="item" />
+          </nav>
+          <div class="drawer__utils">
+            <ThemeToggle />
+            <LangToggle />
+            <IconButton
+              name="logout"
+              :label="t('app.actions.logout')"
+              data-testid="logout"
+              @click="signOut"
+            />
+          </div>
+        </footer>
       </aside>
 
-      <main class="shell__content" data-testid="content">
-        <RouterView />
-      </main>
+      <div class="shell__main">
+        <header class="shell__topbar" data-testid="topbar">
+          <IconButton
+            class="shell__menu"
+            name="menu"
+            :label="t('app.actions.menu')"
+            data-testid="drawer-toggle"
+            @click="toggleNav"
+          />
+
+          <form
+            class="shell__search-form"
+            role="search"
+            data-testid="shell-search-form"
+            @submit.prevent="submitSearch"
+          >
+            <TagSuggest
+              ref="searchRef"
+              v-model="searchTerm"
+              class="shell__search"
+              size="md"
+              :shortcut="searchShortcut"
+              :label="t('app.actions.search')"
+              :placeholder="t('app.actions.searchPlaceholder')"
+              @select="onSelectTag"
+              @clear="clearSearch"
+            />
+          </form>
+
+          <span class="shell__spacer" />
+
+          <div class="shell__actions">
+            <RouterLink
+              v-if="scanStatusLabel && !compact"
+              to="/logs"
+              class="shell__scan-pill"
+              data-testid="shell-scan-status"
+            >
+              <span class="shell__scan-dot" aria-hidden="true" />
+              <span>{{ scanStatusLabel }}</span>
+            </RouterLink>
+
+            <Button
+              v-if="wide"
+              variant="tonal"
+              size="md"
+              icon="random"
+              :loading="randomBusy"
+              data-testid="random-button"
+              @click="openRandom"
+            >
+              {{ t("app.actions.random") }}
+            </Button>
+
+            <Popover v-if="!compact" align="end">
+              <template #trigger>
+                <span class="shell__control-wrap">
+                  <IconButton
+                    name="global-controls"
+                    :label="globalControlsLabel"
+                    data-testid="global-controls-toggle"
+                  />
+                  <span
+                    v-if="downloads.paused"
+                    class="shell__paused-dot"
+                    aria-hidden="true"
+                  />
+                </span>
+              </template>
+              <GlobalControls class="shell__controls-popover" />
+            </Popover>
+
+            <Popover align="end">
+              <template #trigger>
+                <IconButton
+                  name="notifications"
+                  :label="t('app.actions.notifications')"
+                  data-testid="notifications"
+                />
+              </template>
+              <NotificationPanel :poll-ms="0" />
+            </Popover>
+          </div>
+        </header>
+
+        <main class="shell__content" data-testid="content">
+          <RouterView />
+        </main>
+      </div>
     </div>
 
     <main v-else class="shell__content shell__content--immersive" data-testid="content">
@@ -247,7 +423,7 @@ onBeforeUnmount(() => {
     >
       <NavLink
         v-for="item in bottomDestinations"
-        :key="item.to"
+        :key="item.labelKey"
         :item="item"
         variant="bottom"
       />
@@ -268,8 +444,6 @@ onBeforeUnmount(() => {
     <NavSheet v-if="!wide && !immersive" :open="sheetOpen" @close="sheetOpen = false">
       <template #account>
         <div class="shell__account-group">
-          <!-- SH-06: the 390 topbar keeps 2 actions; global controls join the
-               theme / language / logout group in the sheet. -->
           <div v-if="compact" class="shell__sheet-controls">
             <p class="shell__sheet-heading">{{ t("system.global.controls") }}</p>
             <GlobalControls />
@@ -293,9 +467,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .shell {
   min-height: 100vh;
-  background:
-    radial-gradient(circle at 15% 0, var(--gv-color-primary-container) 0, transparent 34%),
-    var(--gv-color-background);
+  background: var(--gv-color-background);
   color: var(--gv-color-on-background);
 }
 
@@ -310,49 +482,50 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+.shell__layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.shell__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .shell__topbar {
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: var(--gv-space-3);
-  height: var(--gv-size-topbar);
+  gap: var(--gv-space-2);
+  height: 52px;
   padding: 0 var(--gv-space-3);
   border-bottom: 1px solid var(--gv-color-outline-variant);
-  background: color-mix(in srgb, var(--gv-color-surface-container) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--gv-color-surface) 92%, transparent);
+  backdrop-filter: blur(10px);
 }
 
 .shell__menu {
   flex: none;
 }
 
-.shell__brand {
-  display: none;
-  flex: none;
-  font: var(--gv-type-title-medium);
-  color: var(--gv-color-primary-text);
-}
-
-.shell__divider {
-  display: none;
-  flex: none;
-  width: 1px;
-  height: 20px;
-  background: var(--gv-color-outline-variant);
-}
-
-.shell__page-title {
-  overflow: hidden;
+.shell__search-form {
+  display: flex;
+  flex: 1;
   min-width: 0;
-  font: var(--gv-type-title-medium);
-  color: var(--gv-color-on-surface);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 520px;
+}
+
+.shell__search {
+  width: 100%;
+  min-width: 0;
 }
 
 .shell__spacer {
+  display: none;
   flex: 1;
 }
 
@@ -360,26 +533,56 @@ onBeforeUnmount(() => {
   display: flex;
   flex: none;
   align-items: center;
-  /* The 40px icon buttons expand their hit area to 44px (2px per side), so the
-     row gap must clear that overhang; otherwise the next button paints over the
-     touch target. 8px = DESIGN.md C12 组内间距 and leaves 4px between targets. */
   gap: var(--gv-space-2);
 }
 
-.shell__divider--actions {
-  display: block;
-  height: 24px;
-  margin: 0 var(--gv-space-1);
+.shell__scan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+  height: var(--gv-size-control-sm);
+  padding: 0 var(--gv-space-3);
+  border: 1px solid var(--gv-color-outline-variant);
+  border-radius: var(--gv-radius-full);
+  background: var(--gv-color-surface-container);
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.shell__scan-pill:hover {
+  border-color: var(--gv-color-outline);
+  color: var(--gv-color-on-surface);
+}
+
+.shell__scan-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--gv-radius-full);
+  background: var(--gv-color-success);
+}
+
+.shell__control-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.shell__paused-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--gv-radius-full);
+  background: var(--gv-color-warning);
+  pointer-events: none;
 }
 
 .shell__controls-popover {
-  /* Wide enough for the three global actions on one row (audit: one control
-     ladder step per toolbar, centre lines within 1px). */
   width: min(480px, calc(100vw - var(--gv-space-6)));
 }
 
-/* SH-06: global controls join the theme / language / logout group inside the
-   mobile navigation sheet (the topbar keeps menu + notifications only). */
 .shell__account-group {
   display: flex;
   flex-direction: column;
@@ -406,20 +609,17 @@ onBeforeUnmount(() => {
   color: var(--gv-color-primary-text);
 }
 
-.shell__body {
-  display: flex;
-  min-height: calc(100vh - var(--gv-size-topbar));
-}
+/* ----------------------------------------------------------- tablet rail */
 
 .shell__rail {
   position: sticky;
-  top: var(--gv-size-topbar);
+  top: 0;
   display: none;
   flex: 0 0 var(--gv-size-rail-width);
   flex-direction: column;
   align-self: flex-start;
   width: var(--gv-size-rail-width);
-  height: calc(100vh - var(--gv-size-topbar));
+  height: 100vh;
   overflow: hidden;
   border-inline-end: 1px solid var(--gv-color-outline-variant);
   background: var(--gv-color-surface-container-low);
@@ -445,15 +645,17 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--gv-color-outline-variant);
 }
 
+/* -------------------------------------------------------- desktop drawer */
+
 .shell__drawer {
   position: sticky;
-  top: var(--gv-size-topbar);
+  top: 0;
   display: none;
   flex: 0 0 var(--gv-size-drawer-width);
   flex-direction: column;
   align-self: flex-start;
   width: var(--gv-size-drawer-width);
-  height: calc(100vh - var(--gv-size-topbar));
+  height: 100vh;
   overflow: hidden;
   border-inline-end: 1px solid var(--gv-color-outline-variant);
   background: var(--gv-color-surface-container-low);
@@ -468,6 +670,41 @@ onBeforeUnmount(() => {
   border-inline-end: 0;
 }
 
+.drawer__head {
+  display: flex;
+  align-items: center;
+  height: var(--gv-size-topbar);
+  padding: 0 var(--gv-space-4);
+  flex: none;
+}
+
+.drawer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+  color: var(--gv-color-on-surface);
+  font: var(--gv-type-title-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.drawer__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-primary);
+  color: var(--gv-color-on-primary);
+  flex: none;
+}
+
+.drawer__brand-name {
+  color: var(--gv-color-on-surface);
+  font: var(--gv-type-title-medium);
+}
+
 .drawer__scroll {
   flex: 1;
   min-height: 0;
@@ -476,32 +713,38 @@ onBeforeUnmount(() => {
   padding-bottom: var(--gv-space-2);
 }
 
-.drawer__brand {
-  display: block;
-  padding: var(--gv-space-1) var(--gv-space-5) var(--gv-space-2);
-  margin-bottom: var(--gv-space-1);
-  font: var(--gv-type-title-large);
-  color: var(--gv-color-primary-text);
-}
-
 .drawer__heading {
   margin: var(--gv-space-3) 0 var(--gv-space-1);
-  padding: 0 var(--gv-space-5);
-  font: var(--gv-type-label-large);
-  color: var(--gv-color-primary-text);
+  padding: 0 var(--gv-space-4);
+  font: var(--gv-type-label-small);
+  color: var(--gv-color-on-surface-variant);
+  text-transform: uppercase;
 }
 
 .drawer__group {
   display: flex;
   flex-direction: column;
-  gap: var(--gv-space-1);
+  gap: 2px;
+}
+
+.drawer__footer {
+  flex: none;
+  border-top: 1px solid var(--gv-color-outline-variant);
 }
 
 .drawer__group--fixed {
-  flex: none;
-  padding: var(--gv-space-2) 0;
+  padding: var(--gv-space-2) 0 var(--gv-space-1);
+}
+
+.drawer__utils {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: var(--gv-space-1) var(--gv-space-2) var(--gv-space-2);
   border-top: 1px solid var(--gv-color-outline-variant);
 }
+
+/* --------------------------------------------------------------- content */
 
 .shell__content {
   flex: 1;
@@ -519,6 +762,8 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
+/* ------------------------------------------------------------ bottom bar */
+
 .shell__bottom {
   position: fixed;
   right: 0;
@@ -526,6 +771,7 @@ onBeforeUnmount(() => {
   left: 0;
   z-index: 20;
   display: flex;
+  align-items: stretch;
   justify-content: space-around;
   height: var(--gv-size-navbar);
   padding: var(--gv-space-1) 0;
@@ -540,8 +786,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 2px;
   height: 100%;
-  min-height: 0;
-  padding: 0;
+  min-height: var(--gv-size-touch);
+  padding: var(--gv-space-1) 0;
   border-radius: var(--gv-radius-md);
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-label-small);
@@ -563,14 +809,12 @@ onBeforeUnmount(() => {
 /* --gv-bp-compact = 600px */
 @media (min-width: 600px) {
   .shell__topbar {
-    padding: 0 var(--gv-space-4);
+    height: var(--gv-size-topbar);
+    gap: var(--gv-space-3);
+    padding: 0 var(--gv-space-5);
   }
 
-  .shell__brand {
-    display: inline;
-  }
-
-  .shell__divider {
+  .shell__spacer {
     display: block;
   }
 

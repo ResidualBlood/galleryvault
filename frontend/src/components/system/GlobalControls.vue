@@ -26,6 +26,13 @@ const purgeBusy = ref(false);
 let timer: number | null = null;
 
 const scanning = computed(() => Boolean(scan.value.running));
+const scanButtonLabel = computed(() => {
+  if (!scanning.value) return t("system.global.scan");
+  const count = typeof scan.value.scanned === "number" ? scan.value.scanned : 0;
+  return count > 0
+    ? t("system.global.scanningCount", { n: count })
+    : t("system.global.scanning");
+});
 
 async function load(silent = false): Promise<void> {
   try {
@@ -111,7 +118,7 @@ onBeforeUnmount(() => {
         @click="scanNow"
       >
         <Icon v-if="!scanning" name="retry" size="md" />
-        {{ scanning ? t('system.global.scanning') : t('system.global.scan') }}
+        {{ scanButtonLabel }}
       </Button>
       <Button variant="outlined" data-testid="global-purge" @click="purgeOpen = true">
         <Icon name="delete" size="md" />

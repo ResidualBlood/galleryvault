@@ -40,11 +40,9 @@ import {
 import { tagKey, tagLabel, type TagLike } from "@/components/tags/tag-utils";
 import { useViewMode } from "@/composables/useViewMode";
 import { fetchLists, type GalleryList } from "@/api/lists";
-import type { TagSuggestion } from "@/api/library";
 import { useLibraryStore, type GalleryListQuery } from "@/stores/library";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useSettingsStore } from "@/stores/settings";
-import TagSuggest from "./TagSuggest.vue";
 import LibraryFilterPanel from "./LibraryFilterPanel.vue";
 import LibraryManageBar from "./manage/LibraryManageBar.vue";
 import { useGallerySelection } from "./manage/useSelection";
@@ -53,7 +51,6 @@ import { ensureLibraryMessages } from "./messages";
 import {
   activeConditions,
   activeFilterCount,
-  appendTagCondition,
   defaultFilters,
   filtersFromQuery,
   filtersToUrlQuery,
@@ -304,20 +301,6 @@ function onFiltersCommit(): void {
   pushFilters(next);
 }
 
-function onSearch(): void {
-  pushFilters(filters.value);
-}
-
-function onSelectTag(tag: TagSuggestion): void {
-  const condensed = appendTagCondition(filters.value.tags, tag);
-  const key = tagKey(tag);
-  tagDisplays.value = new Map(tagDisplays.value).set(key, tag);
-  pushFilters(
-    { ...filters.value, term: "", tags: condensed.tags },
-    { tag_mode: condensed.tag_mode },
-  );
-}
-
 function onOrderChange(value: string): void {
   pushFilters({ ...filters.value, orderBy: value });
 }
@@ -459,20 +442,9 @@ onBeforeUnmount(() => {
       testid="library-header"
     />
 
-    <form class="library__search-form" role="search" @submit.prevent="onSearch">
+    <div class="library__search-form">
       <Toolbar testid="library-toolbar">
-        <TagSuggest
-          class="library__search"
-          :model-value="filters.term"
-          :label="t('library.page.search')"
-          :placeholder="t('library.page.searchPlaceholder')"
-          @update:model-value="onFiltersChange({ ...filters, term: $event })"
-          @select="onSelectTag"
-        />
-        <ToolbarGroup end>
-          <Button type="submit" icon="search" data-testid="library-search-submit">
-            {{ t("legacy.search") }}
-          </Button>
+        <ToolbarGroup>
           <FilterButton
             :count="activeCount"
             :label="t('library.page.filters')"
@@ -489,6 +461,8 @@ onBeforeUnmount(() => {
             :aria-label="t('library.page.orderLabel')"
             @update:model-value="onOrderChange"
           />
+        </ToolbarGroup>
+        <ToolbarGroup end>
           <ViewModeToggle
             :model-value="viewMode"
             :options="viewModes"
@@ -496,7 +470,7 @@ onBeforeUnmount(() => {
           />
         </ToolbarGroup>
       </Toolbar>
-    </form>
+    </div>
 
     <div
       v-if="chips.length"

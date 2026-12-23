@@ -3,6 +3,8 @@
   "nav": {
     "browse": "Browse",
     "aria": "Main navigation",
+    "primary": "Primary",
+    "explore": "Explore",
     "online": "Online",
     "library": "Library",
     "favorites": "Favorites",
@@ -13,6 +15,7 @@
     "more": "More",
     "manage": "Manage",
     "updates": "Updates",
+    "maintenance": "Maintenance",
     "duplicates": "Duplicates",
     "recycle": "Recycle bin",
     "integrity": "Integrity",
@@ -30,7 +33,12 @@
     "notifications": "Notifications",
     "read": "Read",
     "close": "Close",
-    "menu": "Menu"
+    "menu": "Menu",
+    "search": "Search",
+    "searchPlaceholder": "Search galleries or tags…",
+    "clear": "Clear",
+    "random": "Random",
+    "randomFailed": "Could not pick a random gallery"
   },
   "placeholder": {
     "badge": "Not migrated",

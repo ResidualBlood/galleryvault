@@ -7,8 +7,8 @@
 
 ## 页面清单
 
-hash 路由。导航共 15 个目的地（`navigation.ts` 的 `navDestinations`：主区 5 +
-“更多”3 + “管理”5 + 固定 2），另有登录 / 欢迎 / 详情 / 阅读器等子页。
+hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`：主区 5 +
+探索 3 + 管理 2[更新/维护中心] + 固定底部 2；维护中心收拢查重/回收站/完整性/归档并保留全部旧路由），另有登录 / 欢迎 / 详情 / 阅读器等子页。
 
 | 页面 | 路由 `#/` | 视图文件 | 数据源 |
 |---|---|---|---|
@@ -48,8 +48,7 @@ hash 路由。导航共 15 个目的地（`navigation.ts` 的 `navDestinations`�
 |---|---|---|
 | 应用壳 / 顶栏 | `frontend/src/components/AppShell.vue`、`components/shell/NavLink.vue` | 全部非沉浸页（阅读器与其设置覆盖层除外） |
 | 抽屉 / 侧轨 / 底栏 | 同一张导航表：`components/shell/navigation.ts`（`navGroups` / `navFixed` / `bottomDestinations`） | 全部非沉浸页 |
-| 维护导航 | `frontend/src/views/duplicates/components/MaintenanceNav.vue`（回收站 / 重复副本 / 收藏夹重复 / 跨 GID / 缺页体检 / 归档） | 维护类页面 |
-| 更新页 Tab | `frontend/src/views/updates/components/MaintenanceTabs.vue` | `/updates`（不是维护导航） |
+| 维护导航 | `frontend/src/views/updates/components/MaintenanceTabs.vue`（回收站 / 重复副本 / 收藏夹重复 / 跨 GID / 缺页体检 / 归档；`duplicates/components/MaintenanceNav.vue` 为薄封装复用） | 维护类页面 |
 | 视图切换 | `frontend/src/composables/useViewMode.ts` + `components/gallery/ViewModeToggle.vue`，grid / list / table 按页记忆 | 浏览类列表页 |
 | 页面骨架 | `frontend/src/components/ui/{PageHeader,Toolbar,ToolbarGroup,Pager,SelectionBar}.vue` | 浏览类页面 |
 | 数据视图 | `frontend/src/components/gallery/{GalleryCollection,GalleryCard,GalleryListRow,GalleryTable}.vue` | 列表 / 网格 / 表格 |

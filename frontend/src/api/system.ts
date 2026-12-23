@@ -140,6 +140,8 @@ export const purgeArchivedSourcesEp = ep("POST", "/api/system/purge-archived-sou
 export interface ScanState {
   running?: boolean;
   status?: string;
+  scanned?: number;
+  persisted?: number;
   last?: string | null;
   started_at?: string | null;
   completed_at?: string | null;

@@ -21,6 +21,7 @@ import SeriesIcon from "~icons/material-symbols/playlist-play-rounded";
 import TagsIcon from "~icons/material-symbols/tag-rounded";
 import HistoryIcon from "~icons/material-symbols/history-rounded";
 import UpdatesIcon from "~icons/material-symbols/update-rounded";
+import MaintenanceIcon from "~icons/material-symbols/build-rounded";
 import DuplicatesIcon from "~icons/material-symbols/difference-rounded";
 import RecycleIcon from "~icons/material-symbols/recycling-rounded";
 import IntegrityIcon from "~icons/material-symbols/check-circle-rounded";
@@ -101,6 +102,7 @@ export const iconRegistry = {
   tags: TagsIcon,
   history: HistoryIcon,
   updates: UpdatesIcon,
+  maintenance: MaintenanceIcon,
   duplicates: DuplicatesIcon,
   recycle: RecycleIcon,
   integrity: IntegrityIcon,

@@ -8,15 +8,12 @@
  * first cards are visible in a 1280x900 viewport (audit BR-04).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
+import { onBeforeRouteLeave, RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
-import Button from "@/components/ui/Button.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import ErrorState from "@/components/ui/ErrorState.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import Skeleton from "@/components/ui/Skeleton.vue";
-import Toolbar from "@/components/ui/Toolbar.vue";
-import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
 import GalleryCollection from "@/components/gallery/GalleryCollection.vue";
 import ViewModeToggle from "@/components/gallery/ViewModeToggle.vue";
 import {
@@ -25,39 +22,31 @@ import {
   type SortState,
   type TableColumn,
 } from "@/components/gallery/table-columns";
-import TagSuggest from "@/views/library/TagSuggest.vue";
 import OnlineContinue from "@/views/history/online/OnlineContinue.vue";
 import BrowseTagOverview from "./extra/BrowseTagOverview.vue";
 import { ensureLibraryMessages } from "@/views/library/messages";
 import { useViewMode } from "@/composables/useViewMode";
 import {
   fetchHistory,
-  fetchRandomGallery,
   galleryThumbUrl,
   type HistoryItem,
-  type TagSuggestion,
 } from "@/api/library";
 import { displayPageNumber, progressPercent, useLibraryStore } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
-import { useUiStore } from "@/stores/ui";
 
 ensureLibraryMessages();
 
 const { t } = useI18n();
-const router = useRouter();
 const store = useLibraryStore();
 const settings = useSettingsStore();
-const ui = useUiStore();
 
 const view = useViewMode("browse", {
   allowed: ["grid", "list", "table"] as const,
   fallback: "grid",
 });
 
-const term = ref("");
 const history = ref<HistoryItem[]>([]);
 const historyLoading = ref(true);
-const randomBusy = ref(false);
 const sort = ref<SortState | null>(null);
 let historyController: AbortController | null = null;
 
@@ -83,29 +72,6 @@ async function loadHistory(): Promise<void> {
     history.value = [];
   } finally {
     historyLoading.value = false;
-  }
-}
-
-function onSearch(): void {
-  const q = term.value.trim();
-  void router.push({ name: "library", query: q ? { q } : {} });
-}
-
-function onSelectTag(tag: TagSuggestion): void {
-  const key = tag.namespace ? `${tag.namespace}:${tag.name}` : tag.name;
-  void router.push({ name: "library", query: { tags: key } });
-}
-
-async function openRandom(): Promise<void> {
-  if (randomBusy.value) return;
-  randomBusy.value = true;
-  try {
-    const data = await fetchRandomGallery();
-    await router.push({ name: "gallery", params: { id: data.id } });
-  } catch {
-    ui.error(t("library.home.randomFailed"));
-  } finally {
-    randomBusy.value = false;
   }
 }
 
@@ -166,37 +132,15 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="browse" data-testid="browse-view">
-    <PageHeader :title="t('library.home.title')" testid="browse-header" />
-
-    <form class="browse__search-form" role="search" @submit.prevent="onSearch">
-      <Toolbar testid="browse-toolbar">
-        <TagSuggest
-          v-model="term"
-          class="browse__search"
-          :label="t('library.page.search')"
-          :placeholder="t('library.page.searchPlaceholder')"
-          @select="onSelectTag"
+    <PageHeader :title="t('library.home.title')" testid="browse-header">
+      <template #actions>
+        <ViewModeToggle
+          :model-value="view.mode.value"
+          :options="view.available.value"
+          @update:model-value="view.setMode"
         />
-        <ToolbarGroup end>
-          <Button type="submit" icon="search">{{ t("legacy.search") }}</Button>
-          <Button
-            type="button"
-            variant="tonal"
-            icon="random"
-            :loading="randomBusy"
-            data-testid="random-button"
-            @click="openRandom"
-          >
-            {{ t("library.home.random") }}
-          </Button>
-          <ViewModeToggle
-            :model-value="view.mode.value"
-            :options="view.available.value"
-            @update:model-value="view.setMode"
-          />
-        </ToolbarGroup>
-      </Toolbar>
-    </form>
+      </template>
+    </PageHeader>
 
     <section v-if="history.length || historyLoading" class="browse__section" data-testid="continue-reading">
       <div class="browse__section-head">
