@@ -209,6 +209,7 @@ export function buildDeleteTarget(
 ): DedupDeleteTarget | null {
   const keeper = keeperItemOf(group);
   if (!keeper || keeper.gid === item.gid) return null;
+  const link = findLinkBetween(group, keeper.gid, item.gid);
   return {
     gid: item.gid,
     keeper_gid: keeper.gid,
@@ -218,6 +219,7 @@ export function buildDeleteTarget(
     keeper_file_size: keeper.file_size ?? null,
     page_count: itemPages(item),
     keeper_page_count: itemPages(keeper),
+    reason_kind: link?.kind ?? group.kind ?? "covered",
     favorited: Boolean(item.favorited),
   };
 }
@@ -237,6 +239,18 @@ export function formatDeleteResultReason(
       });
     }
     return t("maintenance.duplicates.content.deleteDialog.reason.not_contained_unknown");
+  }
+  if (reason === "extra_files") {
+    const rawFiles = result.detail?.extra_files ?? result.detail?.files;
+    const files = Array.isArray(rawFiles)
+      ? rawFiles.map((entry) => String(entry).trim()).filter(Boolean).slice(0, 5)
+      : [];
+    if (files.length) {
+      return t("maintenance.duplicates.content.deleteDialog.reason.extra_files", {
+        files: files.join(", "),
+      });
+    }
+    return t("maintenance.duplicates.content.deleteDialog.reason.extra_files_unknown");
   }
   if (reason === "delete_failed") {
     const failedPaths = result.detail?.failed_paths;

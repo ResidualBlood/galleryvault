@@ -185,6 +185,34 @@ describe("size_match evidence copy", () => {
     );
     expect(cloudRemovedEn).toContain("Cloud favourite was removed");
     expect(cloudRemovedEn).toContain("not deleted");
+
+    i18n.global.locale.value = "zh";
+    const extraFilesZh = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "rejected",
+        reason: "extra_files",
+        detail: { extra_files: ["ComicInfo.xml", "readme.txt"] },
+      },
+      i18n.global.t,
+    );
+    expect(extraFilesZh).toContain("ComicInfo.xml");
+    expect(extraFilesZh).toContain("先把这些文件另存");
+
+    i18n.global.locale.value = "en";
+    const extraFilesEn = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "rejected",
+        reason: "extra_files",
+        detail: { files: ["ComicInfo.xml"] },
+      },
+      i18n.global.t,
+    );
+    expect(extraFilesEn).toContain("ComicInfo.xml");
+    expect(extraFilesEn).toContain("Save those files first");
   });
 });
 
@@ -253,6 +281,8 @@ describe("CrossGidView in content engine", () => {
         { path: "/integrity", name: "integrity", component: Stub },
         { path: "/archive", name: "archive", component: Stub },
         { path: "/gallery/:id", name: "gallery", component: Stub },
+        { path: "/reader/:id/:page", name: "reader", component: Stub },
+        { path: "/online/g/:gid/:token", name: "online-detail", component: Stub },
       ],
     });
     await router.push(initialPath);
@@ -297,6 +327,8 @@ describe("CrossGidView in content engine", () => {
     expect(wrapper.find('[data-testid="dedup-role-keeper-9001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="dedup-delete-9001"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="dedup-delete-9002"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("当前保留");
+    expect(wrapper.get('[data-testid="dedup-group-count-keep:9001"]').text()).toBe("2 本");
 
     await wrapper.get('[data-testid="dedup-delete-9002"]').trigger("click");
     await flushPromises();
@@ -304,6 +336,9 @@ describe("CrossGidView in content engine", () => {
     const dialog = document.querySelector('[data-testid="dupxgid-content-delete-dialog"]');
     expect(dialog?.textContent).toContain("Synthetic Subset Copy");
     expect(dialog?.textContent).toContain("Synthetic Complete Edition");
+    expect(dialog?.textContent).toContain("24 页");
+    expect(dialog?.textContent).toContain("32 页");
+    expect(dialog?.textContent).toContain("全部页面都在保留本里");
 
     const callsBefore = vi.mocked(fetchCrossGidDuplicates).mock.calls.length;
     const accept = dialog?.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]');
@@ -381,12 +416,15 @@ describe("DedupEnginePanel plain-language status", () => {
     });
     await flushPromises();
 
-    expect(wrapper.get('[data-testid="dedup-engine-progress"]').text()).toContain("750 / 1000");
+    expect(wrapper.get('[data-testid="dedup-engine-progress"]').text()).toContain("已完成 750 / 1000 本");
     expect(wrapper.get('[data-testid="dedup-blocker-fingerprints_missing"]').text()).toContain(
-      "没建好内容指纹",
+      "页面比对数据",
     );
     expect(wrapper.get('[data-testid="dedup-blocker-verify_missing"]').text()).toContain(
       "切换前核对",
+    );
+    expect(wrapper.get('[data-testid="dedup-engine-skipped-authors"]').text()).toContain(
+      "可能漏掉一部分重复",
     );
     expect(wrapper.get('[data-testid="dedup-engine-skipped-authors"]').text()).toContain(
       "synthetic_collective",

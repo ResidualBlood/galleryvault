@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import Button from "@/components/ui/Button.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import Icon from "@/components/icons/Icon.vue";
@@ -27,7 +28,7 @@ import {
 } from "./dedupContentHelpers";
 import type { DedupDeleteTarget, DedupTier } from "@/api/duplicates";
 import { formatBytes } from "@/stores/library";
-import { galleryThumbUrl } from "@/views/updates/url";
+import { galleryThumbUrl, safeHref } from "@/views/updates/url";
 
 const props = withDefaults(
   defineProps<{
@@ -55,6 +56,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, te } = useI18n();
+const router = useRouter();
 
 function groupTitle(group: ContentDupGroup): string {
   const lead =
@@ -72,7 +74,27 @@ function itemThumb(item: ContentDupItem): string {
 }
 
 function itemTo(item: ContentDupItem) {
-  return isLocalItem(item) ? { name: "gallery", params: { id: item.gallery_id } } : null;
+  if (isLocalItem(item) && item.gallery_id != null) {
+    return { name: "gallery", params: { id: item.gallery_id } };
+  }
+  if (item.token) {
+    return { name: "online-detail", params: { gid: item.gid, token: item.token } };
+  }
+  return null;
+}
+
+function detailHref(item: ContentDupItem): string {
+  const to = itemTo(item);
+  if (to) return router.resolve(to).href;
+  return item.url ? safeHref(item.url) : "";
+}
+
+function readerHref(item: ContentDupItem): string {
+  if (!isLocalItem(item) || item.gallery_id == null) return "";
+  return router.resolve({
+    name: "reader",
+    params: { id: item.gallery_id, page: 0 },
+  }).href;
 }
 
 function storageLabel(storage: string | null | undefined): string {
@@ -190,7 +212,9 @@ function versionBadges(group: ContentDupGroup): string[] {
           </DuplicateBadge>
         </template>
 
-        <DuplicateBadge size="sm">{{ group.items.length }}</DuplicateBadge>
+        <DuplicateBadge size="sm" :data-testid="`dedup-group-count-${group.key}`">
+          {{ t("maintenance.duplicates.content.memberCount", { n: group.items.length }) }}
+        </DuplicateBadge>
         <DuplicateBadge v-if="group.artist" size="sm">{{ group.artist }}</DuplicateBadge>
       </template>
 
@@ -271,13 +295,16 @@ function versionBadges(group: ContentDupGroup): string[] {
             :title="itemTitle(wholeItemOf(group)!)"
             :thumb="itemThumb(wholeItemOf(group)!)"
             :to="itemTo(wholeItemOf(group)!)"
-            :href="isLocalItem(wholeItemOf(group)!) ? null : wholeItemOf(group)!.url"
+            :href="itemTo(wholeItemOf(group)!) ? null : wholeItemOf(group)!.url"
             :tags="wholeItemOf(group)!.tags ?? []"
             :testid="`${testidPrefix}-item-${wholeItemOf(group)!.gid}`"
           >
             <template #meta>
               <DuplicateBadge tone="primary" icon="library">
                 {{ t("maintenance.duplicates.content.role.whole") }}
+              </DuplicateBadge>
+              <DuplicateBadge v-if="!isLocalItem(wholeItemOf(group)!)">
+                {{ t("maintenance.duplicates.content.cloudOnly") }}
               </DuplicateBadge>
               <DuplicateBadge>#{{ wholeItemOf(group)!.gid }}</DuplicateBadge>
               <DuplicateBadge v-if="categoryLabel(wholeItemOf(group)!.category)">
@@ -292,6 +319,38 @@ function versionBadges(group: ContentDupGroup): string[] {
               <DuplicateBadge v-if="storageLabel(wholeItemOf(group)!.storage_type)">
                 {{ storageLabel(wholeItemOf(group)!.storage_type) }}
               </DuplicateBadge>
+            </template>
+            <template #actions>
+              <a
+                v-if="detailHref(wholeItemOf(group)!)"
+                class="content-groups__action-link"
+                :href="detailHref(wholeItemOf(group)!)"
+                target="_blank"
+                rel="noopener"
+                :data-testid="`dedup-inspect-${wholeItemOf(group)!.gid}`"
+              >
+                <Icon name="visibility" size="dense" aria-hidden="true" />
+                <span>
+                  {{
+                    isLocalItem(wholeItemOf(group)!)
+                      ? t("maintenance.duplicates.content.action.viewDetail")
+                      : wholeItemOf(group)!.token
+                        ? t("maintenance.duplicates.content.action.openOnline")
+                        : t("maintenance.duplicates.content.action.openExternal")
+                  }}
+                </span>
+              </a>
+              <a
+                v-if="readerHref(wholeItemOf(group)!)"
+                class="content-groups__action-link"
+                :href="readerHref(wholeItemOf(group)!)"
+                target="_blank"
+                rel="noopener"
+                :data-testid="`dedup-preview-${wholeItemOf(group)!.gid}`"
+              >
+                <Icon name="play" size="dense" aria-hidden="true" />
+                <span>{{ t("maintenance.duplicates.content.action.openReader") }}</span>
+              </a>
             </template>
           </DuplicateCopyRow>
         </div>
@@ -315,13 +374,16 @@ function versionBadges(group: ContentDupGroup): string[] {
               :title="itemTitle(part)"
               :thumb="itemThumb(part)"
               :to="itemTo(part)"
-              :href="isLocalItem(part) ? null : part.url"
+              :href="itemTo(part) ? null : part.url"
               :tags="part.tags ?? []"
               :testid="`${testidPrefix}-item-${part.gid}`"
             >
               <template #meta>
                 <DuplicateBadge tone="neutral">
                   {{ partEvidence(group, part) }}
+                </DuplicateBadge>
+                <DuplicateBadge v-if="!isLocalItem(part)">
+                  {{ t("maintenance.duplicates.content.cloudOnly") }}
                 </DuplicateBadge>
                 <DuplicateBadge>#{{ part.gid }}</DuplicateBadge>
                 <DuplicateBadge v-if="categoryLabel(part.category)">
@@ -336,6 +398,38 @@ function versionBadges(group: ContentDupGroup): string[] {
                 <DuplicateBadge v-if="storageLabel(part.storage_type)">
                   {{ storageLabel(part.storage_type) }}
                 </DuplicateBadge>
+              </template>
+              <template #actions>
+                <a
+                  v-if="detailHref(part)"
+                  class="content-groups__action-link"
+                  :href="detailHref(part)"
+                  target="_blank"
+                  rel="noopener"
+                  :data-testid="`dedup-inspect-${part.gid}`"
+                >
+                  <Icon name="visibility" size="dense" aria-hidden="true" />
+                  <span>
+                    {{
+                      isLocalItem(part)
+                        ? t("maintenance.duplicates.content.action.viewDetail")
+                        : part.token
+                          ? t("maintenance.duplicates.content.action.openOnline")
+                          : t("maintenance.duplicates.content.action.openExternal")
+                    }}
+                  </span>
+                </a>
+                <a
+                  v-if="readerHref(part)"
+                  class="content-groups__action-link"
+                  :href="readerHref(part)"
+                  target="_blank"
+                  rel="noopener"
+                  :data-testid="`dedup-preview-${part.gid}`"
+                >
+                  <Icon name="play" size="dense" aria-hidden="true" />
+                  <span>{{ t("maintenance.duplicates.content.action.openReader") }}</span>
+                </a>
               </template>
             </DuplicateCopyRow>
           </div>
@@ -357,8 +451,8 @@ function versionBadges(group: ContentDupGroup): string[] {
             :title="itemTitle(item)"
             :thumb="itemThumb(item)"
             :to="itemTo(item)"
-            :href="isLocalItem(item) ? null : item.url"
-            :link-testid="isLocalItem(item) ? undefined : `${testidPrefix}-link-${item.gid}`"
+            :href="itemTo(item) ? null : item.url"
+            :link-testid="itemTo(item) ? undefined : `${testidPrefix}-link-${item.gid}`"
             :tags="item.tags ?? []"
             :testid="`${testidPrefix}-item-${item.gid}`"
           >
@@ -392,12 +486,8 @@ function versionBadges(group: ContentDupGroup): string[] {
                 </DuplicateBadge>
               </template>
 
-              <DuplicateBadge>
-                {{
-                  isLocalItem(item)
-                    ? t("maintenance.duplicates.library.current")
-                    : t("maintenance.duplicates.favorites.filterCloud")
-                }}
+              <DuplicateBadge v-if="!isLocalItem(item)">
+                {{ t("maintenance.duplicates.content.cloudOnly") }}
               </DuplicateBadge>
               <DuplicateBadge>#{{ item.gid }}</DuplicateBadge>
               <DuplicateBadge v-if="categoryLabel(item.category)">
@@ -412,8 +502,9 @@ function versionBadges(group: ContentDupGroup): string[] {
               </DuplicateBadge>
             </template>
 
-            <template v-if="canDeleteItem(group, item)" #actions>
+            <template #actions>
               <Button
+                v-if="canDeleteItem(group, item)"
                 variant="outlined"
                 size="sm"
                 danger
@@ -424,6 +515,38 @@ function versionBadges(group: ContentDupGroup): string[] {
               >
                 {{ t("maintenance.duplicates.content.action.deleteOne") }}
               </Button>
+              <template v-if="tier !== 'deletable' || isKeeperItem(group, item)">
+                <a
+                  v-if="detailHref(item)"
+                  class="content-groups__action-link"
+                  :href="detailHref(item)"
+                  target="_blank"
+                  rel="noopener"
+                  :data-testid="`dedup-inspect-${item.gid}`"
+                >
+                  <Icon name="visibility" size="dense" aria-hidden="true" />
+                  <span>
+                    {{
+                      isLocalItem(item)
+                        ? t("maintenance.duplicates.content.action.viewDetail")
+                        : item.token
+                          ? t("maintenance.duplicates.content.action.openOnline")
+                          : t("maintenance.duplicates.content.action.openExternal")
+                    }}
+                  </span>
+                </a>
+                <a
+                  v-if="readerHref(item)"
+                  class="content-groups__action-link"
+                  :href="readerHref(item)"
+                  target="_blank"
+                  rel="noopener"
+                  :data-testid="`dedup-preview-${item.gid}`"
+                >
+                  <Icon name="play" size="dense" aria-hidden="true" />
+                  <span>{{ t("maintenance.duplicates.content.action.openReader") }}</span>
+                </a>
+              </template>
             </template>
           </DuplicateCopyRow>
         </div>
@@ -466,5 +589,28 @@ function versionBadges(group: ContentDupGroup): string[] {
 .content-groups__parts {
   display: flex;
   flex-direction: column;
+}
+
+.content-groups__action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-1);
+  height: var(--gv-size-control-sm);
+  padding: 0 var(--gv-space-3);
+  border: 1px solid var(--gv-color-outline-variant);
+  border-radius: var(--gv-radius-full);
+  color: var(--gv-color-primary-text);
+  font: var(--gv-type-label-large);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.content-groups__action-link:hover {
+  background: var(--gv-color-surface-container-high);
+}
+
+.content-groups__action-link:focus-visible {
+  outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring);
+  outline-offset: var(--gv-state-focus-ring-offset);
 }
 </style>

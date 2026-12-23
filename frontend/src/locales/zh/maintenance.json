@@ -276,6 +276,8 @@
       "workerDisabled": "后台查重工作进程未开启，请先在设置页启用。",
       "summaryGroups": "共 {total} 组 · 第 {page} / {pages} 页",
       "summaryPairs": "共 {total} 对 · 第 {page} / {pages} 页",
+      "memberCount": "{n} 本",
+      "cloudOnly": "仅云端",
       "emptyTier": {
         "deletable": "没有可删的重复画廊",
         "deletableBody": "目前没有被其他画廊按字节完全包含的多余副本。",
@@ -327,7 +329,11 @@
         "restorePair": "撤销忽略",
         "notDuplicate": "不是重复 / 都保留",
         "sameWork": "是同一作品",
-        "goDuplicates": "前往重复副本页"
+        "goDuplicates": "前往重复副本页",
+        "viewDetail": "查看详情",
+        "openReader": "阅读预览",
+        "openOnline": "在线详情",
+        "openExternal": "原站查看"
       },
       "decision": {
         "markedDistinct": "已标记为不是重复，以后不再提示",
@@ -343,6 +349,9 @@
         "intro": "请核对以下每一条「将删除」和「将保留」的画廊。删除前服务端会实时校验保留本文件完整性，确保安全后才会删除。",
         "willDelete": "将删除",
         "willKeep": "将保留",
+        "basisLabel": "可删依据：",
+        "basisIdentical": "与保留本逐页相同",
+        "basisContained": "全部页面都在保留本里",
         "removeFavorite": "同时从云端收藏夹移除被删画廊",
         "confirm": "确认删除 ({n})",
         "deleting": "校验并删除中…",
@@ -363,6 +372,8 @@
           "not_contained_unknown": "实时校验发现保留本不包含要删画廊的全部页面，已拒绝删除。",
           "has_copies": "该画廊还有同 GID 的其他副本，请先到「重复副本」页处理后再删。",
           "same_file": "保留本依赖要删的文件（软链、硬链接或目录嵌套），为防止损坏保留本已拒绝删除。",
+          "extra_files": "要删的画廊里还有保留本没有的附加文件（{files}），请先把这些文件另存，或确认不需要后手动删。",
+          "extra_files_unknown": "要删的画廊里还有保留本没有的附加文件，请先把这些文件另存，或确认不需要后手动删。",
           "cloud_failed": "从云端收藏夹移除失败，本地文件未动。",
           "transfer_failed": "将评分、备注或系列归属转移给保留本时出错，本地文件未删。",
           "lock_lost": "删除锁连接断开，该条及后续条目已停止删除。",

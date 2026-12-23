@@ -276,6 +276,8 @@
       "workerDisabled": "The duplicate worker is disabled. Enable it in Settings first.",
       "summaryGroups": "{total} group(s) · Page {page} / {pages}",
       "summaryPairs": "{total} pair(s) · Page {page} / {pages}",
+      "memberCount": "{n} items",
+      "cloudOnly": "Cloud only",
       "emptyTier": {
         "deletable": "No deletable duplicates",
         "deletableBody": "No gallery is currently byte-contained inside another.",
@@ -327,7 +329,11 @@
         "restorePair": "Undo ignore",
         "notDuplicate": "Not duplicate / keep both",
         "sameWork": "Same work",
-        "goDuplicates": "Open Duplicate copies"
+        "goDuplicates": "Open Duplicate copies",
+        "viewDetail": "Details",
+        "openReader": "Preview",
+        "openOnline": "Online details",
+        "openExternal": "Open source"
       },
       "decision": {
         "markedDistinct": "Marked as not duplicate; will not be suggested again",
@@ -343,6 +349,9 @@
         "intro": "Check each gallery to delete and the copy to keep. The server verifies the keeper's files live before deleting anything.",
         "willDelete": "Will delete",
         "willKeep": "Will keep",
+        "basisLabel": "Why deletable: ",
+        "basisIdentical": "Identical page-for-page to the keeper",
+        "basisContained": "Every page exists inside the keeper",
         "removeFavorite": "Also remove deleted galleries from cloud favourites",
         "confirm": "Confirm delete ({n})",
         "deleting": "Verifying and deleting…",
@@ -363,6 +372,8 @@
           "not_contained_unknown": "Live check found the keeper does not contain every page. Deletion was rejected.",
           "has_copies": "This gid still has other same-GID copies. Resolve them on Duplicate copies first.",
           "same_file": "The keeper depends on the file to delete (symlink, hardlink, or nested directory). Deletion was rejected to protect the keeper.",
+          "extra_files": "The gallery to delete has extra files not in the keeper ({files}). Save those files first, or confirm you do not need them and delete manually.",
+          "extra_files_unknown": "The gallery to delete has extra files not in the keeper. Save those files first, or confirm you do not need them and delete manually.",
           "cloud_failed": "Removing from cloud favourites failed; local files were untouched.",
           "transfer_failed": "Transferring rating, note, or series membership to the keeper failed; local files were not deleted.",
           "lock_lost": "The deletion lock connection was lost; this and remaining items were stopped.",

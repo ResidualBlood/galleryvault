@@ -147,6 +147,7 @@ interface ContentMockState {
     | "reject_not_contained"
     | "reject_has_copies"
     | "reject_same_file"
+    | "reject_extra_files"
     | "fail_cloud_removed_local_changed"
     | "timeout";
   dismissShouldConflict: boolean;
@@ -687,6 +688,21 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
           });
           return;
         }
+        if (state.deleteMode === "reject_extra_files") {
+          await json(route, {
+            results: items.map((entry) => ({
+              gid: entry.gid,
+              keeper_gid: entry.keeper_gid,
+              status: "rejected",
+              reason: "extra_files",
+              detail: { extra_files: ["ComicInfo.xml", "notes.txt"] },
+            })),
+            deleted: 0,
+            rejected: items.length,
+            failed: 0,
+          });
+          return;
+        }
         if (state.deleteMode === "fail_cloud_removed_local_changed") {
           await json(route, {
             results: items.map((entry) => ({
@@ -967,12 +983,24 @@ async function setTheme(page: Page, theme: "dark" | "light"): Promise<void> {
   }, theme);
 }
 
+async function dismissToasts(page: Page): Promise<void> {
+  const buttons = page.locator(".toast button");
+  const count = await buttons.count();
+  for (let i = 0; i < count; i += 1) {
+    if (await buttons.nth(i).isVisible()) {
+      await buttons.nth(i).click().catch(() => {});
+    }
+  }
+  await page.waitForTimeout(150);
+}
+
 async function captureFour(
   page: Page,
   name: string,
-  prepare?: () => Promise<void>,
+  options: { prepare?: (width: number) => Promise<void>; fullPageDesktop?: boolean } = {},
 ): Promise<void> {
   mkdirSync(SHOT_DIR, { recursive: true });
+  await dismissToasts(page);
   for (const theme of ["dark", "light"] as const) {
     for (const viewport of [
       { width: 1280, height: 900, tag: "1280" },
@@ -980,12 +1008,12 @@ async function captureFour(
     ]) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await setTheme(page, theme);
-      if (prepare) await prepare();
+      if (options.prepare) await options.prepare(viewport.width);
       await page.waitForTimeout(120);
       await expectNoHorizontalOverflow(page);
       await page.screenshot({
         path: join(SHOT_DIR, `${name}-${theme}-${viewport.tag}.png`),
-        fullPage: false,
+        fullPage: Boolean(options.fullPageDesktop && viewport.width >= 1280),
       });
     }
   }
@@ -1012,21 +1040,55 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("dedup-stale-banner")).toBeVisible();
     await expectNoGlyphIcons(page, { selector: "[data-testid='dupxgid-view']" });
 
-    // Deletable tier: keeper marked, no delete on keeper, delete only on redundant
+    // Deletable tier: keeper marked, no delete on keeper, delete only on redundant, no "当前保留"
     await expect(page.getByTestId("dedup-role-keeper-50001")).toBeVisible();
     await expect(page.getByTestId("dedup-delete-50001")).toHaveCount(0);
     await expect(page.getByTestId("dedup-role-redundant-50002")).toBeVisible();
     await expect(page.getByTestId("dedup-delete-50002")).toBeVisible();
+    await expect(page.getByTestId("dupxgid-content-list")).not.toContainText("当前保留");
+    await expect(page.getByTestId("dedup-group-count-keep:50001")).toHaveText("3 本");
 
-    // Capture deletable screenshots (4 variants)
+    // Capture CLEAN screenshots of all three tiers BEFORE any mutating toasts
     await captureFour(page, "dedup-deletable");
 
-    // Open delete confirm dialog -> must name both deleted and kept gallery
+    // Version tier clean capture + assertions (no delete buttons, containment heading, inspect/preview links)
+    await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="version"]').click();
+    await expect(page.getByTestId("dedup-contains-heading")).toContainText(
+      "Fabricated Tankobon Omnibus #01",
+    );
+    await expect(page.getByTestId("dedup-contains-heading")).toContainText("包含以下 2 本");
+    await expect(page.locator('[data-testid^="dedup-delete-"]')).toHaveCount(0);
+    await expect(page.getByTestId("dupxgid-content-list")).not.toContainText("当前保留");
+    await expect(page.getByTestId("dedup-group-count-whole:60001")).toHaveText("3 本");
+    await expect(page.getByTestId("dedup-inspect-60001")).toBeVisible();
+    await expect(page.getByTestId("dedup-preview-60001")).toBeVisible();
+    await expect(page.getByTestId("dedup-inspect-60002")).toBeVisible();
+    await expect(page.getByTestId("dedup-preview-60002")).toBeVisible();
+    await captureFour(page, "dedup-version");
+
+    // Review tier clean capture + assertions (1,012 pairs, size_match copy, inspect/preview links)
+    await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="review"]').click();
+    await expect(page.getByTestId("dupxgid-summary")).toContainText("1012");
+    await expect(page.locator('[data-testid^="dedup-delete-"]')).toHaveCount(0);
+    await expect(page.getByTestId("dupxgid-content-list")).not.toContainText("当前保留");
+    await expect(page.getByTestId("dedup-group-count-review:80000:80001")).toHaveText("2 本");
+    await expect(page.getByTestId("dedup-inspect-80000")).toBeVisible();
+    await expect(page.getByTestId("dedup-preview-80000")).toBeVisible();
+    const sizeMatchBadge = page.getByTestId("dedup-review-evidence-80000-80001");
+    await expect(sizeMatchBadge).toContainText("页面大小吻合");
+    await expect(sizeMatchBadge).not.toContainText("37");
+    await expect(sizeMatchBadge).not.toContainText("共有");
+    await captureFour(page, "dedup-review");
+
+    // Return to deletable tier for confirm dialog screenshots + delete/rejection/timeout flows
+    await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="deletable"]').click();
     await page.getByTestId("dedup-delete-50002").click();
     const confirmDialog = page.getByTestId("dupxgid-content-delete-dialog");
     await expect(confirmDialog).toBeVisible();
     await expect(confirmDialog).toContainText("Synthetic Complete Anthology Vol.1 [Mirror Copy]");
     await expect(confirmDialog).toContainText("Synthetic Complete Anthology Vol.1 [Full]");
+    await expect(confirmDialog).toContainText("36 页");
+    await expect(confirmDialog.getByTestId("dedup-delete-basis-50002")).toContainText("与保留本逐页相同");
 
     // Capture confirm dialog screenshots (4 variants)
     await captureFour(page, "dedup-confirm");
@@ -1047,6 +1109,17 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("软链、硬链接或目录嵌套");
     await resultDialog.getByTestId("dedup-result-close").click();
 
+    // 1c. Rejected delete: extra_files (e.g. ComicInfo.xml) + contained basis check on 50003
+    state.deleteMode = "reject_extra_files";
+    await page.getByTestId("dedup-delete-50003").click();
+    await expect(confirmDialog.getByTestId("dedup-delete-basis-50003")).toContainText("全部页面都在保留本里");
+    await expect(confirmDialog).toContainText("24 页");
+    await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
+    await expect(resultDialog).toBeVisible();
+    await expect(resultDialog).toContainText("ComicInfo.xml");
+    await expect(resultDialog).toContainText("先把这些文件另存");
+    await resultDialog.getByTestId("dedup-result-close").click();
+
     // 2. Delete timeout -> does NOT report error, reloads list
     state.deleteMode = "timeout";
     const loadsBeforeTimeout = state.crossGidLoads;
@@ -1064,7 +1137,7 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page).toHaveURL(/#\/duplicates$/);
     await expect(page.getByTestId("duplicates-view")).toBeVisible();
 
-    // Same-GID page: suggestion shown + 409 not_contained second confirmation + 409 delete_busy
+    // Same-GID page: suggestion shown + 409 not_contained second confirmation
     await expect(page.getByTestId("duplicates-suggestion-77001")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-keep-copy-full")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-redundant-copy-part")).toBeVisible();
@@ -1079,19 +1152,10 @@ test.describe("content dedup & series flows @dedup-content", () => {
       .poll(() => state.resolveCalls.at(-1)?.confirm_not_contained)
       .toBe(true);
 
-    // Return to Cross-GID for Version tier & group_changed
+    // Return to Cross-GID for Version 409 group_changed & Review actions + pagination
     await page.goto("/#/duplicates/cross-gid");
     await expect(page.getByTestId("dupxgid-tiers")).toBeVisible();
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="version"]').click();
-    await expect(page.getByTestId("dedup-contains-heading")).toContainText(
-      "Fabricated Tankobon Omnibus #01",
-    );
-    await expect(page.getByTestId("dedup-contains-heading")).toContainText("包含以下 2 本");
-    // Version tier MUST NOT have any delete buttons
-    await expect(page.locator('[data-testid^="dedup-delete-"]')).toHaveCount(0);
-
-    // Capture version tier screenshots (4 variants)
-    await captureFour(page, "dedup-version");
 
     // 409 group_changed reloads list
     state.dismissShouldConflict = true;
@@ -1100,19 +1164,8 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect.poll(() => state.crossGidLoads).toBeGreaterThan(loadsBeforeConflict);
     await expect(page.getByText("刚刚发生变化")).toBeVisible();
 
-    // Review tier: 1,012 pairs paginated at 50/page, size_match never says shared pages
+    // Review actions: distinct, same, and server pagination to page 2
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="review"]').click();
-    await expect(page.getByTestId("dupxgid-summary")).toContainText("1012");
-    await expect(page.locator('[data-testid^="dedup-delete-"]')).toHaveCount(0);
-    const sizeMatchBadge = page.getByTestId("dedup-review-evidence-80000-80001");
-    await expect(sizeMatchBadge).toContainText("页面大小吻合");
-    await expect(sizeMatchBadge).not.toContainText("37");
-    await expect(sizeMatchBadge).not.toContainText("共有");
-
-    // Capture review tier screenshots (4 variants)
-    await captureFour(page, "dedup-review");
-
-    // Review actions: distinct and same
     await page.getByTestId("dedup-review-distinct-80000-80001").click();
     await expect
       .poll(() => state.decisionCalls.at(-1))
@@ -1123,7 +1176,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
       .poll(() => state.decisionCalls.at(-1))
       .toEqual({ verdict: "same", gids: [80002, 80003] });
 
-    // Server pagination to page 2
     await page.getByTestId("dupxgid-pager").locator('[data-pager="next"]').click();
     await expect(page).toHaveURL(/page=2/);
     await expect(page.getByTestId("dupxgid-item-80104")).toBeVisible();
@@ -1169,8 +1221,30 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(manualMembers).toHaveCount(2);
     await expect(manualMembers.first()).toContainText("手动加入");
 
-    // Capture series page screenshots (4 variants)
-    await captureFour(page, "series-page");
+    // Verify 3-badge manual card never overlaps top-left selection/status corner at 1280 or 390
+    const assertNoBadgeOverlap = async () => {
+      const overlaps = await page.evaluate(() => {
+        const hits: string[] = [];
+        for (const card of document.querySelectorAll('[data-testid="series-member"] .gallery-card')) {
+          const dot = card.querySelector(".gallery-card__status");
+          if (!dot) continue;
+          const dotRect = dot.getBoundingClientRect();
+          for (const badge of card.querySelectorAll(".gallery-card__corner--end .badge")) {
+            const b = badge.getBoundingClientRect();
+            const overlapX = dotRect.left < b.right && dotRect.right > b.left;
+            const overlapY = dotRect.top < b.bottom && dotRect.bottom > b.top;
+            if (overlapX && overlapY) {
+              hits.push(`${badge.textContent?.trim()} overlaps dot`);
+            }
+          }
+        }
+        return hits;
+      });
+      expect(overlaps).toEqual([]);
+    };
+
+    // Capture series page screenshots (4 variants) and assert zero badge/dot overlap on each viewport
+    await captureFour(page, "series-page", { prepare: assertNoBadgeOverlap });
 
     // Deleting auto series shows "不会再自动重建" explanation
     await page.locator('[data-series-id="301"]').getByTestId("series-delete").click();
@@ -1209,16 +1283,32 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("dedup-engine-panel")).toBeVisible();
     await expectNoGlyphIcons(page, { selector: "[data-testid='dedup-engine-panel']" });
 
-    await expect(page.getByTestId("dedup-engine-progress")).toContainText("960 / 1200");
-    await expect(page.getByTestId("dedup-blocker-fingerprints_missing")).toContainText("没建好内容指纹");
+    await expect(page.getByTestId("dedup-engine-progress")).toContainText("已完成 960 / 1200 本");
+    await expect(page.getByTestId("dedup-blocker-fingerprints_missing")).toContainText("页面比对数据");
     await expect(page.getByTestId("dedup-blocker-verify_missing")).toContainText("切换前核对");
+    await expect(page.getByTestId("dedup-engine-skipped-authors")).toContainText(
+      "可能漏掉一部分重复",
+    );
     await expect(page.getByTestId("dedup-engine-skipped-authors")).toContainText(
       "synthetic_anthology_group",
     );
 
-    // Capture settings library group screenshots scrolled to the engine status panel (4 variants)
-    await captureFour(page, "settings-dedup", async () => {
-      await page.getByTestId("dedup-engine-panel").scrollIntoViewIfNeeded();
+    // Capture settings library group screenshots showing BOTH the engine switch & readiness panel (4 variants)
+    await captureFour(page, "settings-dedup", {
+      prepare: async (width) => {
+        if (width >= 1280) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+        } else {
+          await page.evaluate(() => {
+            const el = document.querySelector('[data-setting-key="dedup_worker_enabled"]');
+            if (el) {
+              const top = el.getBoundingClientRect().top + window.scrollY - 64;
+              window.scrollTo(0, Math.max(0, top));
+            }
+          });
+        }
+      },
+      fullPageDesktop: true,
     });
 
     // Trying to switch to content engine when not ready shows plain-language error
@@ -1226,8 +1316,8 @@ test.describe("content dedup & series flows @dedup-content", () => {
       .locator('[data-setting-key="dedup_engine"] select')
       .selectOption("content");
     await page.getByTestId("settings-save").click();
-    await expect(page.getByTestId("settings-error")).toContainText("不能切换到按内容查重");
-    await expect(page.getByTestId("settings-error")).toContainText("没建好内容指纹");
+    await expect(page.getByTestId("settings-error")).toContainText("不能切换到按页面内容查重");
+    await expect(page.getByTestId("settings-error")).toContainText("页面比对数据");
 
     // Run pre-switch verification
     await page.getByTestId("dedup-engine-verify").click();

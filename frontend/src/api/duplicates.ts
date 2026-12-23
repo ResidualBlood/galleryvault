@@ -350,6 +350,7 @@ export interface DedupDeleteTarget extends DedupDeletePair {
   file_size?: number | null;
   page_count?: number | null;
   keeper_page_count?: number | null;
+  reason_kind?: string | null;
   favorited?: boolean;
 }
 

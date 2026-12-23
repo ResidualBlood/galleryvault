@@ -44,6 +44,12 @@ const canRemoveFavorite = computed(
   () => props.showRemoveFavorite || props.targets.some((target) => target.favorited),
 );
 
+function basisText(target: DedupDeleteTarget): string {
+  return target.reason_kind === "identical"
+    ? t("maintenance.duplicates.content.deleteDialog.basisIdentical")
+    : t("maintenance.duplicates.content.deleteDialog.basisContained");
+}
+
 function submit(): void {
   if (props.busy || !props.targets.length) return;
   emit("confirm", { removeFavorite: canRemoveFavorite.value ? removeFavorite.value : false });
@@ -76,6 +82,9 @@ function submit(): void {
             </DuplicateBadge>
             <span class="del-confirm__gid">#{{ target.gid }}</span>
             <span class="del-confirm__title">{{ target.title }}</span>
+            <span v-if="target.page_count" class="del-confirm__meta">
+              {{ t("maintenance.duplicates.library.pages", { n: target.page_count }) }}
+            </span>
             <span v-if="target.file_size" class="del-confirm__meta">
               {{ formatBytes(target.file_size) }}
             </span>
@@ -86,10 +95,16 @@ function submit(): void {
             </DuplicateBadge>
             <span class="del-confirm__gid">#{{ target.keeper_gid }}</span>
             <span class="del-confirm__title">{{ target.keeper_title }}</span>
+            <span v-if="target.keeper_page_count" class="del-confirm__meta">
+              {{ t("maintenance.duplicates.library.pages", { n: target.keeper_page_count }) }}
+            </span>
             <span v-if="target.keeper_file_size" class="del-confirm__meta">
               {{ formatBytes(target.keeper_file_size) }}
             </span>
           </div>
+          <p class="del-confirm__basis" :data-testid="`dedup-delete-basis-${target.gid}`">
+            {{ t("maintenance.duplicates.content.deleteDialog.basisLabel") }}{{ basisText(target) }}
+          </p>
         </li>
       </ul>
 
@@ -191,6 +206,15 @@ function submit(): void {
   flex: none;
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-label-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.del-confirm__basis {
+  margin: 0;
+  padding-top: var(--gv-space-1);
+  border-top: 1px solid var(--gv-color-outline-variant);
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-small);
 }
 
 .del-confirm__opt {
