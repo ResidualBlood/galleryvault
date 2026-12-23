@@ -499,6 +499,7 @@ async def test_a_missing_file_is_retried_after_the_interval(library) -> None:
     assert await library.refresh() == 1
     row = await library.row(gallery)
     assert (row.error, row.page_keys, row.page_count, row.revision) == ("missing", [], 5, 1)
+    assert row.looks_count == row.page_count  # complete, so only the error makes it stale
 
     hidden.rename(path)
     assert await library.refresh() == 0  # inside the retry interval
