@@ -12,8 +12,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
-from test_dedup_decisions import CROSS, TITLE, api
-from test_dedup_links import Book, pages
+from test_dedup_decisions import CROSS, FAVORITES, TITLE, api
+from test_dedup_links import Book, Cloud, pages
 
 from galleryvault.app.routers import duplicates
 from galleryvault.app.routers.duplicates import (
@@ -24,7 +24,15 @@ from galleryvault.app.routers.duplicates import (
     resolve_duplicate,
     restore_duplicate,
 )
-from galleryvault.db.models import Gallery, GalleryFingerprint, TaskRun
+from galleryvault.db.models import (
+    Gallery,
+    GalleryFingerprint,
+    GalleryMetadata,
+    GalleryTag,
+    Tag,
+    TaskRun,
+)
+from galleryvault.db.repositories.favorites import FavoritesRepository
 from galleryvault.services.deletion import (
     DeleteLock,
     LocalDeleteBusy,
@@ -552,6 +560,56 @@ async def test_content_groups_have_the_contract_shape(api) -> None:
     assert [item["role"] for item in version["items"]] == ["member", "member"]
 
 
+async def test_content_items_carry_their_tags(api, monkeypatch) -> None:
+    await api.fill(
+        books=(
+            Book(30, pages("b", 8), authors=("kite",), favorited=True),
+            Book(31, pages("b", 30), authors=("kite",), favorited=True),
+            Book(40, title=TITLE, favorited=True),
+        ),
+        clouds=(Cloud(900, f"{TITLE} [Chinese]"),),
+    )
+    await api.settle()
+    async with api.factory() as session, session.begin():
+        tag = Tag(namespace="artist", name="made up hand")
+        session.add(tag)
+        await session.flush()
+        session.add(GalleryTag(gallery_id=api.ids[31], tag_id=tag.id))
+        await session.merge(
+            GalleryMetadata(gid=900, tags=[{"namespace": "language", "name": "chinese"}])
+        )
+    api.use("content")
+    asked = []
+    real = FavoritesRepository.tags_for_gallery_ids
+
+    async def recording(self, gallery_ids):
+        asked.append(sorted(gallery_ids))
+        return await real(self, gallery_ids)
+
+    monkeypatch.setattr(FavoritesRepository, "tags_for_gallery_ids", recording)
+
+    def tags(body) -> dict[int, list[tuple[str, str]]]:
+        items = [item for group in body["groups"] for item in group["items"]]
+        assert all(tag["display"] for item in items for tag in item["tags"])
+        return {
+            item["gid"]: [(tag["namespace"], tag["name"]) for tag in item["tags"]]
+            for item in items
+        }
+
+    contained = {31: [("artist", "made up hand")], 30: []}
+    assert tags(await api.get(CROSS)) == contained
+    # one query for the whole page
+    assert asked == [sorted([api.ids[30], api.ids[31]])]
+
+    favourites = await api.get(f"{FAVORITES}/status")
+    assert tags(favourites) == contained | {40: [], 900: [("language", "chinese")]}
+
+    asked.clear()
+    second = await api.get(f"{FAVORITES}/status", page=2, page_size=1)
+    assert set(tags(second)) == {40, 900}
+    assert asked == [[api.ids[40]]]
+
+
 async def test_content_groups_filter_search_and_page(api) -> None:
     await _mixed(api)
 
@@ -665,6 +723,7 @@ async def test_the_deletion_suggestion_shows_only_under_the_content_engine(
 # -- resolving same-gid copies (spec §8.6, §13.4) --------------------------------
 
 RESOLVE = "/api/scan/duplicates/7/resolve"
+_REAL_SCAN_COPY = duplicates._scan_copy
 
 
 def _cbz(path: Path, *pages: str) -> Path:
@@ -686,7 +745,11 @@ def copies(api, monkeypatch, tmp_path):
 
         async def list_duplicates(self):
             records = [
-                {"path": str(path), "storage_type": path.suffix[1:], "page_count": 3}
+                {
+                    "path": str(path),
+                    "storage_type": path.suffix[1:] or "folder",
+                    "page_count": 3,
+                }
                 for path in paths
             ]
             return [{"gid": 7, "copies": records}]
@@ -774,17 +837,144 @@ async def test_resolve_never_deletes_behind_an_unreadable_keeper(
     assert other.exists()
 
 
-async def test_resolve_never_deletes_a_copy_that_is_the_keeper(api, copies, tmp_path) -> None:
-    keep = _cbz(tmp_path / "keep.cbz", "a")
-    same_file = tmp_path / "again.cbz"
-    os.link(keep, same_file)
-    copies["paths"] += [keep, same_file]
+def _folder(path: Path, *pages: str) -> Path:
+    path.mkdir(parents=True)
+    for number, content in enumerate(pages):
+        (path / f"{number:03}.jpg").write_text(f"made up page {content}")
+    return path
+
+
+def _contents(path: Path) -> list[bytes]:
+    """The pages of a copy; raises when one of them can no longer be read."""
+    if path.is_dir():
+        return [p.read_bytes() for p in sorted(path.iterdir()) if not p.is_dir()]
+    with zipfile.ZipFile(path) as archive:
+        return [archive.read(name) for name in archive.namelist()]
+
+
+# Each returns (the copy to keep, a copy whose deletion would harm it or cannot be
+# told apart from it).
+
+
+def _symlinked_pages(root: Path) -> tuple[Path, Path]:
+    other = _folder(root / "other", "a", "b")
+    keep = root / "keep"
+    keep.mkdir()
+    for page in other.iterdir():
+        (keep / page.name).symlink_to(page)
+    return keep, other
+
+
+def _symlinked_keeper(root: Path) -> tuple[Path, Path]:
+    other = _cbz(root / "real.cbz", "a")
+    keep = root / "keep.cbz"
+    keep.symlink_to(other)
+    return keep, other
+
+
+def _symlinked_copy(root: Path) -> tuple[Path, Path]:
+    keep = _cbz(root / "keep.cbz", "a")
+    other = root / "link.cbz"
+    other.symlink_to(keep)
+    return keep, other
+
+
+def _hard_link(root: Path) -> tuple[Path, Path]:
+    keep = _cbz(root / "keep.cbz", "a")
+    other = root / "again.cbz"
+    os.link(keep, other)
+    return keep, other
+
+
+def _keeper_inside(root: Path) -> tuple[Path, Path]:
+    other = _folder(root / "outer", "x")
+    return _folder(other / "inner", "a"), other
+
+
+def _copy_inside_keeper(root: Path) -> tuple[Path, Path]:
+    keep = _folder(root / "outer", "a")
+    return keep, _folder(keep / "inner", "b")
+
+
+@pytest.mark.parametrize("engine", ["title", "content"])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        _symlinked_pages,
+        _symlinked_keeper,
+        _symlinked_copy,
+        _hard_link,
+        _keeper_inside,
+        _copy_inside_keeper,
+    ],
+)
+async def test_resolve_never_deletes_what_the_keeper_depends_on(
+    api, copies, tmp_path, engine, shape
+) -> None:
+    keep, other = shape(tmp_path)
+    copies["paths"] += [keep, other]
+    before = _contents(keep)
+    api.use(engine)
 
     refused = await api.post(RESOLVE, _request(keep, confirm_not_contained=True), status=409)
 
     assert refused["detail"]["code"] == "same_file"
-    assert refused["detail"]["copies"] == [{"path": str(same_file)}]
-    assert keep.exists() and same_file.exists()
+    assert refused["detail"]["copies"] == [{"path": str(other)}]
+    assert _contents(keep) == before
+    assert os.path.lexists(other)
+    assert (copies["ingested"], copies["forgotten"]) == ([], [])
+
+
+@pytest.mark.parametrize("engine", ["title", "content"])
+@pytest.mark.parametrize("unreadable", ["keep.cbz", "other.cbz"])
+async def test_resolve_deletes_nothing_it_cannot_look_at(
+    api, copies, monkeypatch, tmp_path, engine, unreadable
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+    api.use(engine)
+    real = Path.lstat
+
+    def denied(path):
+        if path == tmp_path / unreadable:
+            raise PermissionError(13, "made up", str(path))
+        return real(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+
+    refused = await api.post(RESOLVE, _request(keep), status=409)
+
+    assert refused["detail"]["code"] == "same_file"
+    monkeypatch.setattr(Path, "lstat", real)
+    assert keep.exists() and other.exists()
+
+
+async def test_resolve_under_title_still_deletes_copies_with_other_pages(
+    api, copies, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    other = _cbz(tmp_path / "other.cbz", "b")
+    copies["paths"] += [keep, other]
+    api.use("title")
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == []
+    assert keep.exists() and not other.exists()
+
+
+async def test_resolve_under_title_with_the_keeper_gone_deletes_nothing(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [tmp_path / "gone.cbz", other]
+    api.use("title")
+    monkeypatch.setattr(duplicates, "_scan_copy", _REAL_SCAN_COPY)
+
+    await api.post(RESOLVE, _request(tmp_path / "gone.cbz"), status=422)
+
+    assert other.exists()
 
 
 @pytest.mark.parametrize("engine", ["title", "content"])

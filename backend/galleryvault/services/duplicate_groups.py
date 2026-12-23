@@ -36,8 +36,11 @@ from ..db.repositories.dedup_decisions import (
 from ..db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ..db.repositories.dedup_links import DedupLinkRepository, Scope
 from ..db.repositories.duplicates import DuplicateGroupRepository
+from ..db.repositories.favorites import FavoritesRepository
 from ..db.repositories.task_runs import TaskRunRepository
+from ..metadata.sidecar import normalize_tags
 from .dedup.views import load_groups
+from .tag_translation import translated_tag
 
 #: The worker's run in ``task_runs`` while relations are pending (§5.5).
 COMPUTE_TASK = "dedup-compute"
@@ -362,7 +365,30 @@ def _role(group: Group, gid: int) -> str:
     return "member"
 
 
-def _item(details: dict[str, Any]) -> dict[str, Any]:
+async def _page_tags(
+    session: Any, members: list[dict[str, Any]]
+) -> dict[int, list[dict[str, str]]]:
+    """Tags per gid, one query per source, in the shape the title scan stores."""
+    local = {m["gallery_id"]: m["gid"] for m in members if m["gallery_id"] is not None}
+    cloud = [m["gid"] for m in members if m["gallery_id"] is None]
+    found = {
+        local[gallery_id]: tags
+        for gallery_id, tags in (
+            await FavoritesRepository(session).tags_for_gallery_ids(list(local))
+        ).items()
+    }
+    for gid, tags in (await DuplicateGroupRepository(session).cached_tags(cloud)).items():
+        found[gid] = [(tag["namespace"], tag["name"]) for tag in normalize_tags(tags)]
+    return {
+        gid: [
+            {"namespace": ns, "name": name, "display": translated_tag(ns, name)[1]}
+            for ns, name in tags
+        ]
+        for gid, tags in found.items()
+    }
+
+
+def _item(details: dict[str, Any], tags: list[dict[str, str]]) -> dict[str, Any]:
     from ..app.dependencies import resolve_display_title
 
     item = dict(details)
@@ -379,6 +405,7 @@ def _item(details: dict[str, Any]) -> dict[str, Any]:
         cover = f"/api/favorites/cover?gid={item['gid']}&token={item['token']}"
     item["cover_url"] = cover
     item["cover_data"] = None
+    item["tags"] = tags
     return item
 
 
@@ -395,12 +422,13 @@ async def _group_objects(
         return []
     decisions = await load_decisions(session)
     leads = [details[group_lead(group)] for group in groups]
-    tags = await DedupFingerprintRepository(session).artist_tags(
+    artists = await DedupFingerprintRepository(session).artist_tags(
         [lead["gallery_id"] for lead in leads if lead["gallery_id"] is not None]
     )
+    tags = await _page_tags(session, [details[g] for group in groups for g in group.members])
     objects = []
     for group, lead in zip(groups, leads, strict=True):
-        authors = gallery_authors(lead["title"], lead["title_jpn"], tags.get(lead["gallery_id"]))
+        authors = gallery_authors(lead["title"], lead["title_jpn"], artists.get(lead["gallery_id"]))
         first = group_lead(group)
         members = sorted(group.members, key=lambda gid: (gid != first, gid))
         objects.append(
@@ -433,7 +461,8 @@ async def _group_objects(
                     for link in group.links
                 ],
                 "items": [
-                    _item(details[gid]) | {"role": _role(group, gid)} for gid in members
+                    _item(details[gid], tags.get(gid, [])) | {"role": _role(group, gid)}
+                    for gid in members
                 ],
             }
         )

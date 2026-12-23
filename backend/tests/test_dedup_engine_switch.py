@@ -4,10 +4,11 @@ Every gallery here is made up; the title scan and the relations are the real
 ones.  Each test runs in a throwaway database and skips when none is reachable.
 """
 
+from datetime import datetime
 from itertools import combinations
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from test_dedup_decisions import (
     CROSS,
     DECISIONS,
@@ -17,6 +18,7 @@ from test_dedup_decisions import (
     versions,
 )
 
+from galleryvault.app.dependencies import get_task_manager
 from galleryvault.db.models import DuplicateGroup, Gallery
 from galleryvault.db.repositories import dedup_decisions
 from galleryvault.db.repositories.galleries_transfer import transfer_user_data
@@ -211,6 +213,22 @@ async def test_the_favourites_scan_keeps_dismissals_the_same_way(api, monkeypatc
 
     assert await api.old_rows("favorites") == [([10, 11], "dismissed")]
     assert await verdicts(api) == pairs(10, 11)
+
+
+async def test_the_favourites_scan_writes_its_groups_into_the_jsonb_column(api) -> None:
+    """The package hands ``first_seen_at`` over as a ``datetime``, which is not JSON."""
+    await library(api, 10, 11, favorited=True)
+
+    await favorite_duplicates.run_duplicates_scan()
+
+    state = get_task_manager().duplicates_state
+    assert (state["stage"], state["last_error"]) == ("done", None)
+    async with api.factory() as session:
+        row = await session.scalar(
+            select(DuplicateGroup).where(DuplicateGroup.kind == "favorites")
+        )
+    seen = [datetime.fromisoformat(item["first_seen_at"]) for item in row.payload["items"]]
+    assert len(seen) == 2
 
 
 # -- partial restore, new galleries, new versions --------------------------------

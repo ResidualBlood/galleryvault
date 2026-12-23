@@ -429,6 +429,16 @@ class DuplicateGroupRepository:
             for gid in wanted
         }
 
+    async def cached_tags(self, gids: Iterable[int]) -> dict[int, Any]:
+        """The stored gdata tags of galleries that are not in the library."""
+        found: dict[int, Any] = {}
+        for chunk in _chunked(sorted(set(gids))):
+            stmt = select(GalleryMetadata.gid, GalleryMetadata.tags).where(
+                GalleryMetadata.gid.in_(chunk)
+            )
+            found.update((row.gid, row.tags) for row in await self.session.execute(stmt))
+        return found
+
     async def links_stale(self) -> bool:
         """Is there a gallery whose relations still have to be recomputed?"""
         stale = exists().where(

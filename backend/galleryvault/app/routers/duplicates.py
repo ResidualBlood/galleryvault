@@ -24,7 +24,7 @@ from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repository import GalleryRepository
 from ...db.session import safe_transaction
 from ...scanners import registry
-from ...services.dedup.copies import review_copies, unsupported
+from ...services.dedup.copies import review_copies, shares_files, unsupported
 from ...services.dedup.links import mark_all_stale
 from ...services.deletion import (
     DeleteLock,
@@ -174,35 +174,82 @@ def _delete_path(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _split_copies(
+    copies: list[dict[str, Any]], picked: Path, chosen: Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The record to keep and the records a deletion would reach.
+
+    Paths stay as stored: resolving them would hide the symlinks looked for.
+    """
+    paths = [Path(str(copy.get("path"))) for copy in copies]
+    index = next((i for i, path in enumerate(paths) if path == picked), None)
+    if index is None:
+        index = next(i for i, path in enumerate(paths) if path.resolve() == chosen)
+    doomed = [
+        copy
+        for copy, path in zip(copies, paths, strict=True)
+        if path != paths[index] and _in_roots(path.resolve())
+    ]
+    return copies[index], doomed
+
+
+def _harms(keep: Path, doomed: Path) -> bool:
+    """Could deleting ``doomed`` harm ``keep``?  True when that cannot be told."""
+    try:
+        doomed.lstat()
+        keep.lstat()
+    except FileNotFoundError:
+        # Nothing left to delete, or no keeper, which reading it refuses.
+        return False
+    except OSError:
+        return True
+    return shares_files(keep, doomed)
+
+
+def _same_file(paths: list[str]) -> HTTPException:
+    return api_error(
+        409,
+        "same_file",
+        "Deleting these could harm the copy to keep",
+        copies=[{"path": path} for path in paths],
+    )
+
+
+async def _require_separate(keep: dict[str, Any], doomed: list[dict[str, Any]]) -> None:
+    """Under either engine: no copy to delete may share files with the kept one (§13.4)."""
+    kept = Path(str(keep["path"]))
+
+    def shared() -> list[str]:
+        return [str(c["path"]) for c in doomed if _harms(kept, Path(str(c["path"])))]
+
+    if found := await run_in_threadpool(shared):
+        raise _same_file(found)
+
+
 async def _require_contained(
-    chosen: Path, copies: list[dict[str, Any]], *, confirmed: bool
+    keep: dict[str, Any], doomed: list[dict[str, Any]], *, confirmed: bool
 ) -> None:
     """Read every copy now and refuse what would lose something (§13.4).
 
-    Nothing overrides an unreadable keeper or a copy that shares its files.
+    Nothing overrides an unreadable keeper.
     """
-    records = {Path(str(copy.get("path"))).resolve(): copy for copy in copies}
+    records = {Path(str(copy["path"])): copy for copy in (keep, *doomed)}
 
-    def typed(path: Path) -> tuple[Path, str]:
-        return path, str(records[path].get("storage_type") or "")
+    def typed(copy: dict[str, Any]) -> tuple[Path, str]:
+        return Path(str(copy["path"])), str(copy.get("storage_type") or "")
 
-    keep = typed(chosen)
-    others = [typed(path) for path in records if path != chosen and _in_roots(path)]
-    review = await run_in_threadpool(review_copies, keep, others)
+    kept = typed(keep)
+    review = await run_in_threadpool(review_copies, kept, [typed(c) for c in doomed])
 
     def named(path: Path) -> str:
         return str(records[path]["path"])
 
     if not review.keeper_readable:
-        reason = await run_in_threadpool(unsupported, *keep)
+        reason = await run_in_threadpool(unsupported, *kept)
         raise api_error(409, "keeper_unreadable", reason or "The copy to keep cannot be read")
     if review.shares_keeper:
-        raise api_error(
-            409,
-            "same_file",
-            "Deleting these would delete the copy to keep",
-            copies=[{"path": named(path)} for path in review.shares_keeper],
-        )
+        # Changed on disk since the check above.
+        raise _same_file([named(path) for path in review.shares_keeper])
     if review.not_contained and not confirmed:
         raise api_error(
             409,
@@ -245,6 +292,7 @@ async def _delete_copies(
 async def _resolve_copy(
     session: AsyncSession,
     gid: int,
+    picked: Path,
     chosen: Path,
     *,
     lock: DeleteLock | None,
@@ -259,10 +307,13 @@ async def _resolve_copy(
     if not any(Path(str(copy.get("path"))).resolve() == chosen for copy in copies):
         raise HTTPException(status_code=422, detail="path is not a copy in this group")
 
-    if lock is not None and content_engine():
-        # The review reads whole archives; no transaction stays open meanwhile.
-        await release_session(session)
-        await _require_contained(chosen, copies, confirmed=confirmed)
+    if lock is not None:
+        keep, doomed = _split_copies(copies, picked, chosen)
+        await _require_separate(keep, doomed)
+        if content_engine():
+            # The review reads whole archives; no transaction stays open meanwhile.
+            await release_session(session)
+            await _require_contained(keep, doomed, confirmed=confirmed)
 
     meta = await _scan_copy(chosen)
     async with safe_transaction(session):
@@ -297,15 +348,18 @@ async def resolve_duplicate(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> dict[str, object]:
     session = await resolve_session(session, fallback_dep=get_session)
-    chosen = Path(body.path).resolve()
+    picked = Path(body.path)
+    chosen = picked.resolve()
     if not _in_roots(chosen):
         raise HTTPException(status_code=422, detail="path is outside the scan roots")
     if not body.delete_others:
-        return await _resolve_copy(session, gid, chosen, lock=None, confirmed=False)
+        return await _resolve_copy(
+            session, gid, picked, chosen, lock=None, confirmed=False
+        )
     # §13.4: held from before the group is read until the last copy is gone.
     async with local_delete_lock() as lock:
         return await _resolve_copy(
-            session, gid, chosen, lock=lock, confirmed=body.confirm_not_contained
+            session, gid, picked, chosen, lock=lock, confirmed=body.confirm_not_contained
         )
 
 
