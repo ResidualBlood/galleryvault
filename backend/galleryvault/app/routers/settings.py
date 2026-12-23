@@ -29,6 +29,7 @@ from ...logging import (
     set_log_level,
 )
 from ...secrets import encrypt, encrypt_json, encryption_enabled, is_encrypted
+from ...services.dedup.status import switch_blockers
 from ...services.eh_client import probe_cookie_health
 from ...services.settings_service import (
     SettingsService,
@@ -287,6 +288,36 @@ def _validate_choice_values(values: dict[str, Any]) -> None:
         )
 
 
+def _dedup_refusal(code: str, message: str, **extra: object) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code, "message": message, **extra})
+
+
+async def _check_dedup_change(values: dict[str, object], session: AsyncSession) -> None:
+    """The content engine needs finished, checked evidence and a running worker.
+
+    docs/specs/dedup-series.md §7.1 and §7.2.  Switching back has no condition.
+    """
+    if "dedup_engine" not in values and "dedup_worker_enabled" not in values:
+        return
+    current = get_current_settings()
+    engine = values.get("dedup_engine", current.dedup_engine)
+    worker = bool(values.get("dedup_worker_enabled", current.dedup_worker_enabled))
+    if engine != "content":
+        return
+    if current.dedup_engine != "content":
+        blockers = await switch_blockers(session, worker_enabled=worker)
+        if blockers:
+            raise _dedup_refusal(
+                "dedup_not_ready",
+                "The content engine is not ready to be switched on",
+                blockers=blockers,
+            )
+    elif not worker:
+        raise _dedup_refusal(
+            "dedup_worker_required", "The content engine needs the dedup worker"
+        )
+
+
 async def _save_settings(
     body: SettingsRequest,
     session: AsyncSession | None = None,
@@ -310,6 +341,7 @@ async def _save_settings(
 
     values = body.model_dump(exclude_none=True)
     _validate_choice_values(values)
+    await _check_dedup_change(values, session)
     if "cold_storage_root" in values and isinstance(values["cold_storage_root"], str):
         values["cold_storage_root"] = values["cold_storage_root"].strip()
     if "telegram_bot_token" in values and not str(values["telegram_bot_token"]).strip():

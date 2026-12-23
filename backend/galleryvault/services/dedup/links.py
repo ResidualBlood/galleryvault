@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import Collection, Iterable
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.dedup_links import DedupLinkRepository
 from ...logging import log_extra
-from .fingerprints import item_evidence, version_chains
+from .fingerprints import gallery_done, item_evidence, version_chains
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +110,12 @@ async def recompute_pending(
     for gallery_id in queue:
         if limit is not None and done >= limit:
             break
+        started = time.monotonic()
         try:
             done += await _recompute_one(session_factory, gallery_id, chains)
         except Exception as exc:  # noqa: BLE001 - left stale for the next round
             _log_failure(exc, "Relations failed", gallery_id=gallery_id)
+        await gallery_done(started)
     return done
 
 
@@ -139,6 +142,7 @@ async def _recompute_cloud_items(
 
     done, complete = 0, True
     for gid, item in items.items():
+        started = time.monotonic()
         lookup = title_tokens(item.title, None, gid).lookup
         peers = chains.peers(gid)
         try:
@@ -157,6 +161,7 @@ async def _recompute_cloud_items(
         except Exception as exc:  # noqa: BLE001 - the digest stays unsettled, so it reruns
             complete = False
             _log_failure(exc, "Cloud favourite relations failed", gid=gid)
+        await gallery_done(started)
     return done, complete
 
 
