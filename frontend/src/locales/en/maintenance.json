@@ -175,7 +175,8 @@
       "notContainedBody": "Live verification found pages in the following copy(ies) that are missing from the copy you chose to keep. Deleting them will lose those pages:",
       "notContainedItem": "{path} ({n} missing page(s))",
       "notContainedConfirm": "Delete anyway",
-      "keeperUnreadable": "The copy you chose to keep could not be read or failed verification; nothing was deleted."
+      "keeperUnreadable": "The copy you chose to keep could not be read or failed verification; nothing was deleted.",
+      "sameFileTitle": "Cannot delete other copies"
     },
     "favorites": {
       "eyebrow": "FAVORITES",

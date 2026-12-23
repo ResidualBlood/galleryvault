@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
+import Dialog from "@/components/ui/Dialog.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import ErrorState from "@/components/ui/ErrorState.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
@@ -59,6 +60,8 @@ const pending = ref<{ gid: number; path: string; deleteOthers: boolean; title: s
 const notContainedOpen = ref(false);
 const notContainedCopies = ref<NotContainedCopy[]>([]);
 const notContainedTarget = ref<{ gid: number; path: string; title: string } | null>(null);
+const sameFileOpen = ref(false);
+const sameFilePaths = ref<string[]>([]);
 let seq = 0;
 
 function first(value: unknown): string {
@@ -269,6 +272,16 @@ function extractNotContainedCopies(cause: unknown): NotContainedCopy[] {
     }));
 }
 
+function extractSameFilePaths(cause: unknown): string[] {
+  const detail = apiErrorDetail(cause);
+  const raw = detail?.copies;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+    .map((entry) => String(entry.path ?? "").trim())
+    .filter(Boolean);
+}
+
 async function runResolve(
   target: { gid: number; path: string; deleteOthers: boolean; title: string },
   confirmNotContained = false,
@@ -300,6 +313,11 @@ async function runResolve(
     }
     if (code === "keeper_unreadable") {
       ui.error(t("maintenance.duplicates.library.keeperUnreadable"));
+      return;
+    }
+    if (code === "same_file") {
+      sameFilePaths.value = extractSameFilePaths(cause);
+      sameFileOpen.value = true;
       return;
     }
     if (code === "not_contained" && target.deleteOthers && !confirmNotContained) {
@@ -582,6 +600,29 @@ onMounted(load);
         </li>
       </ul>
     </ConfirmDialog>
+
+    <Dialog
+      :open="sameFileOpen"
+      :title="t('maintenance.duplicates.library.sameFileTitle')"
+      testid="duplicates-same-file-dialog"
+      @close="sameFileOpen = false"
+    >
+      <p class="dup__dialog-body">
+        {{ t("maintenance.duplicates.content.deleteDialog.reason.same_file") }}
+      </p>
+      <ul v-if="sameFilePaths.length" class="dup__missing-list" data-testid="duplicates-same-file-paths">
+        <li v-for="copyPath in sameFilePaths" :key="copyPath">{{ copyPath }}</li>
+      </ul>
+      <template #footer>
+        <Button
+          variant="tonal"
+          data-testid="duplicates-same-file-close"
+          @click="sameFileOpen = false"
+        >
+          {{ t("common.close") }}
+        </Button>
+      </template>
+    </Dialog>
   </section>
 </template>
 
@@ -612,6 +653,12 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: var(--gv-space-2);
+}
+
+.dup__dialog-body {
+  margin: 0;
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-medium);
 }
 
 .dup__missing-list {

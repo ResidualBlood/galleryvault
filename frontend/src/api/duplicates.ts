@@ -131,6 +131,13 @@ export interface DedupVerifyStatus {
   by_kind: Record<string, number>;
 }
 
+export interface DedupWorkerStatus {
+  alive: boolean;
+  failures: number;
+  last_error: string | null;
+  retry_at: string | null;
+}
+
 export interface DedupEngineStatus {
   engine: DedupEngine;
   worker_enabled: boolean;
@@ -140,6 +147,7 @@ export interface DedupEngineStatus {
   nomination: DedupEngineNomination;
   verify: DedupVerifyStatus;
   imported: boolean;
+  worker: DedupWorkerStatus;
 }
 
 export interface DuplicateTag {
