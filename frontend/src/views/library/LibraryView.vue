@@ -705,6 +705,7 @@ onBeforeUnmount(() => {
                 :favcat="item.favorite_category ?? null"
                 :in-library="true"
                 :show-read="false"
+                :show-in-library-badge="false"
               />
             </template>
           </GalleryCard>
@@ -721,6 +722,7 @@ onBeforeUnmount(() => {
           :favcat="item.favorite_category ?? null"
           :in-library="true"
           :show-read="false"
+          :show-in-library-badge="false"
         />
       </template>
     </GalleryCollection>

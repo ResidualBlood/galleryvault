@@ -22,6 +22,18 @@ export function splitIntervalMinutes(totalMinutes: number): IntervalParts {
   return { value: safe, unit: "minutes" };
 }
 
+/**
+ * Whether `totalMinutes` can be represented losslessly as an integer in `unit`.
+ * Minutes can always represent any valid interval; hours require a multiple of
+ * 60; days require a multiple of 1440.
+ */
+export function canRepresentInUnit(totalMinutes: number, unit: IntervalUnit): boolean {
+  const safe = Math.max(MIN_POLL_INTERVAL_MINUTES, Math.trunc(Number(totalMinutes) || 720));
+  if (unit === "minutes") return true;
+  if (unit === "hours") return safe >= 60 && safe % 60 === 0;
+  return safe >= 1440 && safe % 1440 === 0;
+}
+
 /** Convert (value, unit) back to integer minutes clamped to the >=10 min floor. */
 export function intervalToMinutes(value: number, unit: IntervalUnit): number {
   const numeric = Math.max(1, Math.trunc(Number(value) || 1));
@@ -29,10 +41,18 @@ export function intervalToMinutes(value: number, unit: IntervalUnit): number {
   return Math.max(MIN_POLL_INTERVAL_MINUTES, numeric * multiplier);
 }
 
-/** Convert an existing minute value when the user switches the unit selector. */
-export function convertMinutesToUnit(totalMinutes: number, nextUnit: IntervalUnit): number {
+/**
+ * Losslessly convert `totalMinutes` into `nextUnit`. Returns `null` when
+ * `totalMinutes` is not an exact integer multiple of `nextUnit` so callers
+ * never silently round or mutate the stored interval.
+ */
+export function convertMinutesToUnit(
+  totalMinutes: number,
+  nextUnit: IntervalUnit,
+): number | null {
   const safe = Math.max(MIN_POLL_INTERVAL_MINUTES, Math.trunc(Number(totalMinutes) || 720));
-  if (nextUnit === "days") return Math.max(1, Math.round(safe / 1440));
-  if (nextUnit === "hours") return Math.max(1, Math.round(safe / 60));
-  return Math.max(MIN_POLL_INTERVAL_MINUTES, safe);
+  if (!canRepresentInUnit(safe, nextUnit)) return null;
+  if (nextUnit === "days") return safe / 1440;
+  if (nextUnit === "hours") return safe / 60;
+  return safe;
 }

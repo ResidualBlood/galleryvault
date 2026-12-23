@@ -586,6 +586,7 @@ onBeforeUnmount(() => poller.stop());
                 <div
                   v-if="item.error_message"
                   class="updates__row-error-box"
+                  :data-tone="localizedError(item.error_message).tone"
                   :title="item.error_message"
                   data-testid="updates-row-error"
                 >
@@ -901,6 +902,10 @@ onBeforeUnmount(() => poller.stop());
   color: var(--gv-color-error);
   font: var(--gv-type-label-small);
   white-space: normal;
+}
+
+.updates__row-error-box[data-tone="info"] .updates__row-error {
+  color: var(--gv-color-primary-text);
 }
 
 .updates__row-guidance {

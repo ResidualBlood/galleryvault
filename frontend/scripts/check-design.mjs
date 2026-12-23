@@ -235,6 +235,8 @@ function contrastRatio(fg, bg) {
 
 /* ------------------------------------------------------------------ token mode */
 
+let definedTokens = new Set();
+
 function checkTokens() {
   let required;
   try {
@@ -246,6 +248,12 @@ function checkTokens() {
 
   const maps = parseFile(TOKENS_PATH, relative(PROJECT_ROOT, TOKENS_PATH) || "tokens.css");
   if (!maps) process.exit(1);
+
+  definedTokens = new Set([
+    ...maps.global.keys(),
+    ...maps.dark.keys(),
+    ...maps.light.keys(),
+  ]);
 
   const global = required.required?.global ?? [];
   const themed = required.required?.themed ?? [];
@@ -421,6 +429,13 @@ function scanFile(file) {
   const rel = relative(PROJECT_ROOT, file).split(sep).join("/");
   if (rel.endsWith("src/styles/tokens.css")) return;
   const source = readFileSync(file, "utf8");
+  const localTokens = new Set();
+  for (const match of source.matchAll(/(--gv-[a-zA-Z0-9_-]+)\s*:/g)) {
+    localTokens.add(match[1]);
+  }
+  for (const match of source.matchAll(/['"](--gv-[a-zA-Z0-9_-]+)['"]\s*:/g)) {
+    localTokens.add(match[1]);
+  }
   const lines = source.split(/\r?\n/);
   lines.forEach((line, index) => {
     const where = `${rel}:${index + 1}`;
@@ -431,6 +446,16 @@ function scanFile(file) {
       trimmed.startsWith("*") ||
       trimmed.startsWith("<!--");
     if (inComment) return;
+
+    for (const varMatch of line.matchAll(/var\(\s*(--gv-[a-zA-Z0-9_-]+)\s*([,)])/g)) {
+      const token = varMatch[1];
+      const delim = varMatch[2];
+      if (token.endsWith("-")) continue; // dynamic prefix like var(--gv-cat-${...})
+      if (delim === ",") continue; // intentional host-overridable var with fallback
+      if (!definedTokens.has(token) && !localTokens.has(token)) {
+        errors.push(`${where}: undefined CSS token "${token}" — define it in tokens.css or use an existing --gv-* token`);
+      }
+    }
 
     const color = line.match(COLOR_RE);
     if (color) {

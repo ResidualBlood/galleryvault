@@ -105,6 +105,8 @@
     "listCount": "显示 {n} / 共 {total} 条",
     "errors": {
       "rawToggle": "查看原始信息",
+      "waitingIngestSummary": "等待新版入库，会自动继续",
+      "waitingIngestGuidance": "新版画廊正在后台入库，完成后将自动衔接更新，无需手动重试。",
       "ambiguousSummary": "匹配到 {n} 本本地画廊，无法自动替换",
       "ambiguousGuidance": "请核对新旧 GID 与标题后点击「仍要更新此条」或忽略。",
       "parseSummary": "站点页面解析失败",

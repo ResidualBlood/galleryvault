@@ -444,6 +444,16 @@ onBeforeUnmount(() => {
     <NavSheet v-if="!wide && !immersive" :open="sheetOpen" @close="sheetOpen = false">
       <template #account>
         <div class="shell__account-group">
+          <Button
+            variant="tonal"
+            size="md"
+            icon="random"
+            :loading="randomBusy"
+            data-testid="sheet-random"
+            @click="sheetOpen = false; openRandom()"
+          >
+            {{ t("app.actions.random") }}
+          </Button>
           <div v-if="compact" class="shell__sheet-controls">
             <p class="shell__sheet-heading">{{ t("system.global.controls") }}</p>
             <GlobalControls />

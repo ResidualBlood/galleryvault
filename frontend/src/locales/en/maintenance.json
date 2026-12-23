@@ -105,6 +105,8 @@
     "listCount": "Showing {n} of {total}",
     "errors": {
       "rawToggle": "Raw details",
+      "waitingIngestSummary": "Waiting for new version ingest; will resume automatically",
+      "waitingIngestGuidance": "The new gallery version is being ingested in the background. No manual retry is needed.",
       "ambiguousSummary": "Matched {n} local galleries; cannot auto-replace",
       "ambiguousGuidance": "Verify the old/new GID and title, then click \"Update this row anyway\" or ignore.",
       "parseSummary": "Site page parse failed",

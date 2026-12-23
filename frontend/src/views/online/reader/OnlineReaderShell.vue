@@ -593,7 +593,7 @@ void boot();
   border: 1px solid var(--gv-color-outline-variant);
   border-radius: var(--gv-radius-lg);
   background: var(--gv-color-surface-container-high);
-  box-shadow: var(--gv-elev-6);
+  box-shadow: var(--gv-elev-5);
   color: var(--gv-color-on-surface);
   transform: translate(-50%, -50%);
   text-align: center;

@@ -80,4 +80,17 @@ describe("GalleryCard redesign", () => {
 
     wrapper.unmount();
   });
+
+  it("shows page 1 progress and read state when has_reading_progress is true at index 0", async () => {
+    const historyPageOne = await mountCard({
+      item: makeItem({ reading_progress: 0, has_reading_progress: true, page_count: 12 }),
+    });
+    expect(historyPageOne.get('[data-corner="pages"]').text()).toContain("1/12");
+    expect(historyPageOne.find(".gallery-card__progress").exists()).toBe(true);
+    expect(historyPageOne.get('[data-testid="card-read-state"]').attributes("aria-label")).not.toBe(
+      "",
+    );
+    expect(historyPageOne.find(".gallery-card__status-dot").exists()).toBe(false);
+    historyPageOne.unmount();
+  });
 });

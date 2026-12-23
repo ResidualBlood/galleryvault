@@ -119,8 +119,12 @@ const sizeText = computed(() => formatBytes(props.item.file_size) || t("collecti
 const dateText = computed(() => formatDate(props.item.posted_at) || t("collection.list.empty"));
 
 const progress = computed(() => {
-  const current = props.item.reading_progress ?? 0;
-  if (current <= 0 || props.item.page_count <= 0) return null;
+  const raw = props.item.reading_progress;
+  const started = props.item.has_reading_progress
+    ? typeof raw === "number" && raw >= 0
+    : (raw ?? 0) > 0;
+  if (!started || props.item.page_count <= 0) return null;
+  const current = raw ?? 0;
   return {
     current: displayPageNumber(current, props.item.page_count),
     total: props.item.page_count,

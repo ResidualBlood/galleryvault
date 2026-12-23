@@ -111,6 +111,8 @@ export interface GalleryItem {
   favorite?: boolean;
   favorite_category?: number | null;
   reading_progress?: number | null;
+  /** True when `reading_progress === 0` represents an explicit page-1 history record. */
+  has_reading_progress?: boolean;
   expunged?: boolean;
   image_quality?: string | null;
   local_rating?: number | null;

@@ -8,8 +8,8 @@
  * OnlineContinue → recently added collection (adaptive grid / list / table) →
  * BrowseTagOverview.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { onBeforeRouteLeave, RouterLink } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
@@ -31,11 +31,13 @@ import { ensureLibraryMessages } from "@/views/library/messages";
 import { useViewMode } from "@/composables/useViewMode";
 import {
   fetchHistory,
+  fetchRandomGallery,
   galleryThumbUrl,
   type HistoryItem,
 } from "@/api/library";
 import { displayPageNumber, progressPercent, useLibraryStore } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
+import { useUiStore } from "@/stores/ui";
 
 ensureLibraryMessages();
 
@@ -55,8 +57,10 @@ const QUICK_CATEGORIES: ReadonlyArray<{ value: string; key: string }> = [
 ];
 
 const { t } = useI18n();
+const router = useRouter();
 const store = useLibraryStore();
 const settings = useSettingsStore();
+const ui = useUiStore();
 
 const view = useViewMode("browse", {
   allowed: ["grid", "list", "table"] as const,
@@ -70,7 +74,9 @@ const sort = ref<SortState | null>(null);
 const continueTrack = ref<HTMLElement | null>(null);
 const canScrollPrev = ref(false);
 const canScrollNext = ref(false);
+const randomBusy = ref(false);
 let historyController: AbortController | null = null;
+let continueResizeObserver: ResizeObserver | null = null;
 
 const latestTotal = computed(() => store.total);
 const totalBooksLabel = computed(() =>
@@ -102,6 +108,23 @@ function selectCategory(category: string): void {
   store.start(queryFor(orderBy, category), settings.pageSize);
 }
 
+async function openRandom(): Promise<void> {
+  if (randomBusy.value) return;
+  randomBusy.value = true;
+  try {
+    const picked = await fetchRandomGallery();
+    if (picked?.id) {
+      await router.push({ name: "gallery", params: { id: picked.id } });
+    } else {
+      ui.info(t("legacy.noGalleries"));
+    }
+  } catch (caught) {
+    ui.error(caught instanceof Error ? caught.message : t("legacy.error"));
+  } finally {
+    randomBusy.value = false;
+  }
+}
+
 async function loadHistory(): Promise<void> {
   historyController?.abort();
   historyController = new AbortController();
@@ -109,15 +132,25 @@ async function loadHistory(): Promise<void> {
   try {
     const data = await fetchHistory(1, 10, historyController.signal);
     history.value = data.items ?? [];
-    await nextTick();
-    updateContinueScrollState();
   } catch (caught) {
     if (caught instanceof DOMException && caught.name === "AbortError") return;
     history.value = [];
   } finally {
     historyLoading.value = false;
   }
+  await nextTick();
+  updateContinueScrollState();
 }
+
+watch(continueTrack, (el) => {
+  continueResizeObserver?.disconnect();
+  continueResizeObserver = null;
+  if (el && typeof ResizeObserver !== "undefined") {
+    continueResizeObserver = new ResizeObserver(() => updateContinueScrollState());
+    continueResizeObserver.observe(el);
+  }
+  updateContinueScrollState();
+});
 
 function updateContinueScrollState(): void {
   const el = continueTrack.value;
@@ -206,6 +239,8 @@ onBeforeRouteLeave(() => {
 
 onBeforeUnmount(() => {
   historyController?.abort();
+  continueResizeObserver?.disconnect();
+  continueResizeObserver = null;
   window.removeEventListener("resize", updateContinueScrollState);
   store.saveScroll(window.scrollY);
 });
@@ -218,7 +253,21 @@ onBeforeUnmount(() => {
       :count="totalBooksLabel"
       :count-label="totalBooksLabel"
       testid="browse-header"
-    />
+    >
+      <template #actions>
+        <Button
+          class="browse__random-btn"
+          variant="tonal"
+          size="sm"
+          icon="random"
+          :loading="randomBusy"
+          data-testid="browse-random"
+          @click="openRandom"
+        >
+          {{ t("app.actions.random") }}
+        </Button>
+      </template>
+    </PageHeader>
 
     <div
       class="browse__categories"
@@ -442,7 +491,17 @@ onBeforeUnmount(() => {
   top: var(--gv-size-topbar);
   z-index: 6;
   padding-block: var(--gv-space-2);
-  background: var(--gv-color-bg);
+  background: var(--gv-color-background);
+}
+
+.browse__random-btn {
+  display: inline-flex;
+}
+
+@media (min-width: 840px) {
+  .browse__random-btn {
+    display: none;
+  }
 }
 
 .browse__section-title {

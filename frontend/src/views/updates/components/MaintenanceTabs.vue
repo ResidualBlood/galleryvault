@@ -42,6 +42,7 @@ const tabs = computed<TabItem[]>(() =>
     {
       key: "favmanage",
       name: "favorites-manage",
+      fixedPath: "/duplicates/favorites",
       fallback: "/duplicates/favorites",
       label: t("maintenance.shared.tabs.favorites"),
     },
@@ -56,7 +57,12 @@ const tabs = computed<TabItem[]>(() =>
   ].map((tab) => ({
     value: tab.key,
     label: tab.label,
-    to: router.hasRoute(tab.name) ? router.resolve({ name: tab.name }).fullPath : tab.fallback,
+    to:
+      "fixedPath" in tab && tab.fixedPath
+        ? tab.fixedPath
+        : router.hasRoute(tab.name)
+          ? router.resolve({ name: tab.name }).fullPath
+          : tab.fallback,
   })),
 );
 </script>

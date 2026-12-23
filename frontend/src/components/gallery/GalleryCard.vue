@@ -145,8 +145,12 @@ const sizeText = computed(() => formatBytes(props.item.file_size));
 const dateText = computed(() => formatDate(props.item.posted_at));
 
 const progress = computed(() => {
-  const current = props.item.reading_progress ?? 0;
-  if (current <= 0 || props.item.page_count <= 0) return null;
+  const raw = props.item.reading_progress;
+  const started = props.item.has_reading_progress
+    ? typeof raw === "number" && raw >= 0
+    : (raw ?? 0) > 0;
+  if (!started || props.item.page_count <= 0) return null;
+  const current = raw ?? 0;
   return {
     current: displayPageNumber(current, props.item.page_count),
     total: props.item.page_count,
@@ -394,12 +398,12 @@ onBeforeUnmount(clearPress);
             v-if="canQuickRead"
             class="gallery-card__quick-read"
             :to="readerTo"
+            :title="t('collection.grid.readNow')"
             :aria-label="`${t('collection.grid.readNow')} ${item.title}`"
             data-testid="card-quick-read"
             @click.stop
           >
             <Icon name="play" size="sm" aria-hidden="true" />
-            <span>{{ t("collection.grid.readNow") }}</span>
           </RouterLink>
           <IconButton
             v-if="hasTags"
@@ -636,9 +640,10 @@ onBeforeUnmount(clearPress);
   left: var(--gv-space-2);
   z-index: 3;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--gv-space-1);
+  max-width: calc(100% - var(--gv-space-4));
   pointer-events: none;
 }
 
@@ -646,6 +651,7 @@ onBeforeUnmount(clearPress);
   display: inline-flex;
   flex: none;
   align-items: center;
+  max-width: 100%;
   height: 22px;
   padding: 0 var(--gv-space-2);
   border-radius: var(--gv-radius-xs);
@@ -659,18 +665,35 @@ onBeforeUnmount(clearPress);
 
 .gallery-card__quickbar {
   display: inline-flex;
-  flex: none;
+  align-self: flex-end;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   padding: 2px;
   border: 1px solid color-mix(in srgb, var(--gv-color-reader-on-surface) 16%, transparent);
   border-radius: var(--gv-radius-sm);
-  background: color-mix(in srgb, var(--gv-color-scrim) 76%, transparent);
+  background: color-mix(in srgb, var(--gv-color-scrim) 78%, transparent);
   color: var(--gv-color-reader-on-surface);
   backdrop-filter: blur(8px);
   opacity: 0;
   pointer-events: auto;
   transition: opacity var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
+}
+
+.gallery-card__quickbar :deep(.icon-btn) {
+  --gv-icon-btn-size: 28px;
+  --gv-icon-btn-icon: 16px;
+  color: var(--gv-color-reader-on-surface);
+}
+
+.gallery-card__quickbar :deep(.gallery-actions--card) {
+  gap: 2px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
 }
 
 .gallery-card:hover .gallery-card__quickbar,
@@ -686,16 +709,16 @@ onBeforeUnmount(clearPress);
 
 .gallery-card__quick-read {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--gv-space-1);
-  height: 26px;
-  padding: 0 var(--gv-space-2);
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: var(--gv-radius-xs);
   background: var(--gv-color-primary);
   color: var(--gv-color-on-primary);
-  font: var(--gv-type-label-small);
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .gallery-card__quick-tags {
@@ -704,8 +727,10 @@ onBeforeUnmount(clearPress);
 
 .gallery-card__actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
 
 .gallery-card__actions:empty {

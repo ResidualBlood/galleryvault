@@ -25,6 +25,7 @@
     "kpiFoldersUnit": "folders",
     "kpiRunning": "Checking",
     "kpiIdle": "Active",
+    "kpiDisabled": "Off",
     "kpiSync": "Local / Cloud sync",
     "kpiBooksUnit": "galleries",
     "kpiMissing": "Cloud missing",

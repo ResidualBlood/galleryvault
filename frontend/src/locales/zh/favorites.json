@@ -25,6 +25,7 @@
     "kpiFoldersUnit": "个收藏夹",
     "kpiRunning": "检查中",
     "kpiIdle": "运行中",
+    "kpiDisabled": "未启用",
     "kpiSync": "本地 / 云端同步",
     "kpiBooksUnit": "本",
     "kpiMissing": "云端缺失待补",

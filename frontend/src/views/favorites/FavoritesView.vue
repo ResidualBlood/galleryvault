@@ -27,6 +27,7 @@ import {
   type FavoriteCheckStatus,
 } from "@/api/favorites";
 import {
+  canRepresentInUnit,
   convertMinutesToUnit,
   intervalToMinutes,
   MIN_POLL_INTERVAL_MINUTES,
@@ -50,6 +51,7 @@ interface EditableFolder {
   poll_interval_minutes: number;
   interval_value: number;
   interval_unit: IntervalUnit;
+  interval_input: string;
 }
 
 interface BaselineEntry {
@@ -84,11 +86,21 @@ const modeOptions = computed(() => [
   { value: "force", label: t("legacy.favModeForce") },
 ]);
 
-const unitOptions = computed(() => [
-  { value: "minutes", label: t("favorites.page.minutesUnit") },
-  { value: "hours", label: t("favorites.page.hoursUnit") },
-  { value: "days", label: t("favorites.page.daysUnit") },
-]);
+function unitOptionsFor(folder: EditableFolder) {
+  return [
+    { value: "minutes", label: t("favorites.page.minutesUnit"), disabled: false },
+    {
+      value: "hours",
+      label: t("favorites.page.hoursUnit"),
+      disabled: !canRepresentInUnit(folder.poll_interval_minutes, "hours"),
+    },
+    {
+      value: "days",
+      label: t("favorites.page.daysUnit"),
+      disabled: !canRepresentInUnit(folder.poll_interval_minutes, "days"),
+    },
+  ];
+}
 
 function formatNumber(n: number): string {
   return new Intl.NumberFormat(locale.value === "zh" ? "zh-CN" : "en-US").format(n);
@@ -109,6 +121,7 @@ function toEditable(item: FavoriteCategory): EditableFolder {
     poll_interval_minutes: minutes,
     interval_value: parts.value,
     interval_unit: parts.unit,
+    interval_input: String(parts.value),
   };
 }
 
@@ -181,20 +194,45 @@ function dotStyle(favcat: number): Record<string, string> {
 }
 
 function onIntervalValue(folder: EditableFolder, raw: string): void {
+  folder.interval_input = raw;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return;
-  folder.interval_value = parsed;
-  folder.poll_interval_minutes = intervalToMinutes(parsed, folder.interval_unit);
+  const minutes = intervalToMinutes(parsed, folder.interval_unit);
+  folder.poll_interval_minutes = minutes;
+  folder.interval_value =
+    folder.interval_unit === "minutes"
+      ? minutes
+      : Math.max(1, Math.trunc(parsed));
+}
+
+function onIntervalBlur(folder: EditableFolder): void {
+  const parsed = Number.parseInt(folder.interval_input, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    // Empty or invalid input snaps cleanly back to the active effective value.
+    folder.interval_input = String(folder.interval_value);
+    return;
+  }
+  const minutes = intervalToMinutes(parsed, folder.interval_unit);
+  folder.poll_interval_minutes = minutes;
+  const normalizedValue =
+    folder.interval_unit === "days"
+      ? minutes / 1440
+      : folder.interval_unit === "hours"
+        ? minutes / 60
+        : minutes;
+  folder.interval_value = normalizedValue;
+  folder.interval_input = String(normalizedValue);
 }
 
 function onIntervalUnit(folder: EditableFolder, nextUnit: string): void {
   const unit = (
     nextUnit === "days" || nextUnit === "hours" || nextUnit === "minutes" ? nextUnit : "minutes"
   ) as IntervalUnit;
-  folder.interval_unit = unit;
   const converted = convertMinutesToUnit(folder.poll_interval_minutes, unit);
+  if (converted === null) return;
+  folder.interval_unit = unit;
   folder.interval_value = converted;
-  folder.poll_interval_minutes = intervalToMinutes(converted, unit);
+  folder.interval_input = String(converted);
 }
 
 function undoChanges(): void {
@@ -207,6 +245,7 @@ function undoChanges(): void {
     const parts = splitIntervalMinutes(base.poll_interval_minutes);
     row.interval_value = parts.value;
     row.interval_unit = parts.unit;
+    row.interval_input = String(parts.value);
   }
 }
 
@@ -300,6 +339,7 @@ async function save(): Promise<void> {
   saving.value = true;
   try {
     const payload = folders.value.map((folder) => {
+      onIntervalBlur(folder);
       const minutes = Math.max(
         MIN_POLL_INTERVAL_MINUTES,
         Math.trunc(folder.poll_interval_minutes) || 720,
@@ -313,7 +353,16 @@ async function save(): Promise<void> {
       };
     });
     await saveFavoriteMonitorSettings(payload);
-    captureBaseline(folders.value);
+    // Snapshot the exact saved payload (not post-await mutable state) to avoid races.
+    const nextBaseline = new Map<number, BaselineEntry>();
+    for (const entry of payload) {
+      nextBaseline.set(entry.favcat, {
+        enabled: entry.enabled,
+        mode: entry.mode,
+        poll_interval_minutes: entry.poll_interval_minutes,
+      });
+    }
+    baseline.value = nextBaseline;
     ui.success(t("legacy.saveOk"));
   } catch (error) {
     ui.error(
@@ -432,9 +481,19 @@ onBeforeUnmount(stopPolling);
           <span class="fav-kpi__label">{{ t("favorites.page.kpiEnabled") }}</span>
           <span
             class="fav-kpi__pill"
-            :class="{ 'fav-kpi__pill--active': anyChecking }"
+            :class="{
+              'fav-kpi__pill--active': anyChecking,
+              'fav-kpi__pill--off': !anyChecking && enabledCount === 0,
+            }"
+            data-testid="fav-kpi-status"
           >
-            {{ anyChecking ? t("favorites.page.kpiRunning") : t("favorites.page.kpiIdle") }}
+            {{
+              anyChecking
+                ? t("favorites.page.kpiRunning")
+                : enabledCount > 0
+                  ? t("favorites.page.kpiIdle")
+                  : t("favorites.page.kpiDisabled")
+            }}
           </span>
         </div>
         <div class="fav-kpi__value">
@@ -609,6 +668,7 @@ onBeforeUnmount(stopPolling);
         <div class="favcats__cell favcats__cell--switch" role="cell">
           <Switch
             :model-value="folder.enabled"
+            :disabled="saving"
             :label="`${folderTitle(folder)} ${t('legacy.enabled')}`"
             data-testid="favcat-enabled"
             @update:model-value="folder.enabled = $event"
@@ -619,6 +679,7 @@ onBeforeUnmount(stopPolling);
           <Select
             :model-value="folder.mode"
             size="sm"
+            :disabled="saving"
             :options="modeOptions"
             :aria-label="`${folderTitle(folder)} ${t('legacy.mode')}`"
             data-testid="favcat-mode"
@@ -631,23 +692,27 @@ onBeforeUnmount(stopPolling);
           role="cell"
           data-testid="favcat-interval"
           :title="t('favorites.page.minIntervalBadge')"
+          @focusout="onIntervalBlur(folder)"
         >
           <Input
             class="favcats__interval-val"
-            :model-value="String(folder.interval_value)"
+            :model-value="folder.interval_input"
             size="sm"
             type="number"
+            :disabled="saving"
             :aria-label="`${folderTitle(folder)} ${t('favorites.page.interval')}`"
             :min="folder.interval_unit === 'minutes' ? MIN_POLL_INTERVAL_MINUTES : 1"
             :step="1"
             data-testid="favcat-interval-value"
             @update:model-value="onIntervalValue(folder, $event)"
+            @change="onIntervalBlur(folder)"
           />
           <Select
             class="favcats__interval-unit"
             :model-value="folder.interval_unit"
             size="sm"
-            :options="unitOptions"
+            :disabled="saving"
+            :options="unitOptionsFor(folder)"
             :aria-label="`${folderTitle(folder)} ${t('favorites.page.intervalUnitLabel')}`"
             data-testid="favcat-interval-unit"
             @update:model-value="onIntervalUnit(folder, $event)"
@@ -783,6 +848,11 @@ onBeforeUnmount(stopPolling);
 .fav-kpi__pill--active {
   background: var(--gv-color-primary-container);
   color: var(--gv-color-on-primary-container);
+}
+
+.fav-kpi__pill--off {
+  background: var(--gv-color-surface-variant);
+  color: var(--gv-color-on-surface-variant);
 }
 
 .fav-kpi__pct {
@@ -1133,7 +1203,7 @@ onBeforeUnmount(stopPolling);
   font: var(--gv-type-body-small);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1240px) {
   .favcats__kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

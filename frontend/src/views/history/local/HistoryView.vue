@@ -106,7 +106,8 @@ const mappedItems = computed<GalleryItem[]>(() =>
       uploader: null,
       posted_at: entry.last_read_at,
       file_size: null,
-      reading_progress: totalPages > 0 ? Math.min(current, totalPages - 1) : 0,
+      reading_progress: totalPages > 0 ? Math.min(Math.max(0, current), totalPages - 1) : 0,
+      has_reading_progress: totalPages > 0 && current >= 0,
     };
   }),
 );
