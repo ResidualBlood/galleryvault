@@ -2,14 +2,14 @@
 /**
  * Gallery card for the three collection views.
  *
- * `variant="grid"` renders the fixed 3:4 cover card: four independent corners
- * (selection / category / pages / actions) that never overlap, the two-line
- * title and one meta line that keeps size + date visible (audit BR-07). Tags
- * are not inline; they appear in a floating panel on hover / keyboard focus
- * and in a bottom sheet on touch long-press (BR-08, PLAN §P6).
+ * `variant="grid"` renders the 3:4 cover card with adaptive column widths
+ * (`GRID_MIN_CARD_WIDTH`): EH fixed category color badge, exceptional hot-tier
+ * badge only (never cold-tier spam), bottom non-overlapping pages badge +
+ * lightweight frosted quick-action bar (Read, Tag filter sheet, and caller
+ * actions slot), two-line title, and clean meta line.
  *
- * `variant="list"` delegates to GalleryListRow so the legacy list callers keep
- * working while sharing the new row design.
+ * Props and slots stay 100% compatible with SeriesMemberCard.vue and all other
+ * collection callers.
  */
 import { computed, onBeforeUnmount, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -23,6 +23,7 @@ import TagMenu from "@/components/tags/TagMenu.vue";
 import { type TagLike, type TagMenuEvent } from "@/components/tags/tag-utils";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import Icon from "@/components/icons/Icon.vue";
+import IconButton from "@/components/ui/IconButton.vue";
 import Sheet from "@/components/ui/Sheet.vue";
 import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
 import type { GalleryItem } from "@/api/library";
@@ -122,6 +123,14 @@ const topBadges = computed<GalleryBadge[]>(() =>
   props.badges && props.badges.length ? props.badges : [categoryBadge.value],
 );
 
+/** Only mark the exceptional hot tier; never spam a "cold" badge on every card. */
+const isHotTier = computed(
+  () =>
+    !props.badges?.length &&
+    props.source === "local" &&
+    props.item.storage_tier === "hot",
+);
+
 const coverSrc = computed(() => {
   const value = props.item.cover_url?.trim() ?? "";
   if (!value) return "";
@@ -143,6 +152,12 @@ const progress = computed(() => {
     total: props.item.page_count,
     percent: progressPercent(current, props.item.page_count),
   };
+});
+
+const readerPageIndex = computed(() => {
+  const raw = props.item.reading_progress ?? 0;
+  if (raw <= 0 || props.item.page_count <= 0) return 0;
+  return Math.min(raw, Math.max(0, props.item.page_count - 1));
 });
 
 const pagesBadge = computed(() => {
@@ -172,6 +187,13 @@ const detailTo = computed(() => {
   return { name: "gallery", params: { id: props.item.id } };
 });
 
+const canQuickRead = computed(() => props.source === "local" && props.item.id > 0);
+
+const readerTo = computed(() => ({
+  name: "reader",
+  params: { id: props.item.id, page: readerPageIndex.value },
+}));
+
 const ariaLabel = computed(
   () => `${props.item.title} (${categoryLabel.value}, ${props.item.page_count}P)`,
 );
@@ -183,32 +205,25 @@ const tagNavigation = useTagNavigation(tagSource.value);
 
 /* ------------------------------------------------------------ interactions */
 
-const hovered = ref(false);
-const focusWithin = ref(false);
 const sheetOpen = ref(false);
 const menu = ref<TagMenuEvent | null>(null);
 const suppressClick = ref(false);
-
-const tagsOpen = computed(
-  () => props.variant === "grid" && hasTags.value && (hovered.value || focusWithin.value),
-);
-
-function onFocusOut(event: FocusEvent): void {
-  const next = event.relatedTarget;
-  const root = event.currentTarget as HTMLElement | null;
-  if (next instanceof Node && root?.contains(next)) return;
-  focusWithin.value = false;
-}
 
 function onSelect(next: boolean): void {
   emit("select", props.item.id, next);
 }
 
+function openTagSheet(): void {
+  sheetOpen.value = true;
+}
+
 function onTagSelect(tag: TagLike): void {
+  sheetOpen.value = false;
   void tagNavigation.navigate(tag);
 }
 
 function onTagExclude(tag: TagLike): void {
+  sheetOpen.value = false;
   void tagNavigation.navigate(tag, { exclude: true });
 }
 
@@ -294,10 +309,6 @@ onBeforeUnmount(clearPress);
     ]"
     data-testid="gallery-card"
     :data-id="item.id"
-    @mouseenter="hovered = true"
-    @mouseleave="hovered = false"
-    @focusin="focusWithin = true"
-    @focusout="onFocusOut"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="clearPress"
@@ -326,19 +337,23 @@ onBeforeUnmount(clearPress);
 
       <div
         class="gallery-card__corner gallery-card__corner--start"
-        :class="{ 'gallery-card__corner--select': selectable || $slots.selection }"
         :data-corner="selectable || $slots.selection ? 'select' : 'status'"
       >
-        <slot v-if="selectable || $slots.selection" name="selection" :item="item">
-          <Checkbox
-            :model-value="selected"
-            :aria-label="`${t('collection.table.select')} ${item.title}`"
-            @update:model-value="onSelect"
-          />
-        </slot>
+        <div
+          v-if="selectable || $slots.selection"
+          class="gallery-card__select-wrap"
+        >
+          <slot name="selection" :item="item">
+            <Checkbox
+              :model-value="selected"
+              :aria-label="`${t('collection.table.select')} ${item.title}`"
+              @update:model-value="onSelect"
+            />
+          </slot>
+        </div>
         <span
-          v-else
           class="gallery-card__status"
+          :class="{ 'gallery-card__status--rest': selectable || Boolean($slots.selection) }"
           :title="progress ? t('collection.status.read') : t('collection.status.unread')"
           :aria-label="progress ? t('collection.status.read') : t('collection.status.unread')"
           data-testid="card-read-state"
@@ -354,38 +369,54 @@ onBeforeUnmount(clearPress);
         </span>
       </div>
 
-      <BadgeStrip
-        class="gallery-card__corner gallery-card__corner--end"
-        data-corner="category"
-        :badges="topBadges"
-        align="end"
-      />
-
-      <span v-if="pagesBadge" class="gallery-card__pages" data-corner="pages">
-        {{ pagesBadge }}
-      </span>
-
-      <div v-if="$slots.actions" class="gallery-card__actions" data-corner="actions">
-        <slot name="actions" :item="item" />
+      <div class="gallery-card__corner gallery-card__corner--end" data-corner="category">
+        <span
+          v-if="isHotTier"
+          class="gallery-card__hot"
+          data-testid="card-hot-badge"
+        >
+          {{ t("collection.grid.hotBadge") }}
+        </span>
+        <BadgeStrip
+          :badges="topBadges"
+          align="end"
+        />
       </div>
 
-      <div
-        v-if="tagsOpen"
-        class="gallery-card__tag-overlay"
-        :aria-label="t('collection.tags.overlayLabel')"
-        data-testid="card-tag-overlay"
-      >
-        <TagList
-          :tags="tags"
-          :tag-count="tagCount"
-          :max="6"
-          :size="24"
-          :source="source"
-          layout="wrap"
-          @select="onTagSelect"
-          @exclude="onTagExclude"
-          @menu="onTagMenu"
-        />
+      <div class="gallery-card__cover-foot">
+        <span v-if="pagesBadge" class="gallery-card__pages" data-corner="pages">
+          {{ pagesBadge }}
+        </span>
+
+        <div
+          v-if="canQuickRead || hasTags || $slots.actions"
+          class="gallery-card__quickbar"
+          data-testid="card-quickbar"
+        >
+          <RouterLink
+            v-if="canQuickRead"
+            class="gallery-card__quick-read"
+            :to="readerTo"
+            :aria-label="`${t('collection.grid.readNow')} ${item.title}`"
+            data-testid="card-quick-read"
+            @click.stop
+          >
+            <Icon name="play" size="sm" aria-hidden="true" />
+            <span>{{ t("collection.grid.readNow") }}</span>
+          </RouterLink>
+          <IconButton
+            v-if="hasTags"
+            class="gallery-card__quick-tags"
+            name="tags"
+            size="sm"
+            :label="t('collection.grid.openTags')"
+            data-testid="card-tags-trigger"
+            @click.stop="openTagSheet"
+          />
+          <div v-if="$slots.actions" class="gallery-card__actions" data-corner="actions">
+            <slot name="actions" :item="item" />
+          </div>
+        </div>
       </div>
 
       <div v-if="progress" class="gallery-card__progress" aria-hidden="true">
@@ -400,11 +431,10 @@ onBeforeUnmount(clearPress);
           {{ uploader || t("collection.list.empty") }}
         </span>
         <span class="gallery-card__meta-facts">
-          <span class="gallery-card__meta-size">
-            {{ sizeText || t("collection.list.empty") }}
-          </span>
-          <span class="gallery-card__meta-date">
-            {{ dateText || t("collection.list.empty") }}
+          <span v-if="sizeText" class="gallery-card__meta-size">{{ sizeText }}</span>
+          <span v-if="dateText" class="gallery-card__meta-date">{{ dateText }}</span>
+          <span v-if="!sizeText && !dateText" class="gallery-card__meta-date">
+            {{ t("collection.list.empty") }}
           </span>
         </span>
       </p>
@@ -459,10 +489,12 @@ onBeforeUnmount(clearPress);
   box-shadow: var(--gv-elev-1);
   transition:
     box-shadow var(--gv-motion-duration-short) var(--gv-motion-ease-standard),
-    background-color var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
+    background-color var(--gv-motion-duration-short) var(--gv-motion-ease-standard),
+    border-color var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
 }
 
 .gallery-card:hover {
+  border-color: var(--gv-color-outline);
   background: var(--gv-color-surface-container-high);
   box-shadow: var(--gv-elev-2);
 }
@@ -473,7 +505,7 @@ onBeforeUnmount(clearPress);
 }
 
 /* Full-card link overlay: interactive corners sit above it with their own
-   pointer-events, so a tag / checkbox click never opens the detail page. */
+   pointer-events, so a tag / checkbox / action click never opens the detail page. */
 .gallery-card__link {
   position: absolute;
   inset: 0;
@@ -499,6 +531,11 @@ onBeforeUnmount(clearPress);
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform var(--gv-motion-duration-medium) var(--gv-motion-ease-standard);
+}
+
+.gallery-card:hover .gallery-card__image {
+  transform: scale(1.02);
 }
 
 .gallery-card__placeholder {
@@ -516,106 +553,166 @@ onBeforeUnmount(clearPress);
 
 .gallery-card__corner {
   position: absolute;
-  top: var(--gv-space-1);
+  top: var(--gv-space-2);
   z-index: 3;
   display: flex;
   align-items: center;
-  max-width: calc(100% - var(--gv-space-6) - var(--gv-space-2));
+  gap: var(--gv-space-1);
+  max-width: calc(100% - var(--gv-space-4));
   pointer-events: auto;
 }
 
 .gallery-card__corner--start {
-  left: var(--gv-space-1);
+  left: var(--gv-space-2);
 }
 
-/* The selection checkbox only appears in selection mode / hover / a selected
-   card; the read-state dot stays visible at rest (DESIGN C02). */
-.gallery-card__corner--select {
+.gallery-card__corner--end {
+  right: var(--gv-space-2);
+  pointer-events: none;
+}
+
+.gallery-card__select-wrap {
   opacity: 0;
   transition: opacity var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
 }
 
-.gallery-card:hover .gallery-card__corner--select,
-.gallery-card:focus-within .gallery-card__corner--select,
-.gallery-card--selected .gallery-card__corner--select {
+.gallery-card:hover .gallery-card__select-wrap,
+.gallery-card:focus-within .gallery-card__select-wrap,
+.gallery-card--selected .gallery-card__select-wrap {
   opacity: 1;
-}
-
-.gallery-card__corner--end {
-  right: var(--gv-space-1);
-}
-
-.gallery-card__corner--end :deep(.badge-strip) {
-  pointer-events: none;
 }
 
 .gallery-card__status {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--gv-radius-full);
-  background: color-mix(in srgb, var(--gv-color-surface) 78%, transparent);
-  color: var(--gv-color-on-surface-variant);
+  background: color-mix(in srgb, var(--gv-color-scrim) 72%, transparent);
+  color: var(--gv-color-reader-on-surface);
+  pointer-events: none;
+}
+
+/* On selectable cards, the read dot yields to the checkbox on hover/selection. */
+.gallery-card__status--rest {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transition: opacity var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
+}
+
+.gallery-card:hover .gallery-card__status--rest,
+.gallery-card:focus-within .gallery-card__status--rest,
+.gallery-card--selected .gallery-card__status--rest {
+  opacity: 0;
 }
 
 .gallery-card__status-dot {
   display: block;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--gv-radius-full);
   background: var(--gv-color-primary);
 }
 
-.gallery-card__pages {
-  position: absolute;
-  bottom: var(--gv-space-1);
-  left: var(--gv-space-1);
-  z-index: 3;
+.gallery-card__hot {
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 var(--gv-space-2);
+  border: 1px solid color-mix(in srgb, var(--gv-color-primary) 55%, transparent);
   border-radius: var(--gv-radius-xs);
-  background: color-mix(in srgb, var(--gv-color-surface) 78%, transparent);
-  color: var(--gv-color-on-surface);
+  background: color-mix(in srgb, var(--gv-color-scrim) 76%, transparent);
+  color: var(--gv-color-reader-on-surface);
   font: var(--gv-type-label-small);
+  backdrop-filter: blur(6px);
   white-space: nowrap;
 }
 
-.gallery-card__actions {
+/* ----------------------------------------------------------- cover footer */
+
+.gallery-card__cover-foot {
   position: absolute;
-  right: var(--gv-space-1);
-  bottom: var(--gv-space-1);
+  right: var(--gv-space-2);
+  bottom: var(--gv-space-2);
+  left: var(--gv-space-2);
   z-index: 3;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--gv-space-1);
+  pointer-events: none;
+}
+
+.gallery-card__pages {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--gv-space-2);
+  border-radius: var(--gv-radius-xs);
+  background: color-mix(in srgb, var(--gv-color-scrim) 74%, transparent);
+  color: var(--gv-color-reader-on-surface);
+  font: var(--gv-type-label-small);
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+
+.gallery-card__quickbar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--gv-color-reader-on-surface) 16%, transparent);
+  border-radius: var(--gv-radius-sm);
+  background: color-mix(in srgb, var(--gv-color-scrim) 76%, transparent);
+  color: var(--gv-color-reader-on-surface);
+  backdrop-filter: blur(8px);
+  opacity: 0;
   pointer-events: auto;
+  transition: opacity var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
+}
+
+.gallery-card:hover .gallery-card__quickbar,
+.gallery-card:focus-within .gallery-card__quickbar {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .gallery-card__quickbar {
+    opacity: 1;
+  }
+}
+
+.gallery-card__quick-read {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-1);
+  height: 26px;
+  padding: 0 var(--gv-space-2);
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-primary);
+  color: var(--gv-color-on-primary);
+  font: var(--gv-type-label-small);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.gallery-card__quick-tags {
+  color: var(--gv-color-reader-on-surface);
+}
+
+.gallery-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .gallery-card__actions:empty {
   display: none;
-}
-
-.gallery-card__tag-overlay {
-  position: absolute;
-  top: calc(var(--gv-space-5) + var(--gv-space-2));
-  right: var(--gv-space-1);
-  left: var(--gv-space-1);
-  z-index: 2;
-  max-height: calc(100% - var(--gv-space-6) - var(--gv-space-2));
-  padding: var(--gv-space-2);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  border: 1px solid var(--gv-color-outline-variant);
-  border-radius: var(--gv-radius-sm);
-  background: color-mix(in srgb, var(--gv-color-surface-container-high) 96%, transparent);
-  box-shadow: var(--gv-elev-2);
-  pointer-events: auto;
 }
 
 .gallery-card__progress {
@@ -624,8 +721,8 @@ onBeforeUnmount(clearPress);
   bottom: 0;
   left: 0;
   z-index: 2;
-  height: var(--gv-space-1);
-  background: var(--gv-color-outline-variant);
+  height: 3px;
+  background: color-mix(in srgb, var(--gv-color-scrim) 55%, transparent);
 }
 
 .gallery-card__progress-fill {
@@ -641,7 +738,7 @@ onBeforeUnmount(clearPress);
   flex: 1;
   flex-direction: column;
   gap: var(--gv-space-1);
-  padding: var(--gv-space-2);
+  padding: var(--gv-space-2) var(--gv-space-3) var(--gv-space-3);
   overflow: hidden;
   pointer-events: none;
 }
@@ -659,15 +756,17 @@ onBeforeUnmount(clearPress);
   overflow-wrap: anywhere;
 }
 
-/* BR-07: the author truncates, the size + date never do. */
+/* BR-07: the author truncates, the size + date stay readable. */
 .gallery-card__meta {
   display: flex;
   align-items: center;
-  gap: var(--gv-space-1);
+  justify-content: space-between;
+  gap: var(--gv-space-2);
   min-width: 0;
   margin: 0;
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -686,15 +785,22 @@ onBeforeUnmount(clearPress);
   color: var(--gv-color-on-surface-variant);
 }
 
-.gallery-card__meta-size::after {
+.gallery-card__meta-size + .gallery-card__meta-date::before {
   content: "·";
-  margin-inline-start: var(--gv-space-1);
+  margin-inline-end: var(--gv-space-1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .gallery-card,
-  .gallery-card__corner--start {
+  .gallery-card__image,
+  .gallery-card__select-wrap,
+  .gallery-card__status--rest,
+  .gallery-card__quickbar {
     transition-duration: 1ms;
+  }
+
+  .gallery-card:hover .gallery-card__image {
+    transform: none;
   }
 }
 </style>

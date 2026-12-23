@@ -149,6 +149,50 @@ const CATEGORY_KEYS: Record<string, string> = {
   deleted: "catDeleted",
 };
 
+const QUICK_CATEGORIES: ReadonlyArray<{ value: string; key: string }> = [
+  { value: "", key: "all" },
+  { value: "doujinshi", key: "catDoujinshi" },
+  { value: "manga", key: "catManga" },
+  { value: "artistcg", key: "catArtistcg" },
+  { value: "gamecg", key: "catGamecg" },
+  { value: "western", key: "catWestern" },
+  { value: "non-h", key: "catNonH" },
+  { value: "image_set", key: "catImageSet" },
+  { value: "cosplay", key: "catCosplay" },
+  { value: "asianporn", key: "catAsianporn" },
+  { value: "misc", key: "catMisc" },
+];
+
+const QUICK_READ_STATUSES = [
+  { value: "unread", key: "readStatusUnread" },
+  { value: "reading", key: "readStatusReading" },
+  { value: "completed", key: "readStatusCompleted" },
+] as const;
+
+const QUICK_TIERS = [
+  { value: "hot", labelKey: "library.page.storageTierHot" },
+  { value: "cold", labelKey: "library.page.storageTierCold" },
+] as const;
+
+function quickCategoryLabel(item: { value: string; key: string }): string {
+  return item.value === "" ? t("library.home.allCategories") : t(`legacy.${item.key}`);
+}
+
+function toggleQuickCategory(category: string): void {
+  const next = filters.value.category === category ? "" : category;
+  pushFilters({ ...filters.value, category: next });
+}
+
+function toggleQuickReadStatus(status: string): void {
+  const next = filters.value.readStatus === status ? "" : status;
+  pushFilters({ ...filters.value, readStatus: next });
+}
+
+function toggleQuickTier(tier: "" | "hot" | "cold"): void {
+  const next = filters.value.storageTier === tier ? "" : tier;
+  pushFilters({ ...filters.value, storageTier: next });
+}
+
 function categoryLabel(value: string): string {
   return t(`legacy.${CATEGORY_KEYS[value] ?? "catMisc"}`);
 }
@@ -473,6 +517,52 @@ onBeforeUnmount(() => {
     </div>
 
     <div
+      class="library__quick-filters"
+      role="group"
+      :aria-label="t('library.page.quickFiltersLabel')"
+      data-testid="library-quick-filters"
+    >
+      <Button
+        v-for="cat in QUICK_CATEGORIES"
+        :key="cat.value || 'all'"
+        size="sm"
+        class="library__pill"
+        :variant="filters.category === cat.value ? 'filled' : 'outlined'"
+        :aria-pressed="filters.category === cat.value"
+        :data-quick-category="cat.value || 'all'"
+        @click="toggleQuickCategory(cat.value)"
+      >
+        {{ quickCategoryLabel(cat) }}
+      </Button>
+      <span class="library__pill-divider" aria-hidden="true" />
+      <Button
+        v-for="status in QUICK_READ_STATUSES"
+        :key="status.value"
+        size="sm"
+        class="library__pill"
+        :variant="filters.readStatus === status.value ? 'tonal' : 'outlined'"
+        :aria-pressed="filters.readStatus === status.value"
+        :data-quick-read="status.value"
+        @click="toggleQuickReadStatus(status.value)"
+      >
+        {{ t(`legacy.${status.key}`) }}
+      </Button>
+      <span class="library__pill-divider" aria-hidden="true" />
+      <Button
+        v-for="tier in QUICK_TIERS"
+        :key="tier.value"
+        size="sm"
+        class="library__pill"
+        :variant="filters.storageTier === tier.value ? 'tonal' : 'outlined'"
+        :aria-pressed="filters.storageTier === tier.value"
+        :data-quick-tier="tier.value"
+        @click="toggleQuickTier(tier.value)"
+      >
+        {{ t(tier.labelKey) }}
+      </Button>
+    </div>
+
+    <div
       v-if="chips.length"
       class="library__chips"
       data-testid="active-filters"
@@ -488,6 +578,15 @@ onBeforeUnmount(() => {
         data-testid="active-filter-chip"
         @click="removeCondition(chip.condition)"
       />
+      <Button
+        variant="text"
+        size="sm"
+        icon="close"
+        data-testid="library-quick-reset"
+        @click="clearAll"
+      >
+        {{ t("library.page.reset") }}
+      </Button>
     </div>
 
     <Sheet
@@ -656,6 +755,33 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--gv-space-2);
+}
+
+.library__quick-filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--gv-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.library__quick-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.library__pill {
+  flex: none;
+  white-space: nowrap;
+}
+
+.library__pill-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--gv-space-1);
+  background: var(--gv-color-outline-variant);
 }
 
 .library-card {

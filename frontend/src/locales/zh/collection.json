@@ -34,7 +34,9 @@
     "pages": "{count}P",
     "progress": "{current}/{total}P",
     "tagsLabel": "标签预览",
-    "readNow": "阅读"
+    "readNow": "阅读",
+    "hotBadge": "热库",
+    "openTags": "查看标签"
   },
   "list": {
     "pages": "{count}P",
