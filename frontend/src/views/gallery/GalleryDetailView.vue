@@ -352,6 +352,7 @@ onBeforeUnmount(() => {
           source="local"
           density="detail"
           :show-read="false"
+          :show-in-library-badge="false"
           :favorited="Boolean(gallery.favorite)"
           :favcat="gallery.favorite_category ?? null"
           :in-library="true"

@@ -40,6 +40,8 @@ const props = withDefaults(
     disabled?: boolean;
     /** Hosts that own their own read CTA (reader toolbar, detail rows) pass false. */
     showRead?: boolean;
+    /** Hosts that render an "in library" status badge in their header can hide the duplicate inline badge. */
+    showInLibraryBadge?: boolean;
   }>(),
   {
     title: "",
@@ -53,6 +55,7 @@ const props = withDefaults(
     downloadTotalPages: null,
     disabled: false,
     showRead: true,
+    showInLibraryBadge: true,
   },
 );
 
@@ -79,7 +82,9 @@ const downloadEntry = computed(() => downloads.get(props.gid));
 const downloadBadge = computed<{ label: string; tone: string } | null>(() => {
   const entry = downloadEntry.value;
   if (isInLibrary(entry)) {
-    return { label: t("actions.downloadInLibrary"), tone: "success" };
+    return props.showInLibraryBadge
+      ? { label: t("actions.downloadInLibrary"), tone: "success" }
+      : null;
   }
   if (entry.ingestStatus === "pending" && entry.status === "downloading") {
     return { label: t("actions.downloadIngesting"), tone: "primary" };

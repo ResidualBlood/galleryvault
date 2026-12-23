@@ -9,32 +9,30 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({
-          categories: [
-            {
-              favcat: 0,
-              name: "精选画集收藏夹",
-              cloud_count: 1372,
-              local_count: 1360,
-              cloud_size: 136 * 1024 * 1024 * 1024,
-              local_size: 134 * 1024 * 1024 * 1024,
-              enabled: true,
-              mode: "incremental",
-              poll_interval_minutes: 4320,
-            },
-            {
-              favcat: 1,
-              name: "长篇漫画合集",
-              cloud_count: 4246,
-              local_count: 4210,
-              cloud_size: 418 * 1024 * 1024 * 1024,
-              local_size: 412 * 1024 * 1024 * 1024,
-              enabled: true,
-              mode: "force",
-              poll_interval_minutes: 90,
-            },
-          ],
-        }),
+        body: JSON.stringify([
+          {
+            favcat: 0,
+            name: "精选画集收藏夹",
+            cloud_count: 1372,
+            local_count: 1360,
+            cloud_size: 136 * 1024 * 1024 * 1024,
+            local_size: 134 * 1024 * 1024 * 1024,
+            enabled: true,
+            mode: "incremental",
+            poll_interval_minutes: 4320,
+          },
+          {
+            favcat: 1,
+            name: "长篇漫画合集",
+            cloud_count: 4246,
+            local_count: 4210,
+            cloud_size: 418 * 1024 * 1024 * 1024,
+            local_size: 412 * 1024 * 1024 * 1024,
+            enabled: true,
+            mode: "force",
+            poll_interval_minutes: 90,
+          },
+        ]),
       }),
     );
     await page.route("**/api/favorites/check-status", (route) =>

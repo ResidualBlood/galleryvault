@@ -83,11 +83,14 @@ test("@polish-shell topbar and navigation use registry SVG icons", async ({ page
 
   // Topbar icon buttons keep the Material 3 icon-button visual: 40px on the
   // `lg` ladder step (DESIGN.md C12/C16), all on one height.
-  await expectControlHeights(topbar.locator("button"), 40);
+  const topbarIconButtons = topbar.locator("button:not([data-testid='random-button'])");
+  await expectControlHeights(topbarIconButtons, 40);
   // The touch target still reaches >=44: IconButton expands the hit area with a
   // pseudo-element instead of growing the box, and the expansion must not be
   // covered by the neighbouring button.
-  await expectHitTargets(topbar.locator("button"), 44);
+  await expectHitTargets(topbarIconButtons, 44);
+  // Desktop topbar random action button sits on the 36px `md` step alongside search.
+  await expectControlHeights(topbar.getByTestId("random-button"), 36);
 });
 
 test("@polish-shell brand renders once in sidebar and topbar has single search", async ({

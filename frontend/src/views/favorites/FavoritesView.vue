@@ -856,10 +856,10 @@ onBeforeUnmount(stopPolling);
 }
 
 /* Sized for 1280px viewport with 220px sidebar (1012px content width):
-   fixed columns = 716px + 72px gaps/pad = 788px -> >=224px left for name. */
+   fixed columns = 720px + 72px gaps/pad = 792px -> >=220px left for name. */
 .favcats__row {
   display: grid;
-  grid-template-columns: minmax(160px, 1.5fr) 136px 104px 60px 112px 168px 136px;
+  grid-template-columns: minmax(160px, 1.5fr) 136px 100px 56px 132px 168px 128px;
   align-items: center;
   gap: var(--gv-space-2);
   padding: var(--gv-space-2) var(--gv-space-3);

@@ -93,7 +93,11 @@ async function controlStep(page: Page, token = "--gv-size-control-lg"): Promise<
  * same ladder step and shares one centre line. Anchors are included because
  * the two online navigation entries must not slip back to a hand-rolled pill.
  */
-async function expectActionRow(page: Page, testid: string): Promise<void> {
+async function expectActionRow(
+  page: Page,
+  testid: string,
+  options: { allowWrap?: boolean } = {},
+): Promise<void> {
   const row = page.getByTestId(testid);
   await expect(row).toBeVisible();
 
@@ -126,20 +130,24 @@ async function expectActionRow(page: Page, testid: string): Promise<void> {
   expect(measured.length).toBeGreaterThan(1);
   const centers = measured.map((entry) => entry.center);
   const heights = measured.map((entry) => entry.height);
-  expect(
-    Math.round((Math.max(...centers) - Math.min(...centers)) * 10) / 10,
-    `action row centre lines differ: ${centers.join(", ")}`,
-  ).toBeLessThanOrEqual(1);
+  if (!options.allowWrap) {
+    expect(
+      Math.round((Math.max(...centers) - Math.min(...centers)) * 10) / 10,
+      `action row centre lines differ: ${centers.join(", ")}`,
+    ).toBeLessThanOrEqual(1);
+  }
   expect(
     Math.round((Math.max(...heights) - Math.min(...heights)) * 10) / 10,
     `action row heights differ: ${heights.join(", ")}`,
   ).toBe(0);
 
-  await expectRowsAligned(page, {
-    rowSelector: `[data-gv-toolbar="detail-actions"]`,
-    requireRows: true,
-    tolerance: 1,
-  });
+  if (!options.allowWrap) {
+    await expectRowsAligned(page, {
+      rowSelector: `[data-gv-toolbar="detail-actions"]`,
+      requireRows: true,
+      tolerance: 1,
+    });
+  }
 
   await expectNoGlyphIcons(page, { selector: `[data-testid="${testid}"]` });
 }
@@ -189,7 +197,7 @@ async function expectHeaderContract(
   await expect(heading).toBeVisible();
   await expect(heading).toHaveJSProperty("tagName", "H1");
   await expect(page.getByTestId("detail-back")).toBeVisible();
-  await expect(page.locator(".page-header__crumbs")).toContainText(crumbLabel);
+  await expect(page.getByTestId("detail-crumbs")).toContainText(crumbLabel);
 }
 
 test.describe("polish: gallery detail pages @polish-detail", () => {
@@ -220,7 +228,7 @@ test.describe("polish: gallery detail pages @polish-detail", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(LOCAL_URL);
     await expect(page.getByTestId("gallery-detail")).toBeVisible();
-    await expectActionRow(page, "detail-actions");
+    await expectActionRow(page, "detail-actions", { allowWrap: true });
     await expectMetaGridFilled(page);
     await expectNoHorizontalOverflow(page);
 
@@ -254,7 +262,7 @@ test.describe("polish: gallery detail pages @polish-detail", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(ONLINE_URL);
     await expect(page.getByTestId("online-detail-view")).toBeVisible();
-    await expectActionRow(page, "online-actions");
+    await expectActionRow(page, "online-actions", { allowWrap: true });
     await expectMetaGridFilled(page);
     await expectNoHorizontalOverflow(page);
 

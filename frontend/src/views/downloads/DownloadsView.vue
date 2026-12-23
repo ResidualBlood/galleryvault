@@ -888,7 +888,11 @@ onBeforeUnmount(() => {
     <!-- 52px single-line quick add bar; expands to multi-line TextArea on demand or multi-line paste -->
     <section class="downloads__add" :aria-label="t('legacy.dlAddTitle')" data-testid="downloads-add-bar">
       <form class="downloads__add-form" @submit.prevent="addDownloads(false)">
-        <div class="downloads__add-row" data-gv-toolbar="downloads-add-actions">
+        <div
+          class="downloads__add-row"
+          data-testid="downloads-add-actions"
+          data-gv-toolbar="downloads-add-actions"
+        >
           <div v-if="!batchOpen" class="downloads__single-input" @paste="onSinglePaste">
             <Input
               :model-value="urls"
@@ -1002,27 +1006,27 @@ onBeforeUnmount(() => {
       >
         <div class="kpi-card__head">
           <span class="kpi-card__label">{{ t("downloads.kpi.failed") }}</span>
-          <Button
-            v-if="failedCount > 0"
-            variant="text"
-            size="sm"
-            data-testid="kpi-failed-filter"
-            @click="setFilter('failed')"
-          >
-            {{ t("downloads.kpi.failedFilterHint") }}
-          </Button>
         </div>
         <div class="kpi-card__value" :class="{ 'kpi-card__value--error': failedCount > 0 }">
           {{ failedCount }}
         </div>
-        <p class="kpi-card__sub">
-          {{
-            counts.ingest_failed > 0
-              ? t("downloads.kpi.ingestFailedHint", { n: counts.ingest_failed })
-              : failedCount > 0
-                ? t("downloads.kpi.failedFilterHint")
-                : t("downloads.kpi.noneFailed")
-          }}
+        <div v-if="failedCount > 0" class="kpi-card__foot">
+          <Button
+            variant="text"
+            size="sm"
+            class="kpi-card__action"
+            data-testid="kpi-failed-filter"
+            @click="setFilter('failed')"
+          >
+            {{
+              counts.ingest_failed > 0
+                ? t("downloads.kpi.ingestFailedHint", { n: counts.ingest_failed })
+                : t("downloads.kpi.failedFilterHint")
+            }}
+          </Button>
+        </div>
+        <p v-else class="kpi-card__sub">
+          {{ t("downloads.kpi.noneFailed") }}
         </p>
       </article>
 
@@ -1610,6 +1614,18 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
+.kpi-card__foot {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.kpi-card__action {
+  height: auto;
+  min-height: 20px;
+  padding: 0;
+}
+
 /* --------------------------------------------------------------- filters */
 
 .downloads__filters {
@@ -1617,9 +1633,15 @@ onBeforeUnmount(() => {
 }
 
 .downloads__filter-scroll {
+  max-width: 100%;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.downloads__filter-scroll :deep(.segmented) {
+  width: max-content;
+  grid-auto-columns: max-content;
 }
 
 .downloads__filter-scroll::-webkit-scrollbar {
@@ -1855,6 +1877,14 @@ onBeforeUnmount(() => {
   .download-item {
     grid-template-columns: auto 44px minmax(0, 1fr);
     gap: var(--gv-space-2);
+  }
+
+  .download-item__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
   }
 
   .download-item__actions {

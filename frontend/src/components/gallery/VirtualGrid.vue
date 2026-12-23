@@ -214,7 +214,7 @@ watch(
     await nextTick();
     measure();
     const target = scrollTopForItem(anchorItem, rowHeight.value, columnCount.value, containerTop.value);
-    window.scrollTo(0, target);
+    window.scrollTo(0, Math.ceil(target));
     scrollY.value = window.scrollY;
   },
 );

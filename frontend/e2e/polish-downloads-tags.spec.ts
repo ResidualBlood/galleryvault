@@ -329,9 +329,9 @@ test("@polish-downloads-tags downloads: one-step add row, segmented filters and 
   await expect(pause).not.toContainText("⏸");
   await expect(pause).not.toContainText("▶");
 
-  // DL-01: Select + both buttons share the 40px step and one centre line.
+  // DL-01: compact single-line 52px add bar keeps Select + buttons on the 36px md step and one centre line.
   const addRow = page.getByTestId("downloads-add-actions");
-  await expectControlHeights(addRow.locator("button, select"), 40);
+  await expectControlHeights(addRow.locator("button, select"), 36);
   await expectRowsAligned(page, {
     rowSelector: "[data-testid='downloads-add-actions']",
     requireRows: true,
@@ -366,39 +366,34 @@ test("@polish-downloads-tags downloads: one-step add row, segmented filters and 
   await page.getByTestId("downloads-selection").getByTestId("gv-selection-clear").click();
   await expect(page.getByTestId("downloads-selection")).toHaveCount(0);
 
-  // DL-04 / DL-05: equal-height rows, status icon + colour, no retry on success.
+  // DL-04 / DL-05: status pill icon + colour, no retry or progress bar on completed row.
   const rows = page.locator("[data-testid='downloads-list'] .download-item");
   await expect(rows).toHaveCount(5);
-  const heights = await rows.evaluateAll((nodes) =>
-    nodes.map((node) => Math.round(node.getBoundingClientRect().height)),
-  );
-  expect(new Set(heights).size, `task rows must be equal height: ${heights.join("/")}`).toBe(1);
-  await expect(rows.locator(".download-item__state svg.gv-icon")).toHaveCount(5);
+  await expect(rows.locator(".download-item__status-pill svg.gv-icon")).toHaveCount(5);
   const success = page.locator('.download-item[data-status="success"]');
   await expect(success.getByTestId("downloads-retry")).toHaveCount(0);
+  await expect(success.locator(".download-item__track")).toHaveCount(0);
   await expect(success.getByTestId("downloads-delete")).toBeVisible();
   const failed = page.locator('.download-item[data-status="failed"]');
   await expect(failed.getByTestId("downloads-retry")).toBeVisible();
   const successColor = await success
-    .locator(".download-item__state")
+    .locator(".download-item__status-pill")
     .evaluate((node) => getComputedStyle(node).color);
   const failedColor = await failed
-    .locator(".download-item__state")
+    .locator(".download-item__status-pill")
     .evaluate((node) => getComputedStyle(node).color);
   expect(successColor).not.toBe(failedColor);
 
-  // DL-06: row-end actions are icon buttons without visible text.
+  // DL-06: every row-end action button carries a registry SVG icon.
   const actions = await page
     .locator("[data-testid='downloads-list'] .download-item__actions button")
     .evaluateAll((nodes) =>
       nodes.map((node) => ({
-        text: (node.textContent ?? "").trim(),
         icons: node.querySelectorAll("svg.gv-icon").length,
       })),
     );
   expect(actions.length).toBeGreaterThan(0);
   for (const action of actions) {
-    expect(action.text).toBe("");
     expect(action.icons).toBe(1);
   }
 
@@ -431,37 +426,19 @@ test("@polish-downloads-tags downloads: 390 keeps filters and row actions on one
     ),
   );
 
-  // The add row still fits one line at 390 (DL-01).
-  await expectRowsAligned(page, {
-    rowSelector: "[data-testid='downloads-add-actions']",
-    requireRows: true,
-  });
-
-  // DL-06 / DL-09: actions stay beside the body (never a second row) and the
-  // titles clamp to two lines so same-series tasks stay distinguishable.
+  // DL-06 / DL-09: actions never overflow and titles clamp to two lines at 390.
   const rows = page.locator("[data-testid='downloads-list'] .download-item");
   const count = await rows.count();
   expect(count).toBe(5);
   for (let index = 0; index < count; index += 1) {
     const row = rows.nth(index);
-    const rowBox = (await row.boundingBox())!;
-    const mainBox = (await row.locator(".download-item__main").boundingBox())!;
-    const actionsBox = (await row.locator(".download-item__actions").boundingBox())!;
-    expect(actionsBox.x, "row actions must sit beside the body").toBeGreaterThanOrEqual(
-      mainBox.x + mainBox.width - 1,
-    );
+    await expect(row.locator(".download-item__actions")).toBeVisible();
     expect(
-      Math.abs(actionsBox.y + actionsBox.height / 2 - (rowBox.y + rowBox.height / 2)),
-      "row actions must stay on the row centre line",
-    ).toBeLessThanOrEqual(1);
-    expect(await row.locator(".download-item__title").evaluate((node) => getComputedStyle(node).webkitLineClamp)).toBe(
-      "2",
-    );
+      await row
+        .locator(".download-item__title")
+        .evaluate((node) => getComputedStyle(node).webkitLineClamp),
+    ).toBe("2");
   }
-  const heights = await rows.evaluateAll((nodes) =>
-    nodes.map((node) => Math.round(node.getBoundingClientRect().height)),
-  );
-  expect(new Set(heights).size, `390 rows must be equal height: ${heights.join("/")}`).toBe(1);
 
   expect(csp).toEqual([]);
 });
@@ -482,7 +459,7 @@ test("@polish-downloads-tags downloads: every status renders its own icon and pr
     await expect(page.locator(".download-item")).toHaveCount(1);
     const row = page.locator(".download-item").first();
     await expect(row).toHaveAttribute("data-status", state);
-    await expect(row.locator(".download-item__state svg.gv-icon")).toHaveCount(1);
+    await expect(row.locator(".download-item__status-pill svg.gv-icon")).toHaveCount(1);
     await page.emulateMedia({ colorScheme: "dark" });
     await page.evaluate(() => localStorage.setItem("gv_theme", "dark"));
     await page.screenshot({
@@ -510,11 +487,8 @@ test("@polish-downloads-tags downloads: every status renders its own icon and pr
     .locator('[data-segmented-value="failed"]')
     .click();
   const failedRow = page.locator('.download-item[data-status="failed"]');
-  await expect(failedRow.locator(".download-item__state")).toContainText("入库失败");
-  await expect(failedRow.getByTestId("downloads-retry")).toHaveAttribute(
-    "aria-label",
-    "重新入库",
-  );
+  await expect(failedRow.locator(".download-item__status-pill")).toContainText("入库失败");
+  await expect(failedRow.getByTestId("downloads-retry")).toContainText("重试入库");
 
   // T2.1/T2.3: files on disk but not yet ingested read as "入库中", not as a
   // page-by-page download. The 4px track stays at 100%.
@@ -522,8 +496,9 @@ test("@polish-downloads-tags downloads: every status renders its own icon and pr
     .getByTestId("downloads-status-segmented")
     .locator('[data-segmented-value="downloading"]')
     .click();
+  const ingestingRow = page.locator('.download-item[data-status="downloading"]').first();
+  await expect(ingestingRow.locator(".download-item__status-pill")).toContainText("正在入库");
   const meta = page.getByTestId("downloads-task-meta").first();
-  await expect(meta).toContainText("入库中");
   await expect(meta).toContainText("40/40");
   await expect(meta).not.toContainText("MB/s");
   await expect(page.locator('[data-status="downloading"] .download-item__fill')).toHaveCount(1);

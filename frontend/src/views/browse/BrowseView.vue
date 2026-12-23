@@ -437,6 +437,14 @@ onBeforeUnmount(() => {
   gap: var(--gv-space-2);
 }
 
+.browse__latest > .browse__section-head {
+  position: sticky;
+  top: var(--gv-size-topbar);
+  z-index: 6;
+  padding-block: var(--gv-space-2);
+  background: var(--gv-color-bg);
+}
+
 .browse__section-title {
   display: flex;
   align-items: baseline;
