@@ -3,10 +3,23 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import (
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..models import (
+    DuplicateDecision,
+    DuplicateLink,
     FavoriteItem,
     Gallery,
     GalleryMetadata,
@@ -16,12 +29,18 @@ from ..models import (
     SeriesCloudItem,
     SeriesExclusion,
     SeriesItem,
+    SeriesItemRemoval,
+    SeriesTombstone,
     Tag,
 )
 from .base import BaseRepository, count_select
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+
+#: rows per multi-row insert (asyncpg allows 32767 bind parameters)
+_INSERT_CHUNK = 5000
 
 
 class SeriesRepository(BaseRepository[Series]):
@@ -42,7 +61,7 @@ class SeriesRepository(BaseRepository[Series]):
 
         item_rows = (
             await self.session.execute(
-                select(SeriesItem.series_id, Gallery, FavoriteItem.favcat)
+                select(SeriesItem.series_id, Gallery, FavoriteItem.favcat, SeriesItem.source)
                 .join(Gallery, Gallery.id == SeriesItem.gallery_id)
                 .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
                 .order_by(SeriesItem.series_id.desc(), Gallery.id.asc())
@@ -51,11 +70,12 @@ class SeriesRepository(BaseRepository[Series]):
 
         members_by_series: dict[int, list[Any]] = {}
         seen_local: set[tuple[int, int]] = set()
-        for sid, gallery, favcat in item_rows:
+        for sid, gallery, favcat, source in item_rows:
             if (sid, gallery.id) in seen_local:
                 continue
             seen_local.add((sid, gallery.id))
             gallery.favcat = favcat
+            gallery.series_source = source
             gallery.is_local = True
             members_by_series.setdefault(sid, []).append(gallery)
 
@@ -64,6 +84,7 @@ class SeriesRepository(BaseRepository[Series]):
                 select(
                     SeriesCloudItem.series_id,
                     SeriesCloudItem.gid,
+                    SeriesCloudItem.source,
                     FavoriteItem.favcat,
                     FavoriteItem.token,
                     FavoriteItem.title,
@@ -79,12 +100,14 @@ class SeriesRepository(BaseRepository[Series]):
             )
         ).all()
 
+        by_id = {s.id: s for s in series_rows}
         seen_cloud: set[tuple[int, int]] = set()
-        for sid, gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
+        for sid, gid, source, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
             if (sid, gid) in seen_cloud:
                 continue
             seen_cloud.add((sid, gid))
             c_item = {
+                "source": _cloud_source(by_id[sid], source),
                 "is_local": False,
                 "gallery_id": None,
                 "id": None,
@@ -154,7 +177,7 @@ class SeriesRepository(BaseRepository[Series]):
 
         paged_sids = [s.id for s in paged_series]
         local_stmt = (
-            select(SeriesItem.series_id, Gallery, FavoriteItem.favcat)
+            select(SeriesItem.series_id, Gallery, FavoriteItem.favcat, SeriesItem.source)
             .join(Gallery, Gallery.id == SeriesItem.gallery_id)
             .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
             .where(SeriesItem.series_id.in_(paged_sids))
@@ -168,11 +191,12 @@ class SeriesRepository(BaseRepository[Series]):
 
         members_by_series: dict[int, list[Any]] = {}
         seen_local_ids: set[tuple[int, int]] = set()
-        for sid, gallery, favcat in local_rows:
+        for sid, gallery, favcat, source in local_rows:
             if (sid, gallery.id) in seen_local_ids:
                 continue
             seen_local_ids.add((sid, gallery.id))
             gallery.favcat = favcat
+            gallery.series_source = source
             gallery.is_local = True
             members_by_series.setdefault(sid, []).append(gallery)
 
@@ -180,6 +204,7 @@ class SeriesRepository(BaseRepository[Series]):
             select(
                 SeriesCloudItem.series_id,
                 SeriesCloudItem.gid,
+                SeriesCloudItem.source,
                 FavoriteItem.favcat,
                 FavoriteItem.token,
                 FavoriteItem.title,
@@ -202,12 +227,14 @@ class SeriesRepository(BaseRepository[Series]):
         )
         cloud_rows = (await self.session.execute(cloud_stmt)).all()
 
+        by_id = {s.id: s for s in paged_series}
         seen_cloud_gids: set[tuple[int, int]] = set()
-        for sid, gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
+        for sid, gid, source, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
             if (sid, gid) in seen_cloud_gids:
                 continue
             seen_cloud_gids.add((sid, gid))
             c_item = {
+                "source": _cloud_source(by_id[sid], source),
                 "is_local": False,
                 "gallery_id": None,
                 "id": None,
@@ -242,7 +269,7 @@ class SeriesRepository(BaseRepository[Series]):
             return None
         local_rows = (
             await self.session.execute(
-                select(Gallery, FavoriteItem.favcat)
+                select(Gallery, FavoriteItem.favcat, SeriesItem.source)
                 .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
                 .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
                 .where(SeriesItem.series_id == series_id)
@@ -251,11 +278,12 @@ class SeriesRepository(BaseRepository[Series]):
         ).all()
         seen_local_ids = set()
         members: list[Any] = []
-        for gallery, favcat in local_rows:
+        for gallery, favcat, source in local_rows:
             if gallery.id in seen_local_ids:
                 continue
             seen_local_ids.add(gallery.id)
             gallery.favcat = favcat
+            gallery.series_source = source
             gallery.is_local = True
             members.append(gallery)
 
@@ -263,6 +291,7 @@ class SeriesRepository(BaseRepository[Series]):
             await self.session.execute(
                 select(
                     SeriesCloudItem.gid,
+                    SeriesCloudItem.source,
                     FavoriteItem.favcat,
                     FavoriteItem.token,
                     FavoriteItem.title,
@@ -279,11 +308,12 @@ class SeriesRepository(BaseRepository[Series]):
             )
         ).all()
         seen_cloud_gids = set()
-        for gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
+        for gid, source, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
             if gid in seen_cloud_gids:
                 continue
             seen_cloud_gids.add(gid)
             c_item = {
+                "source": _cloud_source(row, source),
                 "is_local": False,
                 "gallery_id": None,
                 "id": None,
@@ -354,6 +384,18 @@ class SeriesRepository(BaseRepository[Series]):
         await self.session.execute(
             delete(SeriesExclusion).where(SeriesExclusion.gallery_id.in_(valid_ids))
         )
+        await self._forget_removals(
+            series_id,
+            list(
+                (
+                    await self.session.scalars(
+                        select(Gallery.gid).where(
+                            Gallery.id.in_(valid_ids), Gallery.gid.is_not(None)
+                        )
+                    )
+                ).all()
+            ),
+        )
 
         # Upsert: if already in another series, move to this series
         rows = [
@@ -376,20 +418,114 @@ class SeriesRepository(BaseRepository[Series]):
         ids = [int(gid) for gid in gallery_ids if gid]
         if not ids:
             return 0
-        result = await self.session.execute(
-            delete(SeriesItem).where(
-                SeriesItem.series_id == series_id, SeriesItem.gallery_id.in_(ids)
+        removed = (
+            await self.session.scalars(
+                delete(SeriesItem)
+                .where(SeriesItem.series_id == series_id, SeriesItem.gallery_id.in_(ids))
+                .returning(SeriesItem.gallery_id)
+            )
+        ).all()
+        row = await self.get(series_id)
+        # A rebuild never touches a hand-made series, so only automatic ones
+        # need to remember what was taken out (docs/specs/dedup-series.md §8.7).
+        if removed and row is not None and row.match_key is not None:
+            await self.session.execute(
+                pg_insert(SeriesItemRemoval)
+                .from_select(
+                    ["series_id", "gid"],
+                    select(literal(series_id), Gallery.gid)
+                    .where(Gallery.id.in_(removed), Gallery.gid.is_not(None))
+                    .distinct(),
+                )
+                .on_conflict_do_nothing(index_elements=["series_id", "gid"])
+            )
+        await self.session.flush()
+        return len(removed)
+
+    async def _forget_removals(self, series_id: int, gids: list[int]) -> None:
+        """Adding something back lifts both kinds of removal record."""
+        if not gids:
+            return
+        for model in (SeriesItemRemoval, SeriesCloudExclusion):
+            await self.session.execute(
+                delete(model).where(model.series_id == series_id, model.gid.in_(gids))
+            )
+        # The same work listed as a cloud member would now show up twice.
+        await self.session.execute(
+            delete(SeriesCloudItem).where(
+                SeriesCloudItem.series_id == series_id,
+                SeriesCloudItem.gid.in_(
+                    select(Gallery.gid).where(
+                        Gallery.gid.in_(gids), Gallery.trashed.is_(False)
+                    )
+                ),
             )
         )
-        # Write to series_exclusions (manual removal should prevent rescan from re-adding)
-        excl_rows = [{"gallery_id": gid, "created_at": datetime.now(UTC)} for gid in ids]
-        await self.session.execute(
-            pg_insert(SeriesExclusion)
-            .values(excl_rows)
-            .on_conflict_do_nothing(index_elements=["gallery_id"])
+
+    async def get_removals(self) -> set[tuple[int, int]]:
+        """(series id, gid) the user took out, as a library or a cloud member."""
+        rows = (
+            await self.session.execute(
+                select(SeriesItemRemoval.series_id, SeriesItemRemoval.gid).union(
+                    select(SeriesCloudExclusion.series_id, SeriesCloudExclusion.gid)
+                )
+            )
+        ).all()
+        return {(series_id, gid) for series_id, gid in rows}
+
+    async def add_tombstone(self, series: Series) -> None:
+        """Remember a deleted automatic series; call before deleting the row."""
+        local = (
+            select(Gallery.gid)
+            .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
+            .where(SeriesItem.series_id == series.id, Gallery.gid.is_not(None))
+        )
+        cloud = select(SeriesCloudItem.gid).where(SeriesCloudItem.series_id == series.id)
+        gids = (await self.session.scalars(local.union(cloud))).all()
+        self.session.add(
+            SeriesTombstone(match_key=series.match_key, member_gids=sorted(gids))
         )
         await self.session.flush()
-        return int(result.rowcount or 0)
+
+    async def list_tombstones(self) -> list[SeriesTombstone]:
+        return list(
+            (
+                await self.session.scalars(
+                    select(SeriesTombstone).order_by(
+                        SeriesTombstone.deleted_at.desc(), SeriesTombstone.id.desc()
+                    )
+                )
+            ).all()
+        )
+
+    async def delete_tombstone(self, tombstone_id: int) -> bool:
+        result = await self.session.execute(
+            delete(SeriesTombstone).where(SeriesTombstone.id == tombstone_id)
+        )
+        return bool(result.rowcount)
+
+    async def get_version_pairs(self) -> list[tuple[int, int]]:
+        """gid pairs that are versions of each other, from the duplicate engine.
+
+        One-directional relations (``inside_gid``, byte containment),
+        unconfirmed ``review`` pairs and pairs the user judged distinct are
+        not versions of a work.
+        """
+        rows = (
+            await self.session.execute(
+                select(DuplicateLink.gid_a, DuplicateLink.gid_b).where(
+                    DuplicateLink.tier.in_(["deletable", "version"]),
+                    DuplicateLink.kind != "contained",
+                    DuplicateLink.inside_gid.is_(None),
+                    ~exists().where(
+                        DuplicateDecision.gid_a == DuplicateLink.gid_a,
+                        DuplicateDecision.gid_b == DuplicateLink.gid_b,
+                        DuplicateDecision.verdict == "distinct",
+                    ),
+                )
+            )
+        ).all()
+        return [(gid_a, gid_b) for gid_a, gid_b in rows]
 
     async def get_auto_series(self) -> list[Series]:
         return list(
@@ -402,35 +538,104 @@ class SeriesRepository(BaseRepository[Series]):
             ).all()
         )
 
-    async def get_auto_series_gids(self, series_ids: list[int]) -> dict[int, set[int]]:
+    async def get_auto_series_members(
+        self, series_ids: list[int]
+    ) -> dict[int, dict[int, str]]:
+        """series id -> {gallery id: source}."""
         if not series_ids:
             return {}
         rows = (
             await self.session.execute(
-                select(SeriesItem.series_id, SeriesItem.gallery_id).where(
+                select(SeriesItem.series_id, SeriesItem.gallery_id, SeriesItem.source).where(
                     SeriesItem.series_id.in_(series_ids)
                 )
             )
         ).all()
-        result: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            result.setdefault(sid, set()).add(gid)
+        result: dict[int, dict[int, str]] = {}
+        for sid, gallery_id, source in rows:
+            result.setdefault(sid, {})[gallery_id] = source
         return result
 
-    async def get_auto_series_cloud_gids(self, series_ids: list[int]) -> dict[int, set[int]]:
+    async def get_auto_series_cloud(
+        self, series_ids: list[int]
+    ) -> dict[int, dict[int, str]]:
+        """series id -> {gid: source} of the cloud members."""
         if not series_ids:
             return {}
         rows = (
             await self.session.execute(
-                select(SeriesCloudItem.series_id, SeriesCloudItem.gid).where(
-                    SeriesCloudItem.series_id.in_(series_ids)
-                )
+                select(
+                    SeriesCloudItem.series_id, SeriesCloudItem.gid, SeriesCloudItem.source
+                ).where(SeriesCloudItem.series_id.in_(series_ids))
             )
         ).all()
-        result: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            result.setdefault(sid, set()).add(gid)
+        result: dict[int, dict[int, str]] = {}
+        for sid, gid, source in rows:
+            result.setdefault(sid, {})[gid] = source
         return result
+
+    async def convert_downloaded_cloud_members(self) -> int:
+        """Turn hand-added cloud members that are now in the library into local ones.
+
+        Every member of a hand-made series counts as hand-added.  A gallery sits
+        in one series only, so a row that cannot be converted because another
+        series holds the gallery by hand is left as it is (§6.2).
+        """
+        rows = (
+            await self.session.execute(
+                select(
+                    SeriesCloudItem.series_id,
+                    SeriesCloudItem.gid,
+                    Gallery.id,
+                    SeriesItem.series_id,
+                    SeriesItem.source,
+                )
+                .join(Series, Series.id == SeriesCloudItem.series_id)
+                .join(
+                    Gallery,
+                    (Gallery.gid == SeriesCloudItem.gid)
+                    & Gallery.trashed.is_(False)
+                    & Gallery.expunged.is_not(True),
+                )
+                .outerjoin(SeriesItem, SeriesItem.gallery_id == Gallery.id)
+                .where(or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None)))
+                .order_by(SeriesCloudItem.gid, SeriesCloudItem.series_id, Gallery.id)
+            )
+        ).all()
+        galleries: dict[int, int] = {}
+        held: dict[int, set[int]] = {}
+        wanted: dict[int, set[int]] = {}
+        for series_id, gid, gallery_id, home, source in rows:
+            wanted.setdefault(gid, set()).add(series_id)
+            if source == "manual":
+                held.setdefault(gid, set()).add(home)
+            else:
+                galleries.setdefault(gid, gallery_id)
+        converted: list[dict[str, Any]] = []
+        done: list[tuple[int, int]] = []
+        for gid, series_ids in wanted.items():
+            homes = held.get(gid)
+            if not homes:
+                homes = {min(series_ids)}
+                converted.append(
+                    {"series_id": min(series_ids), "gallery_id": galleries[gid], "source": "manual"}
+                )
+            done.extend((series_id, gid) for series_id in sorted(series_ids & homes))
+        if converted:
+            stmt = pg_insert(SeriesItem).values(converted)
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["gallery_id"],
+                    set_={"series_id": stmt.excluded.series_id, "source": "manual"},
+                )
+            )
+        if done:
+            await self.session.execute(
+                delete(SeriesCloudItem).where(
+                    tuple_(SeriesCloudItem.series_id, SeriesCloudItem.gid).in_(done)
+                )
+            )
+        return len(converted)
 
     async def get_rebuild_candidate_galleries(self) -> list[Gallery]:
         """Fetch candidates for series rebuild: unassigned or in auto series,
@@ -465,33 +670,60 @@ class SeriesRepository(BaseRepository[Series]):
         )
         return list((await self.session.scalars(stmt)).all())
 
+    async def lock_for_rebuild(self) -> None:
+        """Make series edits wait until the rebuild commits; reads go on."""
+        await self.session.execute(
+            text("LOCK TABLE series, series_items, series_cloud_items IN SHARE ROW EXCLUSIVE MODE")
+        )
+
     async def clear_auto_series_items(self, series_ids: list[int]) -> None:
+        """Drop what a rebuild derives: keys, cloud items, non-manual members."""
         if not series_ids:
             return
         await self.session.execute(
-            delete(SeriesItem).where(SeriesItem.series_id.in_(series_ids))
-        )
-        await self.session.execute(
-            delete(SeriesCloudItem).where(SeriesCloudItem.series_id.in_(series_ids))
-        )
-        await self.session.flush()
-
-    async def add_cloud_items(self, series_id: int, gids: list[int]) -> int:
-        unique_gids = sorted({int(g) for g in gids if g})
-        if not unique_gids:
-            return 0
-        rows = [{"series_id": series_id, "gid": g} for g in unique_gids]
-        stmt = (
-            pg_insert(SeriesCloudItem)
-            .values(rows)
-            .on_conflict_do_update(
-                index_elements=["series_id", "gid"],
-                set_={"series_id": series_id},
+            delete(SeriesItem).where(
+                SeriesItem.series_id.in_(series_ids), SeriesItem.source != "manual"
             )
         )
-        await self.session.execute(stmt)
-        await self.session.flush()
-        return len(unique_gids)
+        await self.session.execute(
+            delete(SeriesCloudItem).where(
+                SeriesCloudItem.series_id.in_(series_ids), SeriesCloudItem.source != "manual"
+            )
+        )
+        await self.session.execute(
+            update(Series).where(Series.id.in_(series_ids)).values(match_key=None)
+        )
+
+    async def delete_series_many(self, series_ids: list[int]) -> None:
+        if series_ids:
+            await self.session.execute(delete(Series).where(Series.id.in_(series_ids)))
+
+    async def update_series(self, rows: list[dict[str, Any]]) -> None:
+        """Bulk update by primary key; rows without ``name`` keep their name."""
+        if rows:
+            # Grouped by column set so each set is one executemany.
+            await self.session.execute(update(Series), sorted(rows, key=len))
+
+    async def create_series_many(self, rows: list[dict[str, Any]]) -> dict[str, int]:
+        """Insert automatic series; returns match key -> id."""
+        if not rows:
+            return {}
+        result = await self.session.execute(
+            insert(Series).returning(Series.match_key, Series.id), rows
+        )
+        return {match_key: series_id for match_key, series_id in result.all()}
+
+    async def insert_items(self, rows: list[dict[str, Any]]) -> None:
+        for start in range(0, len(rows), _INSERT_CHUNK):
+            await self.session.execute(
+                insert(SeriesItem).values(rows[start : start + _INSERT_CHUNK])
+            )
+
+    async def insert_cloud_items(self, rows: list[dict[str, Any]]) -> None:
+        for start in range(0, len(rows), _INSERT_CHUNK):
+            await self.session.execute(
+                insert(SeriesCloudItem).values(rows[start : start + _INSERT_CHUNK])
+            )
 
     async def get_cloud_candidates(
         self, series_id: int, q: str | None = None, limit: int = 50
@@ -562,6 +794,7 @@ class SeriesRepository(BaseRepository[Series]):
         unique_gids = sorted({int(g) for g in gids if g and int(g) > 0})
         if not unique_gids:
             return {"added_local": 0, "added_cloud": 0, "skipped": 0}
+        await self._forget_removals(series_id, unique_gids)
 
         local_gallery_rows = (
             await self.session.execute(
@@ -579,12 +812,6 @@ class SeriesRepository(BaseRepository[Series]):
             await self.session.execute(
                 delete(SeriesExclusion).where(
                     SeriesExclusion.gallery_id.in_(local_gallery_ids)
-                )
-            )
-            await self.session.execute(
-                delete(SeriesCloudExclusion).where(
-                    SeriesCloudExclusion.series_id == series_id,
-                    SeriesCloudExclusion.gid.in_(local_gids),
                 )
             )
             rows = [
@@ -621,21 +848,16 @@ class SeriesRepository(BaseRepository[Series]):
             skipped = len(rem_gids) - len(valid_cloud_gids)
 
             if valid_cloud_gids:
-                await self.session.execute(
-                    delete(SeriesCloudExclusion).where(
-                        SeriesCloudExclusion.series_id == series_id,
-                        SeriesCloudExclusion.gid.in_(valid_cloud_gids),
-                    )
-                )
                 cloud_rows = [
-                    {"series_id": series_id, "gid": g} for g in valid_cloud_gids
+                    {"series_id": series_id, "gid": g, "source": "manual"}
+                    for g in valid_cloud_gids
                 ]
                 cloud_stmt = (
                     pg_insert(SeriesCloudItem)
                     .values(cloud_rows)
                     .on_conflict_do_update(
                         index_elements=["series_id", "gid"],
-                        set_={"series_id": series_id},
+                        set_={"source": "manual"},
                     )
                 )
                 await self.session.execute(cloud_stmt)
@@ -670,26 +892,6 @@ class SeriesRepository(BaseRepository[Series]):
         await self.session.flush()
         return int(res.rowcount or 0)
 
-    async def get_series_cloud_exclusions(self) -> dict[int, set[int]]:
-        rows = (
-            await self.session.execute(
-                select(SeriesCloudExclusion.series_id, SeriesCloudExclusion.gid)
-            )
-        ).all()
-        res: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            res.setdefault(sid, set()).add(gid)
-        return res
-
-    async def delete_cloud_items_for_local_galleries(self) -> int:
-        local_gids_subq = select(Gallery.gid).where(
-            Gallery.gid.is_not(None), Gallery.trashed.is_(False)
-        )
-        stmt = delete(SeriesCloudItem).where(SeriesCloudItem.gid.in_(local_gids_subq))
-        res = await self.session.execute(stmt)
-        await self.session.flush()
-        return int(res.rowcount or 0)
-
     async def get_rebuild_candidate_cloud_items(self) -> list[dict[str, Any]]:
         local_gids_subq = (
             select(Gallery.gid.label("gid"))
@@ -706,7 +908,16 @@ class SeriesRepository(BaseRepository[Series]):
             )
             .outerjoin(GalleryMetadata, GalleryMetadata.gid == FavoriteItem.gid)
             .outerjoin(local_gids_subq, local_gids_subq.c.gid == FavoriteItem.gid)
-            .where(local_gids_subq.c.gid.is_(None))
+            .where(
+                local_gids_subq.c.gid.is_(None),
+                # A hand-added cloud member belongs to that series alone (§6.2).
+                ~exists()
+                .where(
+                    SeriesCloudItem.gid == FavoriteItem.gid,
+                    SeriesCloudItem.series_id == Series.id,
+                    or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None)),
+                ),
+            )
             .order_by(FavoriteItem.gid.asc())
         )
         rows = (await self.session.execute(stmt)).all()
@@ -749,3 +960,8 @@ class SeriesRepository(BaseRepository[Series]):
             for gid, ns, name in rows:
                 result.setdefault(gid, []).append((ns, name))
         return result
+
+
+def _cloud_source(series: Series, source: str) -> str:
+    # In a hand-made series every member counts as added by hand (§6.2).
+    return "manual" if series.match_key is None else source

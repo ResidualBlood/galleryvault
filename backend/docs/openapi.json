@@ -5999,6 +5999,70 @@
         }
       }
     },
+    "/api/series/tombstones": {
+      "get": {
+        "summary": "List Series Tombstones",
+        "operationId": "list_series_tombstones_api_series_tombstones_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Series Tombstones Api Series Tombstones Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/series/tombstones/{tombstone_id}": {
+      "delete": {
+        "summary": "Delete Series Tombstone",
+        "operationId": "delete_series_tombstone_api_series_tombstones__tombstone_id__delete",
+        "parameters": [
+          {
+            "name": "tombstone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tombstone Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Series Tombstone Api Series Tombstones  Tombstone Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/series/{series_id}": {
       "patch": {
         "summary": "Rename Series",

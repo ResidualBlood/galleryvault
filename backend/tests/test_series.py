@@ -4,8 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import IntegrityError
+from test_series_plan import add_galleries, add_series, snapshot, throwaway_database
 
 from galleryvault.app.routers.series import (
     SeriesCloudItemsRequest,
@@ -21,7 +22,15 @@ from galleryvault.app.routers.series import (
     remove_series_items,
     rename_series,
 )
-from galleryvault.db.models import Gallery, Series, SeriesCloudExclusion, SeriesCloudItem
+from galleryvault.db.models import (
+    FavoriteItem,
+    Gallery,
+    GalleryTag,
+    Series,
+    SeriesCloudItem,
+    SeriesExclusion,
+    Tag,
+)
 from galleryvault.db.repositories.series import SeriesRepository
 from galleryvault.services.series import (
     GalleryFeatures,
@@ -279,311 +288,106 @@ class _FakeSession:
 
 
 @pytest.mark.asyncio
-async def test_series_repository_sql_statements() -> None:
-    session = _FakeSession()
-    repo = SeriesRepository(session)
+async def test_series_repository_statements_on_the_database() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(factory, {1: "One", 2: "Two"})
+        async with factory() as session, session.begin():
+            repo = SeriesRepository(session)
+            row = await repo.create("New Series", match_key="s::a::newseries")
+            session.add(SeriesExclusion(gallery_id=g[1]))
+            await session.flush()
 
-    # create
-    created = await repo.create("New Series")
-    assert created.name == "New Series"
-    assert created in session.added
+            # Unknown ids are skipped; adding by hand lifts the exclusion.
+            assert await repo.add_items(row.id, [g[1], g[2], 999_999]) == 2
+            assert (await session.scalars(select(SeriesExclusion))).all() == []
+            assert await repo.get_auto_series_members([row.id]) == {
+                row.id: {g[1]: "manual", g[2]: "manual"}
+            }
 
-    # add_items
-    session.sql.clear()
-    added = await repo.add_items(1, [10, 20])
-    assert added == 2
-    # Verify exclusions delete and series_items insert
-    assert any("series_exclusions" in s.lower() for s in session.sql)
-    assert any("series_items" in s.lower() for s in session.sql)
+            assert await repo.remove_items(row.id, [g[1], 999_999]) == 1
+            assert await repo.get_removals() == {(row.id, 1001)}
+            assert (await session.scalars(select(SeriesExclusion))).all() == []
+            assert [c.id for c in await repo.get_rebuild_candidate_galleries()] == [
+                g[1],
+                g[2],
+            ]
 
-    # remove_items
-    session.sql.clear()
-    removed = await repo.remove_items(1, [10])
-    assert removed == 1
-    assert any("delete from series_items" in s.lower() for s in session.sql)
-    assert any("insert into series_exclusions" in s.lower() for s in session.sql)
+            renamed = await repo.rename(row.id, "Updated Name")
+            assert renamed is not None and renamed.name_manual is True
+            assert [a.id for a in await repo.get_auto_series()] == [row.id]
 
-    # rename
-    session.sql.clear()
-    renamed = await repo.rename(1, "Updated Name")
-    assert renamed is not None
-    assert renamed.name == "Updated Name"
-    assert renamed.name_manual is True
+            tag = Tag(namespace="artist", name="someone")
+            session.add(tag)
+            await session.flush()
+            session.add(GalleryTag(gallery_id=g[2], tag_id=tag.id))
+            await session.flush()
+            assert await repo.get_tags_for_galleries([g[1], g[2]]) == {
+                g[2]: [("artist", "someone")]
+            }
 
-    # delete_series
-    session.sql.clear()
-    ok = await repo.delete_series(1)
-    assert ok is True
+            # Manual members are not the rebuild's to clear; automatic ones are.
+            await repo.insert_items(
+                [{"series_id": row.id, "gallery_id": g[1], "source": "auto"}]
+            )
+            await repo.clear_auto_series_items([row.id])
+            assert await repo.get_auto_series_members([row.id]) == {
+                row.id: {g[2]: "manual"}
+            }
 
-    # get_auto_series
-    session.sql.clear()
-    await repo.get_auto_series()
-    assert any("match_key is not null" in s.lower() for s in session.sql)
-
-    # get_auto_series_gids
-    session.sql.clear()
-    await repo.get_auto_series_gids([1, 2])
-    assert any("series_items" in s.lower() for s in session.sql)
-
-    # get_rebuild_candidate_galleries
-    session.sql.clear()
-    await repo.get_rebuild_candidate_galleries()
-    assert any("series_exclusions" in s.lower() for s in session.sql)
-
-    # clear_auto_series_items
-    session.sql.clear()
-    await repo.clear_auto_series_items([1, 2])
-    assert any("delete from series_items" in s.lower() for s in session.sql)
-
-    # get_tags_for_galleries
-    session.sql.clear()
-    await repo.get_tags_for_galleries([1, 2])
-    assert any("gallery_tags" in s.lower() for s in session.sql)
+            assert await repo.delete_series(row.id) is True
+            assert await repo.delete_series(row.id) is False
 
 
 @pytest.mark.asyncio
 async def test_rebuild_series_groups_logic() -> None:
-    # Setup candidate galleries (unassigned or auto group members)
-    g1 = MagicMock(spec=Gallery, id=1, title="[Artist] Amazing Adventure 1", title_jpn=None, trashed=False)
-    g2 = MagicMock(spec=Gallery, id=2, title="[Artist] Amazing Adventure 2", title_jpn=None, trashed=False)
-    # g3 alone: len < 2, should not form group
-    g3 = MagicMock(spec=Gallery, id=3, title="[SoloArtist] Solitary Work 1", title_jpn=None, trashed=False)
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Artist] Amazing Adventure 1",
+                2: "[Artist] Amazing Adventure 2",
+                3: "[SoloArtist] Solitary Work 1",
+            },
+        )
 
-    fake_repo = AsyncMock()
-    fake_repo.get_auto_series.return_value = []
-    fake_repo.get_auto_series_gids.return_value = {}
-    fake_repo.get_rebuild_candidate_galleries.return_value = [g1, g2, g3]
-    fake_repo.get_tags_for_galleries.return_value = {}
+        res = await rebuild_series_groups(factory)
 
-    created_series = Series(id=10, name="[Artist] Amazing Adventure", match_key="s::artist::amazingadventure", name_manual=False)
-    fake_repo.create.return_value = created_series
-    fake_repo.add_items.return_value = 2
-
-    class DummyCtx:
-        async def __aenter__(self):
-            return MagicMock()
-        async def __aexit__(self, *args):
-            pass
-
-    class DummySession:
-        def begin(self):
-            return DummyCtx()
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            pass
-
-    fake_session_factory = MagicMock(return_value=DummySession())
-
-    with patch("galleryvault.services.series.SeriesRepository", return_value=fake_repo):
-        res = await rebuild_series_groups(session_factory=fake_session_factory)
-        assert res["created"] == 1
-        assert res["merged"] == 2
-        fake_repo.create.assert_called_once()
-        fake_repo.add_items.assert_called_once_with(10, [1, 2], source="auto")
+        assert (res["created"], res["merged"]) == (1, 2)
+        state = await snapshot(factory)
+        assert list(state) == ["[Artist] Amazing Adventure"]
+        _, match_key, stored, _ = state["[Artist] Amazing Adventure"]
+        assert match_key == "s::artist::amazingadventure"
+        assert stored == {g[1]: "auto", g[2]: "auto"}
 
 
 @pytest.mark.asyncio
 async def test_rebuild_series_groups_name_manual_and_empty_cleanup() -> None:
-    # Existing auto series:
-    # s1: name_manual=True, member g1 & g2, old key was "s::artist::oldkey"
-    # s2: name_manual=False, will become empty and should be deleted
-    s1 = Series(id=1, name="My Custom Renamed Series", match_key="s::artist::oldkey", name_manual=True)
-    s2 = Series(id=2, name="Old Empty Series", match_key="s::artist::obsoletekey", name_manual=False)
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Artist] New Adventure {n}" for n in (1, 2)}
+        )
+        renamed = await add_series(
+            factory,
+            "My Custom Renamed Series",
+            "s::artist::oldkey",
+            {g[1]: "auto", g[2]: "auto"},
+            name_manual=True,
+        )
+        await add_series(factory, "Old Empty Series", "s::artist::obsoletekey", {})
 
-    # Candidates: g1 and g2 will form "s::artist::newadventure"
-    g1 = MagicMock(spec=Gallery, id=10, title="[Artist] New Adventure 1", title_jpn=None, trashed=False)
-    g2 = MagicMock(spec=Gallery, id=11, title="[Artist] New Adventure 2", title_jpn=None, trashed=False)
+        res = await rebuild_series_groups(factory)
 
-    fake_repo = AsyncMock()
-    fake_repo.get_auto_series.return_value = [s1, s2]
-    fake_repo.get_auto_series_gids.return_value = {1: {10, 11}, 2: set()}
-    fake_repo.get_rebuild_candidate_galleries.return_value = [g1, g2]
-    fake_repo.get_tags_for_galleries.return_value = {}
-
-    class DummyCtx:
-        async def __aenter__(self):
-            return MagicMock()
-        async def __aexit__(self, *args):
-            pass
-
-    class DummySession:
-        def begin(self):
-            return DummyCtx()
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            pass
-
-    fake_session_factory = MagicMock(return_value=DummySession())
-
-    with patch("galleryvault.services.series.SeriesRepository", return_value=fake_repo):
-        res = await rebuild_series_groups(session_factory=fake_session_factory)
-        # s1 is reused for the group because of membership overlap; its custom name is NOT changed
-        assert s1.name == "My Custom Renamed Series"
-        assert s1.match_key == "s::artist::newadventure"
-        # s2 is deleted because it became empty and name_manual=False
-        fake_repo.delete_series.assert_called_once_with(2)
-        # s1 is NOT deleted because name_manual=True
-        assert res["created"] == 0
-        assert res["merged"] == 2
-
-
-class _UniqueKeySession:
-    """Minimal session that enforces the series.match_key unique constraint."""
-
-    def __init__(self, keys: dict[int, str | None]) -> None:
-        self.keys = dict(keys)
-        self.statements: list[tuple[set[int], str | None]] = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        pass
-
-    def begin(self):
-        class Ctx:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-        return Ctx()
-
-    async def execute(self, stmt):
-        params = stmt.compile().params
-        raw_ids = params["id_1"]
-        ids = {raw_ids} if isinstance(raw_ids, int) else set(raw_ids)
-        match_key = params["match_key"]
-        if match_key is not None:
-            occupied = {
-                sid
-                for sid, key in self.keys.items()
-                if key == match_key and sid not in ids
-            }
-            if occupied:
-                raise IntegrityError(
-                    "UPDATE series", {}, Exception("duplicate key value")
-                )
-        for sid in ids:
-            self.keys[sid] = match_key
-        self.statements.append((ids, match_key))
-
-
-@pytest.mark.asyncio
-async def test_rebuild_series_swaps_match_key_without_unique_conflict() -> None:
-    # Reused row s1 changes oldtitle -> newtitle while s2 still holds newtitle
-    # and is only deleted later in the same transaction.
-    reused = Series(id=1, name="Old Name", match_key="s::artist::oldtitle", name_manual=False)
-    occupying = Series(id=2, name="Will Be Deleted", match_key="s::artist::newtitle", name_manual=False)
-    g1 = MagicMock(spec=Gallery, id=10, title="[Artist] New Title 1", title_jpn=None, trashed=False)
-    g2 = MagicMock(spec=Gallery, id=11, title="[Artist] New Title 2", title_jpn=None, trashed=False)
-
-    class FakeRepo:
-        def __init__(self, session):
-            self.session = session
-
-        async def get_auto_series(self):
-            return [reused, occupying]
-
-        async def get_auto_series_gids(self, ids):
-            return {1: {10, 11}, 2: set()}
-
-        async def get_auto_series_cloud_gids(self, ids):
-            return {}
-
-        async def get_series_cloud_exclusions(self):
-            return {}
-
-        async def get_rebuild_candidate_galleries(self):
-            return [g1, g2]
-
-        async def get_tags_for_galleries(self, ids):
-            return {}
-
-        async def clear_auto_series_items(self, ids):
-            pass
-
-        async def add_items(self, sid, ids, source="auto"):
-            pass
-
-        async def delete_series(self, sid):
-            self.session.keys.pop(sid, None)
-
-        async def add_cloud_items(self, sid, gids):
-            pass
-
-    session = _UniqueKeySession({1: "s::artist::oldtitle", 2: "s::artist::newtitle"})
-
-    with patch("galleryvault.services.series.SeriesRepository", FakeRepo):
-        res = await rebuild_series_groups(session_factory=MagicMock(return_value=session))
-
-    # Phase one clears every auto key before phase two writes the new one.
-    assert session.statements[0] == ({1, 2}, None)
-    assert session.keys == {1: "s::artist::newtitle"}
-    assert reused.match_key == "s::artist::newtitle"
-    assert res["created"] == 0
-
-
-@pytest.mark.asyncio
-async def test_rebuild_series_manual_named_dissolved_keeps_manual_shell() -> None:
-    renamed = Series(id=1, name="My Custom Series", match_key="s::artist::gone", name_manual=True)
-    g1 = MagicMock(spec=Gallery, id=20, title="[Other] Brand New Work 1", title_jpn=None, trashed=False)
-    g2 = MagicMock(spec=Gallery, id=21, title="[Other] Brand New Work 2", title_jpn=None, trashed=False)
-    created = Series(id=3, name="Brand New Work", match_key="s::other::brandnewwork", name_manual=False)
-
-    class FakeRepo:
-        def __init__(self, session):
-            self.session = session
-            self.deleted: list[int] = []
-
-        async def get_auto_series(self):
-            return [renamed]
-
-        async def get_auto_series_gids(self, ids):
-            return {1: {10, 11}}
-
-        async def get_auto_series_cloud_gids(self, ids):
-            return {}
-
-        async def get_series_cloud_exclusions(self):
-            return {}
-
-        async def get_rebuild_candidate_galleries(self):
-            return [g1, g2]
-
-        async def get_tags_for_galleries(self, ids):
-            return {}
-
-        async def clear_auto_series_items(self, ids):
-            pass
-
-        async def create(self, name, match_key=None, name_manual=False):
-            return created
-
-        async def add_items(self, sid, ids, source="auto"):
-            pass
-
-        async def delete_series(self, sid):
-            self.deleted.append(sid)
-
-        async def add_cloud_items(self, sid, gids):
-            pass
-
-    session = _UniqueKeySession({1: "s::artist::gone"})
-    fake_repo = FakeRepo(session)
-
-    with patch("galleryvault.services.series.SeriesRepository", return_value=fake_repo):
-        res = await rebuild_series_groups(session_factory=MagicMock(return_value=session))
-
-    # Cluster dissolved: the auto row was not deleted, it became a manual shell.
-    assert fake_repo.deleted == []
-    assert renamed.name == "My Custom Series"
-    assert renamed.match_key is None
-    assert session.keys == {1: None}
-    assert res["created"] == 1
+        # Reused through member overlap: new key, custom name kept.  The empty
+        # unnamed series goes away.
+        assert (res["created"], res["merged"]) == (0, 2)
+        assert await snapshot(factory) == {
+            "My Custom Renamed Series": (
+                renamed,
+                "s::artist::newadventure",
+                {g[1]: "auto", g[2]: "auto"},
+                [],
+            )
+        }
 
 
 @pytest.mark.asyncio
@@ -823,30 +627,28 @@ def test_series_cloud_item_model_and_scoring() -> None:
 
 
 @pytest.mark.asyncio
-async def test_series_repository_cloud_methods_sql() -> None:
-    session = _FakeSession()
-    repo = SeriesRepository(session)
+async def test_series_repository_cloud_methods_on_the_database() -> None:
+    async with throwaway_database() as (_, factory):
+        await add_galleries(factory, {1: "[Konata] Lucky Adventure 1"})
+        async with factory() as session, session.begin():
+            session.add_all(
+                FavoriteItem(
+                    gid=gid, favcat=0, title=f"Favourite {gid}", url=f"u{gid}", token="t"
+                )
+                for gid in (1001, 2002, 3003)
+            )
+            repo = SeriesRepository(session)
+            row = await repo.create("Cloud", match_key="s::konata::lucky")
 
-    # add_cloud_items
-    session.sql.clear()
-    count = await repo.add_cloud_items(10, [1001, 1002])
-    assert count == 2
-    assert any("series_cloud_items" in s.lower() for s in session.sql)
-
-    # get_auto_series_cloud_gids
-    session.sql.clear()
-    await repo.get_auto_series_cloud_gids([10])
-    assert any("series_cloud_items" in s.lower() for s in session.sql)
-
-    # delete_cloud_items_for_local_galleries
-    session.sql.clear()
-    await repo.delete_cloud_items_for_local_galleries()
-    assert any("delete from series_cloud_items" in s.lower() for s in session.sql)
-
-    # get_rebuild_candidate_cloud_items
-    session.sql.clear()
-    await repo.get_rebuild_candidate_cloud_items()
-    assert any("gallery_metadata" in s.lower() and "favorite_items" in s.lower() for s in session.sql)
+            await repo.insert_cloud_items([{"series_id": row.id, "gid": 1001}])
+            assert (await repo.add_cloud_items_flow(row.id, [2002]))["added_cloud"] == 1
+            assert await repo.get_auto_series_cloud([row.id]) == {
+                row.id: {1001: "auto", 2002: "manual"}
+            }
+            # gid 1001 has a local gallery, so the rebuild only sees it as local;
+            # 2002 was added by hand, so it stays with its series.
+            candidates = await repo.get_rebuild_candidate_cloud_items()
+            assert [c["gid"] for c in candidates] == [3003]
 
 
 @pytest.mark.asyncio
@@ -1157,95 +959,3 @@ async def test_series_repository_cloud_flow() -> None:
     session.execute = AsyncMock(return_value=del_result)
     rem_cnt = await repo.remove_cloud_items(1, [200])
     assert rem_cnt == 1
-
-
-@pytest.mark.asyncio
-async def test_rebuild_series_respects_cloud_exclusions(monkeypatch: pytest.MonkeyPatch) -> None:
-    import galleryvault.services.series as svc_series
-
-    s10 = Series(id=10, name="Test Series", match_key="s::test::series", name_manual=False)
-    added_cloud_calls: list[tuple[int, list[int]]] = []
-
-    class FakeRepo:
-        def __init__(self, session):
-            pass
-
-        async def get_auto_series(self):
-            return [s10]
-
-        async def get_auto_series_gids(self, ids):
-            return {10: {1}}
-
-        async def get_auto_series_cloud_gids(self, ids):
-            return {}
-
-        async def get_series_cloud_exclusions(self):
-            # Series 10 excludes gid 777!
-            return {10: {777}}
-
-        async def get_rebuild_candidate_galleries(self):
-            g = MagicMock(spec=Gallery, id=1, gid=111, title="[Test] Series 01", title_jpn=None, category="manga")
-            return [g]
-
-        async def get_tags_for_galleries(self, ids):
-            return {1: [("artist", "test")]}
-
-        async def get_rebuild_candidate_cloud_items(self):
-            return [
-                {
-                    "gid": 777,
-                    "title": "[Test] Series 02",
-                    "category": "manga",
-                    "tags": [("artist", "test")],
-                }
-            ]
-
-        async def clear_auto_series_items(self, ids):
-            pass
-
-        async def add_items(self, sid, ids, source="auto"):
-            pass
-
-        async def add_cloud_items(self, sid, gids):
-            added_cloud_calls.append((sid, gids))
-
-        async def delete_cloud_items_for_local_galleries(self):
-            pass
-
-        async def delete_series(self, sid):
-            pass
-
-    class FakeSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        def begin(self):
-            class Ctx:
-                async def __aenter__(self):
-                    return self
-
-                async def __aexit__(self, *args):
-                    pass
-
-            return Ctx()
-
-    class FakeSessionFactory:
-        def __call__(self):
-            return FakeSession()
-
-    monkeypatch.setattr(svc_series, "SeriesRepository", FakeRepo)
-
-    assert SeriesCloudExclusion.__tablename__ == "series_cloud_exclusions"
-
-    res = await rebuild_series_groups(session_factory=FakeSessionFactory())
-    assert isinstance(res, dict)
-    # Cloud item 777 was excluded by series 10, so add_cloud_items should NOT receive 777!
-    for sid, gids in added_cloud_calls:
-        if sid == 10:
-            assert 777 not in gids
-
-
-
