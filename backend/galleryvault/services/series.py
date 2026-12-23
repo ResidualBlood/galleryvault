@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
@@ -404,10 +404,12 @@ def _order(feature: GalleryFeatures) -> tuple[int, int]:
 def cluster_series(
     features: Iterable[GalleryFeatures],
     version_pairs: Iterable[tuple[int, int]] = (),
+    manual: Collection[int] = (),
 ) -> tuple[list[list[GalleryFeatures]], int]:
     """Group features into series (docs/specs/dedup-series.md §3.6).
 
-    ``version_pairs`` are gid pairs that are versions of each other.  Returns
+    ``version_pairs`` are gid pairs that are versions of each other.  ``manual``
+    are the ids of hand-added members, whose authors the gate ignores.  Returns
     the clusters of two or more, members and clusters in a stable order, and
     the number of scoring edges the author gate refused.
     """
@@ -428,17 +430,8 @@ def cluster_series(
     for keys in blocks.values():
         candidate_pairs.update(combinations(keys, 2))
 
-    # 打分与并查集连边
     uf = UnionFind(by_key)
-    blocked = set()
-    for u, v in candidate_pairs:
-        if not calculate_series_score(by_key[u], by_key[v])[1]:
-            continue
-        if authors_conflict(by_key[u], by_key[v]):
-            blocked.add(frozenset((u, v)))
-            continue
-        uf.union(u, v)
-
+    blocked = _join(uf, by_key, candidate_pairs, manual)
     _attach_versions(feats, uf, version_pairs)
 
     clusters: dict[str, list[GalleryFeatures]] = defaultdict(list)
@@ -446,7 +439,53 @@ def cluster_series(
         clusters[uf.find(feat.key)].append(feat)
     grouped = [members for members in clusters.values() if len(members) >= 2]
     grouped.sort(key=lambda members: _order(members[0]))
-    return grouped, len(blocked)
+    return grouped, blocked
+
+
+def _join(
+    uf: UnionFind,
+    by_key: Mapping[str, GalleryFeatures],
+    candidate_pairs: Iterable[tuple[str, str]],
+    manual: Collection[int],
+) -> int:
+    """Join scoring edges into clusters that never mix conflicting authors.
+
+    The gate holds for whole clusters, not just the two ends of an edge, so a
+    gallery without authors cannot bridge two authors (§3.6 rule 1).  Edges
+    between authored galleries go first; then each authorless gallery goes where
+    its strongest edge leads, ties settled by gallery order.  Returns the number
+    of edges refused.
+    """
+    #: cluster root -> one member per distinct set of authors and circles
+    authored: dict[str, dict[tuple, GalleryFeatures]] = {
+        key: {(frozenset(f.artists), frozenset(f.groups)): f}
+        if f.artists and f.local_id not in manual
+        else {}
+        for key, f in by_key.items()
+    }
+    edges = []
+    for u, v in candidate_pairs:
+        a, b = by_key[u], by_key[v]
+        score, can_edge = calculate_series_score(a, b)
+        if can_edge:
+            authorless = not (authored[u] and authored[v])
+            edges.append((authorless, -score, _order(a), _order(b), u, v))
+
+    refused = 0
+    for *_, u, v in sorted(edges):
+        ru, rv = uf.find(u), uf.find(v)
+        if ru == rv:
+            continue
+        if any(
+            authors_conflict(a, b)
+            for a in authored[ru].values()
+            for b in authored[rv].values()
+        ):
+            refused += 1
+            continue
+        uf.union(ru, rv)
+        authored[uf.find(ru)] = authored[ru] | authored[rv]
+    return refused
 
 
 def _attach_versions(
@@ -766,7 +805,8 @@ async def rebuild_series_groups(
             repo = SeriesRepository(session)
             features = await _load_features(repo)
             version_pairs = await repo.get_version_pairs()
-        clusters, blocked = cluster_series(features, version_pairs)
+            manual = _hand_added(await _load_auto_series(repo), features)
+        clusters, blocked = cluster_series(features, version_pairs, manual)
 
         async with session_factory() as session:
             repo = SeriesRepository(session)
@@ -805,6 +845,19 @@ async def rebuild_series_groups(
             extra={"error": type(exc).__name__, "detail": str(exc)},
         )
         raise
+
+
+def _hand_added(
+    stored: list[StoredSeries], features: list[GalleryFeatures]
+) -> set[int]:
+    """Library galleries the user added to an automatic series.
+
+    A hand-added cloud member that has since been downloaded counts: the rebuild
+    turns it into a local member only later, under the lock (§6.2).
+    """
+    ids = {g for s in stored for g, source in s.members.items() if source == "manual"}
+    gids = {gid for s in stored for gid in s.manual_cloud}
+    return ids | {f.local_id for f in features if f.gid in gids and f.local_id}
 
 
 async def _drop_outdated(

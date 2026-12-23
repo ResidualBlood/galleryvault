@@ -1,14 +1,19 @@
 """Series author gate (docs/specs/dedup-series.md §3.6 rule 1, assertion 9)."""
 
+import random
+from itertools import combinations
+
 from galleryvault.db.models import Gallery
 from galleryvault.services.series import (
     GalleryFeatures,
+    authors_conflict,
     calculate_series_score,
     cluster_series,
     gallery_authors,
 )
 
 PARODY = [("parody", "made up show")]
+CIRCLE = [("group", "harbor club")]
 
 
 def feat(
@@ -115,3 +120,88 @@ def test_a_japanese_and_a_romanised_name_count_as_different_authors() -> None:
     assert calculate_series_score(a, b)[1] is True
     clusters, blocked = cluster_series([a, b])
     assert (ids(clusters), blocked) == ([], 1)
+
+
+def test_a_gallery_without_authors_does_not_bridge_two_authors() -> None:
+    feats = [
+        feat(1, "[Alpha] Quiet Harbor 1", PARODY),
+        feat(2, "Quiet Harbor 2", PARODY),
+        feat(3, "[Beta] Quiet Harbor 3", PARODY),
+    ]
+
+    clusters, blocked = cluster_series(feats)
+
+    # Equal evidence on both sides: the first gallery by id wins.
+    assert ids(clusters) == [[1, 2]]
+    assert blocked == 2
+
+
+def test_a_gallery_without_authors_joins_the_side_with_more_evidence() -> None:
+    feats = [
+        feat(1, "[Alpha] Quiet Harbor 1", PARODY),
+        feat(2, "Quiet Harbor 2", [*CIRCLE, *PARODY]),
+        feat(3, "[Beta] Quiet Harbor 3", [*CIRCLE, *PARODY]),
+    ]
+
+    assert ids(cluster_series(feats)[0]) == [[2, 3]]
+
+
+def test_a_collaboration_does_not_join_its_two_authors() -> None:
+    feats = [
+        feat(1, "[Alpha] Quiet Harbor 1"),
+        feat(2, "Quiet Harbor 2", [("artist", "alpha"), ("artist", "beta")]),
+        feat(3, "[Beta] Quiet Harbor 3"),
+    ]
+
+    assert ids(cluster_series(feats)[0]) == [[1, 2]]
+
+
+def test_a_manual_member_is_neither_held_to_the_gate_nor_counted_by_it() -> None:
+    a = feat(1, "[Alpha] Quiet Harbor 1", PARODY)
+    b = feat(2, "[Beta] Quiet Harbor 2", PARODY)
+    clusters, blocked = cluster_series([a, b], manual={1})
+    assert (ids(clusters), blocked) == ([[1, 2]], 0)
+
+    hand_added = feat(1, "[Gamma] Quiet Harbor 1", PARODY)
+    others = [
+        feat(2, "Quiet Harbor 2", PARODY),
+        feat(3, "[Alpha] Quiet Harbor 3", PARODY),
+    ]
+    assert ids(cluster_series([hand_added, *others])[0]) == [[1, 2]]
+    assert ids(cluster_series([hand_added, *others], manual={1})[0]) == [[1, 2, 3]]
+
+
+def _random_library(rng: random.Random) -> list[GalleryFeatures]:
+    bylines = ["[Alpha] ", "[Beta] ", "[Gamma] ", "", ""]
+    tag_sets = [
+        [],
+        PARODY,
+        [*CIRCLE, *PARODY],
+        [("artist", "alpha"), ("artist", "beta"), *PARODY],
+    ]
+    return [
+        feat(
+            i,
+            rng.choice(bylines)
+            + rng.choice(["Quiet Harbor", "Silver Orchard"])
+            + f" {i}",
+            rng.choice(tag_sets),
+        )
+        for i in range(1, rng.randint(3, 14))
+    ]
+
+
+def test_no_series_mixes_different_authors_whatever_the_input_order() -> None:
+    rng = random.Random(36)
+    for _ in range(300):
+        books = _random_library(rng)
+        clusters, blocked = cluster_series(books)
+        for members in clusters:
+            assert not any(authors_conflict(a, b) for a, b in combinations(members, 2))
+
+        shuffled = rng.sample(books, len(books))
+        again = cluster_series(shuffled)
+        assert (ids(again[0]), again[1]) == (ids(clusters), blocked)
+        # Still so with a book fewer.
+        fewer = shuffled[1:]
+        assert ids(cluster_series(fewer)[0]) == ids(cluster_series(fewer[::-1])[0])

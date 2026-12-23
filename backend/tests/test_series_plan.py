@@ -1121,3 +1121,36 @@ async def test_a_gallery_being_deleted_does_not_fail_either_side(monkeypatch) ->
         await deletions[0]
 
         assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "as_cloud", [False, True], ids=["library member", "cloud member now downloaded"]
+)
+async def test_a_manual_member_does_not_decide_where_the_others_go(
+    as_cloud: bool,
+) -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Gamma] Quiet Harbor 1",
+                2: "Quiet Harbor 2",
+                3: "[Alpha] Quiet Harbor 3",
+            },
+        )
+        by_hand = {} if as_cloud else {g[1]: "manual"}
+        shelf = await add_series(factory, "Shelf", "s::gamma::quietharbor", by_hand)
+        if as_cloud:
+            async with factory() as session, session.begin():
+                session.add(
+                    SeriesCloudItem(series_id=shelf, gid=1001, source="manual")
+                )
+
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+
+        assert any({g[2], g[3]} <= members(state, name) for name in state)
+        assert state["Shelf"][2][g[1]] == "manual"
+        await rebuild_series_groups(factory)
+        assert await snapshot(factory) == state
