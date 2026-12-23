@@ -21,6 +21,7 @@ import Select from "@/components/ui/Select.vue";
 import SelectionBar from "@/components/ui/SelectionBar.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
+import { formatDeleteError } from "@/api/errors";
 import {
   addGalleriesToFavorites,
   deleteGalleriesBulk,
@@ -123,7 +124,7 @@ async function submitAddToList(): Promise<void> {
     addListOpen.value = false;
     emit("clear");
   } catch (cause) {
-    error.value = message(cause);
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }
@@ -165,7 +166,7 @@ async function confirmBatchDelete(): Promise<void> {
     emit("clear");
     emit("removed", ids, deleted);
   } catch (cause) {
-    error.value = message(cause);
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }

@@ -7,6 +7,7 @@ import Checkbox from "@/components/ui/Checkbox.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import ErrorState from "@/components/ui/ErrorState.vue";
+import Icon from "@/components/icons/Icon.vue";
 import Input from "@/components/ui/Input.vue";
 import Menu from "@/components/ui/Menu.vue";
 import type { MenuItem } from "@/components/ui/Menu.vue";
@@ -19,6 +20,7 @@ import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
 import ViewModeToggle from "@/components/gallery/ViewModeToggle.vue";
 import { useViewMode } from "@/composables/useViewMode";
 import { ApiError } from "@/api/client";
+import { apiErrorCode } from "@/api/errors";
 import { downloadGalleryOriginal, redownloadGallery } from "@/api/gallery";
 import {
   addSeriesCloudItems,
@@ -27,14 +29,18 @@ import {
   downloadSelectedFavorites,
   fetchSeries,
   fetchSeriesCloudCandidates,
+  fetchSeriesTombstones,
   rebuildSeries,
   removeSeriesCloudItems,
   removeSeriesItems,
   renameSeries,
+  revokeSeriesTombstone,
   type SeriesCloudCandidate,
   type SeriesGroup,
   type SeriesMember,
+  type SeriesTombstone,
 } from "@/api/series";
+import { formatDate } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 import SeriesMemberCard from "./SeriesMemberCard.vue";
@@ -173,6 +179,7 @@ watch(
 
 onMounted(() => {
   void load();
+  void loadTombstones();
 });
 
 onBeforeUnmount(() => {
@@ -233,12 +240,23 @@ async function rebuild(): Promise<void> {
   busy.value = true;
   try {
     const result = await rebuildSeries();
-    ui.success(
-      t("seriesPage.rebuilt", {
-        created: result.created ?? 0,
-        merged: result.merged ?? 0,
-      }),
-    );
+    if (result.kept_manual != null || result.skipped_tombstoned != null) {
+      ui.success(
+        t("seriesPage.rebuiltDetail", {
+          created: result.created ?? 0,
+          merged: result.merged ?? 0,
+          kept: result.kept_manual ?? 0,
+          skipped: result.skipped_tombstoned ?? 0,
+        }),
+      );
+    } else {
+      ui.success(
+        t("seriesPage.rebuilt", {
+          created: result.created ?? 0,
+          merged: result.merged ?? 0,
+        }),
+      );
+    }
     await load();
   } catch (cause) {
     ui.error(message(cause));
@@ -251,6 +269,7 @@ async function rebuild(): Promise<void> {
 
 const deleteOpen = ref(false);
 const deleteTarget = ref<SeriesGroup | null>(null);
+const isDeletingAutoSeries = computed(() => Boolean(deleteTarget.value?.match_key));
 
 function openDelete(group: SeriesGroup): void {
   deleteTarget.value = group;
@@ -262,14 +281,62 @@ async function confirmDelete(): Promise<void> {
   if (!target || busy.value) return;
   busy.value = true;
   try {
-    await deleteSeries(target.id);
-    ui.success(t("seriesPage.deleted"));
+    const result = await deleteSeries(target.id);
+    ui.success(
+      result.tombstoned ? t("seriesPage.deletedTombstoned") : t("seriesPage.deleted"),
+    );
     deleteOpen.value = false;
-    await load();
+    await Promise.all([load(), loadTombstones()]);
   } catch (cause) {
     ui.error(message(cause));
   } finally {
     busy.value = false;
+  }
+}
+
+/* ---------------------------------------------------------------- tombstones */
+
+const tombstones = ref<SeriesTombstone[]>([]);
+const tombstonesOpen = ref(false);
+const tombstonesLoading = ref(false);
+const tombstonesError = ref("");
+const revokingTombstoneId = ref<number | null>(null);
+
+async function loadTombstones(): Promise<void> {
+  tombstonesLoading.value = true;
+  tombstonesError.value = "";
+  try {
+    const data = await fetchSeriesTombstones();
+    tombstones.value = Array.isArray(data) ? data : [];
+  } catch (cause) {
+    tombstones.value = [];
+    if (tombstonesOpen.value) tombstonesError.value = message(cause);
+  } finally {
+    tombstonesLoading.value = false;
+  }
+}
+
+function openTombstones(): void {
+  tombstonesOpen.value = true;
+  void loadTombstones();
+}
+
+async function revokeTombstone(item: SeriesTombstone): Promise<void> {
+  if (revokingTombstoneId.value !== null) return;
+  revokingTombstoneId.value = item.id;
+  try {
+    await revokeSeriesTombstone(item.id);
+    tombstones.value = tombstones.value.filter((entry) => entry.id !== item.id);
+    ui.success(t("seriesPage.tombstonesRevoked"));
+  } catch (cause) {
+    if (apiErrorCode(cause) === "tombstone_not_found") {
+      ui.info(t("seriesPage.tombstonesNotFound"));
+      await loadTombstones();
+    } else {
+      ui.error(message(cause));
+    }
+  } finally {
+    revokingTombstoneId.value = null;
   }
 }
 
@@ -490,7 +557,22 @@ async function downloadSelection(original: boolean): Promise<void> {
       :title="t('seriesPage.title')"
       :subtitle="t('seriesPage.subtitle')"
       testid="series-header"
-    />
+    >
+      <template #actions>
+        <Button
+          variant="text"
+          icon="recycle"
+          data-testid="series-tombstones"
+          @click="openTombstones"
+        >
+          {{
+            tombstones.length
+              ? t("seriesPage.tombstonesButtonCount", { n: tombstones.length })
+              : t("seriesPage.tombstonesButton")
+          }}
+        </Button>
+      </template>
+    </PageHeader>
 
     <Toolbar testid="series-toolbar">
       <ToolbarGroup>
@@ -702,13 +784,80 @@ async function downloadSelection(original: boolean): Promise<void> {
       testid="series-delete-dialog"
       @close="deleteOpen = false"
     >
-      <p class="series__hint">{{ t("seriesPage.confirmDelete") }}</p>
+      <div v-if="isDeletingAutoSeries" class="series__warn" data-testid="series-delete-auto-notice">
+        <Icon name="status-warning" size="dense" aria-hidden="true" />
+        <p class="series__warn-text">{{ t("seriesPage.confirmDeleteAuto") }}</p>
+      </div>
+      <p v-else class="series__hint">{{ t("seriesPage.confirmDelete") }}</p>
       <template #footer>
         <Button variant="text" @click="deleteOpen = false">
           {{ t("seriesPage.cancel") }}
         </Button>
-        <Button variant="filled" :loading="busy" data-testid="series-delete-confirm" @click="confirmDelete">
+        <Button
+          variant="filled"
+          danger
+          :loading="busy"
+          data-testid="series-delete-confirm"
+          @click="confirmDelete"
+        >
           {{ t("seriesPage.confirm") }}
+        </Button>
+      </template>
+    </Dialog>
+
+    <!-- deleted auto series (tombstones) -->
+    <Dialog
+      :open="tombstonesOpen"
+      :title="t('seriesPage.tombstonesTitle')"
+      testid="series-tombstones-dialog"
+      @close="tombstonesOpen = false"
+    >
+      <div class="series__form">
+        <p class="series__hint">{{ t("seriesPage.tombstonesSubtitle") }}</p>
+        <p v-if="tombstonesLoading" class="series__hint">{{ t("legacy.loading") }}</p>
+        <p v-else-if="tombstonesError" class="series__error">{{ tombstonesError }}</p>
+        <EmptyState
+          v-else-if="!tombstones.length"
+          icon="recycle"
+          :title="t('seriesPage.tombstonesEmpty')"
+          :body="t('seriesPage.tombstonesEmptyBody')"
+          testid="series-tombstones-empty"
+        />
+        <ul v-else class="tombstones" data-testid="series-tombstones-list">
+          <li
+            v-for="item in tombstones"
+            :key="item.id"
+            class="tombstones__item"
+            :data-testid="`series-tombstone-${item.id}`"
+          >
+            <div class="tombstones__info">
+              <span class="tombstones__key">{{ item.match_key }}</span>
+              <span class="tombstones__meta">
+                {{ t("seriesPage.tombstonesMembers", { n: item.member_gids.length }) }}
+                <template v-if="item.deleted_at">
+                  · {{ t("seriesPage.tombstonesDeletedAt", { date: formatDate(item.deleted_at) }) }}
+                </template>
+              </span>
+              <span v-if="item.member_gids.length" class="tombstones__gids">
+                {{ item.member_gids.map((gid) => `#${gid}`).join(" · ") }}
+              </span>
+            </div>
+            <Button
+              variant="outlined"
+              size="sm"
+              icon="retry"
+              :loading="revokingTombstoneId === item.id"
+              :data-testid="`series-tombstone-revoke-${item.id}`"
+              @click="revokeTombstone(item)"
+            >
+              {{ t("seriesPage.tombstonesRevoke") }}
+            </Button>
+          </li>
+        </ul>
+      </div>
+      <template #footer>
+        <Button variant="text" @click="tombstonesOpen = false">
+          {{ t("seriesPage.close") }}
         </Button>
       </template>
     </Dialog>
@@ -1017,5 +1166,62 @@ async function downloadSelection(original: boolean): Promise<void> {
 .candidate__gid {
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-label-small);
+}
+
+.series__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gv-space-2);
+  padding: var(--gv-space-3);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-warning-container);
+  color: var(--gv-color-on-warning-container);
+}
+
+.series__warn-text {
+  margin: 0;
+  font: var(--gv-type-body-small);
+}
+
+.tombstones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gv-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tombstones__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gv-space-2);
+  padding: var(--gv-space-3);
+  border: 1px solid var(--gv-color-outline-variant);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-surface-container);
+}
+
+.tombstones__info {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: var(--gv-space-1);
+  min-width: 0;
+}
+
+.tombstones__key {
+  color: var(--gv-color-on-surface);
+  font: var(--gv-type-title-small);
+  word-break: break-word;
+}
+
+.tombstones__meta,
+.tombstones__gids {
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-small);
+  word-break: break-word;
 }
 </style>

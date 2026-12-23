@@ -1,0 +1,468 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { ApiError } from "@/api/client";
+import {
+  DEDUP_DELETE_BATCH_BYTES,
+  DEDUP_DELETE_TIMEOUT_MS,
+  executeDedupDeletes,
+  fetchCrossGidDuplicates,
+  fetchDedupEngine,
+  planDedupDeleteBatches,
+  submitDedupDecision,
+  type DedupDeleteTarget,
+} from "@/api/duplicates";
+import {
+  canRetryDeleteResult,
+  deleteResultRemainingFiles,
+  formatDeleteResultReason,
+  linkEvidenceLabel,
+} from "@/views/duplicates/components/dedupContentHelpers";
+import CrossGidView from "@/views/duplicates/CrossGidView.vue";
+import DedupEnginePanel from "@/views/settings/DedupEnginePanel.vue";
+import { ensureMaintenanceMessages } from "@/views/updates/i18n";
+import { ensureSettingsMessages } from "@/views/settings/messages";
+import { i18n } from "@/i18n";
+
+vi.mock("@/api/duplicates", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/duplicates")>();
+  return {
+    ...actual,
+    fetchCrossGidDuplicates: vi.fn(),
+    submitDedupDecision: vi.fn(),
+    revokeDedupDecision: vi.fn(),
+    deleteDuplicateBatch: vi.fn(),
+    executeDedupDeletes: vi.fn(actual.executeDedupDeletes),
+    fetchDedupEngine: vi.fn(),
+    startDedupVerify: vi.fn(),
+  };
+});
+
+ensureMaintenanceMessages();
+ensureSettingsMessages();
+
+const Stub = { template: "<div />" };
+const GiB = 1024 * 1024 * 1024;
+
+function target(gid: number, keeperGid: number, keeperSize: number): DedupDeleteTarget {
+  return {
+    gid,
+    keeper_gid: keeperGid,
+    title: `Synthetic Copy ${gid}`,
+    keeper_title: `Synthetic Keeper ${keeperGid}`,
+    keeper_file_size: keeperSize,
+    file_size: 100 * 1024 * 1024,
+  };
+}
+
+describe("dedup delete batching and timeout handling (Assertion 27)", () => {
+  it("deduplicates keeper bytes within a batch and splits at 2 GiB", () => {
+    const items = [
+      target(101, 200, 1.2 * GiB),
+      target(102, 200, 1.2 * GiB), // same keeper -> still 1.2 GiB
+      target(103, 201, 0.7 * GiB), // 1.2 + 0.7 = 1.9 GiB <= 2 GiB
+      target(104, 202, 0.5 * GiB), // 1.9 + 0.5 = 2.4 GiB -> new batch
+    ];
+
+    const batches = planDedupDeleteBatches(items);
+    expect(batches).toHaveLength(2);
+    expect(batches[0].map((item) => item.gid)).toEqual([101, 102, 103]);
+    expect(batches[1].map((item) => item.gid)).toEqual([104]);
+  });
+
+  it("isolates an oversized keeper (> 2 GiB) in its own batch", () => {
+    const items = [
+      target(101, 200, 0.5 * GiB),
+      target(102, 300, 3.0 * GiB),
+      target(103, 300, 3.0 * GiB),
+      target(104, 201, 0.5 * GiB),
+    ];
+
+    const batches = planDedupDeleteBatches(items, { maxBytes: DEDUP_DELETE_BATCH_BYTES });
+    expect(batches).toHaveLength(3);
+    expect(batches[0].map((item) => item.gid)).toEqual([101]);
+    expect(batches[1].map((item) => item.gid)).toEqual([102, 103]);
+    expect(batches[2].map((item) => item.gid)).toEqual([104]);
+  });
+
+  it("caps each batch at 20 items even when keeper sizes are small", () => {
+    const items = Array.from({ length: 25 }, (_, index) =>
+      target(1000 + index, 9000, 10 * 1024 * 1024),
+    );
+    const batches = planDedupDeleteBatches(items);
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toHaveLength(20);
+    expect(batches[1]).toHaveLength(5);
+  });
+
+  it("passes 110s timeout and marks timeout without failing when request times out", async () => {
+    const seenTimeouts: Array<number | undefined> = [];
+    const sendBatch = vi.fn(async (_items, _rmFav, opts: { timeoutMs?: number }) => {
+      seenTimeouts.push(opts.timeoutMs);
+      if (seenTimeouts.length === 1) {
+        return {
+          results: [{ gid: 101, keeper_gid: 200, status: "deleted", reason: null }],
+          deleted: 1,
+          rejected: 0,
+          failed: 0,
+        };
+      }
+      throw new ApiError("Request timed out", { code: "timeout" });
+    });
+
+    const summary = await executeDedupDeletes(
+      [target(101, 200, 1.5 * GiB), target(102, 201, 1.5 * GiB)],
+      { removeFavorite: false, sendBatch },
+    );
+
+    expect(seenTimeouts).toEqual([DEDUP_DELETE_TIMEOUT_MS, DEDUP_DELETE_TIMEOUT_MS]);
+    expect(summary.batchesSent).toBe(2);
+    expect(summary.deleted).toBe(1);
+    expect(summary.timedOut).toBe(true);
+    expect(summary.errorMessage).toBe("");
+  });
+});
+
+describe("size_match evidence copy", () => {
+  it("never renders size_match shared count as page count", () => {
+    i18n.global.locale.value = "zh";
+    const text = linkEvidenceLabel(
+      {
+        gid_a: 1,
+        gid_b: 2,
+        tier: "review",
+        kind: "size_match",
+        shared: 42,
+        a_in_b: 0.94,
+        b_in_a: 0.91,
+      },
+      i18n.global.t,
+    );
+    expect(text).toContain("页面大小吻合");
+    expect(text).toContain("94%");
+    expect(text).not.toContain("42");
+    expect(text).not.toContain("共有");
+  });
+
+  it("formats finalized 2a96a53 delete reasons: same_file, extra_files(detail.files), favorite_sync_failed, cloud_removed steps, partial remaining, and retryability", () => {
+    i18n.global.locale.value = "zh";
+    const sameFile = formatDeleteResultReason(
+      { gid: 11, keeper_gid: 22, status: "rejected", reason: "same_file" },
+      i18n.global.t,
+    );
+    expect(sameFile).toContain("软链");
+
+    const favSync = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "failed",
+        reason: "favorite_sync_failed",
+        detail: { cloud_removed: true, favorite_synced: false },
+      },
+      i18n.global.t,
+    );
+    expect(favSync).toContain("云端收藏已移除");
+    expect(favSync).toContain("本地收藏记录未更新成功");
+    expect(canRetryDeleteResult({
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed",
+      reason: "favorite_sync_failed",
+      detail: { cloud_removed: true, favorite_synced: false },
+    })).toBe(true);
+
+    const cloudThenChanged = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "failed",
+        reason: "delete_failed",
+        detail: { cloud_removed: true, favorite_synced: true },
+      },
+      i18n.global.t,
+    );
+    expect(cloudThenChanged).toContain("云端收藏已移除且本地收藏记录已同步");
+    expect(cloudThenChanged).toContain("本地文件没有删");
+
+    const keptFailure = {
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed" as const,
+      reason: "delete_failed",
+      detail: { files: "kept" as const, failed_paths: ["/library/a.cbz"] },
+    };
+    expect(formatDeleteResultReason(keptFailure, i18n.global.t)).toContain("文件完好");
+    expect(canRetryDeleteResult(keptFailure)).toBe(true);
+
+    const partialFailure = {
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed" as const,
+      reason: "delete_failed",
+      detail: {
+        files: "partial" as const,
+        remaining: ["001.jpg", "002.jpg"],
+        remaining_count: 5,
+        failed_paths: ["/library/a"],
+      },
+    };
+    expect(formatDeleteResultReason(partialFailure, i18n.global.t)).toContain("回收站");
+    expect(deleteResultRemainingFiles(partialFailure)).toEqual({
+      files: ["001.jpg", "002.jpg"],
+      total: 5,
+    });
+    expect(canRetryDeleteResult(partialFailure)).toBe(false);
+
+    // extra_files strictly reads detail.files (no extra_files alias)
+    const extraFilesZh = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "rejected",
+        reason: "extra_files",
+        detail: { files: ["ComicInfo.xml", "readme.txt"] },
+      },
+      i18n.global.t,
+    );
+    expect(extraFilesZh).toContain("ComicInfo.xml");
+    expect(extraFilesZh).toContain("先把这些文件另存");
+
+    i18n.global.locale.value = "en";
+    const extraFilesEn = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "rejected",
+        reason: "extra_files",
+        detail: { files: ["ComicInfo.xml"] },
+      },
+      i18n.global.t,
+    );
+    expect(extraFilesEn).toContain("ComicInfo.xml");
+    expect(extraFilesEn).toContain("Save those files first");
+  });
+});
+
+describe("CrossGidView in content engine", () => {
+  const DELETABLE_RESPONSE = {
+    engine: "content" as const,
+    ready: true,
+    stale: true,
+    count: 1,
+    total_groups: 1,
+    page: 1,
+    page_size: 50,
+    counts: { deletable: 1, version: 1, review: 2 },
+    groups: [
+      {
+        id: null,
+        key: "keep:9001",
+        status: "open",
+        tier: "deletable" as const,
+        kind: "covered",
+        keeper_gid: 9001,
+        redundant_gids: [9002],
+        links: [
+          {
+            gid_a: 9001,
+            gid_b: 9002,
+            tier: "deletable" as const,
+            kind: "contained",
+            redundant_gid: 9002,
+            shared: 24,
+          },
+        ],
+        items: [
+          {
+            gid: 9001,
+            gallery_id: 1,
+            title: "Synthetic Complete Edition",
+            display_title: "Synthetic Complete Edition",
+            page_count: 32,
+            file_size: 500 * 1024 * 1024,
+            role: "keeper" as const,
+          },
+          {
+            gid: 9002,
+            gallery_id: 2,
+            title: "Synthetic Subset Copy",
+            display_title: "Synthetic Subset Copy",
+            page_count: 24,
+            file_size: 300 * 1024 * 1024,
+            role: "redundant" as const,
+          },
+        ],
+      },
+    ],
+  };
+
+  async function mountCrossGid(initialPath = "/duplicates/cross-gid") {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/duplicates", name: "duplicates", component: Stub },
+        { path: "/duplicates/favorites", name: "favorites-manage", component: Stub },
+        { path: "/duplicates/cross-gid", name: "duplicates-cross-gid", component: Stub },
+        { path: "/favorites/ignored", name: "favorites-ignored", component: Stub },
+        { path: "/recycle", name: "recycle", component: Stub },
+        { path: "/integrity", name: "integrity", component: Stub },
+        { path: "/archive", name: "archive", component: Stub },
+        { path: "/gallery/:id", name: "gallery", component: Stub },
+        { path: "/reader/:id/:page", name: "reader", component: Stub },
+        { path: "/online/g/:gid/:token", name: "online-detail", component: Stub },
+      ],
+    });
+    await router.push(initialPath);
+    await router.isReady();
+    const pinia = createPinia();
+    const wrapper = mount(CrossGidView, {
+      attachTo: document.body,
+      global: { plugins: [pinia, router, i18n] },
+    });
+    await flushPromises();
+    return { wrapper, router };
+  }
+
+  beforeEach(() => {
+    vi.mocked(fetchCrossGidDuplicates).mockReset();
+    vi.mocked(submitDedupDecision).mockReset();
+    vi.mocked(executeDedupDeletes).mockReset();
+    i18n.global.locale.value = "zh";
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows stale banner, confirm dialog with delete/keep titles, and reloads after timeout", async () => {
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(DELETABLE_RESPONSE);
+    vi.mocked(executeDedupDeletes).mockResolvedValue({
+      results: [],
+      targets: [],
+      deleted: 0,
+      rejected: 0,
+      failed: 0,
+      removeFavorite: false,
+      batchesSent: 1,
+      timedOut: true,
+      deleteBusy: false,
+      errorMessage: "",
+    });
+
+    const { wrapper } = await mountCrossGid();
+
+    expect(wrapper.find('[data-testid="dedup-stale-banner"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-role-keeper-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-delete-9001"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="dedup-delete-9002"]').exists()).toBe(true);
+    // Both keeper and redundant items have inspect + preview links
+    expect(wrapper.find('[data-testid="dedup-inspect-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-preview-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-inspect-9002"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-preview-9002"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("当前保留");
+    expect(wrapper.get('[data-testid="dedup-group-count-keep:9001"]').text()).toBe("2 本");
+
+    await wrapper.get('[data-testid="dedup-delete-9002"]').trigger("click");
+    await flushPromises();
+
+    const dialog = document.querySelector('[data-testid="dupxgid-content-delete-dialog"]');
+    expect(dialog?.textContent).toContain("Synthetic Subset Copy");
+    expect(dialog?.textContent).toContain("Synthetic Complete Edition");
+    expect(dialog?.textContent).toContain("24 页");
+    expect(dialog?.textContent).toContain("32 页");
+    expect(dialog?.textContent).toContain("全部页面都在保留本里");
+
+    const callsBefore = vi.mocked(fetchCrossGidDuplicates).mock.calls.length;
+    const accept = dialog?.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]');
+    accept?.click();
+    await flushPromises();
+
+    expect(executeDedupDeletes).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(callsBefore);
+  });
+
+  it("reloads list when dismiss returns 409 group_changed", async () => {
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(DELETABLE_RESPONSE);
+    vi.mocked(submitDedupDecision).mockRejectedValue(
+      new ApiError("Group changed", { status: 409, detail: { code: "group_changed" } }),
+    );
+
+    const { wrapper } = await mountCrossGid();
+    const callsBefore = vi.mocked(fetchCrossGidDuplicates).mock.calls.length;
+
+    await wrapper.get('[data-testid="dedup-dismiss-keep:9001"]').trigger("click");
+    await flushPromises();
+
+    expect(submitDedupDecision).toHaveBeenCalledWith({
+      verdict: "distinct",
+      group_key: "keep:9001",
+      scope: "library",
+      member_count: 2,
+    });
+    expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(callsBefore);
+  });
+});
+
+describe("DedupEnginePanel plain-language status", () => {
+  beforeEach(() => {
+    vi.mocked(fetchDedupEngine).mockReset();
+    i18n.global.locale.value = "zh";
+  });
+
+  it("renders backfill progress, plain-language blockers, and skipped authors", async () => {
+    vi.mocked(fetchDedupEngine).mockResolvedValue({
+      engine: "title",
+      worker_enabled: true,
+      ready: false,
+      blockers: ["fingerprints_missing", "verify_missing"],
+      progress: {
+        galleries: 1000,
+        fingerprints: 750,
+        fingerprints_stale: 10,
+        links_stale: 25,
+        errors: 2,
+        errors_retrying: 1,
+        look_complete: 720,
+        running: true,
+      },
+      nomination: {
+        author_block_limit: 1000,
+        skipped_galleries: 1200,
+        skipped_authors: [{ author: "synthetic_collective", galleries: 1200 }],
+      },
+      verify: {
+        status: "none",
+        completed_at: null,
+        deletable_checked: 0,
+        deletable_failed: 0,
+        dismissed_groups: 0,
+        dismissed_pairs_missing: 0,
+        links: { deletable: 0, version: 0, review: 0 },
+        by_kind: {},
+      },
+      imported: true,
+    });
+
+    const wrapper = mount(DedupEnginePanel, {
+      global: { plugins: [createPinia(), i18n] },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="dedup-engine-progress"]').text()).toContain("已完成 750 / 1000 本");
+    expect(wrapper.get('[data-testid="dedup-blocker-fingerprints_missing"]').text()).toContain(
+      "页面比对数据",
+    );
+    expect(wrapper.get('[data-testid="dedup-blocker-verify_missing"]').text()).toContain(
+      "切换前核对",
+    );
+    expect(wrapper.get('[data-testid="dedup-engine-skipped-authors"]').text()).toContain(
+      "可能漏掉一部分重复",
+    );
+    expect(wrapper.get('[data-testid="dedup-engine-skipped-authors"]').text()).toContain(
+      "synthetic_collective",
+    );
+  });
+});

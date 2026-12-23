@@ -15,6 +15,7 @@ import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
+import { formatDeleteError } from "@/api/errors";
 import {
   deleteGalleriesFiltered,
   type FilteredDeletePayload,
@@ -99,12 +100,6 @@ const deleteFiles = ref(false);
 const busy = ref(false);
 const error = ref("");
 
-function message(cause: unknown): string {
-  if (cause instanceof ApiError) return cause.message;
-  if (cause instanceof Error) return cause.message;
-  return String(cause);
-}
-
 function openDialog(): void {
   if (!hasFilters.value) return;
   phase.value = "confirm";
@@ -153,7 +148,7 @@ async function run(payload: FilteredDeletePayload): Promise<void> {
       confirmValue.value = "";
       return;
     }
-    error.value = message(cause);
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }

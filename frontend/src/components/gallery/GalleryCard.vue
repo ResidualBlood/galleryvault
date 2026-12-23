@@ -381,6 +381,7 @@ onBeforeUnmount(clearPress);
         <BadgeStrip
           :badges="topBadges"
           align="end"
+          :wrap="topBadges.length > 1"
         />
       </div>
 
@@ -569,7 +570,14 @@ onBeforeUnmount(clearPress);
 
 .gallery-card__corner--end {
   right: var(--gv-space-2);
+  left: calc(var(--gv-space-2) + 28px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   pointer-events: none;
+}
+
+.gallery-card--selectable .gallery-card__corner--end {
+  left: var(--gv-size-touch);
 }
 
 .gallery-card__select-wrap {

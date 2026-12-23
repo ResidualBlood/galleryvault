@@ -68,18 +68,27 @@ const categoryLabel = computed(() =>
   t(`legacy.${CATEGORY_KEYS[category.value] ?? "catMisc"}`),
 );
 
-const badges = computed<GalleryBadge[]>(() => [
-  {
-    label: categoryLabel.value,
-    tone: "category",
-    colorToken: CATEGORY_TOKENS[category.value] ?? "--gv-cat-misc",
-    title: categoryLabel.value,
-  },
-  {
-    label: isLocal.value ? t("seriesPage.localBadge") : t("seriesPage.cloudBadge"),
-    tone: isLocal.value ? "success" : "neutral",
-  },
-]);
+const badges = computed<GalleryBadge[]>(() => {
+  const list: GalleryBadge[] = [
+    {
+      label: categoryLabel.value,
+      tone: "category",
+      colorToken: CATEGORY_TOKENS[category.value] ?? "--gv-cat-misc",
+      title: categoryLabel.value,
+    },
+    {
+      label: isLocal.value ? t("seriesPage.localBadge") : t("seriesPage.cloudBadge"),
+      tone: isLocal.value ? "success" : "neutral",
+    },
+  ];
+  if (props.member.source === "manual") {
+    list.push({
+      label: t("seriesPage.manualMemberBadge"),
+      tone: "primary",
+    });
+  }
+  return list;
+});
 
 const item = computed<GalleryItem>(() => ({
   id: Number(props.member.gallery_id ?? props.member.gid ?? 0),
@@ -109,6 +118,7 @@ function onSelect(_id: number, checked: boolean): void {
     class="series-member"
     data-testid="series-member"
     :data-local="isLocal ? '1' : '0'"
+    :data-source="props.member.source ?? 'auto'"
   >
     <GalleryCard
       :item="item"

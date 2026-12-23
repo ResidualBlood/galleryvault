@@ -9,6 +9,7 @@ import Input from "@/components/ui/Input.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import PasswordSection from "./PasswordSection.vue";
 import ApiTokenSection from "./ApiTokenSection.vue";
+import DedupEnginePanel from "./DedupEnginePanel.vue";
 import SettingsGroupPanel from "./SettingsGroupPanel.vue";
 import StoragePanel from "./StoragePanel.vue";
 import { ensureSettingsMessages } from "./messages";
@@ -51,6 +52,7 @@ import { fetchFavoriteCategories } from "@/api/favorites";
 import { resetAppSettingsCache } from "@/composables/useAppSettings";
 import { fetchPause, purgeArchivedSources, setPaused } from "@/api/system";
 import { ApiError } from "@/api/client";
+import { apiErrorCode, apiErrorDetail } from "@/api/errors";
 import { useAuthStore } from "@/stores/auth";
 import { useDownloadsStore } from "@/stores/downloads";
 import { useUiStore } from "@/stores/ui";
@@ -78,7 +80,7 @@ const GROUP_ICONS: Record<string, IconName> = {
   system: "settings",
 };
 
-const { t, locale } = useI18n();
+const { t, te, locale } = useI18n();
 const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
@@ -108,6 +110,7 @@ const logoutOpen = ref(false);
 let translationPoll: AbortController | null = null;
 const destructiveKey = ref("");
 const pendingScrollKey = ref("");
+const dedupPanelRef = ref<InstanceType<typeof DedupEnginePanel> | null>(null);
 
 const groupIds = new Set(groups.map((group) => group.id));
 
@@ -476,6 +479,7 @@ async function submitPlan(plan: GroupSavePlan, password = ""): Promise<void> {
     pendingPlan.value = null;
     confirmPassword.value = "";
     await load();
+    await dedupPanelRef.value?.refresh();
     ui.success(t("settings.saved"));
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 428) {
@@ -489,7 +493,28 @@ async function submitPlan(plan: GroupSavePlan, password = ""): Promise<void> {
       }
       return;
     }
-    const message = cause instanceof Error ? cause.message : t("settings.error.saveFailed");
+    const code = apiErrorCode(cause);
+    let message: string;
+    if (code === "dedup_worker_required") {
+      message = t("settings.dedup.errorWorkerRequired");
+    } else if (code === "dedup_not_ready") {
+      const detail = apiErrorDetail(cause);
+      const rawBlockers = Array.isArray(detail?.blockers) ? detail.blockers : [];
+      const reasons = rawBlockers
+        .map((entry) => {
+          const key = `settings.dedup.blocker.${String(entry)}`;
+          return te(key) ? t(key) : String(entry);
+        })
+        .join(" ");
+      message = reasons
+        ? t("settings.dedup.errorNotReady", { reasons })
+        : cause instanceof Error
+          ? cause.message
+          : t("settings.error.saveFailed");
+      void dedupPanelRef.value?.refresh();
+    } else {
+      message = cause instanceof Error ? cause.message : t("settings.error.saveFailed");
+    }
     if (password) confirmError.value = message;
     else saveError.value = message;
   } finally {
@@ -725,6 +750,8 @@ defineExpose({ plans });
           @update:custom-base-url="customBaseUrl = $event"
           @action="handleAction"
         />
+
+        <DedupEnginePanel v-if="activeGroup.id === 'library'" ref="dedupPanelRef" />
 
         <template v-if="activeGroup.id === 'account'">
           <PasswordSection @changed="ui.success(t('settings.password.changed'))" />

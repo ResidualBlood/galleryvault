@@ -47,6 +47,8 @@ export const removeSeriesItemsEp = ep(
   "POST",
   "/api/series/{id}/items/remove",
 );
+export const seriesTombstonesEp = ep("GET", "/api/series/tombstones");
+export const deleteSeriesTombstoneEp = ep("DELETE", "/api/series/tombstones/{id}");
 
 /* ------------------------------------------------------------------- tags */
 

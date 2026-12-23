@@ -36,6 +36,7 @@ import {
   redownloadExpunged,
   restoreGalleries,
 } from "@/api/recycle";
+import { formatDeleteError } from "@/api/errors";
 import { useViewMode } from "@/composables/useViewMode";
 import { formatDate, PAGE_SIZES } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
@@ -316,7 +317,7 @@ async function purge(): Promise<void> {
     await load();
     await loadCounts();
   } catch (cause) {
-    ui.error(cause instanceof Error ? cause.message : String(cause));
+    ui.error(formatDeleteError(cause, t));
   }
 }
 

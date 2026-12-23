@@ -37,6 +37,7 @@ import {
   type FavoriteCategory,
   type FavoriteItem,
 } from "@/api/favorites";
+import { formatDeleteError } from "@/api/errors";
 import type { GalleryItem } from "@/api/library";
 import type { TableColumn } from "@/components/gallery/table-columns";
 import {
@@ -506,7 +507,7 @@ async function confirmRemove(): Promise<void> {
     clearSelection();
     await loadInitial();
   } catch (cause) {
-    ui.error(cause instanceof Error ? cause.message : t("legacy.error"));
+    ui.error(formatDeleteError(cause, t, t("legacy.error")));
   } finally {
     busy.value = false;
   }
