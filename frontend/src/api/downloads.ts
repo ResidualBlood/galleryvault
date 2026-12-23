@@ -57,6 +57,21 @@ export interface DownloadTask {
   ingest_status?: IngestStatus | null;
   speed?: number | null;
   eta_seconds?: number | null;
+  retry_at?: string | null;
+  finished_at?: string | null;
+  size_bytes?: number | null;
+}
+
+export interface DownloadStatusCounts {
+  all: number;
+  pending: number;
+  downloading: number;
+  completed: number;
+  success: number;
+  failed: number;
+  cancelled: number;
+  ingesting: number;
+  ingest_failed: number;
 }
 
 export interface DownloadBatchItem {
@@ -105,6 +120,7 @@ export interface DownloadPage {
   page: number;
   page_size: number;
   items: DownloadTask[];
+  counts?: DownloadStatusCounts;
 }
 
 export interface CreateDownloadInput {
@@ -152,6 +168,7 @@ export async function fetchDownloads(
     page: Number(data?.page) || params.page || 1,
     page_size: Number(data?.page_size) || params.page_size || 0,
     items: Array.isArray(data?.items) ? data.items : [],
+    counts: data?.counts,
   };
 }
 
@@ -258,10 +275,30 @@ export async function clearSuccessfulDownloads(
   return Number(data?.deleted) || 0;
 }
 
-export async function retryAllDownloads(signal?: AbortSignal): Promise<number> {
+export interface RetryAllOptions {
+  statuses?: DownloadStatus[];
+  signal?: AbortSignal;
+}
+
+export async function retryAllDownloads(
+  options?: RetryAllOptions | AbortSignal,
+): Promise<number> {
+  const signal =
+    options && typeof AbortSignal !== "undefined" && options instanceof AbortSignal
+      ? options
+      : options && "signal" in options
+        ? options.signal
+        : undefined;
+  const statuses =
+    options && !(typeof AbortSignal !== "undefined" && options instanceof AbortSignal) && "statuses" in options
+      ? options.statuses
+      : undefined;
   const data = await request<{ retried_count?: number; count?: number }>(
     retryAllDownloadsEp,
-    { signal },
+    {
+      ...(statuses !== undefined ? { body: { statuses } } : {}),
+      signal,
+    },
   );
   return Number(data?.retried_count ?? data?.count) || 0;
 }

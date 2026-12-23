@@ -2,21 +2,41 @@
   "quota": {
     "cached": "缓存",
     "error": "配额获取失败",
-    "near": "图片配额 {current}/{limit} — 将达上限"
+    "near": "图片配额 {current}/{limit} — 将达上限",
+    "unavailable": "暂不可用"
   },
   "poll": {
     "hidden": "页面隐藏时暂停刷新"
   },
   "progress": {
-    "speed": "速度",
-    "eta": "剩余",
+    "speed": "均速",
+    "eta": "预计剩余",
     "enumerating": "正在获取页数…",
-    "retryCount": "重试 {n} 次"
+    "retryCount": "重试 {n} 次",
+    "backoffUntil": "下次重试 {time}"
   },
   "batch": {
     "summary": "已入队 {queued} · 跳过 {skipped} · 失效 {gone} · 失败 {failed}",
     "empty": "没有识别到画廊链接",
-    "archiveTier": "归档画质"
+    "archiveTier": "归档画质",
+    "singlePlaceholder": "粘贴画廊 URL 或 gid/token（多行粘贴自动展开）…",
+    "toggleBatch": "批量粘贴",
+    "collapseBatch": "收起批量"
+  },
+  "kpi": {
+    "active": "下载中 / 排队",
+    "concurrency": "并发 {active} / {limit}",
+    "schedulerRunning": "调度器运行中",
+    "schedulerPaused": "调度器已暂停",
+    "completed": "已完成",
+    "ingestingHint": "其中正在入库 {n} 项",
+    "completedSub": "已完成任务记录",
+    "failed": "失败待处理",
+    "failedFilterHint": "点击只看失败",
+    "ingestFailedHint": "含入库失败 {n} 项",
+    "noneFailed": "暂无失败任务",
+    "imageLimit": "图片限额",
+    "cancelledSub": "已取消 {n} 项"
   },
   "page": {
     "selectTask": "选择任务 {title}",
@@ -31,12 +51,15 @@
     "shown": "显示 {shown} / 共 {total} 条",
     "expand": "展开添加区",
     "collapse": "收起添加区",
-    "open": "打开"
+    "open": "去阅读",
+    "retryFailed": "一键重试失败 ({n})",
+    "retryFailedTitle": "重试失败任务",
+    "retryFailedConfirm": "将重新入队全部 {n} 个失败任务；已主动取消的任务不会被重新启动。"
   },
   "ingest": {
-    "pending": "入库中",
-    "failed": "入库失败",
-    "retry": "重新入库",
+    "pending": "正在入库",
+    "failed": "入库失败（仅重试入库）",
+    "retry": "重试入库",
     "retrying": "正在重新入库",
     "retryQueued": "已重新入库"
   },

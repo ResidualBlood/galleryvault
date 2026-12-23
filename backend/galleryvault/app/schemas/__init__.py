@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -154,8 +155,24 @@ class DownloadTaskItem(BaseModel):
     archive_fallback: bool = False
     archive_status: str | None = None
     archive_error: str | None = None
+    ingest_status: str | None = None
     speed: float | None = None
     eta_seconds: float | None = None
+    retry_at: datetime | None = None
+    finished_at: datetime | None = None
+    size_bytes: int | None = None
+
+
+class DownloadStatusCounts(BaseModel):
+    all: int = 0
+    pending: int = 0
+    downloading: int = 0
+    completed: int = 0
+    success: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    ingesting: int = 0
+    ingest_failed: int = 0
 
 
 class DownloadListResponse(BaseModel):
@@ -163,6 +180,11 @@ class DownloadListResponse(BaseModel):
     page: int
     page_size: int
     items: list[DownloadTaskItem]
+    counts: DownloadStatusCounts = Field(default_factory=DownloadStatusCounts)
+
+
+class DownloadRetryAllRequest(BaseModel):
+    statuses: list[str] | None = None
 
 
 class DuplicateIgnoreRequest(BaseModel):

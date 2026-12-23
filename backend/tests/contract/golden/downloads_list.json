@@ -1,4 +1,15 @@
 {
+  "counts": {
+    "all": "<value>",
+    "cancelled": "<value>",
+    "completed": "<value>",
+    "downloading": "<value>",
+    "failed": "<value>",
+    "ingest_failed": "<value>",
+    "ingesting": "<value>",
+    "pending": "<value>",
+    "success": "<value>"
+  },
   "items": [
     {
       "archive_error": "<value>",
@@ -8,6 +19,7 @@
       "current_page": "<value>",
       "error_message": "<value>",
       "eta_seconds": "<value>",
+      "finished_at": "<value>",
       "gallery_id": "<value>",
       "gid": "<value>",
       "id": "<value>",
@@ -15,7 +27,9 @@
       "max_retries": "<value>",
       "mode": "<value>",
       "quality": "<value>",
+      "retry_at": "<value>",
       "retry_count": "<value>",
+      "size_bytes": "<value>",
       "speed": "<value>",
       "status": "<value>",
       "title": "<value>",

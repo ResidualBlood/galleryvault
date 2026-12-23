@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +37,7 @@ from ..schemas import (
     DownloadBatchRequest,
     DownloadListResponse,
     DownloadRequest,
+    DownloadRetryAllRequest,
     DownloadTaskItem,
 )
 from ..state import app_state
@@ -231,12 +232,47 @@ async def create_downloads_batch(
 
 
 _DOWNLOAD_STATUSES = frozenset({"pending", "downloading", "success", "failed", "cancelled"})
+_RETRYABLE_STATUSES = frozenset({"pending", "failed", "cancelled"})
 
 
 def _row_val(row: Any, key: str, default: Any = None) -> Any:
     if isinstance(row, dict):
         return row.get(key, default)
     return getattr(row, key, default)
+
+
+def _fallback_counts(rows: list[Any]) -> dict[str, int]:
+    counts = {
+        "all": 0,
+        "pending": 0,
+        "downloading": 0,
+        "completed": 0,
+        "success": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "ingesting": 0,
+        "ingest_failed": 0,
+    }
+    for row in rows:
+        st = _row_val(row, "status")
+        ingest = _row_val(row, "ingest_status")
+        counts["all"] += 1
+        if st == "pending":
+            counts["pending"] += 1
+        elif st == "downloading":
+            counts["downloading"] += 1
+            if ingest == "pending":
+                counts["ingesting"] += 1
+        elif st == "success":
+            counts["completed"] += 1
+            counts["success"] += 1
+        elif st == "failed":
+            counts["failed"] += 1
+            if ingest == "failed":
+                counts["ingest_failed"] += 1
+        elif st == "cancelled":
+            counts["cancelled"] += 1
+    return counts
 
 
 @router.get("/api/downloads", response_model=_DownloadListResponseOut)
@@ -255,7 +291,12 @@ async def list_downloads(
             detail=f"invalid status; expected one of {sorted(_DOWNLOAD_STATUSES)}",
         )
     try:
-        total, rows = await DownloadRepository(session).list_page(page, page_size, status)
+        repo = DownloadRepository(session)
+        total, rows = await repo.list_page(page, page_size, status)
+        if hasattr(repo, "status_counts"):
+            counts = await repo.status_counts()
+        else:
+            counts = _fallback_counts(rows)
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
     downloader = app_state.downloader
@@ -291,6 +332,9 @@ async def list_downloads(
             "archive_status": _row_val(x, "archive_status"),
             "archive_error": _row_val(x, "archive_error"),
             "ingest_status": _row_val(x, "ingest_status"),
+            "retry_at": _row_val(x, "retry_at"),
+            "finished_at": _row_val(x, "finished_at"),
+            "size_bytes": _row_val(x, "size_bytes"),
         }
         items.append(item)
 
@@ -316,6 +360,7 @@ async def list_downloads(
         "page": page,
         "page_size": page_size,
         "items": items,
+        "counts": counts,
     }
 
 
@@ -346,12 +391,26 @@ async def clear_success_downloads(
 
 @router.post("/api/downloads/retry-all")
 async def retry_all_downloads(
+    body: DownloadRetryAllRequest | None = Body(default=None),  # noqa: B008
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> dict[str, object]:
     session = await resolve_session(session, fallback_dep=get_session)
+    req = body if isinstance(body, DownloadRetryAllRequest) else None
+    statuses: list[str] | None = req.statuses if req is not None else None
+    if statuses is not None:
+        invalid = [s for s in statuses if s not in _RETRYABLE_STATUSES]
+        if invalid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"invalid retry statuses; expected subset of {sorted(_RETRYABLE_STATUSES)}",
+            )
     try:
         async with safe_transaction(session):
-            retried_ids = await DownloadRepository(session).retry_all()
+            repo = DownloadRepository(session)
+            if statuses is not None:
+                retried_ids = await repo.retry_all(statuses=statuses)
+            else:
+                retried_ids = await repo.retry_all()
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
 
