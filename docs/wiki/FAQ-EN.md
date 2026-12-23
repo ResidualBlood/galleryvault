@@ -152,7 +152,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 ### 8. How do I detect missing pages or corrupted image archives in the library?
 - **Inspection**: Open Manage → Integrity (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
 - **Remediation**: Corrupted items are highlighted in red. Click **Repair** or **Select all and repair** to re-download only missing or damaged pages with the original quality tier.
-- **A thumbnail never loads**: A page that cannot be decoded is recorded as failed (log line `thumbnail page failed`) and the background task stops retrying it. The integrity scan only reads file headers and re-downloading only checks the structure of existing files, so delete that page file by hand, re-download with Telegram `/redownload <gid>` (page-by-page mode fetches only missing pages and spends image quota), then run “Generate now” in Settings.
+- **A thumbnail never loads**: A page that cannot be decoded is recorded as failed (log line `thumbnail page failed`) and the background task stops retrying it. The integrity scan only reads file headers and re-downloading only checks the structure of existing files, so delete that page file by hand, re-download with Telegram `/redownload <gid>` (page-by-page mode fetches only missing or structurally damaged pages and spends image quota; this works for galleries in the download root only, others get a second copy there), then run “Generate now” in Settings.
 
 ---
 

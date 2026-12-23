@@ -284,7 +284,7 @@ docker compose stop backend
 docker compose run --rm --entrypoint alembic backend downgrade <revision of the old version>
 ```
 
-For example, rolling back from 1.14.0 to 1.13.x uses `0041_backfill_gallery_uploader`. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
+For example, rolling back from 1.14.0 to v1.13.5 uses `0041_backfill_gallery_uploader`; for older versions restore the backup. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
 
 ---
 

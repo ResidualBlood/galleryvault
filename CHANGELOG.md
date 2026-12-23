@@ -12,7 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### 升级须知
 
-- 本版包含数据库迁移 0042–0046，后端启动时自动执行。升级前请备份数据库。回退到 1.13.x 优先恢复升级前的备份；或先停后端，执行 `docker compose run --rm --entrypoint alembic backend downgrade 0041_backfill_gallery_uploader` 再换回旧镜像，该降级会丢失在线阅读进度、查重分组状态与任务历史。
+- 本版包含数据库迁移 0042–0046，后端启动时自动执行。升级前请备份数据库。回退优先恢复升级前的备份；回退到 v1.13.5 也可以先停后端，执行 `docker compose run --rm --entrypoint alembic backend downgrade 0041_backfill_gallery_uploader` 再换回旧镜像，该降级会丢失在线阅读进度、查重分组状态与任务历史。
 - 前端整体重写为 Vue 3，首次打开会替换旧的页面缓存。
 - 新增可选的数据库连接池、超时与迁移锁环境变量（见 `.env.example`），不配置即用默认值。
 
@@ -51,7 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 归档页复制到画廊目录失败（如磁盘已满）时，归档链接已删除，重试会重新申请归档（与旧版行为相同）。
 - 复制成功后清理临时目录失败时，任务显示失败，但新页已发布、旧损坏页已改名。
 - 重新下载时，已有页只做结构检查：内容损坏但结构完整的页会被跳过，需先手动删除该文件。
-- 在线阅读器遇到配额限制后，需重新进入阅读器才会继续。
+- 在线阅读器遇到配额限制后，需重新进入阅读器或切换取图通道才会继续。
 - Telegram `/resume` 不解除图片配额暂停；网页端需先「暂停」再「恢复」。
 - 风控仍有三项只影响历史记录与恢复及时性的遗留问题，见 #55。
 

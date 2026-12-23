@@ -67,7 +67,7 @@ Aggregates local library galleries with cloud favorites across distinct GIDs to 
   - Highlights abnormal galleries in red, showing recorded page count alongside valid on-disk image count;
   - Click **Repair** on a gallery card or **Select All & Repair** in the toolbar;
   - Repair re-downloads only missing or validation-failed pages; intact pages are preserved, using the gallery's original quality tier (original or resampled). Detailed logs are available in `#/logs`.
-  - The scan checks file headers and naming only. A page with a valid header but broken content is not necessarily caught by downloading the gallery again, because resuming only checks the structure of existing files. For a page whose thumbnail keeps failing, delete the file by hand first, then download again.
+  - The scan checks file headers and naming only. A page with a valid header but broken content is not necessarily caught by downloading the gallery again, because resuming only checks the structure of existing files. For a gallery in the download root with a page whose thumbnail keeps failing, delete that file by hand first, then download again.
 
 ## Logs (#/logs)
 

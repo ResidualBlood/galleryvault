@@ -38,7 +38,7 @@ The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “re
 - Concurrency and preload: resolve and proxy share the “online concurrency” cap (default 3, `online_reader_concurrency`); the reader preloads at most 2 pages, so page turns cannot amplify resolve requests.
 - Resolved URLs are cached server-side for 10 minutes (the H@H signature lives 15 minutes); an expired or failed image is resolved again, and a failure is retried twice on another node.
 - Still failing: the page offers “use the server proxy on this device” and “open on the official page”; the reader never falls back silently.
-- Image quota exhausted (509 / 429): no further pages are resolved and quota usage is shown, without retrying in a loop; reopen the reader after the quota recovers. The server also enters the quota pause (see [Downloads](Downloads-EN#execution-control--risk-safeguards)) and sends no image requests meanwhile; during an IP ban, online browsing and reading report the ban.
+- Image quota exhausted (509 / 429): no further pages are resolved and quota usage is shown, without retrying in a loop; after the quota recovers, reopen the reader or switch the image channel. The server also enters the quota pause (see [Downloads](Downloads-EN#execution-control--risk-safeguards)) and sends no image requests meanwhile; during an IP ban, online browsing and reading report the ban.
 - Online reading shares the layout modes (single-page LTR / RTL, double-page, double-page RTL, webtoon) and shortcuts with the local reader; see [Gallery detail & reading](Reading-EN).
 
 ## Privacy and network

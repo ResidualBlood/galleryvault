@@ -113,7 +113,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Delete source after archiving | `archive_delete_source` | Off by default. |
 | Cold archive limits | Fixed | A single volume holds **500 pages and 2 GiB** (AND); beyond that a cold directory is created instead of one CBZ. CBZ path `{cold}/cbz/{hh}/{ii}/{gid}-{DB English title}.cbz` with `.galleryvault.json` inside. Entry point: **Manage → Cold archive** (`#/archive`). |
 | Archive quality | `archive_quality` | Default quality tier for official archive downloads. |
-| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download without spending GP. When off there is no per-page fallback (see [Downloads](Downloads-EN#re-packaging) for what happens to the paid link); bad archive pages never fall back. |
+| Fall back to per-page | `archive_fallback_pages` | On by default; when the archive channel is unavailable, fall back to per-page download (no archive GP; original-quality pages may still cost GP). When off, later archive failures no longer fall back (a task that already fell back stays per-page; see [Downloads](Downloads-EN#re-packaging) for what happens to the paid link); bad archive pages never fall back. |
 | Purge leftovers | Storage action | Removes leftover files from archived source directories, skipping pending / downloading tasks. |
 
 ### 9. Tags
