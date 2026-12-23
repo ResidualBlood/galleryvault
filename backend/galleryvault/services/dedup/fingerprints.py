@@ -329,7 +329,9 @@ def _read_keys(
     """``(page_keys, keys_exact, error)``.
 
     A gallery that cannot be read keeps the last keys, so that what comes back
-    later is still compared page by page with what was there.
+    later is still compared page by page with what was there.  There is always
+    one key per page: ``gallery_dedup`` reads any other length as evidence
+    missing, and keys of a different page list cannot be lined up with this one.
     """
     try:
         source.path.stat()
@@ -344,9 +346,13 @@ def _read_keys(
             "Cannot read gallery pages",
             extra=log_extra(gallery_id=source.gallery_id, error=str(exc)),
         )
-    if previous is not None and previous.algo == ALGO_VERSION:
+    if (
+        previous is not None
+        and previous.algo == ALGO_VERSION
+        and len(previous.page_keys) == len(source.pages)
+    ):
         return previous.page_keys, previous.keys_exact, error
-    return [], False, error
+    return [0] * len(source.pages), False, error
 
 
 def _page_changed(previous: _Previous, position: int, keys: list[int], exact: bool) -> bool:
