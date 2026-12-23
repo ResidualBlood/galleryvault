@@ -15,14 +15,14 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from typing import Any
 
-from gallery_dedup import Item, Link, make_item, page_sizes, relate, title_tokens
+from gallery_dedup import Item, Link, make_item, relate, title_tokens
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.dedup_links import DedupLinkRepository
 from ...logging import log_extra
-from .fingerprints import version_chains
+from .fingerprints import item_evidence, version_chains
 
 logger = logging.getLogger(__name__)
 
@@ -46,21 +46,13 @@ class _Chains:
 
 
 def _local_item(row: Any, chains: _Chains) -> Item:
-    # Without exact keys only the size half of a page key is evidence; the other
-    # half is a checksum §5.2 keeps to compare against later (spec §4.1).
-    page_keys = row.page_keys if row.keys_exact else page_sizes(row.page_keys)
     return make_item(
         gid=row.gid,
         title=row.title,
         title_jpn=row.title_jpn,
-        authors=row.author_keys,
-        page_count=row.page_count,
-        page_keys=page_keys,
-        exact_keys=row.keys_exact,
-        looks=row.looks,
-        looks_count=row.looks_count,
         chain=chains.root.get(row.gid),
         favorited=row.favorited,
+        **item_evidence(row),
     )
 
 
