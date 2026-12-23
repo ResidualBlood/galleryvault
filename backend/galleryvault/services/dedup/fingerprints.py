@@ -15,7 +15,7 @@ import sys
 import time
 import zipfile
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -60,8 +60,13 @@ _CHUNK = 1 << 20
 
 #: An unreadable or missing gallery is tried again after this long (§5.2).
 DEDUP_ERROR_RETRY_SECONDS = 3600
+#: ``error`` values that are tried again; ``no_pages`` only changes with a scan.
+_RETRIED_ERRORS = ("missing", "unreadable", "unscanned")
 
 _LOOK_BYTES = 32
+#: A page without a look is stored as zeros, so a look that hashes to zero (a
+#: plain page) is stored as this; ``gallery_dedup`` finds both too blank to compare.
+_PLAIN = 1
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 #: Stored fields a relation depends on: a change in any of them bumps ``revision``
 #: (§5.2 step 5).  The page and look counts are among them because completeness,
@@ -217,9 +222,23 @@ class _Previous:
     checked_ns: int
 
     def look(self, position: int) -> int:
+        """The look taken of the page at ``position``; 0 when none was."""
         return int.from_bytes(
             self.looks[position * _LOOK_BYTES : (position + 1) * _LOOK_BYTES], "big"
         )
+
+    def known_key(self, position: int) -> int:
+        """The checksum key a taken look of this page is known to belong to, else 0.
+
+        A row without exact keys carries it above the current page size, the
+        only part ``gallery_dedup`` reads from such a row (``page_sizes``).
+        """
+        if position >= len(self.page_keys):
+            return 0
+        key = self.page_keys[position]
+        if self.keys_exact:
+            return key if self.look(position) else 0
+        return key if key >> 32 else 0
 
 
 @dataclass(frozen=True)
@@ -230,6 +249,12 @@ class _Content:
     looks: bytes
     looks_count: int
     error: str | None
+    #: the thumbnail directory could not be listed, so this was not a full check
+    unlisted: bool = False
+
+
+class _Unscanned(Exception):
+    """The files on disk are not the pages the last scan recorded."""
 
 
 def _now() -> datetime:
@@ -293,45 +318,69 @@ def _page_size(folder: Path, page: _Page) -> int:
         return 0
 
 
+def _require_scanned(
+    path: Path, storage_type: str, listing: dict, pages: list[_Page]
+) -> None:
+    """Checksums speak for a gallery only when they cover exactly its pages."""
+    on_disk = _page_names(path, storage_type, listing)
+    if Counter(on_disk) != Counter(page.name for page in pages):
+        raise _Unscanned(f"{len(on_disk)} pages on disk, {len(pages)} recorded")
+
+
+def _inexact_keys(sizes: list[int], previous: _Previous | None) -> list[int]:
+    """Page sizes, each below the checksum known for that page (``_Previous.known_key``)."""
+    keys = []
+    for position, size in enumerate(sizes):
+        known = 0 if previous is None else previous.known_key(position)
+        before = page_sizes([known])[0]
+        if known and (not size or not before or size == before):
+            keys.append(page_key((known >> 32) & 0xFFFFFFFF, size))
+        else:
+            keys.append(size)
+    return keys
+
+
 def _current_keys(
     source: _Source, previous: _Previous | None, checksums: bool
 ) -> tuple[list[int], bool]:
+    """Exact keys only from a complete read of this file by this algorithm version."""
     path = source.path
     if source.storage_type in ARCHIVE_TYPES:
         encoding = (
             detect_zip_metadata_encoding(path) if source.storage_type in ZIP_TYPES else None
         )
         listing = _listing(path, source.storage_type, encoding)
-        entries = [listing.get(page.name) for page in source.pages]
-        if not any(entries):
-            raise ValueError("none of the recorded pages is in the archive")
-        if any(entry and entry[1] is not None for entry in entries):
+        _require_scanned(path, source.storage_type, listing, source.pages)
+        entries = [listing[page.name] for page in source.pages]
+        if any(crc is not None for _, crc in entries):
             return [_entry_key(entry) for entry in entries], True
-        return [entry[0] if entry else 0 for entry in entries], False
+        return _inexact_keys([size for size, _ in entries], previous), False
     if source.storage_type not in FOLDER_TYPES:
-        return [page.size for page in source.pages], False
-    if (
+        return _inexact_keys([page.size for page in source.pages], previous), False
+    # Read once for this file and algorithm: the originals need not be read again.
+    read_before = (
         previous is not None
         and previous.keys_exact
+        and previous.error is None
+        and previous.algo == ALGO_VERSION
         and previous.source_sig == source.signature
         and len(previous.page_keys) == len(source.pages)
-    ):
-        return previous.page_keys, True
-    # A folder whose checksums failed is retried by reading it again.
-    if checksums or (previous is not None and previous.error == "unreadable"):
+    )
+    if read_before or checksums:
+        _require_scanned(path, source.storage_type, {}, source.pages)
+        if read_before:
+            return previous.page_keys, True
         return [_file_key(path, page.name) for page in source.pages], True
-    return [_page_size(path, page) for page in source.pages], False
+    return _inexact_keys([_page_size(path, page) for page in source.pages], previous), False
 
 
 def _read_keys(
     source: _Source, previous: _Previous | None, checksums: bool
 ) -> tuple[list[int], bool, str | None]:
-    """``(page_keys, keys_exact, error)``.
+    """``(page_keys, keys_exact, error)``, one key per page whatever happens.
 
-    A gallery that cannot be read keeps the last keys, so that what comes back
-    later is still compared page by page with what was there.  There is always
-    one key per page: ``gallery_dedup`` reads any other length as evidence
-    missing, and keys of a different page list cannot be lined up with this one.
+    ``gallery_dedup`` reads any other length as evidence missing.  A failed read
+    proves nothing about the file as it is now, so it yields no exact key.
     """
     try:
         source.path.stat()
@@ -340,32 +389,35 @@ def _read_keys(
     except MemoryError:
         raise
     except Exception as exc:  # noqa: BLE001 - recorded on the row and retried
-        missing = isinstance(exc, FileNotFoundError) and not source.path.exists()
-        error = "missing" if missing else "unreadable"
+        if isinstance(exc, _Unscanned):
+            error = "unscanned"
+        elif isinstance(exc, FileNotFoundError) and not source.path.exists():
+            error = "missing"
+        else:
+            error = "unreadable"
         logger.warning(
             "Cannot read gallery pages",
             extra=log_extra(gallery_id=source.gallery_id, error=str(exc)),
         )
-    if (
-        previous is not None
-        and previous.algo == ALGO_VERSION
-        and len(previous.page_keys) == len(source.pages)
-    ):
-        return previous.page_keys, previous.keys_exact, error
-    return [0] * len(source.pages), False, error
+    return _inexact_keys([page.size for page in source.pages], previous), False, error
 
 
-def _page_changed(previous: _Previous, position: int, keys: list[int], exact: bool) -> bool:
-    """Is the page at ``position`` a different one?  An unknown size proves nothing."""
-    if not previous.page_keys:
-        return False
-    if position >= len(previous.page_keys):
-        return True
-    old, new = previous.page_keys[position], keys[position] if position < len(keys) else 0
-    if previous.keys_exact and exact:
-        return old != new
-    old_size, new_size = page_sizes([old, new])
-    return bool(old_size and new_size) and old_size != new_size
+def _same_page(known: int, key: int) -> bool:
+    """Is ``key`` the page ``known`` was read from?  A size of 0 is not recorded."""
+    before, after = page_sizes([known, key])
+    return known >> 32 == key >> 32 and before in (0, after)
+
+
+def _file_mtime(source: _Source, page: _Page) -> int:
+    """When the page's file was last written, falling back to what the scan saw."""
+    try:
+        if source.storage_type in ARCHIVE_TYPES:
+            return source.path.stat().st_mtime_ns
+        if source.storage_type in FOLDER_TYPES:
+            return resolve_page_file(source.path, page.name).stat().st_mtime_ns
+    except (OSError, ValueError):
+        pass
+    return page.mtime_ns
 
 
 def _read_looks(
@@ -374,36 +426,55 @@ def _read_looks(
     keys: list[int],
     exact: bool,
     thumbs: ThumbnailService,
-) -> tuple[bytes, int]:
-    """Hashes in reading order and how many pages have one.
+) -> tuple[bytes, int, bool]:
+    """``(looks, pages with one, thumbnails could not be listed)``.
 
-    The thumbnail cache is not redone when a file is replaced, so after the first
-    look a thumbnail counts only if it is new enough: written after the gallery
-    file for a page that changed, after the last check for a page still missing.
+    The thumbnail cache is not redone when a file is replaced, so a look taken
+    once carries over only while the file is unchanged or its checksum proves
+    the page is; otherwise the thumbnail has to be newer than the file.
     """
-    available = _thumbnails(thumbs, source.gallery_id)
+    try:
+        available, unlisted = _thumbnails(thumbs, source.gallery_id), False
+    except OSError as exc:
+        logger.warning(
+            "Cannot list thumbnails",
+            extra=log_extra(gallery_id=source.gallery_id, error=str(exc)),
+        )
+        available, unlisted = {}, True
+    same_file = (
+        previous is not None
+        and previous.source_sig == source.signature
+        and previous.page_count == len(source.pages)
+    )
     looks = bytearray(_LOOK_BYTES * len(source.pages))
     count = 0
     for position, page in enumerate(source.pages):
-        changed = previous is not None and _page_changed(previous, position, keys, exact)
-        old = 0 if previous is None or changed else previous.look(position)
-        if old and previous.algo == ALGO_VERSION:
-            value = old
+        stored = 0 if previous is None else previous.look(position)
+        known = 0 if previous is None else previous.known_key(position)
+        same = bool(exact and known and _same_page(known, keys[position]))
+        disproven = bool(exact and known) and not same
+        carried = previous is not None and (same or (same_file and bool(stored) and not disproven))
+        if carried and stored and previous.algo == ALGO_VERSION:
+            value = stored
         else:
             thumb = available.get(page.index)
-            value = None if thumb is None else _hash_thumbnail(thumb[0])
+            if thumb is None:
+                continue
+            # The first look takes whatever is cached.
+            if previous is not None and not carried:
+                unchanged = same_file and not disproven
+                since = previous.checked_ns if unchanged else _file_mtime(source, page)
+                if thumb[1] < since:
+                    continue
+            value = _hash_thumbnail(thumb[0])
             if value is None:
                 continue
-            if previous is not None and not old:
-                newer_than = page.mtime_ns if changed else previous.checked_ns
-                # A plain page stores as 0 like a missing one; it stays seen.
-                if thumb[1] < newer_than and (changed or value):
-                    continue
+            value = value or _PLAIN
         looks[position * _LOOK_BYTES : (position + 1) * _LOOK_BYTES] = value.to_bytes(
             _LOOK_BYTES, "big"
         )
         count += 1
-    return bytes(looks), count
+    return bytes(looks), count, unlisted
 
 
 def _collect(
@@ -429,8 +500,8 @@ def _collect(
     if not source.pages:
         return _Content(0, [], False, b"", 0, "no_pages")
     keys, exact, error = _read_keys(source, previous, checksums)
-    looks, count = _read_looks(source, previous, keys, exact, thumbs)
-    return _Content(len(source.pages), keys, exact, looks, count, error)
+    looks, count, unlisted = _read_looks(source, previous, keys, exact, thumbs)
+    return _Content(len(source.pages), keys, exact, looks, count, error, unlisted)
 
 
 # -- what the database says about a gallery ----------------------------------------
@@ -596,6 +667,7 @@ async def _refresh_one(
             ],
         )
         row = await session.get(GalleryFingerprint, gallery_id)
+        last_checked = _EPOCH if row is None else row.updated_at
         previous = None if row is None else _Previous(
             row.algo,
             row.source_sig,
@@ -608,6 +680,8 @@ async def _refresh_one(
             _ns(row.updated_at),
         )
     content = await asyncio.to_thread(_collect, source, previous, thumbs, checksums)
+    if content.unlisted:
+        checked_at = last_checked  # thumbnails not seen yet must still count as new
     async with session_factory() as session, session.begin():
         await _store(
             session,
@@ -677,13 +751,24 @@ def _stale_ids(
             or state.algo != ALGO_VERSION
             or state.source_sig != meta.row.storage_signature
             or state.meta_sig != meta.sig
-            or (state.error in ("missing", "unreadable") and state.updated_at < retry_before)
+            # Failed folders are retried by the checksum queue, which bounds
+            # how many originals are read (§5.1 step 5).
             or (
-                state.looks_count < state.page_count
-                and _has_new_thumbnail(thumbs, gallery_id, _ns(state.updated_at))
+                state.error in _RETRIED_ERRORS
+                and state.updated_at < retry_before
+                and meta.row.storage_type not in FOLDER_TYPES
             )
         ):
             stale.append(gallery_id)
+        elif state.looks_count < state.page_count:
+            try:
+                if _has_new_thumbnail(thumbs, gallery_id, _ns(state.updated_at)):
+                    stale.append(gallery_id)
+            except OSError as exc:
+                logger.warning(
+                    "Cannot list thumbnails",
+                    extra=log_extra(gallery_id=gallery_id, error=str(exc)),
+                )
     return sorted(stale)
 
 

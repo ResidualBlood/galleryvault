@@ -5,13 +5,15 @@ database, so the shared test database is never rewritten.  They are skipped
 when no database is reachable; the container acceptance requires 0 skipped.
 """
 
+import asyncio
 import uuid
 from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import event, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.app.routers.series import (
@@ -25,6 +27,7 @@ from galleryvault.app.routers.series import (
     delete_series_tombstone,
     list_series,
     list_series_tombstones,
+    remove_series_cloud_items,
     remove_series_items,
     rename_series,
 )
@@ -46,6 +49,7 @@ from galleryvault.db.models import (
     Tag,
 )
 from galleryvault.db.repositories.series import SeriesRepository
+from galleryvault.services import series as series_service
 from galleryvault.services.series import (
     GalleryFeatures,
     SeriesDecisions,
@@ -902,3 +906,368 @@ async def test_the_rebuild_writes_in_batches() -> None:
 
         assert first["created"] == 60 and second["created"] == 0
         assert created < 30 and len(statements) < 30
+
+
+# ---- galleries without a gid (§6.2) ------------------------------------------
+
+
+async def drop_gids(factory, *gallery_ids: int) -> None:
+    async with factory() as session, session.begin():
+        for gallery_id in gallery_ids:
+            (await session.get(Gallery, gallery_id)).gid = None
+
+
+@pytest.mark.asyncio
+async def test_a_gallery_without_a_gid_stays_removed() -> None:
+    """Removals are keyed by gid; without one the global exclusion records it."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
+        )
+        await drop_gids(factory, g[3])
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        body = SeriesItemsRequest(gallery_ids=[g[3]])
+
+        await call(factory, remove_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+        await call(factory, add_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+        assert state["[Alpha] Quiet Harbor"][2][g[3]] == "manual"
+        async with factory() as session:
+            assert (await session.scalars(select(SeriesExclusion))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_a_series_without_any_gid_leaves_no_tombstone() -> None:
+    """An empty tombstone would block nothing, so deleting must not claim one."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await drop_gids(factory, *g.values())
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+
+        answer = await call(factory, delete_series, series_id)
+
+        assert answer["tombstoned"] is False
+        assert await call(factory, list_series_tombstones) == []
+
+
+# ---- adding back lifts cloud removals (§8.7) ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_adding_back_clears_the_cloud_removal() -> None:
+    async with throwaway_database() as (_, factory):
+        await add_galleries(factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)})
+        await favourite(factory, 2001, 2002)
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        await call(
+            factory,
+            remove_series_cloud_items,
+            series_id,
+            SeriesCloudItemsRequest(gids=[2001, 2002]),
+        )
+        async with factory() as session:
+            assert await SeriesRepository(session).get_removals() == {
+                (series_id, 2001),
+                (series_id, 2002),
+            }
+
+        # One is added back while still in the cloud, the other after download.
+        await call(
+            factory,
+            add_series_cloud_items,
+            series_id,
+            SeriesCloudItemsRequest(gids=[2001]),
+        )
+        downloaded = (await add_galleries(factory, {3: "[Alpha] Quiet Harbor 3"}))[3]
+        async with factory() as session, session.begin():
+            (await session.get(Gallery, downloaded)).gid = 2002
+        await call(
+            factory,
+            add_series_items,
+            series_id,
+            SeriesItemsRequest(gallery_ids=[downloaded]),
+        )
+
+        async with factory() as session:
+            assert await SeriesRepository(session).get_removals() == set()
+
+
+# ---- the table lock (§6.2: an edit is never overwritten) ----------------------
+
+
+@asynccontextmanager
+async def impatient_sessions(engine):
+    """Sessions that give up quickly instead of queueing behind a lock."""
+    other = create_async_engine(
+        engine.url, connect_args={"server_settings": {"lock_timeout": "300ms"}}
+    )
+    try:
+        yield async_sessionmaker(other, expire_on_commit=False)
+    finally:
+        await other.dispose()
+
+
+@pytest.mark.asyncio
+async def test_edits_wait_while_the_plan_is_applied(monkeypatch) -> None:
+    async with throwaway_database() as (engine, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        extra = (await add_galleries(factory, {5: "Unrelated Standalone Work"}))[5]
+        apply_plan = series_service._apply_plan
+
+        async with impatient_sessions(engine) as impatient:
+
+            async def edit_then_apply(*args):
+                with pytest.raises(DBAPIError, match="lock timeout"):
+                    async with impatient() as session, session.begin():
+                        await SeriesRepository(session).add_items(series_id, [extra])
+                return await apply_plan(*args)
+
+            monkeypatch.setattr(series_service, "_apply_plan", edit_then_apply)
+            await rebuild_series_groups(factory)
+
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(
+            g.values()
+        )
+
+
+@pytest.mark.asyncio
+async def test_slow_reads_block_nobody_and_later_edits_are_kept(monkeypatch) -> None:
+    async with throwaway_database() as (engine, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3, 4, 5)}
+        )
+        await drop_gids(factory, g[5])
+        await favourite(factory, 2001)
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        shelf = (
+            await call(factory, create_series, SeriesCreateRequest(name="Shelf"))
+        )["id"]
+        load_features = series_service._load_features
+
+        async with impatient_sessions(engine) as impatient:
+
+            async def load_then_edit(repo):
+                features = await load_features(repo)
+                # Everything read so far is out of date after these edits.
+                await call(
+                    impatient,
+                    add_series_items,
+                    shelf,
+                    SeriesItemsRequest(gallery_ids=[g[3]]),
+                )
+                await call(
+                    impatient,
+                    add_series_cloud_items,
+                    shelf,
+                    SeriesCloudItemsRequest(gids=[2001]),
+                )
+                await call(
+                    impatient,
+                    remove_series_items,
+                    series_id,
+                    SeriesItemsRequest(gallery_ids=[g[5]]),
+                )
+                async with impatient() as session, session.begin():
+                    await session.execute(delete(Gallery).where(Gallery.id == g[4]))
+                return features
+
+            monkeypatch.setattr(series_service, "_load_features", load_then_edit)
+            await rebuild_series_groups(factory)
+
+        state = await snapshot(factory)
+        assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert state["[Alpha] Quiet Harbor"][3] == []
+        assert state["Shelf"][2] == {g[3]: "manual"}
+        assert state["Shelf"][3] == [2001]
+
+
+@pytest.mark.asyncio
+async def test_a_gallery_being_deleted_does_not_fail_either_side(monkeypatch) -> None:
+    """The delete holds the gallery row and waits for the lock; writing that
+    gallery anyway would deadlock the two."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
+        )
+        await rebuild_series_groups(factory)
+        lock = SeriesRepository.lock_for_rebuild
+        deletions = []
+
+        async def delete_third() -> None:
+            async with factory() as session, session.begin():
+                await session.execute(delete(Gallery).where(Gallery.id == g[3]))
+
+        async def lock_then_delete(repo) -> None:
+            await lock(repo)
+            deletions.append(asyncio.create_task(delete_third()))
+            await asyncio.sleep(0.3)
+
+        monkeypatch.setattr(SeriesRepository, "lock_for_rebuild", lock_then_delete)
+        await rebuild_series_groups(factory)
+        await deletions[0]
+
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "as_cloud", [False, True], ids=["library member", "cloud member now downloaded"]
+)
+async def test_a_manual_member_does_not_decide_where_the_others_go(
+    as_cloud: bool,
+) -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Gamma] Quiet Harbor 1",
+                2: "Quiet Harbor 2",
+                3: "[Alpha] Quiet Harbor 3",
+            },
+        )
+        by_hand = {} if as_cloud else {g[1]: "manual"}
+        shelf = await add_series(factory, "Shelf", "s::gamma::quietharbor", by_hand)
+        if as_cloud:
+            async with factory() as session, session.begin():
+                session.add(
+                    SeriesCloudItem(series_id=shelf, gid=1001, source="manual")
+                )
+
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+
+        assert any({g[2], g[3]} <= members(state, name) for name in state)
+        assert state["Shelf"][2][g[1]] == "manual"
+        await rebuild_series_groups(factory)
+        assert await snapshot(factory) == state
+
+
+async def add_tags(factory, tags: dict[int, list[tuple[str, str]]]) -> None:
+    async with factory() as session, session.begin():
+        rows: dict[tuple[str, str], Tag] = {}
+        for gallery_id, pairs in tags.items():
+            for namespace, name in pairs:
+                if (namespace, name) not in rows:
+                    row = Tag(namespace=namespace, name=name)
+                    session.add(row)
+                    await session.flush()
+                    rows[namespace, name] = row
+                session.add(
+                    GalleryTag(gallery_id=gallery_id, tag_id=rows[namespace, name].id)
+                )
+
+
+@pytest.mark.asyncio
+async def test_a_manual_member_does_not_join_two_series() -> None:
+    """The hand-added gallery matches both series, which do not match each other."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Alpha] Quiet Harbor 1",
+                2: "[Alpha] Quiet Harbor 2",
+                3: "[Beta] Quiet Harbor Extra 1",
+                4: "[Beta] Quiet Harbor Extra 2",
+                5: "[Beta] Quiet Harbor",
+                6: "[Gamma] Paper Lantern 1",
+                7: "[Gamma] Paper Lantern 2",
+            },
+        )
+        circle, parody = ("group", "harbor club"), ("parody", "made up show")
+        await add_tags(
+            factory,
+            {
+                g[1]: [circle, parody],
+                g[2]: [circle, parody],
+                g[3]: [circle],
+                g[4]: [circle],
+                g[5]: [circle, parody],
+            },
+        )
+        await add_series(
+            factory, "One", "s::alpha::quietharbor", {g[1]: "auto", g[2]: "auto"}
+        )
+        await add_series(
+            factory, "Two", "s::beta::quietharborextra", {g[3]: "auto", g[4]: "auto"}
+        )
+        await add_series(
+            factory,
+            "Three",
+            "s::gamma::paperlantern",
+            {g[6]: "auto", g[7]: "auto", g[5]: "manual"},
+        )
+
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+
+        assert sorted(sorted(row[2]) for row in state.values()) == sorted(
+            sorted(g[n] for n in series) for series in ([1, 2], [3, 4], [5, 6, 7])
+        )
+        # Nor does it name the series it was put in, or give it its key.
+        assert state["[Gamma] Paper Lantern"][1] == "s::gamma::paperlantern"
+
+
+@pytest.mark.asyncio
+async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
+    """Two members: what is left no longer clusters, yet the user touched it."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        await drop_gids(factory, g[2])
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        body = SeriesItemsRequest(gallery_ids=[g[2]])
+
+        await call(factory, remove_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+        assert [(row[0], set(row[2])) for row in state.values()] == [(series_id, {g[1]})]
+
+        await call(factory, add_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+        state = await snapshot(factory)
+        assert state["[Alpha] Quiet Harbor"][0] == series_id
+        assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("renamed", [False, True], ids=["untouched", "renamed"])
+async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
+    renamed: bool,
+) -> None:
+    """What a favourite removed while a rebuild was running can leave behind."""
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(factory, {1: "[Alpha] Quiet Harbor 1"})
+        await favourite(factory, 2002, title="[Beta] Silver Orchard")
+        series_id = await add_series(
+            factory,
+            "Shelf",
+            "s::alpha::gone",
+            {g[1]: "auto"},
+            name_manual=renamed,
+        )
+        async with factory() as session, session.begin():
+            session.add_all(
+                SeriesCloudItem(series_id=series_id, gid=gid) for gid in (2001, 2002)
+            )
+
+        await rebuild_series_groups(factory)
+
+        # The one still favourited stays with a series the user touched.
+        expected = {(series_id, 2002, "auto")} if renamed else set()
+        assert await cloud_rows(factory) == expected
