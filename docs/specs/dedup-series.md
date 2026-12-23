@@ -54,7 +54,7 @@
 | 全页比对：占较大一方达 `DENSE_SAME` | 版本 | `visual_dense` | 同一作品的不同版本（翻译、无修、重扫、重编码） |
 | 全页比对：占较小一方达 `DENSE_PART` | 版本（单向） | `part_look` | 单话在单行本里、图集在合集里，但不是同一份文件 |
 | 版本链相同 | 版本 | `chain` | E 站声明的版本 |
-| 不能做全页比对时，抽样页相像达 `VISUAL_STRONG` | 版本 / 单向 | `visual` / `visual_part` | 页数相差一倍以上按单向处理 |
+| 不能做全页比对时，抽样页相像达 `VISUAL_STRONG` | 版本 / 单向 | `visual` / `visual_part` | 较大一方的页数超过较小一方的两倍时按单向处理；恰好两倍记双向 |
 | 页面大小重合达 `NEAR_RATIO`（至少一方没有 CRC），外观没有证实 | 待确认 | `size_match` | 双方都有 CRC 时不看大小 |
 | CRC 部分重合（至少 `PARTIAL_MIN_SHARED` 页且达 `PARTIAL_RATIO`） | 待确认 | `partial` | |
 | 全页比对介于 `DENSE_DIFFERENT` 与上面两条之间 | 待确认 | `partial_look` | |
@@ -63,8 +63,9 @@
 
 表的顺序就是判定顺序。版本链先于抽样页外观：同一条链上、抽样页也相像的一对记为 `chain`（双向），
 不因页数相差一倍而记成单向的 `visual_part`。
-共有页不足 `MIN_SHARED_PAGES` 的一对不进可删级，哪怕一方被另一方完全包含；这个下限只在 `relate` 里，
-`contains` 和 `resolve_copies` 没有，删除复核（第 13 节）与同 GID 副本（3.4）照常按字节判断。
+`MIN_SHARED_PAGES` 的下限对 `identical`、`contained`、`near`、`near_part`、`size_match` 都生效：共有数不到这个下限的一对
+不出这些类型，哪怕一方被另一方完全包含，也不进可删级。走大小比较时共有数数的是相邻大小对（4.1），所以 `size_match` 至少要 4 页。
+这个下限只在 `relate` 里，`contains` 和 `resolve_copies` 没有，删除复核（第 13 节）与同 GID 副本（3.4）照常按字节判断。
 只有全页比对能推翻抽样页的结论：开头几页相同、之后不同的两个画廊不是版本。
 用户写的 `same` 决定在展示时表现为版本级、类型 `manual`（6.1），不由 `relate` 产生。
 
@@ -95,7 +96,8 @@
 ### 3.4 同 GID 副本
 
 `gallery_dedup.resolve_copies`：某一份副本的页面（按字节）包含其余所有副本时，它是保留者，其余可删；
-没有这样的副本就不给删除建议，交给用户。
+没有这样的副本就不给删除建议，交给用户。几份完全相同时，保留者是传入顺序里的第一份，
+所以调用方把 `duplicate_policy` 选出的胜者放在最前、其余按路径排序再传入，结果才稳定，建议保留的也正是入库的那一份。
 
 内容判断只管**删除建议**（`suggestion`，8.6），不管入库。扫描时用哪一份入库仍由现有的 `duplicate_policy` 选出，
 两个引擎下都一样：现有扫描从不删副本，策略只决定用哪一份；判不出包含关系就改按 `manual` 的话，
@@ -123,7 +125,7 @@
 3. 人工决定是输入：见 6.2。
 
 聚类按排序后的键遍历，系列以最小成员标识，结果与输入顺序无关。
-作者的取法在主仓只有一份（`services/series.py`），查重的作者键（3.7）用同一个函数。
+作者的取法在主仓只有一份（`services/series.py` 的 `gallery_authors`），查重的作者键（3.7）用同一个函数。
 
 ### 3.7 候选来源
 
@@ -219,8 +221,8 @@
 | `kind` | varchar(16) | 3.1 表里的类型 |
 | `redundant_gid` | bigint，可空 | 多余的一方；只有 `tier='deletable'` 时可非空，且必须是这一对之一 |
 | `inside_gid` | bigint，可空 | 被包含的一方；只有 `tier='version'` 时可非空，且必须是这一对之一 |
-| `shared`、`looks_matched` | int | 共有页数、抽样页相像数 |
-| `a_in_b`、`b_in_a` | real | 字节重合占各自的比例 |
+| `shared`、`looks_matched` | int | 共有页数、抽样页相像数。走大小比较的关系（`size_match`）里 `shared` 数的是去重后的相邻大小对，不是页 |
+| `a_in_b`、`b_in_a` | real | 字节重合占各自的比例；走大小比较时是共有的相邻大小对占各自相邻大小对的比例 |
 | `coverage` | real，可空 | 全页比对占较小一方的比例 |
 | `computed_at` | timestamptz | |
 
@@ -297,13 +299,22 @@
 重算的步骤：
 
 1. 页面键：压缩包读中央目录；其他形态先填页面大小（`keys_exact=false`），文件夹留给 5.1 第 5 步。打不开记 `error`。
+   `source_sig` 和 `algo` 都没变的文件夹画廊保留已经算好的 CRC 键，不退回成大小：
+   否则多一张缩略图、改一下收藏都会让可删关系暂时消失，原图要再读一遍。
    `size_pairs` 由页面键算出（`size_pair_keys(page_sizes(page_keys))`）。
 2. 外观：对每一页，缩略图缓存里有它的非空 `.jpg` 就算哈希并计入 `looks_count`，没有就留 0。
    `.failed` 标记和 0 字节文件不算缩略图。不为查重生成缩略图，不读原图。
-   文件换了而页数没变时缩略图缓存不会跟着重做，所以因 `source_sig` 变化而重算时逐页比较新旧页面键：
-   键没变的页沿用原哈希；键变了的页只采用修改时间不早于画廊文件的缩略图，否则留 0、不计入 `looks_count`。
+   文件换了而页数没变时缩略图缓存不会跟着重做，所以哪些缩略图可以采用分三种情况：
+   - 首次计算（没有指纹行）：没有旧键可比，采用现有的全部缩略图。
+   - `source_sig` 没变：已有哈希的页沿用；还没有哈希的页只采用修改时间不早于上次 `updated_at` 的缩略图。
+     更早的缩略图上次都看过，当时没被采用的就是对不上当前文件的旧图，不能在这次重算时混进来。
+   - `source_sig` 变了：逐页比较新旧页面键。没变的页同上一条处理（有哈希的沿用，没有的只采用上次 `updated_at` 之后的缩略图）；
+     变了的页只采用修改时间不早于画廊文件的缩略图，否则留 0、不计入 `looks_count`。
+     新旧双方都是 CRC 键时直接比键；任一方不是 CRC 时两边都经 `page_sizes` 比大小，大小为 0（未知）的页不算变了。
+     文件夹画廊在这一步只有大小，拿它去和旧的 CRC 键比，每一页都会「变了」，整本外观就丢了而且不会恢复；
+     冷归档成文件夹之后的下一次扫描会改写签名，内容一个字节没变，就是这种情形。
+
    不对所有页都要求「缩略图比文件新」：归档转存、重新打包会让文件得到新的修改时间而内容没变。
-   首次计算没有旧键可比，采用现有的全部缩略图。
 3. 标题键、作者键、版本链分量、是否收藏，现算。`meta_sig` 是它们的摘要。
 4. 作者键超限：全库按键计数，超过 `AUTHOR_BLOCK_LIMIT` 的键集合为 S；每个画廊的 `author_skipped` 应等于 `author_keys ∩ S`，
    不等的更新。
@@ -311,8 +322,11 @@
    `author_skipped`、`meta_sig` 任一变化，`revision` 加 1。`algo` 在清单里：只改判定规则、指纹各字段的值都不变时，
    关系也必须重算。`updated_at` 每次都写成本次开始检查的时刻。
 
-`source_sig` 没变、外观齐全时，第 1、2 步跳过，只做便宜的第 3、4 步。外观不齐全的画廊每次重写指纹行都重读缩略图目录，
-所以 `updated_at` 之前生成的缩略图一定已经算过，上面最后一个条件不会漏、也不会反复触发。
+`algo` 没变、`source_sig` 没变、`error` 为空、外观齐全，四条都成立时才跳过第 1、2 步，只做便宜的第 3、4 步。
+出错重试和 `ALGO_VERSION` 升级必须重读文件：否则读不了的画廊在文件恢复后 `error` 永远不清（缩略图在另一处，外观可以是齐全的），
+旧格式的页面键和外观会原样留下却被标成新的 `algo`。
+外观不齐全的画廊每次重写指纹行都重读缩略图目录，
+所以 `updated_at` 之前生成的缩略图一定已经看过，触发条件里的最后一条不会漏、也不会反复触发。
 出错重试用固定间隔，不记重试次数：读不了的画廊每小时各试一次，开销是一次打开文件。
 每轮判断「谁过期了」用聚合查询对全库一次求出，不逐个画廊查；空转一轮的开销在 W 批验收时实测并写进提交说明。
 
@@ -371,6 +385,11 @@
 - 忽略一个组等于给用户看到的成员两两写 `distinct`（含彼此没有直接关系的成员）。之后有新画廊进来，只出现涉及新画廊的对。
 - 同一决定重复提交不报错、不产生新行；对同一对提交相反的决定，后者覆盖前者。
 - 画廊被删除后它的决定保留，无害；同一 gid 重新入库时决定仍然有效。
+- 版本更新把画廊换成新 gid 时，`transfer_user_data` 在同一事务里把旧 gid 的每条决定复制一份给新 gid：
+  结论、来源、时间照抄，旧的保留，新 gid 上已有的不覆盖，另一端正好是新 gid 的那条跳过（两端成了同一个 gid）。
+  不这样做，忽略过的对会以新 gid 再出现一次。
+- 叠加决定之前先筛到当前范围：只用两侧都在范围内、此刻都有效的对（范围见 8.3）。`same` 会给没有关系的一对补出关系，
+  不筛的话，跨 GID 页判成同一作品的两本没收藏的画廊会出现在收藏夹重复页，删掉其中一本后还留着一个成员已经不存在的组。
 
 ### 6.2 系列
 
@@ -378,10 +397,17 @@
 - 手动加入的成员（`series_items.source='manual'`、`series_cloud_items.source='manual'`）留在原系列，重建不清。
   它只固定自己，不牵引聚类：一个聚类归哪个系列，只看聚类成员与各系列**自动成员**的重叠（取重叠最多的，平手取 id 最小的）。
   例：T = {10, 11, 12}，S = {20, 21}，用户把 12 从 T 移到 S；重建后 T = {10, 11}，S = {20, 21, 12}。
+  与哪个系列的自动成员都没有重叠的聚类（且没有被墓碑挡住）按 `match_key` 找回：键相同的现有自动系列接收它。
+  例外是用户动过、自己还有成员的系列，不接收同名而无关的聚类，免得把它原有的成员挤出去。
+  例：两个成员的系列被用户逐个移空，系列按下面的规则保留；聚类再算出来时与它没有重叠，靠键找回它，
+  移除记录照常生效，不会另建一个同键的系列把移除的成员带回来。
+  保留下来的系列先占住自己的 `match_key`，其余聚类的键撞上时才加 `::<数字>` 后缀（`series.match_key` 有唯一约束，
+  撞键会让整个重建回滚）。
 - 手动加入的云端成员下载到本地后（重建时发现该 gid 已有有效本地画廊）：同一事务里写入 `source='manual'` 的 `series_items` 行，
   删掉云端行。手动系列里的云端成员同样处理。
 - 手动移除的成员记入 `series_item_removals`（按 gid），只是不再自动回到那个系列，不影响它进别的系列。
   版本更新换了 gid 时，`transfer_user_data` 把旧 gid 的移除记录抄给新 gid。
+  重建判断某个 gid 是否被某个系列移除时，`series_item_removals` 与现有的 `series_cloud_exclusions`（云端成员的移除）合并读取。
   现有的全局排除表 `series_exclusions` 语义不变，移除接口不再往里写。
 - 用户动过的自动系列——改过名（`name_manual`）、有手动成员、或有移除记录——重建不删它，也不清它的 `match_key`。
   它对应的聚类这一轮没有出现时，它的成员除了被别的聚类归走的以外照旧；聚类再出现时按自动成员的重叠找回它，
@@ -393,6 +419,9 @@
 
   C 与 T 没有交集时一律不挡，所以纯云端的聚类、同键的另一个系列不受影响。被删的系列多出一话（键可能跟着变）仍然被挡；
   新成员比原成员还多、键也变了，才当作新系列生成。墓碑可以撤销（8.7）。
+  版本更新换了 gid 时，`transfer_user_data` 在同一事务里把新 gid 追加进每个含旧 gid 的墓碑的 `member_gids`（旧的保留）。
+  不这样做，被删系列的成员全部被新版本替换之后，聚类与墓碑不再有交集，系列会重新生成
+  （801 个系列里 488 个只有两个成员，两本都换掉并不少见）。
 
 ## 7. 引擎切换与回滚
 
@@ -454,6 +483,9 @@
 - 任何写决定的入口（8.4、8.6 的各路由，两个引擎下都一样）写完后，在同一事务里对成员同时含这对 gid 的旧组重算状态。
   所以内容引擎下的忽略、恢复也会改旧行的 `status`——只改这一列，成员和其余内容不动。
 
+上线顺序：W 与 D 同一次上线，D 上线之前不打开 `dedup_worker_enabled`。工作进程每一轮都补导，
+而 D 之前的恢复路由只改行状态、不删决定；D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已忽略。
+
 已知的限度：代码回退到旧版期间做的「恢复」不保留。旧代码只改行状态、不删决定，再次升级后该组按决定又推导成已忽略；
 同一期间做的「忽略」由补导保住。
 
@@ -508,7 +540,7 @@
 | `redundant_gids` | int[] | 可删组里多余的成员 |
 | `whole_gid` | int 或 null | 单向包含组里较大的画廊 |
 | `part_gids` | int[] | 单向包含组里的各部分 |
-| `links` | 对象数组 | 组内每条关系：`gid_a`、`gid_b`、`tier`、`kind`、`redundant_gid`、`inside_gid`、`shared`、`a_in_b`、`b_in_a`、`looks_matched`、`coverage`、`decision`（null 或 `same`） |
+| `links` | 对象数组 | 组内每条关系：`gid_a`、`gid_b`、`tier`、`kind`、`redundant_gid`、`inside_gid`、`shared`、`a_in_b`、`b_in_a`、`looks_matched`、`coverage`、`decision`（null 或 `same`）。`kind='size_match'` 时 `shared` 是相邻大小对的个数（4.1），界面不把它显示成「共同页数」 |
 | `items` | 对象数组 | 成员，保留者或较大画廊在前，其余按 gid 升序 |
 
 - 排序固定：先按级别（可删、版本、待确认）。可删和版本组按组内最小 gid → `key`。
@@ -566,7 +598,8 @@
 `counts`（`{"deletable": n, "version": n, "review": n}`，当前 `status` 下各级别组数；标题引擎下为 null）、
 `stale`（有待算的关系时为 true）。
 
-内容引擎下：`status=open` 的组 = `build_groups(apply_decisions(关系, 决定))`；
+内容引擎下，决定先筛到当前范围（6.1：只用两侧都在范围内、此刻都有效的对，在 `load_groups` 里做），然后：
+`status=open` 的组 = `build_groups(apply_decisions(关系, 决定))`；
 `status=dismissed` 的组 = 对「有 `distinct` 决定且仍有关系的对」做 `build_groups`。
 `ready` = 关系至少完整算过一轮（`dedup-compute` 至少成功结束过一次）。只返回两侧此刻都还在的关系（本地一侧须是有效本地画廊）。
 范围：跨 GID 页面取两侧都是本地画廊的关系；收藏夹页面（8.6）取两侧都在收藏夹里的关系，含只在云端的条目。
@@ -710,7 +743,7 @@
 
 | 页面 | 现在 | 内容引擎下 |
 |---|---|---|
-| `views/duplicates/CrossGidView.vue` | 全量取组、本地过滤分页；按 `group.id` 忽略、恢复；删除走 `removeFavorites` | 按 `engine` 分支。级别三个分区（带 `counts`、`total_groups`），服务端分页（每页 50）和 `q`，待确认分区沿用服务端给的顺序、不在前端重排；整组忽略、恢复走 8.4 的按组键形式，收到 409 `group_changed` 就重新拉列表；删除只出现在可删组，走 8.5，按字节分批、单独的超时、超时后重新拉列表，`has_copies` 时引导去「重复副本」页；待确认行两个按钮：「不是重复 / 都保留」（`distinct`）、「是同一作品」（`same`，点完这一行转到版本分区），走 8.4 的按 gid 形式；`stale` 时提示结果可能不完整 |
+| `views/duplicates/CrossGidView.vue` | 全量取组、本地过滤分页；按 `group.id` 忽略、恢复；删除走 `removeFavorites` | 按 `engine` 分支。级别三个分区（带 `counts`、`total_groups`），服务端分页（每页 50）和 `q`，待确认分区沿用服务端给的顺序、不在前端重排；整组忽略、恢复走 8.4 的按组键形式，收到 409 `group_changed` 就重新拉列表；删除只出现在可删组，走 8.5，按字节分批、单独的超时、超时后重新拉列表，`has_copies` 时引导去「重复副本」页；待确认行两个按钮：「不是重复 / 都保留」（`distinct`）、「是同一作品」（`same`，点完这一行转到版本分区），走 8.4 的按 gid 形式；`size_match` 的行不显示「共同页数」，只显示「页面大小吻合」和占比；`stale` 时提示结果可能不完整 |
 | `views/duplicates/FavoriteDuplicatesView.vue`、`FavoriteDuplicatesIgnoredView.vue` | 按 `key` 忽略 | 同上，数据来自 8.6 |
 | `views/duplicates/DuplicatesView.vue` | 选一份保留、删其余 | 显示 `suggestion`；收到 409 `not_contained` 时列出缺页数并二次确认；409 `delete_busy` 时提示稍后再试 |
 | `views/series/SeriesView.vue` | | 成员（含云端成员）显示 `source`；删除自动系列时说明「重建不会再生成」；墓碑列表与撤销 |
@@ -743,7 +776,7 @@
 | 删除时转移阅读历史、在线阅读进度、自动系列归属 | 前两者按时间和页号记录，并到另一个画廊上没有明确含义；自动归属重建时会重新算（13.5） |
 | 出错重试的指数退避、失败次数列 | 固定间隔每小时各试一次，开销是一次打开文件；不为它加列（5.2） |
 | 为查重清理或重做缩略图 | 缩略图缓存归缩略图服务管；查重只是不采用对不上当前文件的缩略图（5.2） |
-| 复用 `series_cloud_exclusions` 记本地成员的移除 | 那张表的读写都按「云端成员」理解；本地移除单独一张按 gid 的表，回退到旧代码时互不影响 |
+| 把本地成员的移除也写进 `series_cloud_exclusions` | 那张表的写入路径都按「云端成员」理解；本地移除单独写一张按 gid 的表，回退到旧代码时互不影响。读取时两张表合并（6.2） |
 
 ## 10. 验收断言
 
@@ -756,6 +789,7 @@
 4. 非可删级的关系不带 `redundant_gid`（表上有约束）；翻译版、无修版、重编码版只会落在版本级或更低。
 5. 一本合集的两个互不相交的部分之间没有关系：它们只作为被合集包含的成员列在以合集为首的组里。
 6. 被忽略的对在重算后不再出现；有新画廊加入时，已判过的对不重新出现，只出现涉及新画廊的对。
+   版本更新换了 gid 之后，旧 gid 上忽略过的对在新 gid 上同样不出现；新 gid 上已有的决定没有被覆盖，没有两端相同的决定。
 7. 同 GID 副本：一份完整、另一份残缺（截断、缺一页）时，完整的那份是保留者、残缺的那份可删；两份完全相同时给出建议；
    重编码、或两份各有对方没有的页时不给建议。给出建议时保留者包含其余每一份的全部页面。
    入库选中的那一份与现有 `duplicate_policy` 选的相同，不随内容判断和引擎变化：两份都是新扫到、内容不同的副本照常入库一份。
@@ -763,16 +797,17 @@
 8. 系列重建后：
    - 手动加入的成员（本地的、云端的）仍在；手动加入的云端成员下载到本地后是该系列的手动本地成员；手动系列不变。
    - 把一个成员从 T 手动移到 S，两个系列的其余成员都不变（6.2 的例子）。
-   - 手动移除的成员不回到该系列，版本更新换了 gid 之后也不回。
+   - 手动移除的成员不回到该系列，版本更新换了 gid 之后也不回；云端成员的移除（`series_cloud_exclusions`）同样被遵守。
+   - 两个成员的系列被逐个移空后重建：还是原来那一行，两个成员都没回来，没有新建同键的系列，重建没有因撞键回滚。
    - 改过名的系列在聚类消失又出现之后还是同一行，名字还在。
-   - 手动删除的自动系列不重建，多出一话也不重建；纯云端的聚类、同键而成员不相交的另一个系列不受墓碑影响；撤销墓碑后重建。
+   - 手动删除的自动系列不重建，多出一话也不重建；它的成员全部被版本更新换成新 gid 之后仍不重建；
+     纯云端的聚类、同键而成员不相交的另一个系列不受墓碑影响；撤销墓碑后重建。
    - 判过 `distinct` 的对不把画廊带进系列。
 9. 作者（标签加标题解析）不同且无共同社团的两个画廊不因同名同原作连边；只有一方靠标题解析出作者时闸门同样生效。
 10. 评测脚本对真实实现（安装的包加主仓服务）退出码为 0。它要求：可删级误判 0；自动级（可删加版本）的精确率，
-    跨 GID 和收藏夹都不低于 98.5%；自动级的召回，跨 GID 不低于 60.4%（分母 1306，即证实的对不少于 789），
-    收藏夹不低于 56.4%（分母 1089，不少于 615 对）。召回下限是原型阶段的下限（68% × 1161、64% × 960）换到包评测的分母上：
-    分母是评测集里已证实有关系的对，包多了同作者提名、找到的对更多，分母随之从 1161、960 变成 1306、1089。
-    包 0.3.0 在这份库上的实测：跨 GID 99.0% / 71.3%，收藏夹 99.3% / 67.7%，可删误判 0。
+    跨 GID 和收藏夹都不低于 98.5%；自动级的召回，跨 GID 不低于 70%（分母 1306），收藏夹不低于 66%（分母 1089）。
+    分母是评测集里已证实有关系的对。包 0.3.0 在这份库上的实测：跨 GID 99.0% / 71.3%，收藏夹 99.3% / 67.7%，可删误判 0；
+    下限取在实测之下一点，当回归护栏用。
     跨 GID 扣掉的精确率来自一个 8 个成员的版本组里经传递带进来的 4 对「部分重合」，其中没有不同的作品，直接关系无误；
     不为它调阈值。
 11. 标题引擎下忽略的组，切到内容引擎后对应的对不出现；内容引擎下忽略的对，切回标题引擎后成员都在其中的组是已忽略状态；
@@ -785,6 +820,7 @@
     两个并发请求互指对方为保留者时恰好删掉一个。
 14. 同一决定重复提交结果不变、`written` 为 0；相反决定覆盖。对已有待确认关系的一对提交 `same`，它变成版本级、类型 `manual`、
     证据字段不变，不再出现在待确认里；已是版本或可删的一对提交 `same`，关系不变。
+    没有关系的一对判为 `same` 后：两本都没收藏时不出现在收藏夹重复页；其中一本被删或进回收站后，哪个页面都不再有这一组。
 15. 重算途中画廊被改或被删，最终没有指向不存在画廊的关系，且结果与全量重建相同。
 16. 作者键超过 `AUTHOR_BLOCK_LIMIT` 时写入 `author_skipped`、状态接口可见、有日志；跨过上限前后结果都与全量重建相同。
 17. 工作进程中途被杀再启动，接着算且不重算已完成的画廊；进度接口的数字随之变化；列表接口在计算期间不触发计算。
@@ -793,15 +829,22 @@
     `series_cloud_items.source` 升级后有、降级后没有，原有的行不丢。
 20. 旧的忽略不丢：补导出错时扫描落库整体回滚，`dismissed` 行原样；旧代码写下的、没有决定的 `dismissed` 行，
     在下一次扫描落库或工作进程一轮之后决定齐全、状态仍是 `dismissed`；补导重复执行不产生新行。
-21. `ALGO_VERSION` 变化后每个画廊的关系都重算。记成 `missing`、`unreadable` 的画廊过了重试间隔后重试，文件恢复后得到证据。
+21. `ALGO_VERSION` 变化后每个画廊的指纹都重读文件重算（`algo` 是新值，页面键和外观不是旧行原样留下的），关系随之重算。
+    记成 `missing`、`unreadable` 的画廊过了重试间隔后重试，文件恢复后 `error` 清空、得到证据。
+    这两个用例里画廊的外观都是齐全的、`source_sig` 都没变（否则测不出跳过规则的问题）。
     文件夹补 CRC 时，排在前面的画廊一直读不了，后面的照样轮到。
 22. 云端收藏：重算关系之后、云端那一步完成之前杀掉进程，重启后云端条目的关系与全量重建相同；
     云端条目的版本链晚到后，它与库内同链的画廊成为版本；扫描按钮在工作进程开着时让下一轮重跑这一步，关着时 409。
 23. 外观：缩略图目录里只有 `.failed`、0 字节文件，或页面是纯色时，指纹不会每一轮都重算；
-    文件换了而页数没变时，内容变了的页不采用旧缩略图，没变的页照常采用。
+    文件换了而页数没变时，内容变了的页不采用旧缩略图，没变的页照常采用；之后签名没变而再次重算（多了一张缩略图、改了收藏）时，
+    那些旧缩略图仍然不被采用。文件夹画廊只有签名变了（内容没变，已有 CRC 键和齐全的外观）时，外观一页不丢；
+    签名没变而再次重算时，文件夹已有的 CRC 键不被换成大小。
 24. 删除锁：持锁超过 60 秒后别的请求仍然拿不到锁；等不到锁时各入口按 13.4 的表返回——收藏移除没有调用云端，
     批量删除什么都没删，版本更新收尾回到 `downloading`；持锁连接断开后不再删任何文件。
+    冷归档删源等不到锁时：源被记下，稍后重试成功后源被删、记录清掉；重试仍等不到时有日志，下一次归档收尾时再试并删掉；
+    进程重启后记录还在。
 25. 查重删除 V 留 K 之后：V 所在的本地列表里有 K；V 的手动系列归属给了没有手动归属的 K；K 没有评分时得到 V 的；
+    K 没有备注时得到 V 的备注，K 已有备注时 V 的接在后面，重复执行不会接两遍；K 的自建标签是两者的并集；
     阅读进度只在两者字节完全相同且 K 没有进度时转过去；转移出错时 V 没有被删。
 26. 成员超过 100 个的组可以按组键整组忽略、恢复，写下的是每两个成员之间的决定；`member_count` 与此刻不符时 409、什么都不写。
     收藏夹状态接口的 `total` 仍是扫描进度的总数，组数在 `total_groups`。
@@ -818,11 +861,11 @@
 |---|---|---|---|---|
 | 0 | 迁移与模型：五张表，`series_cloud_items.source`（已完成） | `backend/alembic/versions/0047_dedup_content.py`、`db/models.py`、`tests/test_alembic_0047.py` | 无 | 4、19 |
 | A | 包 0.3.0：第 12 节的全部函数与常量，由原型移植；属性测试 | `gallery-dedup` 仓：`gallery_dedup/content.py`（新）、`gallery_dedup/__init__.py`（只加导出）、`tests/test_content.py`（新）、`pyproject.toml`、`README.md` | 无 | 1、2（大小提名）、3、4、5、6、7、14（`same` 的提升） |
-| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录随 gid 迁移 | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 8、9 |
-| B | 指纹：读中央目录、缩略图哈希、标题键与作者键、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖升到 `gallery-dedup>=0.3.0`；两个配置项的字段（只校验取值） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`（均新）、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A | 2（回收再恢复）、16、21、23 |
-| C | 关系：候选查询、5.3、云端收藏与摘要、清理；由关系和决定出组的读取函数；决定表的读写、补导、旧组状态派生（7.3 的数据层） | `services/dedup/links.py`、`services/dedup/views.py`、`db/repositories/dedup_links.py`、`db/repositories/dedup_decisions.py`、`tests/test_dedup_links.py`、`tests/test_dedup_views.py`、`tests/test_dedup_decisions_repo.py`（均新） | A；合入在 B 之后 | 2、6、15、16、20、22 |
-| E | 同 GID：扫描时算删除建议并随组落库、返回（入库选哪份不动）；副本复核函数 | `services/duplicate_resolver.py`、`services/dedup/copies.py`（新）、`db/repositories/galleries_ingest.py`（`sync_duplicates` 透传 `suggestion`）、`db/repositories/galleries_query.py`（`list_duplicates` 返回 `suggestion`）、`tests/test_duplicate_resolver.py`、`tests/test_dedup_copies.py`（新） | A；合入在 B 之后 | 7 |
-| X | 删除：复核、用户数据转移、删除路由；删除锁及各入口取锁（13.4 的表） | `services/dedup/deletion.py`（新）、`db/repositories/dedup_transfer.py`（新）、`services/deletion.py`、`app/routers/duplicates_delete.py`（新）、`app/routers/__init__.py` 与 `app/main.py`（只注册新路由和 `LocalDeleteBusy` 的 409 处理）、`services/favorites_mutations.py`、`app/routers/galleries/delete.py`、`app/routers/galleries/listing.py`、`services/library/deletion.py`、`services/maintain/updates_finalize.py`、`services/cold/orchestrate.py`（这六个只加取锁）、`tests/test_dedup_deletion.py`、`tests/test_local_delete_lock.py`（均新） | A；合入在 B 之后 | 13、24、25 |
+| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者的唯一取法 `gallery_authors` | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 6、8、9 |
+| B | 指纹：读中央目录、现读页面键（`read_page_keys`，E、X、W 都用它）、缩略图哈希、标题键与作者键（作者用 F 的 `gallery_authors`）、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖升到 `gallery-dedup>=0.3.0`；两个配置项的字段（只校验取值） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`（均新）、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A、F | 2（回收再恢复）、16、21、23 |
+| C | 关系：候选查询、5.3、云端收藏与摘要、清理；由关系和决定出组的读取函数；决定表的读写、补导、旧组状态派生（7.3 的数据层） | `services/dedup/links.py`、`services/dedup/views.py`、`db/repositories/dedup_links.py`、`db/repositories/dedup_decisions.py`、`tests/test_dedup_links.py`、`tests/test_dedup_views.py`、`tests/test_dedup_decisions_repo.py`（均新） | A；合入在 B 之后 | 2、6、14（`same` 的范围）、15、16、20、22 |
+| E | 同 GID：扫描时算删除建议并随组落库、返回（入库选哪份不动）；副本复核函数 | `services/duplicate_resolver.py`、`services/dedup/copies.py`（新）、`db/repositories/galleries_ingest.py`（`sync_duplicates` 透传 `suggestion`）、`db/repositories/galleries_query.py`（`list_duplicates` 返回 `suggestion`）、`tests/test_duplicate_resolver.py`、`tests/test_dedup_copies.py`（新） | A、B | 7 |
+| X | 删除：复核、用户数据转移、删除路由；删除锁及各入口取锁（13.4 的表） | `services/dedup/deletion.py`（新）、`db/repositories/dedup_transfer.py`（新）、`services/deletion.py`、`app/routers/duplicates_delete.py`（新）、`app/routers/__init__.py` 与 `app/main.py`（只注册新路由和 `LocalDeleteBusy` 的 409 处理）、`services/favorites_mutations.py`、`app/routers/galleries/delete.py`、`app/routers/galleries/listing.py`、`services/library/deletion.py`、`services/maintain/updates_finalize.py`、`services/cold/orchestrate.py`（这六个只加取锁）、`tests/test_dedup_deletion.py`、`tests/test_local_delete_lock.py`（均新） | A、B | 13、24、25 |
 | W | 工作进程（含每轮补导）、进度、切换条件（改配置时的校验）、核对 | `services/dedup/worker.py`、`services/dedup/status.py`、`services/dedup/verify.py`（均新）、`app/lifespan.py`（只启动子进程）、`app/routers/settings.py`、`tests/test_dedup_worker.py`、`tests/test_dedup_status.py`（新） | B、C | 12、17、20、22 |
 | D | 路由：8.2 到 8.6（8.5 除外），含同 GID `resolve` 的复核与取锁；7.3 在扫描落库和各忽略、恢复路由里的接线 | `app/routers/duplicates.py`、`app/routers/maintain/favorite_duplicates.py`、`services/duplicate_groups.py`、`services/duplicates.py`、`services/maintain/favorite_duplicates.py`、`db/repositories/duplicates.py`、`tests/test_duplicates_router.py`、`tests/test_dedup_decisions.py`（新）、`tests/test_dedup_engine_switch.py`（新） | C、E、W、X | 6、11、14、20、22、26 |
 | G | 前端：8.8 | `frontend/src/api/duplicates.ts`、`api/series.ts`、`views/duplicates/`、`views/series/`、图库与收藏夹页的 `delete_busy` 提示、设置页、`locales/` | D、F、X | 27、界面流程 |
@@ -832,6 +875,7 @@
 （副本的路径已经在 `Copy` 里），不看引擎，扫描不用多传参数；旧忽略的补导不放在启动步骤里（7.3），`lifespan.py` 只多启动一个子进程。
 
 可并行的波次：A 与 F → B、C、E、X（B 先合入）→ W → D → G 与 H。主仓各批的测试文件除表中列出的以外不改别人的测试。
+E 与 X 由同一个 worker 先后做。W 与 D 同一次上线，D 上线之前不打开 `dedup_worker_enabled`（7.3）。
 
 验收命令（主仓的在测试容器 `/app` 下跑，包的在包仓库根目录跑；`::` 后是期望）：
 
@@ -841,11 +885,11 @@
 | 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0047.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（4、19） |
 | A | `pytest -q tests/test_content.py` :: 全部通过，含：换顺序与哈希种子结果相同（1）、大小提名的三种组合在 `candidate_pairs` 与 `relate` 里一致（2）、可删必被 `contains` 证实（3）、非可删不带 `redundant`（4）、两个不相交部分无关系（5）、`apply_decisions`（6）及 `same` 提升待确认（14）、`resolve_copies` 的各情形：完全相同、完整含残缺、重编码、各有独有页、没有 CRC（7） |
 | A | `python -c "import gallery_dedup as g; print(g.ALGO_VERSION, g.AUTHOR_BLOCK_LIMIT)"` :: `1 1000` |
-| F | `pytest -q -p no:cacheprovider tests/test_series_plan.py tests/test_series_author_gate.py tests/test_gid_swap_transfer_pg.py` :: 全部通过，断言 8 的六项各有用例（8、9） |
-| B | `pytest -q -p no:cacheprovider tests/test_dedup_fingerprints.py` :: 全部通过，含作者键超限写入 `author_skipped`、跨限后全员 `revision` 变化（16）、回收后指纹行和关系被删而恢复后重建（2）、`algo` 变化使 `revision` 加 1、出错重试、文件夹补 CRC 不被读不了的画廊堵住（21）、外观不反复重算、换文件后不采用旧缩略图（23） |
-| C | `pytest -q -p no:cacheprovider tests/test_dedup_links.py tests/test_dedup_views.py tests/test_dedup_decisions_repo.py` :: 全部通过，含增量等于全量且候选对等于 `candidate_pairs`（2）、忽略后重算不再出现（6）、途中改删（15）、跨限前后等于全量（16）、补导幂等且只补缺的对（20）、写关系后云端摘要被清空、版本链晚到触发重算（22） |
+| F | `pytest -q -p no:cacheprovider tests/test_series_plan.py tests/test_series_author_gate.py tests/test_gid_swap_transfer_pg.py` :: 全部通过，断言 8 的各项各有用例，含移空后按键找回、墓碑成员随版本更新换 gid（8、9）、决定随版本更新复制（6） |
+| B | `pytest -q -p no:cacheprovider tests/test_dedup_fingerprints.py` :: 全部通过，含作者键超限写入 `author_skipped`、跨限后全员 `revision` 变化（16）、回收后指纹行和关系被删而恢复后重建（2）、`algo` 变化使 `revision` 加 1、出错重试、文件夹补 CRC 不被读不了的画廊堵住（21）、外观不反复重算、换文件后不采用旧缩略图且之后重算也不采用、文件夹只有签名变时外观不丢、签名没变时 CRC 键不退回成大小（23）；断言 21 的两个用例用外观齐全的画廊 |
+| C | `pytest -q -p no:cacheprovider tests/test_dedup_links.py tests/test_dedup_views.py tests/test_dedup_decisions_repo.py` :: 全部通过，含增量等于全量且候选对等于 `candidate_pairs`（2）、忽略后重算不再出现（6）、途中改删（15）、跨限前后等于全量（16）、补导幂等且只补缺的对（20）、写关系后云端摘要被清空、版本链晚到触发重算（22）、`same` 只在两侧都在范围内且有效时出组（14） |
 | E | `pytest -q -p no:cacheprovider tests/test_duplicate_resolver.py tests/test_dedup_copies.py` :: 全部通过（7） |
-| X | `pytest -q -p no:cacheprovider tests/test_dedup_deletion.py tests/test_local_delete_lock.py` :: 全部通过，含过期展示、多条、互相依赖、并发、有同 GID 其他副本时拒绝（13）、锁的各项（24）、用户数据转移（25） |
+| X | `pytest -q -p no:cacheprovider tests/test_dedup_deletion.py tests/test_local_delete_lock.py` :: 全部通过，含过期展示、多条、互相依赖、并发、有同 GID 其他副本时拒绝（13）、锁的各项，含冷归档删源的重试与重启后续试（24）、用户数据转移，含备注与自建标签（25） |
 | W | `pytest -q -p no:cacheprovider tests/test_dedup_worker.py tests/test_dedup_status.py` :: 全部通过，含杀掉重启续跑、列表不触发计算（17）、`blockers` 逐项（12）、被跳过的作者键出现在状态里并有日志（16）、每轮补导（20）、在第 2、3 步之间杀掉后云端那一步照常跑（22） |
 | D | `pytest -q -p no:cacheprovider tests/test_duplicates_router.py tests/test_dedup_decisions.py tests/test_dedup_engine_switch.py tests/contract` :: 全部通过，含引擎往返和旧行状态（11）、重复提交与 `same` 的提升（14）、新画廊只带来新的对（6）、补导出错时扫描落库回滚、旧代码写的忽略被保住（20）、扫描按钮（22）、按组键提交与 `total_groups`（26） |
 | G | 前端单测（含删除分批与超时后重新拉列表，27）加查重、系列两条流程的定向 E2E :: 通过 |
@@ -859,7 +903,11 @@
 主仓服务对外的函数（评测脚本和各批之间靠这些名字对接，签名定了不改）：
 
 ```python
+# services/series.py（F；作者的唯一取法，B 的作者键用它，3.6）
+def gallery_authors(title: str | None, title_jpn: str | None, tags: Iterable[tuple[str, str]] | None) -> set[str]
+
 # services/dedup/fingerprints.py
+def read_page_keys(path: Path, storage_type: str) -> tuple[int, ...] | None             # 现读文件；读不出返回 None
 async def refresh_fingerprints(session_factory, *, thumbs_root: Path, limit: int | None = None) -> int
 async def store_fingerprint(session, gallery_id: int, evidence: FingerprintInput) -> bool   # 变了返回 True，并使 revision 加 1
 @dataclass(frozen=True)
@@ -895,8 +943,7 @@ async def write_decisions(session, pairs: Iterable[tuple[int, int]], verdict: st
 async def revoke_decisions(session, pairs: Iterable[tuple[int, int]]) -> int
 async def rederive_group_status(session, gids: Collection[int]) -> int   # 成员含这些 gid 的旧组按 7.3 重算 status
 
-# services/dedup/copies.py、deletion.py
-def read_page_keys(path: Path, storage_type: str) -> tuple[int, ...] | None             # 现读文件；读不出返回 None
+# services/dedup/deletion.py
 async def delete_redundant(session_factory, items: Sequence[tuple[int, int]], *, remove_favorite: bool) -> list[DeleteResult]
 
 # services/deletion.py
@@ -1018,6 +1065,7 @@ def find_duplicates(items: Iterable[Item], decisions: Mapping[tuple[int, int], s
     # 内存里的全量版本：candidate_pairs → relate → apply_decisions → build_groups；供测试和评测对照
 def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[int]]
     # 同 GID：返回保留者下标和可删下标；没有包含全部副本的那一份时返回 (None, [])
+    # 几份完全相同时保留者是传入顺序里的第一份；调用方把 duplicate_policy 的胜者放最前、其余按路径排序（3.4）
 ```
 
 `relate`、`contains`、`resolve_copies` 判「包含」用的是同一段代码。全部函数对同样的输入给出同样的输出，
@@ -1070,6 +1118,7 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 - 每次真正删文件之前在持锁连接上执行一次 `SELECT 1`：连接断了说明锁已经丢了，停止删除。
   查重删除里这一条及其后各条返回 `failed` / `lock_lost`，其他入口按删除失败处理。
 - 同一个任务内可重入（用 `ContextVar` 记着已经持有）：外层拿到锁后再调用 `delete_galleries_local`，里层不再取。
+  `ContextVar` 里记的是锁对象本身，重入时检查它仍然持有：子任务会继承上下文，只记一个布尔值的话，父任务放了锁之后子任务还以为自己持有。
 
 在锁内的入口，以及等不到锁时的结果（接口一律 409 `delete_busy`，格式按 8.1）：
 
@@ -1080,11 +1129,17 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 | `POST /api/favorites/remove` 带 `delete_local` 或 `delete_files` | **云端移除之前**，到本地删完 | 409，云端没动。现在的顺序是云端移除成功后才进本地删除，在那里等不到锁会留下「云端已移除、本地没删」 |
 | 图库的单个删除、批量删除、按筛选删除、清空回收站、移进回收站（都经 `delete_galleries_local`） | 整个请求取一次，在第一块之前 | 409，什么都没动。不按块取锁：中途等不到会丢掉已删部分的结果和日志 |
 | 版本更新收尾（`updates_finalize`：换行、删旧版文件） | 收尾事务开始之前 | 按现有的「收尾失败」处理：状态回到 `downloading`，下次重试，不会留下没人管的旧文件 |
-| 冷归档成功后删 SSD 上的源（`_do_archive_locked`） | 删源之前 | 这次不删源，记日志；源由现有的归档源清理任务之后清掉 |
+| 冷归档成功后删 SSD 上的源（`_do_archive_locked`） | 删源之前 | 这次不删源，把（画廊、源路径）记进 `app_config['cold_pending_source_deletes']`，按下面的规则重试 |
+
+冷归档删源的重试：等不到锁之后 `COLD_SOURCE_DELETE_RETRY_S = 60` 秒重试一次，重新取锁、重新过 `may_delete_copy`。
+仍然等不到就写一条 `WARNING` 日志（画廊、路径），记录留着；之后每一次归档收尾（任何画廊的）先把清单里的逐条再试。
+源删掉了或已经不在，就从清单里移除。清单放在 `app_config` 里，进程重启后还在。
+不能把它留给现有的归档源清理任务：那个任务只在用户点了页面上的按钮时才跑，没有定时，而且只清目录、不清压缩包源。
+源留着的期间，下一次扫描会把它当成同 GID 副本，这一本的查重删除会返回 `has_copies`。
 
 不在保证内，这些路径删、改本地文件时不取这把锁：下载入库时替换同一 gid 的旧副本
 （`ingest_pump` 的 `remove_superseded_copy`、`prune_merged_stale_pages`、`collapse_same_stem_pages`）、
-下载器把新页合并进已有目录、冷归档的还原、归档源清理任务。它们做的是同一个 gid 自己的文件换新，不是按用户的选择删画廊。
+下载器把新页合并进已有目录、冷归档的还原、归档源清理任务（用户手动触发，只清已有冷副本的源目录）。它们做的是同一个 gid 自己的文件换新，不是按用户的选择删画廊。
 后果：复核通过之后、删除之前，保留者 K 的文件恰好被这些路径原地改写的话，V 仍然会被删。
 13.1 第 5 步挡得住「K 的行没了或进了回收站」，挡不住「K 的行还在而文件被换了」。
 
@@ -1104,6 +1159,8 @@ def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[in
 | 本地列表 | V 所在的每个列表都加上 K（现有的 `local_list_items_transfer_stmt`，已经在的不重复） |
 | 手动系列归属 | V 的 `series_items` 行是 `source='manual'` 时转给 K：K 没有成员行或只有 `auto` 行时写入，K 已有 `manual` 行时留 K 的。冲突规则与现有的 `series_items_transfer_stmt` 相同，只是不带 V 的 `auto` 行 |
 | 评分 | K 的 `local_rating` 为空时取 V 的 |
+| 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注且其中不含 V 的备注时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍 |
+| 自建标签 | `local` 命名空间的标签取两者的并集：V 有而 K 没有的加给 K |
 | 阅读进度 | 只在复核得到两者字节完全相同（互相 `contains`）且 K 没有进度行时，把 V 的进度给 K（现有的 `reading_progress_transfer_stmt`）。被包含而不相同时页号对不上，不转 |
 
 不转：阅读历史、在线阅读进度、自动系列归属、全局系列排除（第 9 节）。
