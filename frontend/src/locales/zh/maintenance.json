@@ -362,6 +362,13 @@
         "statusDeleted": "已删除",
         "statusRejected": "已拒绝（未删）",
         "statusFailed": "失败",
+        "retryOne": "重试删除",
+        "retryAll": "重试可重试项 ({n})",
+        "cloudStepSynced": "云端收藏已移除且本地收藏记录已同步。",
+        "cloudStepUnsynced": "云端收藏已移除，但本地收藏记录未更新成功。",
+        "cloudStepRemoved": "云端收藏已移除。",
+        "partialRemainingTitle": "画廊当前留在回收站，以下文件未能删掉（共 {count} 个）：",
+        "partialRemainingMore": "其余 {more} 个未全部列出",
         "reason": {
           "gallery_missing": "要删的画廊已不存在或已在回收站中。",
           "keeper_missing": "保留本已不存在、已回收或文件丢失，未执行删除。",
@@ -374,12 +381,15 @@
           "same_file": "保留本依赖要删的文件（软链、硬链接或目录嵌套），为防止损坏保留本已拒绝删除。",
           "extra_files": "要删的画廊里还有保留本没有的附加文件（{files}），请先把这些文件另存，或确认不需要后手动删。",
           "extra_files_unknown": "要删的画廊里还有保留本没有的附加文件，请先把这些文件另存，或确认不需要后手动删。",
-          "cloud_failed": "从云端收藏夹移除失败，本地文件未动。",
-          "transfer_failed": "将评分、备注或系列归属转移给保留本时出错，本地文件未删。",
-          "lock_lost": "删除锁连接断开，该条及后续条目已停止删除。",
+          "cloud_failed": "从云端收藏夹移除失败，本地文件未动，可直接重试。",
+          "favorite_sync_failed": "云端收藏已移除，但本地收藏记录未更新成功，本地文件未删。",
+          "transfer_failed": "将评分、备注或系列归属转移给保留本时出错，本地文件未删，可直接重试。",
+          "lock_lost": "删除锁连接断开，该条及后续条目已停止删除，本地文件未删，可直接重试。",
           "delete_failed": "复核已通过，但删除本地文件时出错。",
-          "delete_failed_cloud_removed": "云端收藏已移除，但本地文件随后发生变化，本地文件没有删。",
-          "delete_failed_no_paths": "本地文件随后发生变化，本地文件没有删。"
+          "delete_failed_kept": "删除本地文件失败，但文件完好且画廊已恢复原状态，可直接重试。",
+          "delete_failed_partial": "部分本地文件未能删除，画廊已留在回收站中，请检查剩余文件。",
+          "delete_failed_gone": "本地文件已不存在，但收尾记录失败，请检查回收站或刷新列表。",
+          "delete_failed_changed": "删除前本地文件发生变化，本地文件没有删。"
         }
       }
     },

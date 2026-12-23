@@ -14,6 +14,8 @@ import {
   type DedupDeleteTarget,
 } from "@/api/duplicates";
 import {
+  canRetryDeleteResult,
+  deleteResultRemainingFiles,
   formatDeleteResultReason,
   linkEvidenceLabel,
 } from "@/views/duplicates/components/dedupContentHelpers";
@@ -143,7 +145,7 @@ describe("size_match evidence copy", () => {
     expect(text).not.toContain("共有");
   });
 
-  it("formats same_file rejection and cloud-removed delete_failed without failed_paths", () => {
+  it("formats finalized 2a96a53 delete reasons: same_file, extra_files(detail.files), favorite_sync_failed, cloud_removed steps, partial remaining, and retryability", () => {
     i18n.global.locale.value = "zh";
     const sameFile = formatDeleteResultReason(
       { gid: 11, keeper_gid: 22, status: "rejected", reason: "same_file" },
@@ -151,49 +153,76 @@ describe("size_match evidence copy", () => {
     );
     expect(sameFile).toContain("软链");
 
-    const cloudRemoved = formatDeleteResultReason(
-      { gid: 11, keeper_gid: 22, status: "failed", reason: "delete_failed", detail: null },
+    const favSync = formatDeleteResultReason(
+      {
+        gid: 11,
+        keeper_gid: 22,
+        status: "failed",
+        reason: "favorite_sync_failed",
+        detail: { cloud_removed: true, favorite_synced: false },
+      },
       i18n.global.t,
-      { removeFavorite: true },
     );
-    expect(cloudRemoved).toContain("云端收藏已移除");
-    expect(cloudRemoved).toContain("本地文件没有删");
+    expect(favSync).toContain("云端收藏已移除");
+    expect(favSync).toContain("本地收藏记录未更新成功");
+    expect(canRetryDeleteResult({
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed",
+      reason: "favorite_sync_failed",
+      detail: { cloud_removed: true, favorite_synced: false },
+    })).toBe(true);
 
-    const withPaths = formatDeleteResultReason(
+    const cloudThenChanged = formatDeleteResultReason(
       {
         gid: 11,
         keeper_gid: 22,
         status: "failed",
         reason: "delete_failed",
-        detail: { failed_paths: ["/library/a.cbz"] },
+        detail: { cloud_removed: true, favorite_synced: true },
       },
       i18n.global.t,
-      { removeFavorite: true },
     );
-    expect(withPaths).toContain("删除本地文件时出错");
+    expect(cloudThenChanged).toContain("云端收藏已移除且本地收藏记录已同步");
+    expect(cloudThenChanged).toContain("本地文件没有删");
 
-    i18n.global.locale.value = "en";
-    const sameFileEn = formatDeleteResultReason(
-      { gid: 11, keeper_gid: 22, status: "rejected", reason: "same_file" },
-      i18n.global.t,
-    );
-    expect(sameFileEn).toContain("symlink");
-    const cloudRemovedEn = formatDeleteResultReason(
-      { gid: 11, keeper_gid: 22, status: "failed", reason: "delete_failed" },
-      i18n.global.t,
-      { removeFavorite: true },
-    );
-    expect(cloudRemovedEn).toContain("Cloud favourite was removed");
-    expect(cloudRemovedEn).toContain("not deleted");
+    const keptFailure = {
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed" as const,
+      reason: "delete_failed",
+      detail: { files: "kept" as const, failed_paths: ["/library/a.cbz"] },
+    };
+    expect(formatDeleteResultReason(keptFailure, i18n.global.t)).toContain("文件完好");
+    expect(canRetryDeleteResult(keptFailure)).toBe(true);
 
-    i18n.global.locale.value = "zh";
+    const partialFailure = {
+      gid: 11,
+      keeper_gid: 22,
+      status: "failed" as const,
+      reason: "delete_failed",
+      detail: {
+        files: "partial" as const,
+        remaining: ["001.jpg", "002.jpg"],
+        remaining_count: 5,
+        failed_paths: ["/library/a"],
+      },
+    };
+    expect(formatDeleteResultReason(partialFailure, i18n.global.t)).toContain("回收站");
+    expect(deleteResultRemainingFiles(partialFailure)).toEqual({
+      files: ["001.jpg", "002.jpg"],
+      total: 5,
+    });
+    expect(canRetryDeleteResult(partialFailure)).toBe(false);
+
+    // extra_files strictly reads detail.files (no extra_files alias)
     const extraFilesZh = formatDeleteResultReason(
       {
         gid: 11,
         keeper_gid: 22,
         status: "rejected",
         reason: "extra_files",
-        detail: { extra_files: ["ComicInfo.xml", "readme.txt"] },
+        detail: { files: ["ComicInfo.xml", "readme.txt"] },
       },
       i18n.global.t,
     );
@@ -311,6 +340,7 @@ describe("CrossGidView in content engine", () => {
     vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(DELETABLE_RESPONSE);
     vi.mocked(executeDedupDeletes).mockResolvedValue({
       results: [],
+      targets: [],
       deleted: 0,
       rejected: 0,
       failed: 0,
@@ -327,6 +357,11 @@ describe("CrossGidView in content engine", () => {
     expect(wrapper.find('[data-testid="dedup-role-keeper-9001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="dedup-delete-9001"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="dedup-delete-9002"]').exists()).toBe(true);
+    // Both keeper and redundant items have inspect + preview links
+    expect(wrapper.find('[data-testid="dedup-inspect-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-preview-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-inspect-9002"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-preview-9002"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain("当前保留");
     expect(wrapper.get('[data-testid="dedup-group-count-keep:9001"]').text()).toBe("2 本");
 

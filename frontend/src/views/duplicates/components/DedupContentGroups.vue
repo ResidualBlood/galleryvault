@@ -515,38 +515,36 @@ function versionBadges(group: ContentDupGroup): string[] {
               >
                 {{ t("maintenance.duplicates.content.action.deleteOne") }}
               </Button>
-              <template v-if="tier !== 'deletable' || isKeeperItem(group, item)">
-                <a
-                  v-if="detailHref(item)"
-                  class="content-groups__action-link"
-                  :href="detailHref(item)"
-                  target="_blank"
-                  rel="noopener"
-                  :data-testid="`dedup-inspect-${item.gid}`"
-                >
-                  <Icon name="visibility" size="dense" aria-hidden="true" />
-                  <span>
-                    {{
-                      isLocalItem(item)
-                        ? t("maintenance.duplicates.content.action.viewDetail")
-                        : item.token
-                          ? t("maintenance.duplicates.content.action.openOnline")
-                          : t("maintenance.duplicates.content.action.openExternal")
-                    }}
-                  </span>
-                </a>
-                <a
-                  v-if="readerHref(item)"
-                  class="content-groups__action-link"
-                  :href="readerHref(item)"
-                  target="_blank"
-                  rel="noopener"
-                  :data-testid="`dedup-preview-${item.gid}`"
-                >
-                  <Icon name="play" size="dense" aria-hidden="true" />
-                  <span>{{ t("maintenance.duplicates.content.action.openReader") }}</span>
-                </a>
-              </template>
+              <a
+                v-if="detailHref(item)"
+                class="content-groups__action-link"
+                :href="detailHref(item)"
+                target="_blank"
+                rel="noopener"
+                :data-testid="`dedup-inspect-${item.gid}`"
+              >
+                <Icon name="visibility" size="dense" aria-hidden="true" />
+                <span>
+                  {{
+                    isLocalItem(item)
+                      ? t("maintenance.duplicates.content.action.viewDetail")
+                      : item.token
+                        ? t("maintenance.duplicates.content.action.openOnline")
+                        : t("maintenance.duplicates.content.action.openExternal")
+                  }}
+                </span>
+              </a>
+              <a
+                v-if="readerHref(item)"
+                class="content-groups__action-link"
+                :href="readerHref(item)"
+                target="_blank"
+                rel="noopener"
+                :data-testid="`dedup-preview-${item.gid}`"
+              >
+                <Icon name="play" size="dense" aria-hidden="true" />
+                <span>{{ t("maintenance.duplicates.content.action.openReader") }}</span>
+              </a>
             </template>
           </DuplicateCopyRow>
         </div>

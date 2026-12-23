@@ -148,6 +148,9 @@ interface ContentMockState {
     | "reject_has_copies"
     | "reject_same_file"
     | "reject_extra_files"
+    | "fail_favorite_sync"
+    | "fail_kept_then_ok"
+    | "fail_partial"
     | "fail_cloud_removed_local_changed"
     | "timeout";
   dismissShouldConflict: boolean;
@@ -695,11 +698,67 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
               keeper_gid: entry.keeper_gid,
               status: "rejected",
               reason: "extra_files",
-              detail: { extra_files: ["ComicInfo.xml", "notes.txt"] },
+              detail: { files: ["ComicInfo.xml", "notes.txt"] },
             })),
             deleted: 0,
             rejected: items.length,
             failed: 0,
+          });
+          return;
+        }
+        if (state.deleteMode === "fail_favorite_sync") {
+          await json(route, {
+            results: items.map((entry) => ({
+              gid: entry.gid,
+              keeper_gid: entry.keeper_gid,
+              status: "failed",
+              reason: "favorite_sync_failed",
+              detail: { cloud_removed: true, favorite_synced: false },
+            })),
+            deleted: 0,
+            rejected: 0,
+            failed: items.length,
+          });
+          return;
+        }
+        if (state.deleteMode === "fail_kept_then_ok") {
+          state.deleteMode = "ok";
+          await json(route, {
+            results: items.map((entry) => ({
+              gid: entry.gid,
+              keeper_gid: entry.keeper_gid,
+              status: "failed",
+              reason: "delete_failed",
+              detail: {
+                files: "kept",
+                failed_paths: ["/library/synthetic-50002.cbz"],
+                cloud_removed: true,
+                favorite_synced: true,
+              },
+            })),
+            deleted: 0,
+            rejected: 0,
+            failed: items.length,
+          });
+          return;
+        }
+        if (state.deleteMode === "fail_partial") {
+          await json(route, {
+            results: items.map((entry) => ({
+              gid: entry.gid,
+              keeper_gid: entry.keeper_gid,
+              status: "failed",
+              reason: "delete_failed",
+              detail: {
+                files: "partial",
+                remaining: ["001.jpg", "002.jpg"],
+                remaining_count: 6,
+                failed_paths: ["/library/synthetic-50003"],
+              },
+            })),
+            deleted: 0,
+            rejected: 0,
+            failed: items.length,
           });
           return;
         }
@@ -710,6 +769,7 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
               keeper_gid: entry.keeper_gid,
               status: "failed",
               reason: "delete_failed",
+              detail: { cloud_removed: true, favorite_synced: true },
             })),
             deleted: 0,
             rejected: 0,
@@ -1041,10 +1101,15 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expectNoGlyphIcons(page, { selector: "[data-testid='dupxgid-view']" });
 
     // Deletable tier: keeper marked, no delete on keeper, delete only on redundant, no "当前保留"
+    // Both keeper and redundant items expose inspect & preview links for side-by-side verification
     await expect(page.getByTestId("dedup-role-keeper-50001")).toBeVisible();
     await expect(page.getByTestId("dedup-delete-50001")).toHaveCount(0);
+    await expect(page.getByTestId("dedup-inspect-50001")).toBeVisible();
+    await expect(page.getByTestId("dedup-preview-50001")).toBeVisible();
     await expect(page.getByTestId("dedup-role-redundant-50002")).toBeVisible();
     await expect(page.getByTestId("dedup-delete-50002")).toBeVisible();
+    await expect(page.getByTestId("dedup-inspect-50002")).toBeVisible();
+    await expect(page.getByTestId("dedup-preview-50002")).toBeVisible();
     await expect(page.getByTestId("dupxgid-content-list")).not.toContainText("当前保留");
     await expect(page.getByTestId("dedup-group-count-keep:50001")).toHaveText("3 本");
 
@@ -1109,7 +1174,7 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("软链、硬链接或目录嵌套");
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1c. Rejected delete: extra_files (e.g. ComicInfo.xml) + contained basis check on 50003
+    // 1c. Rejected delete: extra_files (detail.files: ComicInfo.xml) + contained basis check on 50003
     state.deleteMode = "reject_extra_files";
     await page.getByTestId("dedup-delete-50003").click();
     await expect(confirmDialog.getByTestId("dedup-delete-basis-50003")).toContainText("全部页面都在保留本里");
@@ -1120,10 +1185,49 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("先把这些文件另存");
     await resultDialog.getByTestId("dedup-result-close").click();
 
+    // 1d. Partial deletion: lists remaining files + recycle bin note, no retry button
+    state.deleteMode = "fail_partial";
+    await page.getByTestId("dedup-delete-50003").click();
+    await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
+    await expect(resultDialog).toBeVisible();
+    const remainingBox = resultDialog.getByTestId("dedup-result-remaining-50003");
+    await expect(remainingBox).toBeVisible();
+    await expect(remainingBox).toContainText("回收站");
+    await expect(remainingBox).toContainText("001.jpg");
+    await expect(remainingBox).toContainText("共 6 个");
+    await expect(resultDialog.getByTestId("dedup-result-retry-50003")).toHaveCount(0);
+    await resultDialog.getByTestId("dedup-result-close").click();
+
+    // 1e. favorite_sync_failed: step-accurate cloud_removed / favorite_synced copy + retry enabled
+    state.deleteMode = "fail_favorite_sync";
+    await page.getByTestId("dedup-delete-50002").click();
+    await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
+    await expect(resultDialog).toBeVisible();
+    await expect(resultDialog).toContainText("云端收藏已移除");
+    await expect(resultDialog).toContainText("本地收藏记录未更新成功");
+    await expect(resultDialog.getByTestId("dedup-result-retry-50002")).toBeEnabled();
+    await resultDialog.getByTestId("dedup-result-close").click();
+
+    // 1f. Intact-file failure (files: "kept"): direct retry succeeds and removes the redundant copy
+    state.deleteMode = "fail_kept_then_ok";
+    await page.getByTestId("dedup-delete-50002").click();
+    await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
+    await expect(resultDialog).toBeVisible();
+    await expect(resultDialog).toContainText("文件完好");
+    await expect(resultDialog).toContainText("云端收藏已移除且本地收藏记录已同步");
+    const retryBtn = resultDialog.getByTestId("dedup-result-retry-50002");
+    await expect(retryBtn).toBeEnabled();
+    const callsBeforeRetry = state.deleteCalls.length;
+    await retryBtn.click();
+    await expect.poll(() => state.deleteCalls.length).toBeGreaterThan(callsBeforeRetry);
+    // Cloud was already removed, so retry sends remove_favorite: false and succeeds
+    expect(state.deleteCalls.at(-1)?.remove_favorite).toBe(false);
+    await expect(resultDialog).toBeHidden();
+
     // 2. Delete timeout -> does NOT report error, reloads list
     state.deleteMode = "timeout";
     const loadsBeforeTimeout = state.crossGidLoads;
-    await page.getByTestId("dedup-delete-50002").click();
+    await page.getByTestId("dedup-delete-50003").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
     await expect.poll(() => state.crossGidLoads).toBeGreaterThan(loadsBeforeTimeout);
     await expect(page.getByText("超时")).toBeVisible();
@@ -1180,19 +1284,19 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page).toHaveURL(/page=2/);
     await expect(page.getByTestId("dupxgid-item-80104")).toBeVisible();
 
-    // Favorite duplicates page in content engine (including delete_failed without failed_paths after cloud removal)
+    // Favorite duplicates page in content engine (including delete_failed with cloud_removed/favorite_synced)
     await page.goto("/#/duplicates/favorites");
     await expect(page.getByTestId("dupfav-tiers")).toBeVisible();
     await expect(page.getByTestId("dedup-stale-banner")).toBeVisible();
     state.deleteMode = "fail_cloud_removed_local_changed";
-    await page.getByTestId("dedup-delete-50002").click();
+    await page.getByTestId("dedup-delete-50003").click();
     await expect(
       page.getByTestId("dupfav-content-delete-dialog").getByTestId("dedup-delete-remove-fav").locator("input"),
     ).toBeChecked();
     await page.getByTestId("dupfav-content-delete-dialog").getByTestId("confirm-accept").click();
     const favResult = page.getByTestId("dupfav-content-delete-result");
     await expect(favResult).toBeVisible();
-    await expect(favResult).toContainText("云端收藏已移除");
+    await expect(favResult).toContainText("云端收藏已移除且本地收藏记录已同步");
     await expect(favResult).toContainText("本地文件没有删");
     await favResult.getByTestId("dedup-result-close").click();
 

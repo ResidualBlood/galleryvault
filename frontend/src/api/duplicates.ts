@@ -361,7 +361,13 @@ export interface DedupDeleteItemResult {
   reason: string | null;
   detail?: {
     missing_pages?: number;
+    /** `string[]` for `extra_files`; `"kept" | "partial" | "gone"` for `delete_failed` / `lock_lost`. */
+    files?: string[] | "kept" | "partial" | "gone";
+    remaining?: string[];
+    remaining_count?: number;
     failed_paths?: string[];
+    cloud_removed?: boolean;
+    favorite_synced?: boolean;
     [key: string]: unknown;
   } | null;
 }
@@ -375,6 +381,7 @@ export interface DedupDeleteBatchResponse {
 
 export interface DedupDeleteRunSummary {
   results: DedupDeleteItemResult[];
+  targets: DedupDeleteTarget[];
   deleted: number;
   rejected: number;
   failed: number;
@@ -642,6 +649,7 @@ export async function executeDedupDeletes(
 
   const summary: DedupDeleteRunSummary = {
     results: [],
+    targets: [...targets],
     deleted: 0,
     rejected: 0,
     failed: 0,

@@ -224,13 +224,68 @@ export function buildDeleteTarget(
   };
 }
 
+/**
+ * Whether a failed delete result left the local files intact so the user can
+ * retry immediately (Spec §8.5 & §13: `cloud_failed`, `favorite_sync_failed`,
+ * `transfer_failed`, `lock_lost` without partial/gone files, or `delete_failed`
+ * with `detail.files === "kept"`).
+ */
+export function canRetryDeleteResult(result: DedupDeleteItemResult): boolean {
+  if (result.status !== "failed") return false;
+  const filesState = typeof result.detail?.files === "string" ? result.detail.files : "";
+  if (filesState === "partial" || filesState === "gone") return false;
+  if (result.reason === "delete_failed") {
+    return filesState === "kept";
+  }
+  return (
+    result.reason === "cloud_failed" ||
+    result.reason === "favorite_sync_failed" ||
+    result.reason === "transfer_failed" ||
+    result.reason === "lock_lost"
+  );
+}
+
+export function deleteResultRemainingFiles(result: DedupDeleteItemResult): {
+  files: string[];
+  total: number;
+} | null {
+  if (result.detail?.files !== "partial") return null;
+  const remaining = Array.isArray(result.detail?.remaining)
+    ? result.detail.remaining.map((entry) => String(entry).trim()).filter(Boolean)
+    : [];
+  const rawCount = result.detail?.remaining_count;
+  const total =
+    typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0
+      ? rawCount
+      : remaining.length;
+  return { files: remaining, total };
+}
+
+function cloudStepNote(
+  result: DedupDeleteItemResult,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  if (result.status !== "failed" || result.reason === "favorite_sync_failed") return "";
+  if (!result.detail?.cloud_removed) return "";
+  if (result.detail.favorite_synced === true) {
+    return t("maintenance.duplicates.content.deleteDialog.cloudStepSynced");
+  }
+  if (result.detail.favorite_synced === false) {
+    return t("maintenance.duplicates.content.deleteDialog.cloudStepUnsynced");
+  }
+  return t("maintenance.duplicates.content.deleteDialog.cloudStepRemoved");
+}
+
 export function formatDeleteResultReason(
   result: DedupDeleteItemResult,
   t: (key: string, params?: Record<string, unknown>) => string,
-  options: { removeFavorite?: boolean } = {},
 ): string {
   const reason = result.reason;
   if (!reason) return "";
+
+  const cloudPrefix = cloudStepNote(result, t);
+  const join = (body: string) => (cloudPrefix ? `${cloudPrefix} ${body}` : body);
+
   if (reason === "not_contained") {
     const missing = result.detail?.missing_pages;
     if (typeof missing === "number" && Number.isFinite(missing)) {
@@ -241,7 +296,8 @@ export function formatDeleteResultReason(
     return t("maintenance.duplicates.content.deleteDialog.reason.not_contained_unknown");
   }
   if (reason === "extra_files") {
-    const rawFiles = result.detail?.extra_files ?? result.detail?.files;
+    // Spec §8.5 finalized field name: `detail.files` (string[], up to 5 filenames).
+    const rawFiles = result.detail?.files;
     const files = Array.isArray(rawFiles)
       ? rawFiles.map((entry) => String(entry).trim()).filter(Boolean).slice(0, 5)
       : [];
@@ -252,16 +308,31 @@ export function formatDeleteResultReason(
     }
     return t("maintenance.duplicates.content.deleteDialog.reason.extra_files_unknown");
   }
-  if (reason === "delete_failed") {
-    const failedPaths = result.detail?.failed_paths;
-    const hasFailedPaths = Array.isArray(failedPaths) && failedPaths.length > 0;
-    if (!hasFailedPaths) {
-      return options.removeFavorite
-        ? t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_cloud_removed")
-        : t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_no_paths");
+  if (reason === "favorite_sync_failed") {
+    return t("maintenance.duplicates.content.deleteDialog.reason.favorite_sync_failed");
+  }
+  if (reason === "delete_failed" || reason === "lock_lost") {
+    const filesState = typeof result.detail?.files === "string" ? result.detail.files : "";
+    if (filesState === "kept") {
+      return join(t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_kept"));
+    }
+    if (filesState === "partial") {
+      return join(t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_partial"));
+    }
+    if (filesState === "gone") {
+      return join(t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_gone"));
+    }
+    if (reason === "delete_failed") {
+      const failedPaths = result.detail?.failed_paths;
+      const hasFailedPaths = Array.isArray(failedPaths) && failedPaths.length > 0;
+      return join(
+        hasFailedPaths
+          ? t("maintenance.duplicates.content.deleteDialog.reason.delete_failed")
+          : t("maintenance.duplicates.content.deleteDialog.reason.delete_failed_changed"),
+      );
     }
   }
   const key = `maintenance.duplicates.content.deleteDialog.reason.${reason}`;
   const translated = t(key);
-  return translated === key ? reason : translated;
+  return join(translated === key ? reason : translated);
 }

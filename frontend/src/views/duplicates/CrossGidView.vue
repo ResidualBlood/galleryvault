@@ -607,24 +607,25 @@ function openSelectedContentDelete(): void {
   openContentDelete(selectedContentDeleteTargets.value);
 }
 
-async function confirmContentDelete(payload: { removeFavorite: boolean }): Promise<void> {
-  if (deleting.value || !deleteTargets.value.length) return;
+async function runContentDelete(
+  targets: DedupDeleteTarget[],
+  removeFavorite: boolean,
+): Promise<void> {
+  if (deleting.value || !targets.length) return;
   deleting.value = true;
-  const targets = [...deleteTargets.value];
-  const titles: Record<number, string> = {};
+  const titles: Record<number, string> = { ...deleteResultTitles.value };
   for (const target of targets) {
     titles[target.gid] = target.title;
   }
   try {
-    const result = await executeDedupDeletes(targets, {
-      removeFavorite: payload.removeFavorite,
-    });
+    const result = await executeDedupDeletes(targets, { removeFavorite });
     deleteDialogOpen.value = false;
     deleteTargets.value = [];
     selected.value = [];
 
     if (result.timedOut) {
       // Spec §8.5: timeout is NOT treated as failure; reload the list.
+      deleteResultOpen.value = false;
       ui.info(t("maintenance.duplicates.content.deleteDialog.timeoutNotice"));
       await load();
       return;
@@ -644,6 +645,7 @@ async function confirmContentDelete(payload: { removeFavorite: boolean }): Promi
       deleteResultSummary.value = result;
       deleteResultOpen.value = true;
     } else if (result.deleted > 0) {
+      deleteResultOpen.value = false;
       ui.success(
         t("maintenance.duplicates.content.deleteDialog.deletedOk", { n: result.deleted }),
       );
@@ -652,6 +654,17 @@ async function confirmContentDelete(payload: { removeFavorite: boolean }): Promi
   } finally {
     deleting.value = false;
   }
+}
+
+async function confirmContentDelete(payload: { removeFavorite: boolean }): Promise<void> {
+  await runContentDelete([...deleteTargets.value], payload.removeFavorite);
+}
+
+async function retryContentDelete(payload: {
+  targets: DedupDeleteTarget[];
+  removeFavorite: boolean;
+}): Promise<void> {
+  await runContentDelete(payload.targets, payload.removeFavorite);
 }
 
 async function dismissContentGroup(group: ContentDupGroup): Promise<void> {
@@ -1228,9 +1241,11 @@ void contentItemTitle;
       :open="deleteResultOpen"
       :summary="deleteResultSummary"
       :titles="deleteResultTitles"
+      :busy="deleting"
       testid="dupxgid-content-delete-result"
       @close="deleteResultOpen = false"
       @open-duplicates="goLibraryDuplicates"
+      @retry="retryContentDelete"
     />
   </section>
 </template>

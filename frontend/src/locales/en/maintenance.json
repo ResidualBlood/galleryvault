@@ -362,6 +362,13 @@
         "statusDeleted": "Deleted",
         "statusRejected": "Rejected (kept)",
         "statusFailed": "Failed",
+        "retryOne": "Retry delete",
+        "retryAll": "Retry failed ({n})",
+        "cloudStepSynced": "Cloud favourite was removed and the local favourite record synced.",
+        "cloudStepUnsynced": "Cloud favourite was removed, but updating the local favourite record failed.",
+        "cloudStepRemoved": "Cloud favourite was removed.",
+        "partialRemainingTitle": "The gallery remains in the recycle bin; {count} file(s) could not be deleted:",
+        "partialRemainingMore": "{more} more not shown",
         "reason": {
           "gallery_missing": "The gallery to delete is already gone or in the recycle bin.",
           "keeper_missing": "The keeper is missing, trashed, or its file was not found. Nothing was deleted.",
@@ -374,12 +381,15 @@
           "same_file": "The keeper depends on the file to delete (symlink, hardlink, or nested directory). Deletion was rejected to protect the keeper.",
           "extra_files": "The gallery to delete has extra files not in the keeper ({files}). Save those files first, or confirm you do not need them and delete manually.",
           "extra_files_unknown": "The gallery to delete has extra files not in the keeper. Save those files first, or confirm you do not need them and delete manually.",
-          "cloud_failed": "Removing from cloud favourites failed; local files were untouched.",
-          "transfer_failed": "Transferring rating, note, or series membership to the keeper failed; local files were not deleted.",
-          "lock_lost": "The deletion lock connection was lost; this and remaining items were stopped.",
+          "cloud_failed": "Removing from cloud favourites failed; local files were untouched. You can retry directly.",
+          "favorite_sync_failed": "Cloud favourite was removed, but updating the local favourite record failed; local files were not deleted.",
+          "transfer_failed": "Transferring rating, note, or series membership to the keeper failed; local files were not deleted. You can retry directly.",
+          "lock_lost": "The deletion lock connection was lost; this and remaining items were stopped with local files intact. You can retry directly.",
           "delete_failed": "Verification passed, but deleting the local files failed.",
-          "delete_failed_cloud_removed": "Cloud favourite was removed, but the local file changed afterward; local files were not deleted.",
-          "delete_failed_no_paths": "The local file changed afterward; local files were not deleted."
+          "delete_failed_kept": "Deleting local files failed, but the files are intact and the gallery was restored. You can retry directly.",
+          "delete_failed_partial": "Only part of the local files could be deleted; the gallery stays in the recycle bin.",
+          "delete_failed_gone": "Local files are already gone, but finalizing the deletion failed. Check the recycle bin or refresh.",
+          "delete_failed_changed": "Local files changed before deletion; local files were not deleted."
         }
       }
     },
