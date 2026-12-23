@@ -24,7 +24,7 @@ from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repository import GalleryRepository
 from ...db.session import safe_transaction
 from ...scanners import registry
-from ...services.dedup.copies import REVIEWABLE_TYPES, review_copies
+from ...services.dedup.copies import review_copies, unsupported
 from ...services.dedup.links import mark_all_stale
 from ...services.deletion import (
     DeleteLock,
@@ -194,12 +194,8 @@ async def _require_contained(
         return str(records[path]["path"])
 
     if not review.keeper_readable:
-        readable_format = keep[1] in REVIEWABLE_TYPES
-        raise api_error(
-            409,
-            "keeper_unreadable",
-            "The copy to keep cannot be read" if readable_format else "格式不支持",
-        )
+        reason = await run_in_threadpool(unsupported, *keep)
+        raise api_error(409, "keeper_unreadable", reason or "The copy to keep cannot be read")
     if review.shares_keeper:
         raise api_error(
             409,
