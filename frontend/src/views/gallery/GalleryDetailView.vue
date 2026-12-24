@@ -142,8 +142,6 @@ const coldAtLabel = computed(() =>
 
 const tagTotal = computed(() => gallery.value?.tags?.length ?? 0);
 
-/* Structured 2x4 metadata grid: only real backend fields (single quality value,
-   no fabricated fields). */
 const meta = computed<DetailMetaItem[]>(() => {
   const item = gallery.value;
   if (!item) return [];
@@ -527,8 +525,6 @@ onBeforeUnmount(() => {
   outline-offset: var(--gv-state-focus-ring-offset);
 }
 
-/* --gv-bp-compact = 600px: "restart" is the secondary read entry and yields
-   to the primary CTA + quick actions on mobile (GD-03). */
 @media (max-width: 599.98px) {
   .gallery-detail__restart {
     display: none;

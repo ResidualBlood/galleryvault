@@ -41,7 +41,6 @@ describe("FavoritesView interval helpers", () => {
     expect(intervalToMinutes(12, "hours")).toBe(720);
     expect(intervalToMinutes(5, "minutes")).toBe(10);
 
-    // Lossless unit conversion: indivisible units return null instead of mutating.
     expect(canRepresentInUnit(4320, "days")).toBe(true);
     expect(canRepresentInUnit(4320, "hours")).toBe(true);
     expect(convertMinutesToUnit(4320, "hours")).toBe(72);
@@ -121,7 +120,6 @@ describe("FavoritesView redesign and syncNames", () => {
     });
     await flushPromises();
 
-    // Real KPIs, 0-enabled shows "未启用", and 4320 min -> 3 days.
     expect(wrapper.get('[data-testid="fav-kpi-status"]').text()).toBe("未启用");
     expect(wrapper.get('[data-testid="fav-kpi-missing"]').text()).toContain("2");
     const row = wrapper.get('[data-testid="favcat-row"]');
@@ -135,14 +133,12 @@ describe("FavoritesView redesign and syncNames", () => {
       "/favorites/0?state=cloud",
     );
 
-    // Edit enabled + mode + interval unit/value without saving.
     await row.get('[data-testid="favcat-enabled"]').trigger("click");
     expect(wrapper.get('[data-testid="fav-kpi-status"]').text()).toBe("运行中");
     await row.get('[data-testid="favcat-mode"] select').setValue("force");
     await row.get('[data-testid="favcat-interval-unit"] select').setValue("minutes");
     await row.get('[data-testid="favcat-interval-value"] input').setValue("90");
 
-    // For 90 minutes, hours and days options must be disabled so switching cannot mutate 90 -> 120.
     const unitOptions = row
       .findAll('[data-testid="favcat-interval-unit"] option')
       .map((opt) => ({
@@ -155,19 +151,16 @@ describe("FavoritesView redesign and syncNames", () => {
       { value: "days", disabled: true },
     ]);
 
-    // Typing below 10 min snaps back to 10 on blur so UI matches persisted value.
     const valInput = row.get('[data-testid="favcat-interval-value"] input');
     await valInput.setValue("5");
     await valInput.trigger("change");
     expect((valInput.element as HTMLInputElement).value).toBe("10");
 
-    // Restore 90 for syncNames preservation check.
     await valInput.setValue("90");
     await valInput.trigger("change");
 
     expect(wrapper.get('[data-testid="favorites-save-bar"]').text()).toContain("已修改 1 项");
 
-    // Sync names from cloud: name updates, unsaved edits remain intact.
     await wrapper.get('[data-testid="favorites-sync"]').trigger("click");
     await flushPromises();
 
@@ -181,7 +174,6 @@ describe("FavoritesView redesign and syncNames", () => {
     ).toBe("90");
     expect(wrapper.find('[data-testid="favorites-save-bar"]').exists()).toBe(true);
 
-    // Undo restores baseline values and hides the save bar.
     await wrapper.get('[data-testid="favorites-undo"]').trigger("click");
     await flushPromises();
 

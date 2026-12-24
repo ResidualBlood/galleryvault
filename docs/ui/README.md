@@ -81,8 +81,14 @@ Token 与组件规范不在这里复制：规范正文见
 
 - `getReaderPageMeta`（`src/api/reader.ts`）的路径里两个占位符都叫 `{id}`，不能用同文件的 `fill`：它会把两个都换成同一个值。
 - `waitForCategoryRefresh`（`src/api/tags.ts`）先等一个间隔再查：接口返回时后台任务还没把自己标成运行中，马上查会当成已经完成。
-- `useAppSettings`：要在点击里 `window.open` 的页面，挂载时先调 `ensureAppSettings` 预载，否则可能等请求等过了浏览器的用户手势时限。读到 `null` 表示按默认值处理，不是「设置已关」。
+- `useAppSettings`：要在点击里 `window.open` 的页面，挂载时先调 `ensureAppSettings` 预载，否则可能等请求等过了浏览器的用户手势时限。读到 `null` 表示按默认值处理，不是「设置已关」。保存设置后要调 `resetAppSettingsCache`，否则别的页面还按旧值走。
 - `maskFromEnabled`（`src/stores/online.ts`）全不选和全选都返回 0：EH 的 `f_cats` 是「禁用哪些分类」的位掩码，0 就是不过滤。
+- `size_min`、`size_max` 在本机库和收藏单夹的 URL、已存搜索里都是 MiB，接口要的是字节，只在 `toGalleryQuery` 和 `buildFavListParams` 里换算。`LibrarySaveBar.vue` 拿到的已经是字节，存之前要换回 MiB，否则套用已存搜索时会再乘一次。
+- `computeGroupSave`（`src/views/settings/save.ts`）只发改过的字段，不要改成整组提交：没改的字段不该被界面上的默认值覆盖。
+- `parity/settings-map.json` 的 `securitySensitiveKeys` 要和后端 `_SECURITY_SENSITIVE_KEYS` 一致，没有检查保证。
+- `ARCHIVE_PACK_DIFFERS`（`src/views/downloads/format.ts`）要和后端 `services/cold/orchestrate.py` 的 `ADOPT_REFUSED` 逐字相同，下载页靠整句比对认出这种失败。
+- `CrossGidView.vue` 的 `load` 第一次请求带分页参数，因为还不知道后端用哪个引擎。返回的若是标题引擎的一页，要再不带参数取一次全量：标题引擎的筛选在前端做。
+- `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryThumb.vue` 把封面放进 `src` 前都过了它们，别绕开。
 
 ### 列表与虚拟滚动
 
@@ -90,6 +96,9 @@ Token 与组件规范不在这里复制：规范正文见
 - `VirtualGrid.vue` 的 `chainIfSentinelVisible`：追加一页后哨兵可能仍在 `IntersectionObserver` 的范围内，观察器不会再触发，要靠它接着加载下一页。
 - `VirtualGrid.vue` 的 `lastLayout` 只能在新布局渲染之后更新：切换网格、列表、表格时，要用里面的旧行高和旧列数算出首个可见画廊，再滚回同一画廊。
 - `table-columns.ts` 的 `hideBelow` 比的是表格容器的宽度，不是视口宽度：同样的视口，侧栏展开时能放的列更少。
+- `favoriteToGalleryItem` 给出的 `id` 是 EH 的 gid，不是本地画廊 id：收藏单夹的选择、下载、移动、移除都按 gid 提交。
+- 共用卡片的 `posted_at` 不一定是发布时间：收藏单夹放 `first_seen_at`，历史放 `last_read_at`，回收站放 `trashed_at` 或 `updated_at`。
+- `FavListView.vue` 的 `onCollectionClick` 和 `OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，要抢在共用卡片自己的点击之前。前者防止云端条目按 gid 跳到 `#/gallery/<gid>`，后者把标签追加到当前搜索词，而不是整个替换。
 
 ### 对话框与浮层
 
@@ -97,9 +106,16 @@ Token 与组件规范不在这里复制：规范正文见
 - `Toast.vue` 监听 `ui.toasts` 用 `flush: "pre"`：先显示 popover 宿主，再插入文字，读屏才能播报。
 - `TagMenu.vue` 的 `captureRestoreTarget` 要在 `onBeforeMount` 里调：菜单渲染后，`elementFromPoint` 取到的会是菜单自己，关闭后焦点就回不到原来的标签。
 
+### 输入框
+
+- `Input.vue` 拦掉了回车的默认提交，只发 `enter` 事件；放进 `<form>` 时要监听 `enter` 自己提交。它不发 `keydown` 事件，`TagSuggest.vue` 因此在外层监听冒泡上来的按键。
+
 ### 阅读器
 
+- `#/reader/:id/:page` 和在线阅读路由的 `page` 都从 0 起数，在线进度接口的 `page` 从 1 起数（`OnlineReaderShell.vue` 的 `sendProgress`、`boot`）。在线路由的 0 另有含义：接着上次的进度，没有进度才从第一页开始。
 - 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源没有 `saveProgress`，两者都没有时 `sendProgress` 会写本地进度接口，而 EH 的 gid 可能和某个本地画廊的 id 相同。
+- `ReaderShell` 按页缓存已解析的图片地址，不会自己重新解析。在线直连翻到地址已过期的页时，`OnlineReaderShell.vue` 的 `onPageChange` 靠 `reloadKey` 重挂它来换新地址。
+- `ReaderShell.vue` 的点按分区是 `<button>`，`isControlTarget` 要先排除它们再判断按钮，否则分区上的缩放、拖动和双击都会失效。
 
 ## 交付门槛
 

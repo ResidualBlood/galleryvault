@@ -1,15 +1,8 @@
-/** Pure helpers for the downloads view (kept separate so they are testable). */
-
 export interface ParsedDownloadLink {
   gid: number;
   token: string;
 }
 
-/**
- * Accepts one gallery per line:
- *   - https://e-hentai.org/g/123456/abcdef/ (also exhentai)
- *   - 123456/abcdef
- */
 export function parseDownloadLinks(text: string): ParsedDownloadLink[] {
   const seen = new Set<number>();
   const items: ParsedDownloadLink[] = [];
@@ -62,15 +55,8 @@ export function formatDuration(seconds?: number | null): string {
   return `${secs}s`;
 }
 
-/** The two post-download phases introduced by T2.1 (B′ state machine). */
 export type IngestPhase = "ingesting" | "ingest-failed" | null;
 
-/**
- * `success` no longer means "files are on disk"; it means "ingested". A row
- * that finished downloading but waits for the ingest pump is still
- * `downloading` with `ingest_status='pending'`, and an ingest failure is
- * `failed` with `ingest_status='failed'` (INV-DL-1).
- */
 export function ingestPhase(task: {
   status?: string | null;
   ingest_status?: string | null;
@@ -84,7 +70,6 @@ export function ingestPhase(task: {
   return null;
 }
 
-/** A failed ingest can be retried without downloading the files again. */
 export function isIngestRetry(task: {
   status?: string | null;
   ingest_status?: string | null;
@@ -92,7 +77,6 @@ export function isIngestRetry(task: {
   return ingestPhase(task) === "ingest-failed";
 }
 
-/** DL-04: only a finished download that exists in the local library can open. */
 export function canOpenGallery(task: {
   status: string;
   gallery_id?: number | null;
@@ -110,7 +94,6 @@ export function taskPercent(currentPage?: number | null, totalPages?: number | n
   return Math.max(0, Math.min(100, Math.round((current / totalPages) * 100)));
 }
 
-// Written by the backend (services/cold/orchestrate.py ADOPT_REFUSED).
 export const ARCHIVE_PACK_DIFFERS = "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份";
 
 export function errorSummary(message?: string | null): string {

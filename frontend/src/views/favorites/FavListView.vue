@@ -371,14 +371,6 @@ function badgesFor(item: GalleryItem) {
   return favoriteBadges(item, t);
 }
 
-/**
- * Favourites mix local and cloud-only entries: cloud rows have no local
- * gallery to open, so the click is routed by ``favorites_cloud_open`` (in-app
- * online detail by default, ExHentai in a new tab when the user prefers it).
- * The capture handler runs before the card's own RouterLink, so the browser
- * never follows the local `#/gallery/<id>` fallback. Middle / Ctrl clicks are
- * untouched: they fire ``auxclick`` or open the RouterLink in a new tab.
- */
 function onCollectionClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   const link = target?.closest<HTMLElement>(
@@ -403,9 +395,6 @@ async function openFavorite(item: FavoriteItem): Promise<void> {
     });
     return;
   }
-  // The settings read is preloaded on mount; awaiting the (already resolved
-  // or in-flight) promise keeps the preference correct on a first click while
-  // still running inside the click's user activation window.
   const settings = peekAppSettings() ?? (await ensureAppSettings());
   const plan = planFavoriteOpen(item, settings);
   if (plan.target.kind === "online") {
@@ -427,7 +416,6 @@ function onSort(column: TableColumn, direction: "asc" | "desc"): void {
   applyFilters();
 }
 
-/** Legacy favorites.js `checkFavoriteCategory(favcat)`: start one folder scan. */
 async function checkFolder(): Promise<void> {
   if (checking.value) return;
   checking.value = true;
@@ -536,7 +524,6 @@ function openArchive(): void {
   dialog.value = "archive";
 }
 
-/** Close the preview first so clearing the selection cannot re-trigger it. */
 async function confirmArchive(payload: {
   gids: number[];
   quality: "original" | "resample";
@@ -565,8 +552,6 @@ watch(
 );
 
 onMounted(async () => {
-  // Preload the preference that decides where cloud favourites open; a
-  // click must not wait on the network (popup blockers drop that gesture).
   void ensureAppSettings(true);
   try {
     categories.value = await fetchFavoriteCategories();
@@ -931,8 +916,6 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
-/* C12: a toolbar row keeps every control on one ladder step; only the search
-   field grows, the SegmentedControl keeps its documented chip height. */
 .favlist__search-group {
   flex: 1 1 140px;
   min-width: 96px;

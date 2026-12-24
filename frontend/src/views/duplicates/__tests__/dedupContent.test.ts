@@ -74,9 +74,9 @@ describe("dedup delete batching and timeout handling (Assertion 27)", () => {
   it("deduplicates keeper bytes within a batch and splits at 2 GiB", () => {
     const items = [
       target(101, 200, 1.2 * GiB),
-      target(102, 200, 1.2 * GiB), // same keeper -> still 1.2 GiB
-      target(103, 201, 0.7 * GiB), // 1.2 + 0.7 = 1.9 GiB <= 2 GiB
-      target(104, 202, 0.5 * GiB), // 1.9 + 0.5 = 2.4 GiB -> new batch
+      target(102, 200, 1.2 * GiB),
+      target(103, 201, 0.7 * GiB),
+      target(104, 202, 0.5 * GiB),
     ];
 
     const batches = planDedupDeleteBatches(items);
@@ -251,7 +251,6 @@ describe("size_match evidence copy", () => {
     });
     expect(canRetryDeleteResult(partialFailure)).toBe(false);
 
-    // extra_files strictly reads detail.files (no extra_files alias)
     const extraFilesZh = formatDeleteResultReason(
       {
         gid: 11,
@@ -401,7 +400,6 @@ describe("CrossGidView in content engine", () => {
     expect(wrapper.find('[data-testid="dedup-role-keeper-9001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="dedup-delete-9001"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="dedup-delete-9002"]').exists()).toBe(true);
-    // Both keeper and redundant items have inspect + preview links
     expect(wrapper.find('[data-testid="dedup-inspect-9001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="dedup-preview-9001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="dedup-inspect-9002"]').exists()).toBe(true);
@@ -838,7 +836,6 @@ describe("DedupEnginePanel plain-language status", () => {
     expect(crash).toContain("3 次");
     expect(crash).toContain("exit code 1");
     expect(crash).toContain("自动重启");
-    // Even though ready=true, blockers is non-empty so switch readiness must stay false
     expect(wrapper.get('[data-testid="dedup-engine-ready"]').text()).toContain("暂不能切换");
     expect(wrapper.find('[data-testid="dedup-engine-fallback"]').exists()).toBe(false);
   });
@@ -1015,17 +1012,14 @@ describe("DuplicatesView same_file 409 handling", () => {
     expect(
       sameFileDialog?.querySelector('[data-testid="duplicates-same-file-paths"]')?.textContent,
     ).toContain("/library/synthetic-symlink.cbz");
-    // Must NOT offer "仍要删除" / force confirm button
     expect(sameFileDialog?.querySelector('[data-testid="confirm-accept"]')).toBeNull();
     expect(sameFileDialog?.textContent).not.toContain("仍要删除");
     expect(document.querySelector('[data-testid="duplicates-not-contained-dialog"]')).toBeNull();
 
-    // List stays intact, not treated as deleted
     expect(wrapper.find('[data-testid="duplicates-group-77001"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="duplicates-copy-copy-keeper"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="duplicates-copy-copy-symlink"]').exists()).toBe(true);
 
-    // English copy uses the existing English same_file reason
     i18n.global.locale.value = "en";
     await nextTick();
     await flushPromises();

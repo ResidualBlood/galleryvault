@@ -86,7 +86,6 @@ const confirmOpen = ref(false);
 const removeMode = ref<RemoveMode>("unfav");
 const infoOpen = ref(false);
 
-/* Content-engine state */
 const searchDraft = ref("");
 const deleteDialogOpen = ref(false);
 const deleteTargets = ref<DedupDeleteTarget[]>([]);
@@ -139,7 +138,6 @@ function applyFilter(groups: CrossGidGroup[]): CrossGidGroup[] {
     .filter((group) => group.items.length > 0);
 }
 
-/* Title-engine computed values */
 const titleGroups = computed(() => applyFilter(response.value?.groups ?? []));
 const titleTotalPages = computed(() =>
   Math.max(1, Math.ceil(titleGroups.value.length / TITLE_PAGE_SIZE)),
@@ -151,7 +149,6 @@ const titleItemCount = computed(() =>
   titleGroups.value.reduce((sum, group) => sum + group.items.length, 0),
 );
 
-/* Content-engine computed values */
 const contentGroups = computed(() => response.value?.groups ?? []);
 const contentTotalGroups = computed(
   () => response.value?.total_groups ?? response.value?.count ?? contentGroups.value.length,
@@ -423,8 +420,6 @@ async function load(): Promise<void> {
         page: page.value,
         page_size: DEDUP_CONTENT_PAGE_SIZE,
       });
-      // If the server is running the legacy title engine and paginated our initial
-      // probe, fetch the full unpaginated list so legacy local filtering stays intact.
       if (
         data.engine !== "content" &&
         data.total_groups != null &&
@@ -478,8 +473,6 @@ async function recompute(): Promise<void> {
   const before = signature(response.value);
   try {
     await refreshCrossGidDuplicates();
-    // T5.2 moved the scan off the request path: the POST answers 202 with the
-    // current view. Read the persisted result until the scan lands.
     for (let index = 0; index < 6; index += 1) {
       await delay(900);
       await load();
@@ -493,8 +486,6 @@ async function recompute(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ----------------------------------------------------- title-engine actions */
 
 function openRemove(mode: RemoveMode): void {
   if (!selected.value.length) {
@@ -602,8 +593,6 @@ async function dismissSelected(): Promise<void> {
   selected.value = [];
   ui.success(t("maintenance.duplicates.favorites.ignoredOk", { n: ok }));
 }
-
-/* --------------------------------------------------- content-engine actions */
 
 const selectedContentFavoritedTargets = computed<Array<{ gid: number; title: string }>>(() =>
   selectedContentDeleteTargets.value
@@ -894,7 +883,6 @@ onMounted(() => {
   void load();
 });
 
-// Keep helper referenced cleanly when debugging titles
 void contentItemTitle;
 </script>
 
@@ -971,7 +959,6 @@ void contentItemTitle;
       </ToolbarGroup>
     </Toolbar>
 
-    <!-- Content engine: three tier tabs + stale warning -->
     <template v-if="isContentEngine">
       <Tabs
         :model-value="tier"
@@ -996,7 +983,6 @@ void contentItemTitle;
       </div>
     </template>
 
-    <!-- Title engine: legacy local/cloud filter -->
     <Toolbar v-else class="xgid__filters" size="sm" testid="dupxgid-filters">
       <ToolbarGroup>
         <SegmentedControl
@@ -1011,7 +997,6 @@ void contentItemTitle;
 
     <p class="xgid__summary" data-testid="dupxgid-summary">{{ summary }}</p>
 
-    <!-- Content engine SelectionBar: ONLY in deletable + open -->
     <SelectionBar
       v-if="isContentEngine && tier === 'deletable' && listStatus === 'open'"
       :count="selectedContentDeleteTargets.length"
@@ -1050,7 +1035,6 @@ void contentItemTitle;
       </template>
     </SelectionBar>
 
-    <!-- Title engine SelectionBar -->
     <SelectionBar
       v-else-if="!isContentEngine && listStatus === 'open'"
       :count="selectedCount"
@@ -1136,7 +1120,6 @@ void contentItemTitle;
       @action="isContentEngine ? load() : recompute()"
     />
 
-    <!-- Content engine empty & list -->
     <template v-else-if="isContentEngine">
       <EmptyState
         v-if="!contentGroups.length"
@@ -1180,7 +1163,6 @@ void contentItemTitle;
       </template>
     </template>
 
-    <!-- Title engine empty & list -->
     <template v-else>
       <EmptyState
         v-if="!titleGroups.length"
@@ -1312,7 +1294,6 @@ void contentItemTitle;
       </template>
     </template>
 
-    <!-- Title-engine remove confirm -->
     <ConfirmDialog
       :open="confirmOpen"
       :title="confirmTitle"
@@ -1328,7 +1309,6 @@ void contentItemTitle;
       @cancel="confirmOpen = false"
     />
 
-    <!-- Content-engine delete confirm + result dialogs -->
     <DedupDeleteDialog
       :open="deleteDialogOpen"
       :targets="deleteTargets"

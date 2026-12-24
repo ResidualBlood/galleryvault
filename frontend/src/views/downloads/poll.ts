@@ -1,12 +1,3 @@
-/**
- * Visibility-aware polling.
- *
- * The legacy downloads page used `setInterval` and returned early when
- * `document.hidden`; this keeps the same behaviour but also refreshes
- * immediately when the tab becomes visible again. Hidden tabs issue no
- * requests at all (PLAN §1.3, acceptance b6).
- */
-
 export interface VisibilitySource {
   readonly visibilityState?: DocumentVisibilityState;
   readonly hidden?: boolean;
@@ -20,7 +11,6 @@ export function isPageHidden(source: VisibilitySource): boolean {
 
 export interface VisiblePoller {
   stop: () => void;
-  /** Runs one tick now if the page is visible (used by tests). */
   tick: () => void;
 }
 

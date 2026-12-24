@@ -78,7 +78,6 @@ const locallyIgnored = ref<string[]>([]);
 const confirmOpen = ref(false);
 const removeMode = ref<RemoveMode>("unfav");
 
-/* Content-engine state */
 const searchDraft = ref("");
 const deleteDialogOpen = ref(false);
 const deleteTargets = ref<DedupDeleteTarget[]>([]);
@@ -131,7 +130,6 @@ function applyFilter(groups: FavoriteDuplicateGroup[]): FavoriteDuplicateGroup[]
     .filter((group) => group.items.length > 0);
 }
 
-/* Title-engine computed values */
 const titleGroups = computed(() => applyFilter(status.value?.groups ?? []));
 const titleTotalPages = computed(() =>
   Math.max(1, Math.ceil(titleGroups.value.length / TITLE_PAGE_SIZE)),
@@ -143,7 +141,6 @@ const titleItemCount = computed(() =>
   titleGroups.value.reduce((sum, group) => sum + group.items.length, 0),
 );
 
-/* Content-engine computed values */
 const contentGroups = computed(() => status.value?.groups ?? []);
 const contentTotalGroups = computed(
   () => status.value?.total_groups ?? status.value?.group_count ?? contentGroups.value.length,
@@ -433,8 +430,6 @@ async function scan(): Promise<void> {
   }
 }
 
-/* ----------------------------------------------------- title-engine actions */
-
 function openRemove(mode: RemoveMode): void {
   if (!selected.value.length) {
     ui.error(t("maintenance.duplicates.favorites.selectRequired"));
@@ -512,8 +507,6 @@ async function ignoreSelected(): Promise<void> {
   selected.value = [];
   ui.success(t("maintenance.duplicates.favorites.ignoredOk", { n: ok }));
 }
-
-/* --------------------------------------------------- content-engine actions */
 
 const selectedContentFavoritedTargets = computed<Array<{ gid: number; title: string }>>(() =>
   selectedContentDeleteTargets.value
@@ -798,7 +791,6 @@ onMounted(() => {
       </ToolbarGroup>
     </Toolbar>
 
-    <!-- Content engine: tier tabs + stale banner -->
     <template v-if="isContentEngine">
       <Tabs
         :model-value="tier"
@@ -823,7 +815,6 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- Title engine: legacy local/cloud filter -->
     <Toolbar v-else class="favdup__filters" size="sm" testid="dupfav-filters">
       <ToolbarGroup>
         <SegmentedControl
@@ -862,7 +853,6 @@ onMounted(() => {
       </span>
     </div>
 
-    <!-- Content engine SelectionBar: ONLY in deletable tier -->
     <SelectionBar
       v-if="isContentEngine && tier === 'deletable'"
       :count="selectedContentDeleteTargets.length"
@@ -901,7 +891,6 @@ onMounted(() => {
       </template>
     </SelectionBar>
 
-    <!-- Title engine SelectionBar -->
     <SelectionBar
       v-else-if="!isContentEngine"
       :count="selectedCount"
@@ -944,7 +933,6 @@ onMounted(() => {
         {{ status.last_error }}
       </p>
 
-      <!-- Content engine list -->
       <template v-if="isContentEngine">
         <EmptyState
           v-if="!contentGroups.length"
@@ -986,7 +974,6 @@ onMounted(() => {
         </template>
       </template>
 
-      <!-- Title engine list -->
       <template v-else>
         <EmptyState
           v-if="!titleGroups.length"
@@ -1068,7 +1055,6 @@ onMounted(() => {
       </template>
     </template>
 
-    <!-- Title-engine remove confirm -->
     <ConfirmDialog
       :open="confirmOpen"
       :title="confirmTitle"
@@ -1084,7 +1070,6 @@ onMounted(() => {
       @cancel="confirmOpen = false"
     />
 
-    <!-- Content-engine delete confirm + result dialogs -->
     <DedupDeleteDialog
       :open="deleteDialogOpen"
       :targets="deleteTargets"

@@ -34,7 +34,6 @@ function favorite(overrides: Partial<FavoriteItem> = {}): FavoriteItem {
   };
 }
 
-/** Mimics vue-i18n's `t`: named interpolation plus a key echo. */
 function t(key: string, named?: Record<string, unknown>): string {
   if (!named) return key;
   return `${key}:${JSON.stringify(named)}`;

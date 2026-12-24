@@ -293,7 +293,6 @@ function versionBadges(group: ContentDupGroup): string[] {
         </template>
       </template>
 
-      <!-- Version one-way containment: show whole -> contains following parts -->
       <template v-if="tier === 'version' && isPartsGroup(group) && wholeItemOf(group)">
         <div class="content-groups__whole" data-testid="dedup-parts-whole">
           <DuplicateCopyRow
@@ -463,7 +462,6 @@ function versionBadges(group: ContentDupGroup): string[] {
         </div>
       </template>
 
-      <!-- Deletable / Bidirectional Version / Review items -->
       <template v-else>
         <div
           v-for="item in group.items"

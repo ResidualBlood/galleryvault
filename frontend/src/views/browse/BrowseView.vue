@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Home / browse page (DESIGN.md C19).
- *
- * PageHeader (real library count) → real EH category quick-filter pills →
- * continue reading strip (hidden scrollbar + desktop smooth scroll arrows +
- * mobile swipe, amber progress bar, 1-based page + relative time) →
- * OnlineContinue → recently added collection (adaptive grid / list / table) →
- * BrowseTagOverview.
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -41,7 +32,6 @@ import { useUiStore } from "@/stores/ui";
 
 ensureLibraryMessages();
 
-/** Real backend EH CATEGORIES enum (backend/galleryvault/metadata/sidecar.py). */
 const QUICK_CATEGORIES: ReadonlyArray<{ value: string; key: string }> = [
   { value: "", key: "all" },
   { value: "doujinshi", key: "catDoujinshi" },
@@ -403,7 +393,6 @@ onBeforeUnmount(() => {
       />
 
       <div v-else-if="!store.items.length" class="browse__empty">
-        <!-- C18: an empty table keeps its header (only the table view). -->
         <GalleryCollection
           v-if="view.mode.value === 'table'"
           :items="[]"
@@ -545,7 +534,6 @@ onBeforeUnmount(() => {
   gap: var(--gv-space-1);
 }
 
-/* Hidden scrollbar + touch swipe + desktop smooth scroll arrows. */
 .browse__continue {
   display: grid;
   grid-auto-columns: 164px;

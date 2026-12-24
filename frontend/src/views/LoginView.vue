@@ -116,8 +116,6 @@ onMounted(() => {
   color: var(--gv-color-on-background);
 }
 
-/* Same chrome as the app shell topbar: one 56px row, one divider, blurred
-   surface. LG-02: the login page used to draw a 56px bar with no border. */
 .login__bar {
   display: flex;
   align-items: center;
@@ -154,8 +152,6 @@ onMounted(() => {
   padding: var(--gv-space-4);
 }
 
-/* LG-04: Dialog padding is 24 (space-5), not 32. The heading group keeps a
-   4px internal rhythm, then 16px between the heading and the form. */
 .login__card {
   display: flex;
   width: min(420px, 100%);
@@ -211,7 +207,6 @@ onMounted(() => {
   min-width: 0;
 }
 
-/* Leave room for the reveal button inside the 48px field. */
 .login__password :deep(.field__control) {
   padding-right: calc(var(--gv-space-4) + var(--gv-size-control-xl));
 }

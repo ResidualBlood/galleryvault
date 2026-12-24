@@ -118,7 +118,6 @@ describe("DownloadsView redesign", () => {
     });
     await flushPromises();
 
-    // Counts returned inline — zero extra page_size=1 status probes fired.
     expect(
       vi
         .mocked(fetchDownloads)
@@ -132,12 +131,10 @@ describe("DownloadsView redesign", () => {
     expect(wrapper.get('[data-testid="kpi-failed"]').text()).toContain("2");
     expect(wrapper.get('[data-testid="kpi-failed"]').text()).toContain("含入库失败 1 项");
 
-    // Completed row hides progressbar and hides "Read" button when gallery_id is null.
     const doneRow = wrapper.get('[data-task-id="3"]');
     expect(doneRow.find('[role="progressbar"]').exists()).toBe(false);
     expect(doneRow.find('[data-testid="downloads-open"]').exists()).toBe(false);
 
-    // Retry failed button opens confirmation and sends statuses: ["failed"].
     await wrapper.get('[data-testid="downloads-retry-failed"]').trigger("click");
     await flushPromises();
     const confirm = document.body.querySelector(

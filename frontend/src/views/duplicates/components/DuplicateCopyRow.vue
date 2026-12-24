@@ -9,14 +9,6 @@ import { useTagNavigation } from "@/components/tags/useTagNavigation";
 import type { TagLike, TagMenuEvent } from "@/components/tags/tag-utils";
 import { safeHref } from "@/views/updates/url";
 
-/**
- * One copy row shared by all four duplicate views: thumbnail + title +
- * metadata + tag row + trailing actions. Compact keeps the row horizontal and
- * clamps the title to two lines instead of stacking the thumbnail above the
- * body (DP-06). Tags come from the list payload (no extra request) and use the
- * shared 24px `TagList` (DP-07); long-press / right-click opens the shared tag
- * menu with "copy original".
- */
 const props = withDefaults(
   defineProps<{
     title: string;

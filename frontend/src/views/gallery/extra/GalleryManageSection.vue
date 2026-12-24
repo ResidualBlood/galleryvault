@@ -42,8 +42,6 @@ const ui = useUiStore();
 const busy = ref(false);
 const expanded = ref(true);
 
-/* --------------------------------------------------------------- local data */
-
 const rating = ref("");
 const localTags = ref("");
 const localNote = ref("");
@@ -98,8 +96,6 @@ async function saveLocal(): Promise<void> {
   }
 }
 
-/* -------------------------------------------------------------------- lists */
-
 const allLists = ref<GalleryList[]>([]);
 const mine = ref<Set<number>>(new Set());
 const listsError = ref("");
@@ -139,8 +135,6 @@ async function toggleList(list: GalleryList, inList: boolean): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ----------------------------------------------------------------- series */
 
 const allSeries = ref<SeriesGroup[]>([]);
 const seriesTarget = ref("");
@@ -194,8 +188,6 @@ async function addToSeries(): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------------ favourite note */
-
 const favNote = ref("");
 const favLoaded = ref(false);
 const favError = ref("");
@@ -245,8 +237,6 @@ async function saveNote(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ------------------------------------------------------------------ actions */
 
 async function syncTags(): Promise<void> {
   if (busy.value) return;
@@ -327,7 +317,6 @@ function stopRestorePoll(): void {
   }
 }
 
-/** Unarchive is a background task: refresh the detail once the row turns hot. */
 function scheduleRestorePoll(): void {
   stopRestorePoll();
   if (restorePolls >= RESTORE_MAX_POLLS) return;
@@ -718,8 +707,6 @@ async function confirmDelete(): Promise<void> {
   gap: var(--gv-space-2);
 }
 
-/* GD-08: the export entry is a real download link, laid out on the same `sm`
-   step as the buttons beside it so the row keeps one height and one baseline. */
 .manage__link {
   display: inline-flex;
   align-items: center;
@@ -791,8 +778,6 @@ async function confirmDelete(): Promise<void> {
   min-width: 120px;
 }
 
-/* GD-10: the verb stays in the button label; the list name is a separate
-   truncating span so four buttons no longer differ by 10-15px in width. */
 .card__chips {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

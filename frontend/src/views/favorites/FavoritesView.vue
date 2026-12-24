@@ -152,8 +152,6 @@ const modifiedCount = computed(
 );
 const dirty = computed(() => modifiedCount.value > 0);
 
-/* --------------------------------------------------------------- real KPIs */
-
 const enabledCount = computed(() => folders.value.filter((f) => f.enabled).length);
 const anyChecking = computed(() =>
   Boolean(
@@ -208,7 +206,6 @@ function onIntervalValue(folder: EditableFolder, raw: string): void {
 function onIntervalBlur(folder: EditableFolder): void {
   const parsed = Number.parseInt(folder.interval_input, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    // Empty or invalid input snaps cleanly back to the active effective value.
     folder.interval_input = String(folder.interval_value);
     return;
   }
@@ -353,7 +350,6 @@ async function save(): Promise<void> {
       };
     });
     await saveFavoriteMonitorSettings(payload);
-    // Snapshot the exact saved payload (not post-await mutable state) to avoid races.
     const nextBaseline = new Map<number, BaselineEntry>();
     for (const entry of payload) {
       nextBaseline.set(entry.favcat, {
@@ -474,7 +470,6 @@ onBeforeUnmount(stopPolling);
       </ToolbarGroup>
     </Toolbar>
 
-    <!-- 4 real KPI summary cards derived strictly from /api/favorites/categories -->
     <div v-if="!loading && folders.length" class="favcats__kpis" data-testid="favorites-kpis">
       <article class="fav-kpi" data-testid="fav-kpi-enabled">
         <div class="fav-kpi__head">
@@ -742,7 +737,6 @@ onBeforeUnmount(stopPolling);
       </div>
     </div>
 
-    <!-- Floating unsaved changes bar -->
     <div v-if="dirty" class="favcats__savebar" data-testid="favorites-save-bar" role="status">
       <div class="favcats__savebar-msg">
         <span class="favcats__savebar-dot" aria-hidden="true" />
@@ -803,8 +797,6 @@ onBeforeUnmount(stopPolling);
 .favcats__link:hover {
   text-decoration: underline;
 }
-
-/* --------------------------------------------------------------- KPI grid */
 
 .favcats__kpis {
   display: grid;
@@ -914,8 +906,6 @@ onBeforeUnmount(stopPolling);
   gap: var(--gv-space-2);
 }
 
-/* ----------------------------------------------------------- 7-col table */
-
 .favcats__table {
   display: flex;
   flex-direction: column;
@@ -925,8 +915,6 @@ onBeforeUnmount(stopPolling);
   background: var(--gv-color-surface-container);
 }
 
-/* Sized for 1280px viewport with 220px sidebar (1012px content width):
-   fixed columns = 720px + 72px gaps/pad = 792px -> >=220px left for name. */
 .favcats__row {
   display: grid;
   grid-template-columns: minmax(160px, 1.5fr) 136px 100px 56px 132px 168px 128px;
@@ -1155,8 +1143,6 @@ onBeforeUnmount(stopPolling);
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
 }
-
-/* ----------------------------------------------------- floating save bar */
 
 .favcats__savebar {
   position: sticky;

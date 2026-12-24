@@ -1,5 +1,3 @@
-/** Pure helpers for the local gallery detail view (unit-testable). */
-
 const CATEGORY_ALIASES: Record<string, string> = {
   "non-h": "nonh",
   nonh: "nonh",
@@ -26,7 +24,6 @@ const CATEGORY_ALIASES: Record<string, string> = {
 
 export const KNOWN_CATEGORY_KEYS = new Set(Object.values(CATEGORY_ALIASES));
 
-/** `#/gallery/{id}` accepts a positive integer only. */
 export function parseGalleryId(raw: unknown): number | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
   const value = String(raw).trim();
@@ -77,14 +74,6 @@ export function formatRating(rating?: number | null): string {
   return value.toFixed(2);
 }
 
-/**
- * Post date for the detail pages.
- *
- * OD-01: an empty / zero / epoch timestamp used to render "1970-01-22"; the
- * field is unknown in that case. Epoch seconds and milliseconds are both
- * accepted (the online payload sends seconds), and a parsed date inside 1970
- * is treated as a missing value as well.
- */
 export function formatPosted(
   value?: string | number | null,
   locale = "zh-CN",

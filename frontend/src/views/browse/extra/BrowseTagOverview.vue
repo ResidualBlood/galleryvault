@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Tag namespace overview shown after the recently-added list.
- *
- * Audit BR-05 / BR-06: the section link reads "View all" (not a second "Tags"),
- * namespaces always use `gallery.namespaces.*` (no raw `uploader` / `reclass`
- * leaking into a Chinese UI), untranslated namespaces are hidden, and the head
- * uses the same right-aligned `label-large` link as every other section.
- */
 import { computed, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";

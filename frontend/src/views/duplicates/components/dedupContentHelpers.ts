@@ -197,13 +197,6 @@ function ratioPercent(link: DedupLink): number | null {
   return Math.round(Math.max(...values) * 100);
 }
 
-/**
- * Human-readable evidence summary for a single link.
- *
- * Spec §8.1 & §8.8: for `kind='size_match'`, `shared` counts adjacent size
- * pairs rather than pages, so NEVER render it as "shared pages"; only show
- * "page sizes match" and the match ratio.
- */
 export function linkEvidenceLabel(
   link: DedupLink | null | undefined,
   t: (key: string, params?: Record<string, unknown>) => string,
@@ -273,12 +266,6 @@ export function buildDeleteTarget(
   };
 }
 
-/**
- * Whether a failed delete result left the local files intact so the user can
- * retry immediately (Spec §8.5 & §13: `cloud_failed`, `favorite_sync_failed`,
- * `transfer_failed`, `lock_lost` without partial/gone files, or `delete_failed`
- * with `detail.files === "kept"`).
- */
 export function canRetryDeleteResult(result: DedupDeleteItemResult): boolean {
   if (result.status !== "failed") return false;
   const filesState = typeof result.detail?.files === "string" ? result.detail.files : "";
@@ -345,7 +332,6 @@ export function formatDeleteResultReason(
     return t("maintenance.duplicates.content.deleteDialog.reason.not_contained_unknown");
   }
   if (reason === "extra_files") {
-    // Spec §8.5 finalized field name: `detail.files` (string[], up to 5 filenames).
     const rawFiles = result.detail?.files;
     const files = Array.isArray(rawFiles)
       ? rawFiles.map((entry) => String(entry).trim()).filter(Boolean).slice(0, 5)

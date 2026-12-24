@@ -2,13 +2,6 @@
 import Icon from "@/components/icons/Icon.vue";
 import type { IconName } from "@/components/icons/registry";
 
-/**
- * Static metadata chip used inside duplicate group headers and copy rows.
- *
- * Group-header chips are one control-ladder step (`sm`, 32px) so they line up
- * with the group action beside them (DP-03). Copy metadata uses the denser
- * `xs` step so the title / tags / meta stack stays compact.
- */
 withDefaults(
   defineProps<{
     tone?: "neutral" | "primary" | "warning" | "success" | "error";

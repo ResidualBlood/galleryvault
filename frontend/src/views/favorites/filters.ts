@@ -1,11 +1,3 @@
-/**
- * Single query constructor for `GET /api/favorites/{favcat}/items`.
- *
- * The legacy view built the same 15 filters three times (view, pager, infinite
- * scroll), which made every new filter three edits. Everything now goes through
- * `buildFavListParams`; the unit test asserts the full 15-parameter surface.
- */
-
 export const FAV_LIST_FILTER_KEYS = [
   "q",
   "category",
@@ -34,7 +26,6 @@ export interface FavListFilters extends Record<FavListFilterKey, string> {
   page_size: number;
   tag_mode: "and" | "or";
   tag_match: "exact" | "fuzzy";
-  /** Extra tags (not one of the 15 first-class filters). */
   tags: string;
   exclude_tags: string;
 }
@@ -85,7 +76,6 @@ function splitTags(value: string): string[] {
     .filter(Boolean);
 }
 
-/** Merge the language select into `tags` (the backend has no language param). */
 export function tagsWithLanguage(tags: string, language: string): string {
   const kept = splitTags(tags).filter((tag) => !tag.toLowerCase().startsWith("language:"));
   const normalizedLanguage = language.trim().toLowerCase();
@@ -93,7 +83,6 @@ export function tagsWithLanguage(tags: string, language: string): string {
   return kept.join(",");
 }
 
-/** The decimal number in the size inputs is MiB; the backend expects bytes. */
 export function megabytesToBytes(value: string): string {
   const parsed = Number.parseFloat(value);
   if (!Number.isFinite(parsed) || parsed < 0) return "";
@@ -108,8 +97,6 @@ export function buildFavListParams(filters: FavListFilters): URLSearchParams {
     String(Math.max(1, Math.min(500, Math.trunc(filters.page_size) || 24))),
   );
   params.set("state", filters.state);
-  // The card / row renders the inline tag row itself, so ask for every tag
-  // instead of the backend's default 4 (be-list-tags added `tags_limit`).
   params.set("tags_limit", "0");
 
   const q = filters.q.trim();
@@ -160,7 +147,6 @@ export function buildFavListParams(filters: FavListFilters): URLSearchParams {
   return params;
 }
 
-/** Router query -> filters; unknown keys are ignored, sizes stay in MiB. */
 export function filtersFromQuery(
   query: Record<string, unknown>,
   pageSize = 24,
@@ -205,11 +191,6 @@ export function activeFavFilterCount(filters: FavListFilters): number {
   }).length;
 }
 
-/**
- * Router query: user-facing values (size inputs stay in MiB, language stays a
- * separate select), so `filtersFromQuery` round-trips without multiplying sizes.
- * Use `buildFavListParams` for the actual API call.
- */
 export function favListQuery(filters: FavListFilters): Record<string, string> {
   const out: Record<string, string> = {
     state: filters.state,

@@ -56,7 +56,6 @@ import {
 } from "./format";
 
 ensureDownloadsMessages();
-// The reused GalleryThumb names the empty state from the maintenance namespace.
 ensureMaintenanceMessages();
 
 const { t, locale } = useI18n();
@@ -83,7 +82,6 @@ const STATUSES: DownloadStatus[] = [
   "cancelled",
 ];
 
-/** Status icon per task state (C13): a coloured glyph, never a bare word. */
 const STATUS_ICONS: Record<
   string,
   "history" | "downloads" | "status-success" | "status-error" | "status-blocked"
@@ -337,7 +335,6 @@ function speedText(task: DownloadTask): string {
   return parts.join(" · ");
 }
 
-/** One-line meta as the list renders it; also the tooltip for clipped text. */
 function metaText(task: DownloadTask): string {
   if (task.status === "success" && task.archive_status !== "fail") {
     return [statusText(task), completedFacts(task)].filter(Boolean).join(" · ");
@@ -475,7 +472,6 @@ async function load(): Promise<void> {
   }
 }
 
-/** Legacy fallback when a mock/older server omits `counts` from GET /api/downloads. */
 async function loadCountsFallback(seq = requestSeq): Promise<void> {
   try {
     const entries = await Promise.all(
@@ -888,7 +884,6 @@ onBeforeUnmount(() => {
       </template>
     </PageHeader>
 
-    <!-- 52px single-line quick add bar; expands to multi-line TextArea on demand or multi-line paste -->
     <section class="downloads__add" :aria-label="t('legacy.dlAddTitle')" data-testid="downloads-add-bar">
       <form class="downloads__add-form" @submit.prevent="addDownloads(false)">
         <div
@@ -962,7 +957,6 @@ onBeforeUnmount(() => {
       </form>
     </section>
 
-    <!-- 4 real KPI summary cards (strictly backend counts & quota; zero fabricated metrics) -->
     <div class="downloads__kpis" data-testid="downloads-kpis">
       <article class="kpi-card" data-testid="kpi-active">
         <div class="kpi-card__head">
@@ -1209,7 +1203,6 @@ onBeforeUnmount(() => {
               </span>
             </div>
 
-            <!-- Completed / cold-archived compact fact row (no pointless green progress bar) -->
             <p
               v-if="task.status === 'success' && task.archive_status !== 'fail'"
               class="download-item__meta"
@@ -1219,7 +1212,6 @@ onBeforeUnmount(() => {
               <span>{{ completedFacts(task) }}</span>
             </p>
 
-            <!-- Active / pending / failed / cancelled detail row -->
             <template v-else>
               <p
                 class="download-item__meta"
@@ -1477,8 +1469,6 @@ onBeforeUnmount(() => {
   color: var(--gv-color-on-warning-container);
 }
 
-/* ----------------------------------------------------------- quick add bar */
-
 .downloads__add {
   padding: var(--gv-space-2) var(--gv-space-3);
   border: 1px solid var(--gv-color-outline-variant);
@@ -1527,8 +1517,6 @@ onBeforeUnmount(() => {
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
 }
-
-/* --------------------------------------------------------------- KPI grid */
 
 .downloads__kpis {
   display: grid;
@@ -1629,8 +1617,6 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
-/* --------------------------------------------------------------- filters */
-
 .downloads__filters {
   justify-content: space-between;
 }
@@ -1678,8 +1664,6 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* --------------------------------------------------------------- task rows */
-
 .downloads__list {
   display: flex;
   flex-direction: column;
@@ -1716,7 +1700,6 @@ onBeforeUnmount(() => {
   background: var(--gv-color-surface-container-highest);
 }
 
-/* Restrained coral-red left accent bar for failed tasks (no full red wash). */
 .download-item--failed {
   border-inline-start: 3px solid var(--gv-color-error);
 }
