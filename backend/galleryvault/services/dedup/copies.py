@@ -92,8 +92,12 @@ def _stamp(path: Path) -> Stamp:
 
 
 def stamp_or_none(path: Path) -> Stamp | None:
-    if not os.path.lexists(path):
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
         return ()
+    except OSError:
+        return None
     try:
         return _stamp(path)
     except OSError:

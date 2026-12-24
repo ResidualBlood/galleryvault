@@ -285,9 +285,11 @@ def _stamps(paths: list[Path]) -> dict[Path, Stamp | None]:
 def _delete_if_unchanged(
     target: Path, path: Path, kept: Path, seen: dict[Path, Stamp | None]
 ) -> bool:
-    if not files_intact(kept, seen[kept]):
-        return False
-    if seen[path] is None or stamp_or_none(path) != seen[path]:
+    intact = files_intact(kept, seen[kept])
+    current = stamp_or_none(path)
+    if current == ():
+        return True
+    if not intact or seen[path] is None or current != seen[path]:
         return False
     _delete_path(target)
     return True

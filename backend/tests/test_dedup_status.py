@@ -189,6 +189,15 @@ async def test_a_gallery_is_look_complete_at_the_package_share_of_its_pages(read
     assert await blockers(ready) == ["look_coverage_low"]
 
 
+async def test_the_report_counts_looks_by_the_same_share_as_the_switch(library) -> None:
+    await seed(library, 3)
+    await change_row(library, 7001, page_count=20, looks_count=19)
+    await change_row(library, 7002, page_count=20, looks_count=18)
+    await change_row(library, 7003, page_count=0, looks_count=0)
+
+    assert (await report(library))["progress"]["look_complete"] == 1
+
+
 async def test_look_coverage_ignores_long_and_unreadable_galleries(ready) -> None:
     for gid in range(7001, 7011):
         await change_row(ready, gid, page_count=DENSE_MAX_PAGES + 1, looks_count=0)

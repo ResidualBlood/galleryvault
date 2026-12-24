@@ -387,6 +387,9 @@
 每轮判断「谁过期了」用聚合查询对全库一次求出，不逐个画廊查；空转一轮的开销在 W 批验收时实测并写进提交说明。
 `refresh_fingerprints` 的 `limit` 只数重算成功的画廊，出错被跳过的不占名额。
 
+已知的限度，不修：文件夹画廊换成等字节数的新页、或换成大小不同但修改时间更早的内容时，外观证据可能缺失或沿用旧的。
+只影响版本级和待确认，不影响可删。
+
 ### 5.3 重算一个 gid 的关系
 
 1. 读它的指纹，记下 `revision` 为 r。
@@ -685,7 +688,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 `ready` 是 `dedup-compute` 成功结束过（看最近 200 条运行记录）；`progress.running` 是此刻有一条在跑。
 `worker` 是子进程的状态（只在后端内存里，后端重启即清零）：`alive` 是否在跑，`failures` 连续异常退出的次数，
 `last_error` 最近一次退出的原因，`retry_at` 下次重启的时间（ISO 8601，没有待重启时为 null）。
-`progress.galleries` 是有效本地画廊数；`errors` 是有 `error` 的画廊数，`errors_retrying` 是其中 `missing`、`unreadable` 的
+`progress.galleries` 是有效本地画廊数；`look_complete` 是页数大于 0 且有外观的页达到 `DENSE_COMPLETE` 的画廊数（与 7.2 同一口径）；`errors` 是有 `error` 的画廊数，`errors_retrying` 是其中 `missing`、`unreadable` 的
 （会定时重试，也是 `errors_high` 看的数）。`imported` 现场算：没有缺决定的 `dismissed` 旧组即 true。
 
 **新** `POST /api/library/duplicates/verify`：启动核对。202 `{"started": true}`；
@@ -766,6 +769,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 `items` 1 到 20 条。每个保留者要完整读一遍，耗时由字节数决定而不是条数，所以前端按字节分批、顺序提交：
 一批里各保留者（去重）的 `file_size` 之和不超过 `DEDUP_DELETE_BATCH_BYTES = 2 GiB`，单个保留者超过这个数的独占一批。
 这个请求的超时单独设为 `DEDUP_DELETE_TIMEOUT_MS = 110000`（默认的 30 秒不够，反代是 120 秒）。
+`frontend/nginx.conf` 的 `location /api/` 的 `proxy_read_timeout`、`proxy_send_timeout` 必须大于这 110 秒，现为 120 秒；
+不写时 nginx 60 秒就回 504，前端会当成失败。前面另有反代的，它的超时同样要大于 110 秒。
 超时或断线时服务端可能还在删：前端不当作失败，重新拉列表，以列表为准。重复提交是安全的，已经删掉的返回 `gallery_missing`。
 
 `remove_favorite=true` 时，复核通过后先从云端收藏夹移除被删的 gid，云端确认成功的才删本地（顺序见 13.1）。
