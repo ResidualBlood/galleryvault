@@ -23,7 +23,7 @@ from ...db.repositories.base import path_hash
 from ...metadata.sidecar import read_galleryvault_json
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key
 from ...storage_paths import is_under_cold, resolve_archive_roots
-from ..deletion import LocalDeleteBusy, local_delete_lock
+from ..deletion import LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs, page_archive_name
 from .orchestrate import (
     _active_gids,
@@ -95,7 +95,9 @@ def _extract_cold_pack(cold_path: Path, partial_dir: Path) -> list[str]:
     return pages
 
 
-def _remove_cold_pack(cold_path: Path, keep: Path) -> bool:
+def _remove_cold_pack(
+    cold_path: Path, keep: Path, confirm_held: Callable[[], None] | None = None
+) -> bool:
     """Drop the cold pack only when the restored ``keep`` copy provably covers it."""
     if not may_delete_copy(keep, cold_path):
         logger.warning(
@@ -104,6 +106,8 @@ def _remove_cold_pack(cold_path: Path, keep: Path) -> bool:
             keep,
         )
         return False
+    if confirm_held is not None:
+        confirm_held()
     if cold_path.is_dir():
         shutil.rmtree(cold_path)
     elif cold_path.exists():
@@ -309,10 +313,14 @@ async def _do_unarchive_locked(
 
     # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
-        async with local_delete_lock():  # spec §13.4
-            await asyncio.to_thread(_remove_cold_pack, cold_path, target)
+        async with local_delete_lock() as lock:
+            await asyncio.to_thread(
+                _remove_cold_pack, cold_path, target, lock.ensure_held_from_thread
+            )
     except LocalDeleteBusy:
         logger.warning("Delete lock busy; keeping cold pack %s after unarchive", cold_path)
+    except LocalDeleteLockLost:
+        logger.warning("Delete lock lost; keeping cold pack %s after unarchive", cold_path)
     except OSError as exc:
         logger.warning("Failed to remove cold pack %s after unarchive: %s", cold_path, exc)
 

@@ -21,10 +21,12 @@ from galleryvault.metadata.sidecar import build_galleryvault_json
 from galleryvault.services.cold.paths import build_comic_info_xml
 from galleryvault.services.dedup import copies
 from galleryvault.services.dedup.copies import (
+    files_intact,
     missing_from,
     read_copy,
     review_copies,
     shares_files,
+    stamp_or_none,
     suggest_deletion,
     unaccounted_files,
     unsupported,
@@ -369,6 +371,14 @@ def test_a_keeper_that_fails_verification_is_unreadable(tmp_path: Path) -> None:
     # The directory still reads fine: only reading the data finds the damage.
     assert read_copy(path, "cbz", keeper=False) is not None
     assert read_copy(path, "cbz", keeper=True) is None
+
+
+def test_a_keeper_that_was_never_there_is_not_intact(tmp_path: Path) -> None:
+    path = tmp_path / "k.cbz"
+    before = stamp_or_none(path)
+    cbz(path, PAGES)
+    assert not files_intact(path, before)
+    assert files_intact(path, stamp_or_none(path))
 
 
 def test_a_reading_notices_later_changes(tmp_path: Path) -> None:

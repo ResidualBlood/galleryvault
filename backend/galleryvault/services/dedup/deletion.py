@@ -29,6 +29,7 @@ from ..deletion import (
     LocalDeleteLockLost,
     _scan_roots_default,
     delete_galleries_local,
+    delete_local_copy,
     local_delete_lock,
 )
 from ..favorites_mutations import MutationDeps, remove_favorites
@@ -245,6 +246,19 @@ async def _delete_one(
             extra=log_extra(gid=gid, keeper_gid=keeper_gid, reason=reason),
         )
         return "failed", "delete_failed", None
+    refused = False
+
+    def delete_reviewed(path: Path) -> bool:
+        nonlocal refused
+        if path != doomed.path or not (kept.unchanged() and gone.unchanged()):
+            refused = True
+            logger.warning(
+                "duplicate kept: path or files changed after the review",
+                extra=log_extra(gid=gid, path=str(path)),
+            )
+            return False
+        return delete_local_copy(path)
+
     outcomes: list[dict] = []
     try:
         outcomes = await delete_galleries_local(
@@ -252,28 +266,29 @@ async def _delete_one(
             session_factory=session_factory,
             delete_files=True,
             delete_all_copies=False,
+            delete_fn=delete_reviewed,
         )
     except Exception:  # what is left on disk decides what happens next
         logger.exception("duplicate file removal failed", extra=log_extra(gid=gid))
     if outcomes and outcomes[0]["db_removed"] and not outcomes[0]["failed_paths"]:
         return "deleted", None, None
-    detail = await _after_failed_delete(session_factory, doomed, gone)
+    detail = await _after_failed_delete(session_factory, doomed, gone, refused=refused)
     detail["failed_paths"] = outcomes[0]["failed_paths"] if outcomes else [str(doomed.path)]
     return "failed", "lock_lost" if lock.lost else "delete_failed", detail
 
 
 async def _after_failed_delete(
-    session_factory: Callable[[], Any], doomed: _Local, gone: CopyReading
+    session_factory: Callable[[], Any], doomed: _Local, gone: CopyReading, *, refused: bool
 ) -> dict[str, object]:
     """What a failed removal left behind; an untouched gallery goes back to how it was.
 
     The ordinary delete leaves it in the recycle bin, where a retry would not find it.
     """
-    if await asyncio.to_thread(gone.unchanged):
+    if refused or await asyncio.to_thread(gone.unchanged):
         async with session_factory() as session, session.begin():
             await session.execute(
                 update(Gallery)
-                .where(Gallery.id == doomed.id, Gallery.storage_path == str(doomed.path))
+                .where(Gallery.id == doomed.id)
                 .values(trashed=False, trashed_at=None)
             )
         return {"files": "kept"}

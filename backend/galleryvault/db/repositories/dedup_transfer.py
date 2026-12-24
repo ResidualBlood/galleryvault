@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Gallery, GalleryTag, ReadingProgress, SeriesItem, Tag
 from .galleries_common import _dialect_insert
 from .galleries_transfer import (
+    _series_removals_query,
     local_list_items_transfer_stmt,
     reading_progress_transfer_stmt,
     series_items_transfer_stmt,
@@ -63,7 +64,12 @@ async def transfer_to_keeper(
         )
     )
     membership = await session.get(SeriesItem, redundant_id)
-    if membership is not None and membership.source == "manual":
+    if (
+        membership is not None
+        and membership.source == "manual"
+        and membership.series_id
+        not in (await session.scalars(_series_removals_query(keeper.gid))).all()
+    ):
         await session.execute(
             series_items_transfer_stmt(
                 session, old_gallery_id=redundant_id, new_gallery_id=keeper_id

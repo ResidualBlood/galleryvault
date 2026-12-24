@@ -1281,6 +1281,9 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 能不能删由冷归档自己的判断决定（`services/cold/verify.py::may_delete_copy`：要删的那份每一页都在留下的那份里
 （大小和 CRC32 相同）、其余文件也在或能重新生成才删，读不出就不删），不在本规格内。判断和删除在工作线程里做（`asyncio.to_thread`），锁包在外层，
 所以读文件期间锁一直持有。归档删源等不到锁而留下的源，由用户在「重复副本」页处理。
+归档删源、清理（逐个源目录）、还原删冷包也要在判断通过后、删除前确认持锁，丢锁就保留文件并停下，写一条 `WARNING` 日志。
+归档删源在进工作线程前确认（`_do_archive_locked`），之后统计大小和删除期间断连不会被发现；清理和还原删冷包在线程里紧接删除前确认
+（`DeleteLock.ensure_held_from_thread`），只剩删除本身这一段。
 清理任务运行期间别的删除会等到超时返回 `delete_busy`。
 
 不在保证内，这些路径删、改本地文件时不取这把锁：下载入库时替换同一 gid 的旧副本
@@ -1307,7 +1310,7 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 | 数据 | 规则 |
 |---|---|
 | 本地列表 | V 所在的每个列表都加上 K（现有的 `local_list_items_transfer_stmt`，已经在的不重复） |
-| 手动系列归属 | V 的 `series_items` 行是 `source='manual'` 时转给 K：K 没有成员行或只有 `auto` 行时写入，K 已有 `manual` 行时留 K 的。冲突规则与现有的 `series_items_transfer_stmt` 相同，只是不带 V 的 `auto` 行 |
+| 手动系列归属 | V 的 `series_items` 行是 `source='manual'` 时转给 K：K 没有成员行或只有 `auto` 行时写入，K 已有 `manual` 行时留 K 的。冲突规则与现有的 `series_items_transfer_stmt` 相同，只是不带 V 的 `auto` 行。K 的 gid 在该系列有移除记录（`series_item_removals` 或 `series_cloud_exclusions`）时不转 |
 | 评分 | K 的 `local_rating` 为空时取 V 的 |
 | 备注 | K 的 `local_note` 为空时取 V 的；K 已有备注、且其中没有与 V 的备注逐行完全相同的连续段时，把 V 的接在后面（换行分隔），所以重复执行不会接两遍；按整行比较，「好看」不算已包含在「不好看，删」里 |
 | 自建标签 | `local` 命名空间的标签取两者的并集：V 有而 K 没有的加给 K |
