@@ -45,10 +45,25 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - 删除前复核（`_refusal`）：行存在且未忽略；旧画廊当前 gid 仍等于 `old_gid`；新画廊按 `new_gid` 查得且未进回收站；新旧不是同一条记录，新本也不在旧本路径之内（`_shares_storage`）；授权仍成立。
 - 授权只有两种：`gallery_updates.confirmed_at` 非空，或 `replacement_chain_pairs` 查到新画廊的 `parent_gid` 等于旧 gid。`parent_gid` 只由官方 API 的 gdata 经 `upsert_metadata` 写入。网页解析出的 `newer_gid`（含历史值）不授权删除。`match_evidence` 的 `parent_chain` 同义。
 - `confirmed_at` 只由 `run_gallery_updates` 经 `mark_confirmed` 写在所选行上，已有下载任务时直接复用该任务，不波及同任务的其他行。`status`、`download_task_id`、任务 `mode` 自动下载也会写，不能当依据。
-- 撤销点击：忽略、恢复（`mark_ignored`、`unignore`）；画廊 gid 变化（`upsert_many` 调 `withdraw_confirmations`，完结时发现 `STALE_MESSAGE` 也清）；更新下载任务被删除（`mark_failed_by_task`）。
+- 点击授权（`confirmed_at`）何时有效、何时清空见下表。
 - `parse_newer_gallery` 只认页面官方提示区块 `#gnd` 内的链接，评论里的链接不算；画廊标记失效时 `eh_metadata` 清空 `newer_gid`。解析结果只用于在线详情页的新版跳转链接。
-- 不做：下载自动跟随官方新版。`fetch_gallery`（`services/eh/gallery.py`）遇到提示只记日志、返回所请求画廊的全部页，不填 `replaced_by`，因此 `raise_if_replaced` 的改下、`prepare_galleries` 的链式解析都不触发，`newer_gid` 不写入。启用前要单独设计：归档任务改下会丢掉旧 gid 已付费的临时目录并重新扣 GP；改下后更新行仍指向旧的 `new_gid`，永远完结不了。
+- 不做：下载自动跟随官方新版。`fetch_gallery` 与 `fetch_gallery_metadata`（`services/eh/gallery.py`）都不填 `replaced_by`（前者记一条日志并返回所请求画廊的全部页），因此 `raise_if_replaced` 的改下、`prepare_galleries` 的链式解析都不触发，`newer_gid` 不写入。启用前要单独设计：归档任务改下会丢掉旧 gid 已付费的临时目录并重新扣 GP；改下后更新行仍指向旧的 `new_gid`，永远完结不了。
 - 迁移 `0047_update_confirmed_at` 只加可空列，旧代码可读写升级后的库；但旧镜像启动时的 `alembic upgrade head` 不认识该修订号，回退镜像前先用新镜像 `alembic downgrade 0046_task_runs`。降级会丢掉已记录的点击。
+
+| 事件 | `confirmed_at` | 之后新版入库时旧本 | 代码 |
+| :--- | :--- | :--- | :--- |
+| 更新页点更新（含对失败行重试、删任务后再点） | 写入 | 删除 | `mark_confirmed` |
+| 下载失败 | 保留 | 删除 | `mark_failed` |
+| 下载取消（任务还在） | 保留 | 删除 | `mark_failed` |
+| 下载页重试任务 | 保留 | 删除 | `reset_for_retry` |
+| 收藏自动下载接手失败行 | 不变 | 删除（已清空的仍保留） | `attach_download` |
+| 删除该行当前关联的下载任务（定时循环标记失败之前或之后） | 清空 | 保留 | `mark_failed_by_task` |
+| 删除已被新任务接手的旧任务 | 保留 | 删除 | `mark_failed_by_task` |
+| 清理成功记录 | 保留 | 删除 | `delete_success` |
+| 服务重启 | 保留 | 删除 | `recover_orphans` |
+| 忽略 | 清空 | 保留 | `mark_ignored` |
+| 恢复忽略 | 保持为空，需重新点 | 保留 | `unignore` |
+| 画廊 gid 变化，或删除前复核不符（`STALE_MESSAGE`） | 清空 | 保留 | `withdraw_confirmations`、`_refusal` |
 
 ## 后台任务
 

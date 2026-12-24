@@ -96,6 +96,7 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
                 title="Old",
                 favcat=1,
                 status="downloading",
+                confirmed_at=OLD_LAST_READ,
             )
             session.add(update_row)
 

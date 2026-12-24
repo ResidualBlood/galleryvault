@@ -148,7 +148,7 @@ async def fetch_gallery_metadata(client, gid: int, token: str) -> GalleryData:
         raise GalleryGoneError("gallery does not exist on ExHentai")
     return GalleryData(
         int(gid), token, title, [], tags, _parse_category(body), title_jpn,
-        _parse_file_size(body), newer,
+        _parse_file_size(body),
     )
 
 async def _fetch_gallery_html(

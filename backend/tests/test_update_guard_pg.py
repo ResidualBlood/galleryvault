@@ -3,17 +3,27 @@ import io
 import json
 import uuid
 import zipfile
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from galleryvault.app.routers.downloads import (
+    cancel_download,
+    clear_success_downloads,
+    create_download,
+    delete_download_task,
+    retry_download,
+)
+from galleryvault.app.schemas import DownloadRequest as EnqueueBody
 from galleryvault.app.state import app_state
 from galleryvault.config import get_settings
 from galleryvault.db.models import (
@@ -34,8 +44,7 @@ from galleryvault.services.download.attempt import run_download
 from galleryvault.services.download_prepare import prepare_galleries
 from galleryvault.services.downloader import Downloader
 from galleryvault.services.downloader import DownloadTask as DownloadRequest
-from galleryvault.services.eh import gallery as eh_gallery
-from galleryvault.services.eh_client import GalleryGoneError, GalleryPageData
+from galleryvault.services.eh_client import EhClient, GalleryGoneError, GalleryPageData
 from galleryvault.services.eh_metadata import enrich_html_newer
 from galleryvault.services.favorites_worker import FavoriteDownloadQueue
 from galleryvault.services.ingest import GalleryIngestService
@@ -66,32 +75,39 @@ def _gallery_html(gid: int, newer: list[int]) -> str:
     return f'<h1 id="gn">{TITLE}</h1>{notice}<a href="{page}">1</a>'
 
 
-@dataclass
-class _Site:
-    newer: dict[int, list[int]]
-    settings: object
-    purchases: list[str] = field(default_factory=list)
-    zip_downloads: list[str] = field(default_factory=list)
+class _Site(EhClient):
+    def __init__(self, settings, newer: dict[int, list[int]]) -> None:
+        super().__init__(settings, transport=httpx.MockTransport(self._serve))
+        self.newer = newer
+        self.expunged = False
+        self.gdata_failures = 0
+        self.purchases: list[str] = []
+        self.zip_downloads: list[str] = []
 
-    async def _get(self, path: str) -> SimpleNamespace:
-        url = httpx.URL(f"https://e-hentai.org{path}")
-        gid = int(url.path.split("/")[2])
-        return SimpleNamespace(url=url, text=_gallery_html(gid, self.newer.get(gid, [])))
-
-    async def fetch_gmetadata(self, pairs):
-        return {}
-
-    async def fetch_gallery(self, *args, **kwargs):
-        return await eh_gallery.fetch_gallery(self, *args, **kwargs)
+    def _serve(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api.php":
+            if self.gdata_failures:
+                self.gdata_failures -= 1
+                return httpx.Response(500)
+            found = [
+                {
+                    "gid": gid,
+                    "token": token,
+                    "title": TITLE,
+                    "filecount": "1",
+                    "expunged": self.expunged,
+                }
+                for gid, token in json.loads(request.content)["gidlist"]
+            ]
+            return httpx.Response(200, json={"gmetadata": found})
+        gid = int(request.url.path.split("/")[2])
+        return httpx.Response(200, text=_gallery_html(gid, self.newer.get(gid, [])))
 
     async def resolve_page(self, gid, page, showkey=None, *, skip_hath=False):
         return GalleryPageData(page.index, page.url, page.token, "https://img.test/1.jpg")
 
-    async def _resolve_gallery_pages(self, gid, base_url, page_hrefs):
-        return []
-
-    async def download_image(self, url: str) -> bytes:
-        return b"\xff\xd8\xff\xe0" + b"\x00" * 20
+    async def download_image_with_metadata(self, url: str) -> tuple[bytes, str]:
+        return b"\xff\xd8\xff\xe0" + b"\x00" * 20, "image/jpeg"
 
     async def fetch_archive_info(self, gid: int, token: str):
         self.purchases.append(f"info {gid}")
@@ -211,12 +227,16 @@ class _Lib:
         async with self.factory() as session, session.begin():
             await GalleryIngestService(session).ingest([meta])
 
-    def site(self, monkeypatch) -> _Site:
+    def settings(self, monkeypatch):
         settings = get_settings().model_copy(
             update={"download_root": str(self.root / "downloads"), "auto_archive_downloads": False}
         )
         monkeypatch.setattr(app_state, "settings", settings)
-        site = _Site({NEW_GID: [NEWEST_GID]}, settings)
+        return settings
+
+    def site(self, monkeypatch) -> _Site:
+        settings = self.settings(monkeypatch)
+        site = _Site(settings, {NEW_GID: [NEWEST_GID]})
         monkeypatch.setattr(app_state, "eh_client", site)
         monkeypatch.setattr(app_state, "downloader", Downloader(site, settings.download_root))
         return site
@@ -232,6 +252,53 @@ class _Lib:
         await ingest_pump.run_pending_ingest_once()
         async with self.factory() as session:
             return await session.get(DownloadTask, task.id)
+
+    async def stored_newer(self) -> tuple[int | None, bool]:
+        async with self.factory() as session:
+            stored = await session.get(GalleryMetadata, NEW_GID)
+            return stored.newer_gid, stored.is_replaced
+
+    async def apply(self, monkeypatch, event: str) -> None:
+        async with self.factory() as session:
+            task_ids = list(
+                await session.scalars(
+                    select(DownloadTask.id)
+                    .where(DownloadTask.gid == NEW_GID)
+                    .order_by(DownloadTask.id)
+                )
+            )
+        routes = {
+            "cancel_task": (cancel_download, -1),
+            "delete_task": (delete_download_task, -1),
+            "delete_replaced_task": (delete_download_task, 0),
+            "retry_task": (retry_download, -1),
+        }
+        if event in routes:
+            route, which = routes[event]
+            async with self.factory() as session:
+                await route(task_ids[which], session)
+        elif event == "clear_success":
+            async with self.factory() as session:
+                await clear_success_downloads(session)
+        elif event == "restart":
+            async with self.factory() as session, session.begin():
+                assert await DownloadRepository(session).recover_orphans() == 1
+        elif event.startswith("task_"):
+            await self.set_task_status(event.removeprefix("task_"))
+        elif event == "loop":
+            await _run_finalize_loop_once(monkeypatch)
+        elif event == "click":
+            await self.click()
+        elif event == "auto_download":
+            await self.favorites_monitor_download()
+        elif event == "ignore":
+            await self.ignore()
+        elif event == "restore":
+            update_id = (await self.row()).id
+            async with self.factory() as session, session.begin():
+                assert await GalleryUpdatesRepository(session).unignore([update_id]) == 1
+        else:
+            raise AssertionError(event)
 
     async def set_task_status(self, status: str) -> None:
         async with self.factory() as session, session.begin():
@@ -303,6 +370,8 @@ async def lib(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(app_state, "worker_engine", None)
         monkeypatch.setattr(app_state, "worker_session_factory", None)
         monkeypatch.setattr(app_state.task_manager, "session_factory", factory)
+        monkeypatch.setattr(app_state.task_manager, "_cancelled_tasks", set())
+        monkeypatch.setattr(app_state.task_manager, "_cancelled_order", deque())
         monkeypatch.setattr(app_state, "settings", SimpleNamespace(auto_archive_downloads=False))
         monkeypatch.setattr(deletion, "_scan_roots_default", lambda: [str(tmp_path)])
         yield _Lib(factory, tmp_path)
@@ -684,6 +753,84 @@ async def test_enqueue_does_not_follow_a_newer_version(lib: _Lib, monkeypatch):
     (prepared,) = await prepare_galleries([(NEW_GID, "tok")])
 
     assert (prepared.gid, prepared.gone) == (NEW_GID, False)
+    assert await lib.stored_newer() == (None, False)
+
+
+async def test_enqueue_reports_an_expunged_gallery_gone_despite_the_notice(
+    lib: _Lib, monkeypatch
+):
+    site = lib.site(monkeypatch)
+    site.expunged = True
+
+    with pytest.raises(HTTPException) as refused:
+        async with lib.factory() as session:
+            await create_download(
+                EnqueueBody(gid=NEW_GID, token="tok", mode="archive", quality="original"), session
+            )
+
+    assert refused.value.status_code == 404
     async with lib.factory() as session:
-        stored = await session.get(GalleryMetadata, NEW_GID)
-        assert (stored.newer_gid, stored.is_replaced) == (None, False)
+        assert list(await session.scalars(select(DownloadTask.gid))) == []
+    assert await lib.stored_newer() == (None, False)
+
+
+async def test_enqueue_after_a_failed_gdata_lookup_keeps_the_requested_gid(
+    lib: _Lib, monkeypatch
+):
+    site = lib.site(monkeypatch)
+    site.gdata_failures = 1
+    (first,) = await prepare_galleries([(NEW_GID, "tok")])
+
+    async with lib.factory() as session:
+        queued = await create_download(
+            EnqueueBody(gid=NEW_GID, token="tok", mode="archive", quality="original"), session
+        )
+
+    assert (first.gid, queued["gid"], queued["old_gid"]) == (NEW_GID, NEW_GID, None)
+    assert await lib.stored_newer() == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("events", "replaced"),
+    [
+        (("task_failed", "loop"), True),
+        (("cancel_task", "loop"), True),
+        (("delete_task",), False),
+        (("task_failed", "delete_task"), False),
+        (("task_failed", "loop", "delete_task"), False),
+        (("cancel_task", "delete_task"), False),
+        (("cancel_task", "loop", "delete_task"), False),
+        (("task_failed", "loop", "delete_task", "auto_download"), False),
+        (("task_downloading", "restart", "loop"), True),
+        (("task_failed", "loop", "retry_task", "loop"), True),
+        (("cancel_task", "loop", "retry_task", "loop"), True),
+        (("task_failed", "loop", "click"), True),
+        (("task_failed", "loop", "delete_task", "click"), True),
+        (("task_failed", "loop", "auto_download"), True),
+        (("task_failed", "loop", "auto_download", "delete_replaced_task"), True),
+        (("task_success", "clear_success", "loop"), True),
+        (("ignore",), False),
+        (("ignore", "restore"), False),
+        (("ignore", "restore", "click"), True),
+    ],
+    ids=lambda value: "-".join(value) if isinstance(value, tuple) else f"replaced={value}",
+)
+async def test_click_confirmation_lifecycle(
+    lib: _Lib, monkeypatch, events: tuple[str, ...], replaced: bool
+):
+    lib.settings(monkeypatch)
+    (old,) = await lib.detected()
+    await lib.click()
+
+    for event in events:
+        await lib.apply(monkeypatch, event)
+    confirmed = (await lib.row()).confirmed_at is not None
+    await lib.ingest_new()
+
+    assert confirmed == replaced
+    if replaced:
+        await lib.assert_replaced(old)
+    elif events == ("ignore",):
+        await lib.assert_kept(old, status="ignored", reason="")
+    else:
+        await lib.assert_kept(old)

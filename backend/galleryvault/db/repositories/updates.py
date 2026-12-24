@@ -327,6 +327,11 @@ class GalleryUpdatesRepository:
         ``downloading`` (the finalize loop would never see the task).  Mark
         them failed so the user can retry or ignore the update.
         """
+        await self.session.execute(
+            update(GalleryUpdate)
+            .where(GalleryUpdate.download_task_id == task_id)
+            .values(confirmed_at=None)
+        )
         result = await self.session.execute(
             update(GalleryUpdate)
             .where(
@@ -336,7 +341,6 @@ class GalleryUpdatesRepository:
             .values(
                 status="failed",
                 error_message=error,
-                confirmed_at=None,
                 updated_at=datetime.now(UTC),
             )
         )
