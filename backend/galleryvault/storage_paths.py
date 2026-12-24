@@ -1,9 +1,3 @@
-"""Filesystem helpers shared by the db layer and cold-storage services.
-
-Kept free of service imports so ``db.repositories.galleries_ingest`` can decide
-a storage tier without importing ``services.cold_archive``.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -14,13 +8,6 @@ def resolve_archive_roots(
     archive_roots: Sequence[Path | str] | None = None,
     cold_root: Path | str | None = None,
 ) -> list[Path]:
-    """Resolve archive roots from parameters or settings with backwards compatibility.
-
-    - If explicit archive_roots are provided, use them.
-    - Else if explicit cold_root is provided, wrap in a single-item list.
-    - Otherwise, read settings.archive_roots; if empty, read settings.cold_storage_root.
-    - Returns resolved, non-empty, deduplicated Path objects.
-    """
     candidates: list[str | Path] = []
     if archive_roots is not None:
         candidates = list(archive_roots)
@@ -58,7 +45,6 @@ def is_under_cold(
     path: Path | str,
     cold_roots: Path | str | Sequence[Path | str] | None = None,
 ) -> bool:
-    """Check whether a path is already located under any cold storage root."""
     try:
         resolved = Path(path).resolve()
         if cold_roots is None:

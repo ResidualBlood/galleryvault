@@ -77,3 +77,7 @@
 
 - 7z 的页表按完整成员表生成（`SevenZipScanner`），量不出大小或超过单页上限的成员也占一个位置，否则页数和页序会和压缩包对不上。
 - `_get_cached_zip` 的版本号除了修改时间还带 inode、大小和 ctime：保留原修改时间的替换只看 mtime 发现不了。
+
+## 日志与指标
+
+- `configure_logging` 把访问日志过滤器直接加到 `uvicorn.access` 记录器上：uvicorn 给它单独配了 handler 且不向上传播，只加在根 handler 上过滤不到健康检查的日志。

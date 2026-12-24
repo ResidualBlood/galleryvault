@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-backend/galleryvault/scripts/repair_cold_archives.py
-
-Scans galleries in the database, cleanses contaminated titles (via cache, GData API,
-or strip_gid_prefix), repairs cold archive CBZ files with double GID prefixes, and
-repairs local unarchived gallery directories or files.
-
-Safety:
-  - Defaults to --dry-run mode (read-only preview).
-  - Requires --execute to perform atomic renames and commit DB changes.
-  - Skips safely if destination exists or source is missing.
-"""
 
 from __future__ import annotations
 
@@ -60,7 +48,6 @@ def parse_cold_storage_info(
     configured_cold_roots: list[Path],
     override_cold_root: Path | None = None,
 ) -> tuple[Path | str, str, bool] | None:
-    """Parse cold storage root, sub-scheme and relative components from storage_path."""
     raw = storage_path.strip()
     if not raw:
         return None
@@ -103,7 +90,6 @@ async def fetch_gdata_batch(
     client: httpx.AsyncClient | None = None,
     semaphore: asyncio.Semaphore | None = None,
 ) -> dict[int, dict[str, Any]]:
-    """Batch-fetch gallery metadata via the unified EhClient fetch_gmetadata."""
     if not pairs:
         return {}
     settings = get_settings()
@@ -142,19 +128,14 @@ def is_title_contaminated(
     title_jpn: str | None = None,
     gid: int | None = None,
 ) -> bool:
-    """Determine whether gallery title or title_jpn needs cleansing."""
     if not title:
         return False
-    # 1. Leading GID prefix (e.g. {gid}-, {gid}_, {gid} )
     if strip_gid_prefix(title, gid) != title:
         return True
-    # 2. Leading digits followed by delimiter (generic numeric prefix)
     if re.match(r"^\d{4,9}[-\s_]", title):
         return True
-    # 3. Double GID in title
     if gid is not None and (f"{gid}-{gid}-" in title or f"{gid}_{gid}_" in title):
         return True
-    # 4. Scanner fallback: title_jpn is missing but title contains Japanese kana
     return bool(not title_jpn and re.search(r"[\u3040-\u309f\u30a0-\u30ff]", title))
 
 
@@ -163,18 +144,12 @@ def fallback_cleanse_titles(
     title_jpn: str | None = None,
     gid: int | None = None,
 ) -> tuple[str, str | None]:
-    """Fallback title cleansing when cache and GData are not available.
-
-    Uses strip_gid_prefix to strip leading GID, and preserves/fills title_jpn
-    if the cleaned title contains Japanese text and title_jpn was empty.
-    """
     raw_title = (title or "").strip()
     clean_title = strip_gid_prefix(raw_title, gid).strip()
     if not clean_title:
         clean_title = raw_title
 
     clean_jpn = (title_jpn or "").strip() or None
-    # If title_jpn is empty and stripped title has Japanese kana, preserve as title_jpn
     if (
         not clean_jpn
         and re.search(r"[\u3040-\u309f\u30a0-\u30ff]", clean_title)
@@ -188,7 +163,6 @@ def fallback_cleanse_titles(
 def _rewrite_copy_paths(
     copies: list[Any], old_path: str, new_path: str, old_key: str, new_key: str
 ) -> bool:
-    """Point the copies stored at ``old_path`` at ``new_path`` (in place)."""
     touched = False
     for copy in copies:
         if not isinstance(copy, dict):
@@ -203,7 +177,6 @@ def _rewrite_copy_paths(
 
 
 def _rewrite_duplicate_payload(payload: dict[str, Any], old_path: str, new_path: str) -> bool:
-    """Rewrite one duplicate payload for a rename; return whether it changed."""
     old_key = path_hash(Path(old_path))
     new_key = path_hash(Path(new_path))
     copies = list(payload.get("copies") or [])
@@ -222,14 +195,6 @@ async def update_duplicate_records_for_rename(
     new_path: str,
     updated_rows: list[Any] | None = None,
 ) -> int:
-    """Rewrite a renamed copy's path/key in ``duplicate_groups`` payloads.
-
-    Returns the number of duplicate group rows changed. Pass ``updated_rows``
-    (rows already loaded by the caller) to avoid re-scanning the table for
-    every rename in one script run; a row is either a ``DuplicateGroup`` (its
-    copies live in ``payload``) or an in-memory row exposing ``copies`` and
-    ``winner_path`` directly.
-    """
     if updated_rows is None:
         if session is None or not hasattr(session, "scalars"):
             return 0
@@ -248,7 +213,6 @@ async def update_duplicate_records_for_rename(
             payload = dict(payload)
             if not _rewrite_duplicate_payload(payload, old_path, new_path):
                 continue
-            # Reassign so SQLAlchemy sees the JSONB mutation.
             row.payload = payload
             changed += 1
             continue
@@ -276,7 +240,6 @@ async def repair_cold_archives(
     http_client: httpx.AsyncClient | None = None,
     semaphore: asyncio.Semaphore | None = None,
 ) -> dict[str, int]:
-    """Inspect and repair contaminated titles, cold archive CBZ files, and local directories."""
     settings = get_settings()
     configured_roots = resolve_archive_roots()
 
@@ -330,9 +293,6 @@ async def repair_cold_archives(
             galleries = result.scalars().all()
             total_scanned = len(galleries)
 
-            # =========================================================================
-            # Phase 1: DB Title Cleansing (Cache -> GData Batch API -> Fallback Strip)
-            # =========================================================================
             if fix_titles and galleries:
                 contaminated_galleries = [
                     g
@@ -411,13 +371,6 @@ async def repair_cold_archives(
                         if semaphore is not None:
                             eh_client._semaphore = semaphore
                         try:
-                            # Plain (gid, token) values are already copied into
-                            # ``need_gdata_pairs``; no writes are pending here.
-                            # The long-lived session still owns every ORM
-                            # instance this one-shot repair pass uses for later
-                            # writes, so refresh_gdata keeps its pre-T6.1
-                            # behaviour (holds the connection) rather than
-                            # expiring/reloading the whole repair batch.
                             gdata_results = await refresh_gdata(
                                 session,
                                 need_gdata_pairs,
@@ -522,9 +475,6 @@ async def repair_cold_archives(
                                 exc,
                             )
 
-            # =========================================================================
-            # Phase 2: Cold CBZ & Local Directory/CBZ Renaming
-            # =========================================================================
             for gallery in galleries:
                 raw_path = gallery.storage_path
                 if not raw_path:
@@ -626,8 +576,6 @@ async def repair_cold_archives(
                         os.replace(old_p, new_p)
                         gallery.storage_path = expected_storage_path
                         gallery.path_hash = path_hash(new_p)
-                        # Keep the tier in step with the rewritten archive path
-                        # (a portable ``cold:`` path has no real root to match).
                         sync_storage_tier(
                             gallery,
                             expected_storage_path,
@@ -652,7 +600,6 @@ async def repair_cold_archives(
                         skipped_error += 1
 
                 else:
-                    # Local unarchived gallery (directory or non-cold CBZ)
                     if not fix_local or gallery.gid is None:
                         continue
 
@@ -737,8 +684,6 @@ async def repair_cold_archives(
                         os.replace(old_p, new_p)
                         gallery.storage_path = expected_storage_path
                         gallery.path_hash = path_hash(new_p)
-                        # The renamed local copy may have left a cold root, so
-                        # clear/fill ``cold_at`` from the new path's tier.
                         sync_storage_tier(gallery, expected_storage_path)
                         duplicates_updated += await update_duplicate_records_for_rename(
                             session, raw_path, expected_storage_path

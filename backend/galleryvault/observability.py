@@ -1,10 +1,3 @@
-"""Request correlation ids and a tiny Prometheus-text metrics endpoint.
-
-Deliberately dependency-free: counters, gauges, and histograms are plain module dicts
-(the app runs in a single event loop) and the /metrics output is hand-formatted
-Prometheus text exposition. Good enough for a single-node self-hosted instance.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -29,13 +22,11 @@ def _bump(name: str, n: int = 1) -> None:
 
 
 def inc_counter(name: str, n: int = 1, labels: dict[str, str] | None = None) -> None:
-    """Increment a Prometheus counter with optional label pairs."""
     key = _format_metric_key(name, labels)
     _metrics[key] = _metrics.get(key, 0) + n
 
 
 def set_gauge(name: str, value: float, labels: dict[str, str] | None = None) -> None:
-    """Set a Prometheus gauge metric."""
     key = _format_metric_key(name, labels)
     _gauges[key] = value
 
@@ -46,7 +37,6 @@ def observe_histogram(
     labels: dict[str, str] | None = None,
     buckets: tuple[float, ...] = _DEFAULT_BUCKETS,
 ) -> None:
-    """Observe a value in a Prometheus histogram."""
     key = _format_metric_key(name, labels)
     if key not in _histograms:
         _histograms[key] = {
@@ -80,7 +70,6 @@ def measure_duration(
 
 
 def _escape_label_value(value: object) -> str:
-    """Escape a Prometheus label value (backslash, quote, newline)."""
     return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
@@ -92,7 +81,6 @@ def _format_metric_key(name: str, labels: dict[str, str] | None) -> str:
 
 
 async def request_id_middleware(request: Request, call_next):
-    """Attach X-Request-ID to every response, measure latency, and correlate request logs."""
     rid = uuid4().hex[:12]
     token = _request_id_var.set(rid)
     start_time = time.perf_counter()
@@ -116,7 +104,6 @@ async def request_id_middleware(request: Request, call_next):
 
 
 def render_metrics() -> str:
-    """Prometheus text exposition of in-memory counters, gauges, and histograms."""
     lines = [
         "# HELP gv_http_requests_total HTTP requests served",
         "# TYPE gv_http_requests_total counter",
@@ -147,7 +134,6 @@ def render_metrics() -> str:
             seen_gauges.add(base_name)
         lines.append(f"{key} {value}")
 
-    # Histograms
     histogram_names_seen: set[str] = set()
     for _key, data in sorted(_histograms.items(), key=lambda item: item[0]):
         name = data["name"]

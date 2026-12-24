@@ -10,8 +10,6 @@ from .ehviewer import IMAGE_EXTENSIONS
 
 
 class _CappedMemWriter:
-    """py7zr WriterFactory product: cap writes for the requested member only."""
-
     def __init__(self, max_size: int, member_name: str) -> None:
         self._buf = io.BytesIO()
         self._max_size = max_size
@@ -91,22 +89,12 @@ class SevenZipScanner(ArchiveScanner):
                 name for name in names if Path(name).suffix.casefold() in IMAGE_EXTENSIONS
             ]
             sizes = self._image_sizes(archive, image_names, warnings)
-            # Build pages from the full member list, not from the sizes map:
-            # members whose size cannot be measured (or exceeds the per-page
-            # limit) must still occupy their slot so page count/order stay
-            # aligned with the archive.
             pages = self._pages(image_names, sizes)
             return self._meta(path, pages, {"archive": "7z"}, warnings=warnings)
 
     def _image_sizes(
         self, archive: object, image_names: list[str], warnings: list[str] | None = None
     ) -> dict[str, int]:
-        """Return known uncompressed sizes without decompressing the archive.
-
-        Sizes come from the 7z header (``list()``); members with an unknown or
-        oversized size are left out of the map and reported once, instead of
-        being silently dropped or extracted just to measure them.
-        """
         wanted = set(image_names)
         sizes: dict[str, int] = {}
         list_fn = getattr(archive, "list", None)

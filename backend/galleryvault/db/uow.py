@@ -1,5 +1,3 @@
-"""Unit of Work pattern implementation for database transactions and repositories."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -18,14 +16,10 @@ from .repository import (
 
 
 class UnitOfWork:
-    """Encapsulates a database transaction and provides convenient repository access."""
-
     def __init__(
         self,
         session_or_factory: Any,
     ) -> None:
-        # Use isinstance check first to avoid misclassifying AsyncSession subclasses or
-        # Session-factory wrappers that expose ``begin``.
         if isinstance(session_or_factory, AsyncSession):
             self._session_factory: Callable[[], Any] | None = None
             self.session: Any = session_or_factory
@@ -35,7 +29,6 @@ class UnitOfWork:
             self.session = None
             self._external_session = False
         else:
-            # Duck-typed session (e.g. FakeAsyncSession in tests) with commit/rollback
             has_session_api = hasattr(session_or_factory, "commit") and hasattr(
                 session_or_factory, "rollback"
             )
@@ -44,7 +37,6 @@ class UnitOfWork:
                 self.session = session_or_factory
                 self._external_session = True
             else:
-                # Fallback to treating as external session
                 self._session_factory = None
                 self.session = session_or_factory
                 self._external_session = True
@@ -79,7 +71,6 @@ class UnitOfWork:
                 except Exception:  # noqa: BLE001
                     should_begin = True
             else:
-                # No transaction introspection — assume we should begin
                 should_begin = True
             if should_begin and hasattr(self.session, "begin"):
                 await self.session.begin()
@@ -90,7 +81,6 @@ class UnitOfWork:
         if self.session is not None:
             try:
                 if self._external_session:
-                    # External session: life-cycle and tx boundary belong to caller/outer context
                     pass
                 else:
                     if exc_type is not None and hasattr(self.session, "rollback"):

@@ -18,18 +18,15 @@ from typing import Any
 
 from .redaction import mask_sensitive
 
-# Per-request correlation id (set by the request_id middleware, available to
-# every log line emitted while a request is in flight).
 _request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "gv_request_id", default=""
 )
 
-# Correlation context for background workers / tasks (e.g. task_id, gid, job_type).
 _log_context_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "gv_log_context", default=None
 )
 
-_MAX_LOG_LENGTH = 10 * 1024  # 10KB
+_MAX_LOG_LENGTH = 10 * 1024
 _TRUNCATED_MARKER = "...[TRUNCATED]"
 
 _STANDARD_LOG_RECORD_ATTRS = {
@@ -59,11 +56,11 @@ _STANDARD_LOG_RECORD_ATTRS = {
 }
 
 _LEVEL_COLORS = {
-    "DEBUG": "\033[36m",     # Cyan
-    "INFO": "\033[32m",      # Green
-    "WARNING": "\033[33m",   # Yellow
-    "ERROR": "\033[31m",     # Red
-    "CRITICAL": "\033[1;31m",  # Bold Red
+    "DEBUG": "\033[36m",
+    "INFO": "\033[32m",
+    "WARNING": "\033[33m",
+    "ERROR": "\033[31m",
+    "CRITICAL": "\033[1;31m",
 }
 _RESET_COLOR = "\033[0m"
 
@@ -201,17 +198,6 @@ class _Formatter(logging.Formatter):
 
 
 class _HttpAccessFilter(logging.Filter):
-    """Suppress noisy access logs that carry no diagnostic value.
-
-    - httpx access logs for successful (2xx/3xx) requests: httpx logs one INFO
-      line per request ("HTTP Request: GET <url> \"HTTP/1.1 200 OK\"").
-      Download-heavy workloads flood stdout with thousands of 200s. Keep
-      4xx/5xx (real failures worth diagnosing) while dropping 2xx/3xx.
-    - uvicorn healthcheck heartbeats: the docker healthcheck polls /healthz
-      every ~10s, so uvicorn.access emits one line per poll. Real API access
-      logs (any non-/healthz path) are kept.
-    """
-
     _STATUS = re.compile(r'"HTTP/\d(?:\.\d)? (\d{3})')
     _HEALTHZ = re.compile(r'"GET /healthz ')
 
@@ -242,7 +228,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
         line = raw_line.rstrip("\r\n")
         if not line:
             continue
-        # Case 1: JSON log line
         if line.startswith("{") and line.endswith("}"):
             try:
                 data = json.loads(line)
@@ -278,7 +263,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
             except Exception:  # noqa: BLE001, S110
                 pass
 
-        # Case 2: New standard text log line
         m = _LOG_LINE_RE.match(line)
         if m:
             level = m.group("level").upper()
@@ -307,7 +291,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
             })
             continue
 
-        # Case 3: Continuation / Traceback line attached to previous entry
         if parsed_entries:
             prev = parsed_entries[-1]
             if prev["exception"]:
@@ -319,7 +302,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
                 if exc_m:
                     prev["exception_type"] = exc_m.group("type")
         else:
-            # Fallback unmatched line without predecessor
             parsed_entries.append({
                 "id": 0,
                 "time": "",
@@ -341,12 +323,6 @@ _HYDRATE_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _read_tail_lines(path: Path, limit: int) -> list[str]:
-    """Return at most ``limit`` trailing lines of ``path`` without reading it whole.
-
-    Reads fixed-size chunks backwards from EOF, stopping once enough newlines
-    (or the byte cap) are seen, so a large ``maxBytes`` rotation never causes a
-    startup memory spike.
-    """
     if limit <= 0:
         return []
     with open(path, "rb") as fh:
@@ -360,7 +336,6 @@ def _read_tail_lines(path: Path, limit: int) -> list[str]:
             data = fh.read(read) + data
     lines = data.decode("utf-8", errors="replace").splitlines()
     if pos > 0 and lines:
-        # The oldest chunk boundary likely cut a line in half; drop it.
         lines = lines[1:]
     return lines[-limit:]
 
@@ -372,8 +347,6 @@ def iter_redacted_file(path: Path) -> Iterator[str]:
 
 
 class RingBufferHandler(logging.Handler):
-    """Stores the latest N formatted log entries in memory for diagnostic retrieval."""
-
     def __init__(self, capacity: int = 2000) -> None:
         super().__init__()
         self.capacity = capacity
@@ -384,7 +357,6 @@ class RingBufferHandler(logging.Handler):
     def hydrate_from_file(
         self, file_path: str | Path, max_lines: int = 500, backup_count: int = 3
     ) -> None:
-        """Preload recent lines across main log and rotated history files into buffer."""
         path = Path(file_path)
         candidates = [
             path.with_name(f"{path.name}.{i}") for i in range(backup_count, 0, -1)
@@ -395,8 +367,6 @@ class RingBufferHandler(logging.Handler):
 
         all_lines: list[str] = []
         try:
-            # Walk newest -> oldest and stop as soon as the buffer tail is full,
-            # so rotated files larger than the requested window are never read.
             for f in reversed(valid_files):
                 remaining = max_lines - len(all_lines)
                 if remaining <= 0:
@@ -507,7 +477,6 @@ def clear_recent_logs() -> None:
 
 
 def hydrate_recent_logs(max_lines: int = 500) -> None:
-    """Explicitly trigger hydration from disk log files into the in-memory ring buffer."""
     log_path = get_log_file_path()
     if log_path:
         _ring_buffer_handler.hydrate_from_file(log_path, max_lines=max_lines)
@@ -526,7 +495,6 @@ def set_log_level(level: str) -> str:
     root.setLevel(numeric_level)
     for handler in root.handlers:
         handler.setLevel(numeric_level)
-    # Also update uvicorn loggers if present
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).setLevel(numeric_level)
     return lvl
@@ -599,10 +567,6 @@ def configure_logging(
     for handler in root.handlers:
         handler.setLevel(numeric_level)
 
-    # uvicorn installs its own handler on the "uvicorn.access" logger (with
-    # propagate=False), so access-log records never pass through the root
-    # handler's filter. Attach the filter to the logger as well so /healthz
-    # heartbeats are silenced regardless of which handler uvicorn uses.
     logging.getLogger("uvicorn.access").addFilter(access_filter)
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         for handler in logging.getLogger(name).handlers:
@@ -612,7 +576,4 @@ def configure_logging(
 
 
 def log_extra(**context: Any) -> dict[str, Any]:
-    # Returned dict is passed as ``extra=`` to a logging call; logging merges it
-    # into the LogRecord. ``_Formatter`` then reads ``record.context`` for the
-    # ``[key=value ...]`` suffix / JSON object.
     return {"context": context}

@@ -26,11 +26,6 @@ def _server_settings(
     lock_timeout_ms: int,
     idle_in_tx_timeout_ms: int,
 ) -> dict[str, str]:
-    """Build asyncpg ``server_settings`` for the connection-level timeouts.
-
-    asyncpg sends startup parameters as text; PostgreSQL treats ``0`` as
-    "disabled" for all three GUCs.
-    """
     return {
         "statement_timeout": str(int(statement_timeout_ms)),
         "lock_timeout": str(int(lock_timeout_ms)),
@@ -39,7 +34,6 @@ def _server_settings(
 
 
 def create_database(settings: Settings) -> tuple[AsyncEngine, async_sessionmaker]:
-    # Defaults live in ``Settings`` so the env surface and the engine agree.
     pool_size = settings.database_pool_size
     max_overflow = settings.database_max_overflow
     pool_timeout = settings.database_pool_timeout
@@ -83,14 +77,6 @@ def create_database(settings: Settings) -> tuple[AsyncEngine, async_sessionmaker
 
 
 def create_worker_database(settings: Settings) -> tuple[AsyncEngine, async_sessionmaker]:
-    """Create a dedicated database engine and session factory for background workers.
-
-    Uses a separate smaller connection pool (default pool_size=5, max_overflow=5)
-    to ensure background jobs and scans cannot exhaust the Web API connection
-    pool.  Its statement budget is unlimited by default: full scans, integrity
-    passes and archive extraction legitimately run long, while lock waits stay
-    bounded and idle transactions are still reaped.
-    """
     pool_size = settings.worker_database_pool_size
     max_overflow = settings.worker_database_max_overflow
     pool_timeout = settings.worker_database_pool_timeout
@@ -134,15 +120,6 @@ def create_worker_database(settings: Settings) -> tuple[AsyncEngine, async_sessi
 
 
 async def release_session(session: Any) -> None:
-    """End any open transaction so the pooled connection goes back to the pool.
-
-    FastAPI only tears ``yield`` dependencies down after the response has been
-    sent, so endpoints that return a ``StreamingResponse``/``FileResponse`` (or
-    that do long network I/O) would keep a request-level connection checked out
-    for the whole transfer.  Ending the read transaction before returning hands
-    the connection back; the session stays usable and the next statement starts
-    a fresh transaction.
-    """
     rollback = getattr(session, "rollback", None)
     if rollback is None:
         return
@@ -156,13 +133,6 @@ async def release_session(session: Any) -> None:
 
 @asynccontextmanager
 async def safe_transaction(session: AsyncSession) -> AsyncIterator[AsyncSession]:
-    """Safely enter a transaction block without nested begin() errors.
-
-    If session.in_transaction() is True (e.g. prior SELECT triggered autobegin),
-    yields the session and commits on clean exit or rolls back on exception.
-    If session.in_transaction() is False, delegates to `async with session.begin()`.
-    Defensively handles test fake sessions lacking in_transaction or context managers.
-    """
     in_tx = False
     in_tx_fn = getattr(session, "in_transaction", None)
     if callable(in_tx_fn):
@@ -216,7 +186,6 @@ async def brief_session(
     session_factory: async_sessionmaker[AsyncSession],
     timeout: float = 5.0,
 ) -> AsyncIterator[AsyncSession]:
-    """Provide a session context that logs if held longer than timeout."""
     async with session_factory() as session:
         t0 = time.monotonic()
         try:
