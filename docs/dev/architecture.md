@@ -46,7 +46,8 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - 授权只有两种：`gallery_updates.confirmed_at` 非空，或 `replacement_chain_pairs` 查到新画廊的 `parent_gid` 等于旧 gid。`parent_gid` 只由官方 API 的 gdata 经 `upsert_metadata` 写入。网页解析出的 `newer_gid`（含历史值）不授权删除。`match_evidence` 的 `parent_chain` 同义。
 - `confirmed_at` 只由 `run_gallery_updates` 经 `mark_confirmed` 写在所选行上，已有下载任务时直接复用该任务，不波及同任务的其他行。`status`、`download_task_id`、任务 `mode` 自动下载也会写，不能当依据。
 - 撤销点击：忽略、恢复（`mark_ignored`、`unignore`）；画廊 gid 变化（`upsert_many` 调 `withdraw_confirmations`，完结时发现 `STALE_MESSAGE` 也清）；更新下载任务被删除（`mark_failed_by_task`）。
-- `parse_newer_gallery` 只认页面官方提示区块 `#gnd` 内的链接，评论里的链接不算，区块内列出多个版本时取 gid 最大的。`follow_download_updates` 为假（仅此本）时 `fetch_gallery(follow_newer=False)` 照常枚举本画廊的页，`raise_if_replaced` 只记日志；其余模式遇到新版提示改下新版。画廊标记失效时 `eh_metadata` 清空 `newer_gid`。
+- `parse_newer_gallery` 只认页面官方提示区块 `#gnd` 内的链接，评论里的链接不算；画廊标记失效时 `eh_metadata` 清空 `newer_gid`。解析结果只用于在线详情页的新版跳转链接。
+- 不做：下载自动跟随官方新版。`fetch_gallery`（`services/eh/gallery.py`）遇到提示只记日志、返回所请求画廊的全部页，不填 `replaced_by`，因此 `raise_if_replaced` 的改下、`prepare_galleries` 的链式解析都不触发，`newer_gid` 不写入。启用前要单独设计：归档任务改下会丢掉旧 gid 已付费的临时目录并重新扣 GP；改下后更新行仍指向旧的 `new_gid`，永远完结不了。
 - 迁移 `0047_update_confirmed_at` 只加可空列，旧代码可读写升级后的库；但旧镜像启动时的 `alembic upgrade head` 不认识该修订号，回退镜像前先用新镜像 `alembic downgrade 0046_task_runs`。降级会丢掉已记录的点击。
 
 ## 后台任务

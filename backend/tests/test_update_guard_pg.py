@@ -1,11 +1,15 @@
 import asyncio
+import io
+import json
 import uuid
-from dataclasses import dataclass
+import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -27,6 +31,7 @@ from galleryvault.scanners.base import GalleryMeta, PageInfo
 from galleryvault.services import deletion
 from galleryvault.services.download import ingest_pump
 from galleryvault.services.download.attempt import run_download
+from galleryvault.services.download_prepare import prepare_galleries
 from galleryvault.services.downloader import Downloader
 from galleryvault.services.downloader import DownloadTask as DownloadRequest
 from galleryvault.services.eh import gallery as eh_gallery
@@ -43,7 +48,7 @@ from galleryvault.services.updates_worker import (
 
 NEW_GID = 1000
 OTHER_GID = 3000
-INTERIM_GID = 1900
+PAID_URL = "https://e-hentai.org/paid.zip"
 NEWEST_GID = 2000
 TITLE = "guard title"
 
@@ -65,6 +70,8 @@ def _gallery_html(gid: int, newer: list[int]) -> str:
 class _Site:
     newer: dict[int, list[int]]
     settings: object
+    purchases: list[str] = field(default_factory=list)
+    zip_downloads: list[str] = field(default_factory=list)
 
     async def _get(self, path: str) -> SimpleNamespace:
         url = httpx.URL(f"https://e-hentai.org{path}")
@@ -80,8 +87,30 @@ class _Site:
     async def resolve_page(self, gid, page, showkey=None, *, skip_hath=False):
         return GalleryPageData(page.index, page.url, page.token, "https://img.test/1.jpg")
 
+    async def _resolve_gallery_pages(self, gid, base_url, page_hrefs):
+        return []
+
     async def download_image(self, url: str) -> bytes:
         return b"\xff\xd8\xff\xe0" + b"\x00" * 20
+
+    async def fetch_archive_info(self, gid: int, token: str):
+        self.purchases.append(f"info {gid}")
+        return SimpleNamespace(
+            funds=1000, resample_cost=10, resample_url="https://e-hentai.org/archiver.php?or=k"
+        )
+
+    async def request_archive(self, url: str, dltype: str) -> str:
+        self.purchases.append(url)
+        return "https://e-hentai.org/charged-again.zip"
+
+    async def download_archive(self, url: str, dest: Path, cb=None) -> int:
+        self.zip_downloads.append(url)
+        image, archive = io.BytesIO(), io.BytesIO()
+        Image.new("RGB", (8, 8)).save(image, "JPEG")
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("1.jpg", image.getvalue())
+        dest.write_bytes(archive.getvalue())
+        return len(archive.getvalue())
 
 
 @dataclass
@@ -182,13 +211,17 @@ class _Lib:
         async with self.factory() as session, session.begin():
             await GalleryIngestService(session).ingest([meta])
 
-    async def download(self, monkeypatch, mode: str, newer: dict[int, list[int]]) -> DownloadTask:
+    def site(self, monkeypatch) -> _Site:
         settings = get_settings().model_copy(
             update={"download_root": str(self.root / "downloads"), "auto_archive_downloads": False}
         )
         monkeypatch.setattr(app_state, "settings", settings)
-        site = _Site(newer, settings)
+        site = _Site({NEW_GID: [NEWEST_GID]}, settings)
+        monkeypatch.setattr(app_state, "eh_client", site)
         monkeypatch.setattr(app_state, "downloader", Downloader(site, settings.download_root))
+        return site
+
+    async def download(self, mode: str) -> DownloadTask:
         async with self.factory() as session, session.begin():
             task = await session.scalar(select(DownloadTask).where(DownloadTask.gid == NEW_GID))
             if task is None:
@@ -589,37 +622,68 @@ async def test_only_real_deletions_are_counted(lib: _Lib):
     assert await finalize_updates_for_new_gid(NEW_GID) == 1
 
 
-async def test_this_copy_download_completes_despite_a_newer_version(lib: _Lib, monkeypatch):
+@pytest.mark.parametrize("mode", ["page", "gallery"])
+async def test_page_download_takes_the_requested_gallery_despite_a_newer_version(
+    lib: _Lib, monkeypatch, mode: str
+):
     (old,) = await lib.detected()
+    lib.site(monkeypatch)
 
-    task = await lib.download(monkeypatch, "gallery", {NEW_GID: [NEWEST_GID]})
+    task = await lib.download(mode)
 
     assert (task.status, task.gid) == ("success", NEW_GID), task.error_message
     assert await lib.has_gallery(NEW_GID)
+    assert not await lib.has_gallery(NEWEST_GID)
     await lib.assert_kept(old)
 
 
-@pytest.mark.parametrize("clicked", [False, True], ids=["favorites-auto", "clicked"])
-async def test_followed_download_reaches_the_newest_version_and_keeps_old_copy(
+async def test_archive_download_keeps_the_paid_link_despite_a_newer_version(
+    lib: _Lib, monkeypatch
+):
+    site = lib.site(monkeypatch)
+    temp = lib.root / "downloads" / f".gv-{NEW_GID}"
+    temp.mkdir(parents=True)
+    (temp / ".archive.json").write_text(json.dumps({"quality": "resample", "zip_url": PAID_URL}))
+
+    task = await lib.download("archive")
+
+    assert (task.status, task.gid) == ("success", NEW_GID), task.error_message
+    assert (site.purchases, site.zip_downloads) == ([], [PAID_URL])
+    assert await lib.has_gallery(NEW_GID)
+
+
+@pytest.mark.parametrize("clicked", [False, True], ids=["title-match", "clicked"])
+async def test_favorite_auto_download_takes_the_favorited_gallery(
     lib: _Lib, monkeypatch, clicked: bool
 ):
     (old,) = await lib.detected()
     await lib.favorites_monitor_download()
     if clicked:
         await lib.click()
+    lib.site(monkeypatch)
 
-    chain = [NEW_GID, *range(INTERIM_GID, INTERIM_GID + 6), NEWEST_GID]
-    newer = {gid: chain[i + 1 :] for i, gid in enumerate(chain)}
-    task = await lib.download(monkeypatch, "favorite", newer)
+    task = await lib.download("favorite")
     await _run_finalize_loop_once(monkeypatch)
 
-    assert (task.status, task.gid) == ("success", NEWEST_GID), task.error_message
-    assert await lib.has_gallery(NEWEST_GID)
-    assert not any([await lib.has_gallery(gid) for gid in chain[:-1]])
-    assert (await lib.row()).new_gid == NEW_GID
-    async with lib.factory() as session:
-        assert list(await session.scalars(select(FavoriteItem.gid))) == [NEW_GID]
+    assert (task.status, task.gid) == ("success", NEW_GID), task.error_message
     if clicked:
-        await lib.assert_kept(old, status="downloading", reason="waiting")
+        await lib.assert_replaced(old)
     else:
         await lib.assert_kept(old)
+
+
+async def test_enqueue_does_not_follow_a_newer_version(lib: _Lib, monkeypatch):
+    lib.site(monkeypatch)
+    async with lib.factory() as session, session.begin():
+        session.add(
+            GalleryMetadata(
+                gid=NEW_GID, token="tok", title=TITLE, newer_gid=NEWEST_GID, is_replaced=True
+            )
+        )
+
+    (prepared,) = await prepare_galleries([(NEW_GID, "tok")])
+
+    assert (prepared.gid, prepared.gone) == (NEW_GID, False)
+    async with lib.factory() as session:
+        stored = await session.get(GalleryMetadata, NEW_GID)
+        assert (stored.newer_gid, stored.is_replaced) == (None, False)

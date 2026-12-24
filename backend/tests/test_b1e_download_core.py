@@ -69,7 +69,7 @@ class _PageClient:
         self.resolve_calls = 0
         self.image_calls = 0
 
-    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True):
+    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
         pages = [
             GalleryPageData(0, "https://exhentai.org/s/1", "tok0", "https://img.test/0.jpg"),
             GalleryPageData(1, "https://exhentai.org/s/2", "tok1", "https://img.test/1.jpg"),
@@ -118,7 +118,7 @@ class _ArchiveClient:
         self.requests: list[str] = []
         self.urls: list[str] = []
 
-    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True):
+    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
         pages = [
             GalleryPageData(i, f"https://exhentai.org/s/{i}", f"tok{i}")
             for i in range(2)

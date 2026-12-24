@@ -31,6 +31,7 @@ from .eh_client import (
     EhImageSlowError,
     EhQuotaExceededError,
     GalleryData,
+    GalleryGoneError,
     GalleryPageData,
     GalleryReplacedError,
     ShowkeyState,
@@ -173,7 +174,6 @@ class DownloadClient(Protocol):
         max_pages: int | None = None,
         *,
         resolve_urls: bool = True,
-        follow_newer: bool = True,
     ) -> GalleryData: ...
     async def resolve_page(
         self,
@@ -219,7 +219,6 @@ def _page_ranges(numbers: list[int]) -> str:
 
 
 def follow_download_updates(mode: str | None) -> bool:
-    """Page-by-page / archive / favorites follow replacement chains; not 'this copy'."""
     return not str(mode or "").startswith("gallery")
 
 
@@ -234,9 +233,8 @@ def raise_if_replaced(task: DownloadTask, gallery: GalleryData) -> None:
         raise GalleryReplacedError(
             task.gid, int(new_gid), str(new_token), gallery.title, gallery.title_jpn
         )
-    logger.info(
-        "newer version ignored by a this-copy download",
-        extra=log_extra(gid=task.gid, new_gid=int(new_gid)),
+    raise GalleryGoneError(
+        f"gallery {task.gid} was replaced by {new_gid}; this-copy download will not follow"
     )
 
 
@@ -730,7 +728,6 @@ class Downloader:
             task.token,
             max_pages=task.max_pages,
             resolve_urls=False,
-            follow_newer=follow_download_updates(task.mode),
         )
         raise_if_replaced(task, gallery)
         pages = list(gallery.pages)
@@ -1117,10 +1114,7 @@ class Downloader:
         the requested quality + zip URL so a retry resumes without re-charging.
         """
         gallery = await self.client.fetch_gallery(
-            task.gid,
-            task.token,
-            resolve_urls=False,
-            follow_newer=follow_download_updates(task.mode),
+            task.gid, task.token, resolve_urls=False
         )
         raise_if_replaced(task, gallery)
         pages = list(gallery.pages)

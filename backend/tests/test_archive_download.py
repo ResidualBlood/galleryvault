@@ -9,7 +9,6 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -163,8 +162,7 @@ class FakeArchiveClient:
         self.download_calls = 0
 
     async def fetch_gallery(
-        self, gid, token, max_pages=None, *, resolve_urls=True,
-        follow_newer: bool = True,
+        self, gid, token, max_pages=None, *, resolve_urls=True
     ) -> GalleryData:
         pages = [
             GalleryPageData(i, f"https://exhentai.org/s/x/{gid}-{i}", f"tok{i}")
@@ -565,20 +563,3 @@ async def test_downloads_api_archive_fallback_serialization(
     assert items[102]["archive_fallback"] is True
     assert items[103]["archive_fallback"] is False
     assert items[104]["archive_fallback"] is False
-
-
-@pytest.mark.asyncio
-async def test_this_copy_archive_download_ignores_a_newer_version(tmp_path: Path) -> None:
-    class ReplacedArchiveClient(FakeArchiveClient):
-        async def fetch_gallery(
-            self, gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True
-        ) -> GalleryData:
-            assert follow_newer is False
-            gallery = await super().fetch_gallery(gid, token)
-            return replace(gallery, replaced_by=(99, "newer"))
-
-    result = await Downloader(ReplacedArchiveClient(), tmp_path).execute(
-        DownloadTask(1, "t", "title", mode="gallery_archive", quality="resample")
-    )
-
-    assert (result.gid, result.pages) == (1, 3)

@@ -223,7 +223,6 @@ async def fetch_gallery(
     max_pages: int | None = None,
     *,
     resolve_urls: bool = True,
-    follow_newer: bool = True,
 ) -> GalleryData:
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
@@ -241,17 +240,10 @@ async def fetch_gallery(
     body = response.text
     title, title_jpn = _parse_gallery_titles(body)
     newer = parse_newer_gallery(body, int(gid))
-    if newer is not None and follow_newer:
-        return GalleryData(
-            int(gid),
-            token,
-            title,
-            [],
-            _parse_tags(body),
-            _parse_category(body),
-            title_jpn,
-            _parse_file_size(body),
-            newer,
+    if newer is not None:
+        logger.info(
+            "newer version notice ignored",
+            extra=log_extra(gid=int(gid), new_gid=newer[0]),
         )
     # ExHentai lists roughly 20 page links per gallery page and paginates
     # long galleries with ?p=N.  Enumerate every gallery sub-page so whole
@@ -388,7 +380,7 @@ async def fetch_gallery(
         raise EhParseError("gallery HTML did not contain a title and page links")
     tags = _parse_tags(body)
     return GalleryData(
-        int(gid), token, title, pages, tags, _parse_category(body), title_jpn, replaced_by=newer
+        int(gid), token, title, pages, tags, _parse_category(body), title_jpn
     )
 
 async def _resolve_gallery_pages(

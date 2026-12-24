@@ -72,7 +72,7 @@ class _Client:
         self.fetched: list[int] = []
         self.archive_requests = 0
 
-    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True):
+    async def fetch_gallery(self, gid, token, max_pages=None, *, resolve_urls=True):
         pages = [
             GalleryPageData(i, f"https://exhentai.org/s/tok{i}/{gid}-{i + 1}", f"tok{i}")
             for i in range(len(self.members))
@@ -258,7 +258,7 @@ async def test_disabled_fallback_retry_after_a_page_count_mismatch(tmp_path: Pat
     client = _Client([("1.jpg", GOOD), ("2.jpg", GOOD)], fallback=False)
     short = client.fetch_gallery
 
-    async def _three_pages(gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True):
+    async def _three_pages(gid, token, max_pages=None, *, resolve_urls=True):
         gallery = await short(gid, token, resolve_urls=resolve_urls)
         gallery.pages.append(GalleryPageData(2, f"https://exhentai.org/s/t/{gid}-3", "t"))
         return gallery
@@ -473,7 +473,7 @@ async def test_short_archive_with_a_bad_page_does_not_fall_back(tmp_path: Path) 
     client = _Client([("1.jpg", GOOD), ("2.jpg", b"")])
     listing = client.fetch_gallery
 
-    async def _three_pages(gid, token, max_pages=None, *, resolve_urls=True, follow_newer=True):
+    async def _three_pages(gid, token, max_pages=None, *, resolve_urls=True):
         gallery = await listing(gid, token, resolve_urls=resolve_urls)
         gallery.pages.append(GalleryPageData(2, f"https://exhentai.org/s/t/{gid}-3", "t"))
         return gallery

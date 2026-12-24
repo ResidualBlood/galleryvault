@@ -456,10 +456,7 @@ async def test_download_original_page_by_page_enqueues_original(monkeypatch):
         return row, []
 
     class _Client:
-        async def fetch_gallery(
-            self, gid, token, max_pages=1, resolve_urls=True, follow_newer=True
-        ):
-            assert follow_newer is False
+        async def fetch_gallery(self, gid, token, max_pages=1, resolve_urls=True):
             assert gid == 7 and max_pages == 1 and resolve_urls is True
             return SimpleNamespace(pages=[SimpleNamespace(origin_url="http://orig")])
 
