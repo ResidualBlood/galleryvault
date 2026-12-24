@@ -32,7 +32,6 @@ from ...services.dedup.copies import (
     stamp_or_none,
     unsupported,
 )
-from ...services.dedup.links import mark_all_stale
 from ...services.dedup.status import engine_status, relations_ready
 from ...services.dedup.verify import start_verify
 from ...services.deletion import (
@@ -662,23 +661,12 @@ async def restore_cross_gid_duplicate(
     return {"status": "open"}
 
 
-async def _recompute_everything(session: AsyncSession) -> None:
-    """Mark every relation stale; the worker computes them again (§8.3)."""
-    if not get_current_settings().dedup_worker_enabled:
-        raise worker_disabled()
-    async with safe_transaction(session):
-        if await DuplicateGroupRepository(session).links_stale():
-            raise api_error(409, "task_running", "Relations are still being computed")
-        await mark_all_stale(session)
-
-
 @router.post("/api/library/duplicates/cross-gid/refresh", status_code=202)
 async def refresh_cross_gid_groups(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> dict[str, object]:
     session = await resolve_session(session, fallback_dep=get_session)
     if content_engine():
-        await _recompute_everything(session)
         return await list_cross_gid_groups(session=session)
     from ...services.duplicates import cross_gid_scan_lock, run_cross_gid_scan
 

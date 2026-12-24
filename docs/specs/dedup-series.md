@@ -812,8 +812,10 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 **现有** `POST /api/library/duplicates/cross-gid/{group_id}/dismiss`、`…/restore`：
 标题引擎下行为不变，另按 7.3 双写决定。内容引擎下 409 `engine_mismatch`（改用 8.4）。
 
-**现有** `POST /api/library/duplicates/cross-gid/refresh`：标题引擎不变。内容引擎下把全部指纹的 `revision` 加 1（全量重算），
-202，响应体同 GET 第一页；409 `task_running`（已有待算项）；409 `worker_disabled`。
+**现有** `POST /api/library/duplicates/cross-gid/refresh`：标题引擎不变。内容引擎下什么都不算，202，响应体同 GET 第一页
+（`refresh_cross_gid_groups`）。关系由工作进程按变化自己更新（5.1）；要全部重算的只有两种情况，都由工作进程自己发现：
+`RELATION_RULES` 变了（关系全部重算），`ALGO_VERSION` 变了（指纹和关系全部重算）。样板页集合变了只重算持有这些页的画廊。
+前端在内容引擎下不显示「重新计算」，只留重读列表的「刷新」。
 
 ### 8.4 对级决定
 
@@ -992,6 +994,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 | 状态接口现算样板页输入摘要 | 每次请求多读一遍全部外观；集合过期的窗口里必有关系过期（`links_stale`）或紧接着的一轮会重数（5.1），核对的新鲜度由关系写入时间保证 |
 | 版本组内的连带（A–B、B–C 是版本而 A–C 不是） | 生产库 230 个版本组里有 17 对：14 对是同一连载的累积版本（页序不同，按序覆盖不到阈值），3 对两两无关系；记为已知限度 |
 | 跨 GID 删除的「强制删除」 | 保留者不包含被删者时，这不是重复；要删请去图库页 |
+| 手动全量重算关系的入口 | 生产一次 82 分钟，结果与增量相同，还让核对过期（7.2）。需要全部重算的情况工作进程自己会发现（8.3）；`mark_all_stale` 只留给测试当全量重建的对照，没有路由调用 |
 | 事件队列驱动的重算 | 现有队列在任务执行中再次入队是空操作，会丢通知；改为按状态对账（5.1） |
 | 旧忽略组「已导入」标志 | 标志置位后才出现的无决定忽略组会永久丢失；改为每次对账补导（7.3） |
 | 同 GID 判不出包含关系时改按 `manual` 入库 | 两份都是新扫到的副本时一份都不入库（3.4）；内容判断只出删除建议 |
@@ -1189,7 +1192,7 @@ class FingerprintInput:        # 评测脚本用它直接灌入证据
 # services/dedup/links.py
 async def recompute_pending(session_factory, *, limit: int | None = None) -> int       # 返回重算的画廊数
 async def recompute_cloud(session_factory) -> int
-async def mark_all_stale(session) -> int                                               # 全量重建
+async def mark_all_stale(session) -> int                                               # 全量重建；没有路由调用（8.3）
 
 # services/dedup/worker.py、status.py、verify.py（W；路由由 D 调）
 async def supervise(enabled: Callable[[], bool], session_factory, *, command=None, tick: float = 5) -> None   # 后端里常驻，管子进程

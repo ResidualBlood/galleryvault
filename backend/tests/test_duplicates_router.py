@@ -31,6 +31,7 @@ from galleryvault.db.models import (
     Tag,
     TaskRun,
 )
+from galleryvault.db.repositories.dedup_links import DedupLinkRepository
 from galleryvault.db.repositories.favorites import FavoritesRepository
 from galleryvault.services.dedup import copies as dedup_copies
 from galleryvault.services.dedup.worker import worker_state
@@ -650,23 +651,27 @@ async def test_content_is_ready_after_one_finished_computation(api) -> None:
     assert (await api.get(CROSS))["ready"] is True
 
 
-async def test_refresh_marks_every_relation_stale(api) -> None:
+async def test_refresh_under_the_content_engine_only_reads_the_list(api) -> None:
     await _mixed(api)
-
-    api.use("content", worker=False)
-    refused = await api.post(REFRESH, status=409)
-    assert refused["detail"]["code"] == "worker_disabled"
-
-    api.use("content")
-    body = await api.post(REFRESH, status=202)
-    assert (body["engine"], body["stale"]) == ("content", True)
+    marks = select(
+        GalleryFingerprint.gallery_id,
+        GalleryFingerprint.revision,
+        GalleryFingerprint.links_revision,
+    ).order_by(GalleryFingerprint.gallery_id)
     async with api.factory() as session:
-        rows = (await session.scalars(select(GalleryFingerprint))).all()
-    assert rows
-    assert all(row.links_revision != row.revision for row in rows)
+        before = (await session.execute(marks)).all()
+        signature = await DedupLinkRepository(session).cloud_signature()
+    assert before and signature
 
-    again = await api.post(REFRESH, status=409)
-    assert again["detail"]["code"] == "task_running"
+    for worker in (True, False):
+        api.use("content", worker=worker)
+        body = await api.post(REFRESH, status=202)
+        assert (body["engine"], body["stale"]) == ("content", False)
+        assert body == await api.get(CROSS)
+
+    async with api.factory() as session:
+        assert (await session.execute(marks)).all() == before
+        assert await DedupLinkRepository(session).cloud_signature() == signature
 
 
 @pytest.mark.parametrize("action", ["dismiss", "restore"])

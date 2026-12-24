@@ -478,11 +478,6 @@ async function recompute(): Promise<void> {
   const before = signature(response.value);
   try {
     await refreshCrossGidDuplicates();
-    if (isContentEngine.value) {
-      ui.success(t("maintenance.duplicates.content.recomputeStarted"));
-      await load();
-      return;
-    }
     // T5.2 moved the scan off the request path: the POST answers 202 with the
     // current view. Read the persisted result until the scan lands.
     for (let index = 0; index < 6; index += 1) {
@@ -493,14 +488,7 @@ async function recompute(): Promise<void> {
     selected.value = [];
     void router.push({ name: "duplicates-cross-gid" });
   } catch (cause) {
-    const code = apiErrorCode(cause);
-    if (code === "task_running") {
-      ui.info(t("maintenance.duplicates.content.taskRunning"));
-    } else if (code === "worker_disabled") {
-      ui.error(t("maintenance.duplicates.content.workerDisabled"));
-    } else {
-      error.value = cause instanceof Error ? cause.message : String(cause);
-    }
+    error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
     busy.value = false;
   }
@@ -956,7 +944,13 @@ void contentItemTitle;
         </Button>
       </ToolbarGroup>
       <ToolbarGroup end>
-        <Button icon="duplicates" :loading="busy" data-testid="dupxgid-recompute" @click="recompute">
+        <Button
+          v-if="response && !isContentEngine"
+          icon="duplicates"
+          :loading="busy"
+          data-testid="dupxgid-recompute"
+          @click="recompute"
+        >
           {{ t("maintenance.duplicates.cross.recompute") }}
         </Button>
         <Button variant="outlined" icon="retry" data-testid="dupxgid-refresh" @click="load">
@@ -1124,10 +1118,18 @@ void contentItemTitle;
       v-else-if="!response?.ready"
       icon="duplicates"
       :title="t('maintenance.duplicates.cross.hintTitle')"
-      :body="t('maintenance.duplicates.cross.hintBody')"
-      :action-label="t('maintenance.duplicates.cross.recompute')"
+      :body="
+        isContentEngine
+          ? t('maintenance.duplicates.content.hintBody')
+          : t('maintenance.duplicates.cross.hintBody')
+      "
+      :action-label="
+        isContentEngine
+          ? t('maintenance.duplicates.cross.refresh')
+          : t('maintenance.duplicates.cross.recompute')
+      "
       testid="dupxgid-hint"
-      @action="recompute"
+      @action="isContentEngine ? load() : recompute()"
     />
 
     <!-- Content engine empty & list -->

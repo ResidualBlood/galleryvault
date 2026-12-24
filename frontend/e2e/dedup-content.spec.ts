@@ -1196,6 +1196,8 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await page.goto("/#/duplicates/cross-gid");
     await expect(page.getByTestId("dupxgid-view")).toBeVisible();
     await expect(page.getByTestId("dedup-stale-banner")).toBeVisible();
+    await expect(page.getByTestId("dupxgid-refresh")).toBeVisible();
+    await expect(page.getByTestId("dupxgid-recompute")).toHaveCount(0);
     await expectNoGlyphIcons(page, { selector: "[data-testid='dupxgid-view']" });
 
     // Deletable tier: keeper marked, no delete on keeper, delete only on redundant, no "当前保留"

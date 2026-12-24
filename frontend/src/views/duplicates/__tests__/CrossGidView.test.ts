@@ -6,6 +6,7 @@ import CrossGidView from "@/views/duplicates/CrossGidView.vue";
 import {
   dismissCrossGidDuplicate,
   fetchCrossGidDuplicates,
+  refreshCrossGidDuplicates,
   restoreCrossGidDuplicate,
 } from "@/api/duplicates";
 import { i18n } from "@/i18n";
@@ -121,5 +122,47 @@ describe("CrossGidView persisted dismiss and restore", () => {
     await flushPromises();
 
     expect(restoreCrossGidDuplicate).toHaveBeenCalledWith(72);
+  });
+});
+
+describe("CrossGidView under the content engine", () => {
+  const EMPTY = {
+    count: 0,
+    groups: [],
+    engine: "content" as const,
+    total_groups: 0,
+    page: 1,
+    page_size: 50,
+    counts: { deletable: 0, version: 0, review: 0 },
+    stale: false,
+  };
+
+  beforeEach(() => {
+    vi.mocked(fetchCrossGidDuplicates).mockReset();
+    vi.mocked(refreshCrossGidDuplicates).mockReset();
+    i18n.global.locale.value = "zh";
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it.each([
+    [true, "dupxgid-empty-action"],
+    [false, "dupxgid-hint-action"],
+  ])("only reads the list again (ready=%s)", async (ready, action) => {
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue({ ...EMPTY, ready });
+    const { wrapper } = await mountView();
+
+    expect(wrapper.find('[data-testid="dupxgid-recompute"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("重新计算");
+    await wrapper.get('[data-testid="dupxgid-refresh"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(`[data-testid="${action}"]`).text()).toBe("刷新");
+    await wrapper.get(`[data-testid="${action}"]`).trigger("click");
+    await flushPromises();
+
+    expect(refreshCrossGidDuplicates).not.toHaveBeenCalled();
+    expect(fetchCrossGidDuplicates).toHaveBeenCalledTimes(3);
   });
 });
