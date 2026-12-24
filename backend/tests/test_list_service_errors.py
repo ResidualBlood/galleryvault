@@ -1,5 +1,3 @@
-"""Regression tests: ListService must raise NotFoundError/ConflictError, not TypeError."""
-
 from __future__ import annotations
 
 from typing import Any, Self

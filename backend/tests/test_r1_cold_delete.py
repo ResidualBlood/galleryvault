@@ -1,11 +1,3 @@
-"""Cold-storage copies must stay deletable, without weakening root boundaries.
-
-Regression coverage for the dedupe/delete boundary: archive roots
-(``archive_roots`` / ``cold_storage_root``) are valid deletion targets exactly
-like library/download roots, while a root directory itself, a path outside every
-root, and a symlink that escapes a root stay refused.
-"""
-
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -35,11 +27,6 @@ def _make_layout(tmp_path: Path) -> dict[str, Path]:
 
 
 def _use_settings(monkeypatch, layout: dict[str, Path], *, cold_only: bool = False) -> None:
-    """Configure roots like ``Settings.model_post_init`` does.
-
-    ``cold_storage_root`` always mirrors the first archive root, so ``cold_only``
-    exercises the legacy single-root configuration instead.
-    """
     if cold_only:
         archive_roots: list[str] = []
         cold_root = str(layout["cold"])
@@ -72,13 +59,11 @@ def test_duplicates_scan_roots_include_archive_roots(tmp_path, monkeypatch):
         layout["archive"].resolve(),
     }
     assert {Path(p).resolve() for p in roots} == expected
-    # A copy that lives in archive/cold storage is now inside the deletable roots.
     archived_copy = layout["archive"] / "cbz" / "aa" / "bb" / "111-title.cbz"
     assert duplicates._in_roots(archived_copy) is True
 
 
 def test_duplicates_scan_roots_cold_only_configuration(tmp_path, monkeypatch):
-    """archive_roots empty -> resolve_archive_roots falls back to cold_storage_root."""
     layout = _make_layout(tmp_path)
     _use_settings(monkeypatch, layout, cold_only=True)
 
@@ -89,8 +74,6 @@ def test_duplicates_scan_roots_cold_only_configuration(tmp_path, monkeypatch):
 
 
 def test_deletion_default_roots_include_archive_roots(tmp_path, monkeypatch):
-    """deletion._scan_roots_default carries the archive roots even when the
-    shared scan-root helper does not know about them."""
     from galleryvault.app import dependencies
 
     layout = _make_layout(tmp_path)
@@ -110,7 +93,6 @@ def test_deletion_default_roots_include_archive_roots(tmp_path, monkeypatch):
 
 
 def test_deletion_default_roots_cold_only_configuration(tmp_path, monkeypatch):
-    """Legacy cold_storage_root-only config stays a valid deletion root."""
     from galleryvault.app import dependencies
 
     layout = _make_layout(tmp_path)
@@ -130,13 +112,10 @@ def test_in_scan_roots_refuses_root_outside_and_symlink_escape(tmp_path, monkeyp
     outside = tmp_path / "outside"
     outside.mkdir()
 
-    # The configured root itself is never a deletion target.
     assert duplicates._in_roots(layout["cold"]) is False
     assert duplicates._in_roots(layout["library"]) is False
     assert duplicates._in_roots(layout["downloads"]) is False
-    # Path outside every root.
     assert duplicates._in_roots(outside / "copy") is False
-    # Symlink inside a root but pointing outside it (escape).
     escape = layout["cold"] / "escape"
     escape.symlink_to(outside, target_is_directory=True)
     assert duplicates._in_roots(escape / "copy") is False
@@ -171,14 +150,10 @@ def test_delete_local_copy_refuses_root_outside_and_symlink_escape(tmp_path, mon
     outside_copy.mkdir()
     (outside_copy / "page.jpg").write_bytes(b"x")
 
-    # Root itself.
     assert deletion.delete_local_copy(layout["cold"]) is False
     assert layout["cold"].exists()
-    # Outside every configured root.
     assert deletion.delete_local_copy(outside_copy) is False
     assert outside_copy.exists()
-    # Symlink escape: the link resolves outside the roots, so it is refused and
-    # the target survives.
     escape = layout["cold"] / "escape"
     escape.symlink_to(outside_copy, target_is_directory=True)
     assert deletion.delete_local_copy(escape) is False
@@ -245,9 +220,9 @@ async def test_resolve_duplicate_deletes_cold_storage_copies(tmp_path, monkeypat
         111, DuplicateResolveRequest(path=str(chosen), delete_others=True)
     )
 
-    assert chosen.exists()  # the chosen copy is ingested, not deleted
-    assert not other.exists()  # the stale cold copy is gone
-    assert deleted_gids == [111]  # duplicate group no longer lingers
+    assert chosen.exists()
+    assert not other.exists()
+    assert deleted_gids == [111]
     assert result["failed_paths"] == []
 
 
@@ -279,8 +254,6 @@ class _GalleryStub:
 
 
 class _PurgeSession:
-    """Minimal async session for the delete_galleries_local phases."""
-
     def __init__(self) -> None:
         self.deleted_ids: list[int] = []
 

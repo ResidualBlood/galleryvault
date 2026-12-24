@@ -49,7 +49,6 @@ async def test_tag_facets_cached_hit_and_miss():
             facets = await tag_facets_cached()
             assert facets == [("female", 10), ("male", 5)]
 
-            # Cache hit
             facets2 = await tag_facets_cached()
             assert facets2 == [("female", 10), ("male", 5)]
     finally:
@@ -190,7 +189,6 @@ async def test_category_refresh_once_batches_gdata(monkeypatch):
             assert count == 1
             assert refreshed_categories == {1: "Manga"}
             assert deleted_galleries == [2]
-            # Must batch all pairs in one single refresh_gdata call, NOT one by one
             assert len(gdata_batch_called) == 1
             assert sorted(gdata_batch_called[0]) == [(101, "tok101"), (102, "tok102")]
     finally:

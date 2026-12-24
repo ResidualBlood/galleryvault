@@ -1,15 +1,3 @@
-"""T11: scan tail must survive series rebuild failures and stay deterministic.
-
-Covers:
-- a failing series rebuild is logged as a warning and does not skip the
-  cross-gid dedup scan or mark the scan ``last`` as errored;
-- a rebuild already running (HTTP route) makes the scan tail skip series
-  rebuild while still running dedup;
-- the service-level guard is released on failure;
-- ``get_auto_series`` is ordered by id;
-- ``_existing_page_file`` picks the same file when ``.jpg``/``.webp`` coexist.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -216,7 +204,6 @@ def test_existing_page_file_prefers_sorted_extension(tmp_path) -> None:
     assert _existing_page_file(tmp_path, 0) == tmp_path / "00000001.jpg"
     assert _existing_page_file(tmp_path, 0, quality="resample") == tmp_path / "00000001.jpg"
 
-    # original quality ignores webp, so the jpg still wins.
     assert _existing_page_file(tmp_path, 0, quality="original") == tmp_path / "00000001.jpg"
 
 

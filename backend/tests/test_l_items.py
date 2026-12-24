@@ -1,15 +1,3 @@
-"""Regression tests for the low-priority review items (L1, L2, L8, L9).
-
-L1: the 422 message on the galleries list endpoint must state the real
-    ``page_size`` bound (500).
-L2: a manual retry must reset ``max_retries`` to 10, otherwise a task whose
-    automatic budget was exhausted (max_retries=0) stays stuck forever.
-L8: the first favorite-counts call returns immediately (warmed asynchronously
-    at startup) instead of blocking the request loop on a network fetch.
-L9: ``existing_rows`` streams a coarse ``storage_path`` prefix prefilter so a
-    scan of one root does not pull the whole non-expunged table.
-"""
-
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
@@ -24,8 +12,6 @@ from galleryvault.services.favorites_worker import favorite_counts_cached
 @pytest.mark.asyncio
 async def test_l1_page_size_message_matches_500_bound() -> None:
     with pytest.raises(HTTPException) as excinfo:
-        # The bound check runs before any DB access, so the router function can
-        # be driven directly.
         await galleries.list_galleries(page=1, page_size=501)
     assert excinfo.value.status_code == 422
     assert "between 1 and 500" in excinfo.value.detail

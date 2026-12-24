@@ -1,10 +1,3 @@
-"""T10.1c: non-archive ``galleries.storage_path`` rewrites resync the tier.
-
-DB-free: a fake session is enough to reach the rewrite branches.  Every writer
-that moves a row outside the archive flow must leave ``storage_tier``/``cold_at``
-consistent with the new path (rule reused from scanner ingest).
-"""
-
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,7 +11,6 @@ from galleryvault.services.deletion import delete_galleries_local, delete_local_
 
 @pytest.fixture(autouse=True)
 def _no_configured_cold_roots(monkeypatch):
-    """Pin the runtime archive roots so tier assertions do not depend on env."""
     from galleryvault import storage_paths
 
     monkeypatch.setattr(storage_paths, "resolve_archive_roots", lambda *a, **k: [])
@@ -26,7 +18,6 @@ def _no_configured_cold_roots(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _scan_roots_isolated(monkeypatch, tmp_path):
-    """Point get_scan_roots at tmp_path so the deletion boundary check passes."""
     from galleryvault.app import dependencies
 
     monkeypatch.setattr(dependencies, "get_scan_roots", lambda: [str(tmp_path)])
@@ -68,7 +59,6 @@ def _deletion_session(gallery_rows, dup_rows):
 
 @pytest.mark.asyncio
 async def test_partial_delete_recovery_resyncs_tier_to_surviving_copy(tmp_path, monkeypatch):
-    """A failed multi-copy delete keeps the row and re-tiers the surviving copy."""
     ok = tmp_path / "ok-tier"
     bad = tmp_path / "bad-tier"
     ok.mkdir()
@@ -112,14 +102,11 @@ async def test_partial_delete_recovery_resyncs_tier_to_surviving_copy(tmp_path, 
 
     assert results[0]["db_removed"] is False
     assert gallery.storage_path == str(bad)
-    # The surviving copy is outside the cold root: the tier must follow it.
     assert gallery.storage_tier == "hot"
     assert gallery.cold_at is None
 
 
 class _RepairSession:
-    """Minimal session for ``repair_cold_archives`` (no ``scalars`` => no dup work)."""
-
     def __init__(self, galleries: list[Gallery], metadata: list[GalleryMetadata] | None = None):
         self.galleries = {g.id: g for g in galleries}
         self.metadata = {m.gid: m for m in (metadata or [])}
@@ -167,7 +154,6 @@ class _RepairSession:
 
 @pytest.mark.asyncio
 async def test_repair_cold_rename_marks_tier_cold(tmp_path):
-    """Renaming an archived CBZ keeps a cold path out of the hot tier."""
     cold_root = tmp_path / "cold"
     cbz_dir = cold_root / "cbz" / "12" / "34"
     cbz_dir.mkdir(parents=True)
@@ -205,7 +191,6 @@ async def test_repair_cold_rename_marks_tier_cold(tmp_path):
 
 @pytest.mark.asyncio
 async def test_repair_cold_rename_keeps_existing_cold_at(tmp_path):
-    """A rename inside the cold root keeps the original archive timestamp."""
     cold_root = tmp_path / "cold"
     cbz_dir = cold_root / "cbz" / "aa" / "bb"
     cbz_dir.mkdir(parents=True)
@@ -242,7 +227,6 @@ async def test_repair_cold_rename_keeps_existing_cold_at(tmp_path):
 
 @pytest.mark.asyncio
 async def test_repair_local_rename_clears_cold_tier(tmp_path):
-    """Repairing a local name on a stale cold row flips it back to hot."""
     downloads_root = tmp_path / "downloads"
     downloads_root.mkdir()
 

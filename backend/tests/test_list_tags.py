@@ -1,5 +1,3 @@
-"""Batch 19: list-row tag parsing plus ``tags_limit`` / ``tag_count`` payloads."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,8 +41,6 @@ def test_fixture_rows_read_tags_from_title_attrs() -> None:
     first = items[0]
     assert len(first.tags) == 12
     assert first.tags[0] == {"namespace": "language", "name": "english"}
-    # ``title`` carries the full namespace; the abbreviated row text ("f:...",
-    # "l:...") must never leak into the parsed value.
     namespaces = {tag["namespace"] for item in items for tag in item.tags}
     assert {"language", "female", "artist", "other"} <= namespaces
     assert not ({"f", "l", "m", "o"} & namespaces)
@@ -61,7 +57,7 @@ def test_row_without_tag_nodes_returns_empty_list() -> None:
 
 def test_posted_and_uploader_parsed_from_list_row() -> None:
     items, _ = parse_search_page(_fixture_body(), "https://e-hentai.org")
-    assert items[0].posted == 1794505140  # 2026-11-12 17:39 UTC
+    assert items[0].posted == 1794505140
     assert items[0].uploader == "SirNrei"
     assert items[1].uploader == "1234kakkakkak"
     assert items[2].posted is not None
@@ -92,7 +88,6 @@ def test_search_payload_adds_tags_display_posted_uploader() -> None:
         "name": "english",
         "display": "英语",
     }
-    # Unknown tag falls back to the original name.
     assert payload["tags"][1]["display"] == "sirnrei"
     assert payload["posted"] == 1794505140
     assert payload["uploader"] == "SirNrei"
@@ -142,11 +137,6 @@ async def test_search_upstream_one_request_no_gdata() -> None:
     assert "api.php" not in seen[0]
     assert len(result.items) == 3
     assert result.items[0].tags
-
-
-# --------------------------------------------------------------------------- #
-# tags_limit / tag_count
-# --------------------------------------------------------------------------- #
 
 
 class _Rows:

@@ -1,11 +1,3 @@
-"""Multi-word free-text search semantics for ``GalleryRepository.list_page``.
-
-A free-form query like ``mimu gif`` must AND the words as independent
-substrings (any title containing both words anywhere matches), not treat the
-whole string as one contiguous pattern.  Regression: searching two words that
-occur in a title but are not adjacent returned nothing.
-"""
-
 from sqlalchemy.dialects import postgresql
 
 from galleryvault.db.models import Gallery
@@ -21,8 +13,6 @@ class _Rows:
 
 
 class _ListPageSession:
-    """Fake async session that records the compiled SQL for list_page."""
-
     def __init__(self, total, rows):
         self.total = total
         self.rows = rows
@@ -68,7 +58,6 @@ async def test_list_page_multi_word_ands_tokens_as_substrings():
     lowered = sql.lower()
     assert "%mimu%" in lowered and "%gif%" in lowered
     assert "%mimu gif%" not in lowered
-    # 2 tokens × (title ILIKE + title_jpn ILIKE) = 4 ILIKE predicates.
     assert lowered.count("ilike") == 4
 
 
@@ -115,7 +104,6 @@ async def test_list_page_wildcards_escaped():
 
     rows = [_gallery(1, "100%_match")]
     sql = await _list_sql(1, rows, q="100%_match")
-    # % and _ in the user token must be escaped so they are not treated as SQL wildcards
     assert "100" in sql and "\\_match" in sql
 
 
@@ -211,12 +199,8 @@ async def test_resolve_exact_tags_with_mock_session():
             return _Rows(self.exact_rows)
 
         async def scalars(self, stmt):
-            # for unresolved lower query, return simulated matches
             return _Rows(self.lower_rows_map.get("unresolved", []))
 
-    # Case 1: exact match finds (language, chinese) -> 42
-    # Case 2: (female, Maid) is unresolved by exact, lower lookup finds [99] -> 99
-    # Case 3: (female, ambiguous) finds [1, 2] -> not resolved (fallback ILIKE)
     session = _MockTagSession(
         exact_rows=[(42, "language", "chinese")],
         lower_rows_map={"unresolved": [99]},
@@ -243,7 +227,7 @@ async def test_favorites_list_items_exact_tag_uses_tag_id_exists():
         tags=[("language", "chinese")],
         tag_id_map={("language", "chinese"): 42},
     )
-    assert len(session.sql) == 2  # count query and items query
+    assert len(session.sql) == 2
     for sql in session.sql:
         lowered = sql.lower()
         assert "gallery_tags.tag_id = 42" in lowered

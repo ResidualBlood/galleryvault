@@ -1,9 +1,3 @@
-"""T4.1: explicit ``galleries.storage_tier`` state.
-
-DB-free tests: archive writes ``cold``, ingest derives the tier from the cold
-roots, and the startup reconcile fixes historical rows idempotently.
-"""
-
 import os
 from datetime import datetime
 from pathlib import Path
@@ -84,7 +78,7 @@ async def test_archive_marks_gallery_cold(tmp_path: Path) -> None:
 
     assert dest is not None and dest.is_file()
     assert gallery_obj.storage_path == str(dest)
-    assert gallery_obj.storage_type == "cbz"  # format enum unchanged
+    assert gallery_obj.storage_type == "cbz"
     assert gallery_obj.storage_tier == "cold"
     assert isinstance(gallery_obj.cold_at, datetime)
     assert gallery_obj.cold_at.tzinfo is not None
@@ -176,8 +170,6 @@ async def test_ingest_outside_cold_root_stays_hot(
 
 
 class _ReconcileSession:
-    """Fake async session counting the bulk UPDATE statements, not ORM rows."""
-
     def __init__(self, checked: int, rowcounts: list[int]) -> None:
         self.checked = checked
         self.rowcounts = rowcounts
@@ -207,7 +199,6 @@ async def test_reconcile_uses_set_based_updates(tmp_path: Path) -> None:
 
     cold_root = tmp_path / "Archive"
     cold_root.mkdir()
-    # checked=3; cold fixed=1, cold_at filled=1, hot fixed=1
     session = _ReconcileSession(3, [1, 1, 1])
 
     counts = await reconcile_storage_tier(
@@ -216,16 +207,12 @@ async def test_reconcile_uses_set_based_updates(tmp_path: Path) -> None:
 
     assert counts == {"checked": 3, "fixed_cold": 1, "fixed_hot": 1, "cold_at_filled": 1}
     assert session.commits == 1
-    # Exactly three bulk UPDATEs; no select(Gallery) row hydration is possible
-    # because this fake session has no ``scalars``/``get`` method.
     assert len(session.statements) == 3
     sql = " ".join(str(stmt) for stmt in session.statements)
     assert "UPDATE galleries" in sql
-    # cold_at is backfilled in SQL from updated_at, not in Python per row.
     assert "updated_at" in sql
     assert "coalesce" in sql.lower()
 
-    # Idempotent: a second pass reports no changes and does not commit.
     second = _ReconcileSession(3, [0, 0, 0])
     counts_again = await reconcile_storage_tier(
         session_factory=lambda: second, archive_roots=[cold_root]
@@ -257,7 +244,6 @@ async def test_reconcile_without_cold_roots_never_marks_cold() -> None:
     counts = await reconcile_storage_tier(session_factory=lambda: session, archive_roots=[])
 
     assert counts == {"checked": 5, "fixed_cold": 0, "fixed_hot": 3, "cold_at_filled": 0}
-    # Only the hot reset ran; without a cold root no row may become cold.
     assert len(session.statements) == 1
     hot_sql = str(session.statements[0])
     assert "UPDATE galleries" in hot_sql
@@ -279,7 +265,6 @@ def test_cold_prefix_boundary_matches_is_under_cold(tmp_path: Path) -> None:
     ]
     for path, expected in cases:
         assert _matches_prefix(path, roots) is expected, path
-        # The SQL predicate mirrors this for stored absolute paths.
         assert is_under_cold(path, roots) is expected, path
     assert _normalize_root_prefix(str(root) + os.sep) == str(root)
 
@@ -293,8 +278,6 @@ def test_cold_path_filter_escapes_like_wildcards() -> None:
     assert condition is not None
     compiled = condition.compile(dialect=postgresql.dialect())
     sql = str(compiled)
-    # The separator is part of the LIKE prefix so /Archive cannot match
-    # /Archive2; SQLAlchemy's autoescape uses "/" as the escape character.
     assert "LIKE" in sql
     assert "ESCAPE '/'" in sql
     values = list(compiled.params.values())
@@ -302,6 +285,5 @@ def test_cold_path_filter_escapes_like_wildcards() -> None:
     assert "//Archive//" in values
     assert "/Archive2" in values
     assert "/Arc_hive%x" in values
-    # Underscore and percent in a configured root are escaped, not wildcards.
     assert "//Arc/_hive/%x//" in values
 

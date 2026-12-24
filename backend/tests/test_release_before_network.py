@@ -1,12 +1,3 @@
-"""T6.1: the four read -> EH network -> write sites must release the pooled DB
-connection after the last read and before the first network call.
-
-The fake session records transaction boundaries; the fake clients record the
-network call.  Every test asserts that ``rollback`` happens before the network
-event, and that ORM-ish rows are only read before the release (a real rollback
-expires loaded instances).
-"""
-
 from __future__ import annotations
 
 import logging
@@ -27,8 +18,6 @@ from galleryvault.services.tasks import TaskManager
 
 
 class _Session:
-    """Minimal async session double recording transaction boundaries."""
-
     def __init__(self, events: list[str]) -> None:
         self.events = events
         self.in_tx = True
@@ -52,8 +41,6 @@ class _Session:
 
 
 class _Row:
-    """Attribute access is recorded so we can prove values were copied early."""
-
     def __init__(self, events: list[str], **values: object) -> None:
         object.__setattr__(self, "_events", events)
         object.__setattr__(self, "_values", values)
@@ -149,7 +136,6 @@ async def test_fetch_plan_releases_before_gdata_network(
     assert plan["source"] == "network"
     assert plan["title"] == "Fetched"
     assert _first(events, "rollback") < _first(events, "network")
-    # ORM-ish values must have been copied before the release.
     for attr in ("read-title", "read-title_jpn", "read-category"):
         assert _first(events, attr) < _first(events, "rollback")
 
@@ -305,15 +291,6 @@ async def test_redownload_expunged_releases_before_prepare(
     assert _first(events, "rollback") < _first(events, "network")
 
 
-# ---------------------------------------------------------------------------
-# T6.1b: favorites / tag-sync call sites must not wrap ``refresh_gdata`` in an
-# explicit ``session.begin()``.  The fake session models SQLAlchemy's
-# ``_trans_context_manager`` attribute, so refresh_gdata takes the same
-# release path as with a real AsyncSession: on the baseline it sees the
-# caller's explicit transaction and keeps the connection (test fails).
-# ---------------------------------------------------------------------------
-
-
 class _FakeResult:
     def __init__(self, rows: list[object]) -> None:
         self._rows = rows
@@ -345,8 +322,6 @@ class _FakeBegin:
 
 
 class _TxSession:
-    """AsyncSession double that emulates explicit ``begin()`` bookkeeping."""
-
     def __init__(self, events: list[str], rows: list[object] | None = None) -> None:
         self.events = events
         self.in_tx = False
@@ -736,13 +711,6 @@ async def test_tag_category_refresh_releases_before_network(
 async def test_refresh_gdata_keeps_connection_for_live_orm_instances(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Documented retention: the one-shot repair script keeps its loaded rows.
-
-    ``scripts/repair_cold_archives.py`` calls refresh_gdata on a long-lived
-    session whose ORM instances are written to later in the same pass.  A
-    rollback would expire them, so refresh_gdata must skip the release there
-    (the script comments this reason at the call site).
-    """
     events: list[str] = []
     session = _TxSession(events)
     session.identity_map = {object(): object()}

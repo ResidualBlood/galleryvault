@@ -1,10 +1,3 @@
-"""Remote cover fetch throttling: negative cache, single-flight, cache headers.
-
-Motivation: during an EH anti-bot challenge every cover cache miss re-hit
-upstream, so one favorites heal round produced ~45 identical requests for the
-same gid. These tests pin the three guards that stop that burst.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +14,6 @@ THUMB = "https://ehgt.org/t/cover.jpg"
 
 
 class _FailingClient:
-    """EH client whose two cover paths always fail."""
-
     def __init__(self, exc: BaseException | None = None) -> None:
         self.exc = exc or EhChallengeError("challenge page")
         self.download_calls = 0
@@ -64,16 +55,9 @@ class _SucceedingClient:
 
 @pytest.fixture(autouse=True)
 def _fast_cover_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No real pacing interval; upstream call *counts* are what these tests pin."""
-    # ``raising=False`` keeps the failure mode behavioural: on a build without
-    # these knobs the tests must fail on their assertions, not at setup.
     monkeypatch.setattr(fw, "REMOTE_COVER_MIN_INTERVAL", 0.0, raising=False)
     monkeypatch.setattr(fw, "REMOTE_COVER_NEG_TTL_TRANSIENT", 30 * 60.0, raising=False)
     monkeypatch.setattr(fw, "REMOTE_COVER_NEG_TTL_MISSING", 6 * 3600.0, raising=False)
-    # Isolate from whatever database the surrounding process happens to own: a
-    # real session factory would let ``_fill_remote_cover`` look up a stored
-    # token for ``GID`` and take the download+fetch_gallery_cover path, turning
-    # the single-upstream-call assertions into flaky double calls.
     monkeypatch.setattr(fw, "_get_background_session_factory", lambda: None, raising=False)
 
 
@@ -97,7 +81,6 @@ async def test_repeated_misses_only_hit_upstream_once(
     ]
 
     assert results == [None] * 5
-    # One download attempt total; the negative cache absorbs the other four.
     assert client.upstream_calls == 1
     assert client.download_calls == 1
 
@@ -134,14 +117,12 @@ async def test_negative_cache_expires_then_retries_once(
     assert first is None
     assert client.upstream_calls == 1
 
-    # Still inside the transient (challenge) TTL: no upstream traffic.
     now["value"] += 29 * 60.0
     assert await fw.ensure_remote_cover(
         GID, None, cache_dir=tmp_path, cached_meta={"thumb": THUMB}
     ) is None
     assert client.upstream_calls == 1
 
-    # Past the 30 min TTL: exactly one retry, then the cache blocks again.
     now["value"] += 2 * 60.0
     assert await fw.ensure_remote_cover(
         GID, None, cache_dir=tmp_path, cached_meta={"thumb": THUMB}
@@ -164,9 +145,8 @@ async def test_missing_thumb_uses_long_negative_ttl(
     assert await fw.ensure_remote_cover(
         GID, "tok", cache_dir=tmp_path, cached_meta={"thumb": THUMB}
     ) is None
-    assert client.upstream_calls == 2  # download_image + fetch_gallery_cover
+    assert client.upstream_calls == 2
 
-    # A generic upstream failure is not a challenge: it waits 6h, not 30min.
     now["value"] += 31 * 60.0
     assert await fw.ensure_remote_cover(
         GID, "tok", cache_dir=tmp_path, cached_meta={"thumb": THUMB}
@@ -209,8 +189,6 @@ async def test_success_clears_previous_negative_entry(
     ) is None
     assert failing.upstream_calls == 1
 
-    # Even inside the TTL a successful fill must clear the entry, so the next
-    # call after a cache eviction can retry immediately.
     fw.clear_remote_cover_negative(GID)
     succeeding = _SucceedingClient()
     monkeypatch.setattr(app_state, "eh_client", succeeding)
@@ -250,8 +228,6 @@ async def test_cover_endpoint_cache_headers(
     hit = await galleries_router.get_thumbnail(7, 0)
     assert hit.headers["cache-control"] == "public, max-age=604800"
 
-    # Cover not filled yet -> the placeholder/local page response must only be
-    # cached briefly so the browser retries instead of spamming the endpoint.
     cover.unlink()
     monkeypatch.setattr(app_state, "eh_client", None)
     local_page = service.cache_path(7, 0)

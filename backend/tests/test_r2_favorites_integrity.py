@@ -1,12 +1,3 @@
-"""R2 batch-1: favorites/metadata integrity regressions.
-
-Covers review 02-eh-consistency:
-- P2-8  ``upsert_metadata`` must not overwrite cached metadata with ``None``
-- P2-1  a genuinely empty cloud folder is pruned, while a failed parse and a
-        truncated pagination leave local records alone
-- P3-9  empty favorite counts are cached briefly but never mean "confirmed 0"
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -27,10 +18,6 @@ from galleryvault.services.eh_client import (
 from galleryvault.services.favorites import FavoritesService
 from galleryvault.services.favorites import counts as fav_counts
 
-# --------------------------------------------------------------------------
-# P2-8 upsert_metadata keeps cached values when the new value is None
-# --------------------------------------------------------------------------
-
 
 class _RecordSession:
     def __init__(self) -> None:
@@ -50,23 +37,14 @@ async def test_upsert_metadata_coalesces_partial_payload_over_cached_values():
     assert len(session.statements) == 1
     sql = str(session.statements[0].compile(dialect=postgresql.dialect())).lower()
 
-    # SET keeps the stored value when the payload is NULL (only fills empty rows).
     assert "coalesce(excluded.title, gallery_metadata.title)" in sql
     assert "coalesce(excluded.posted_at, gallery_metadata.posted_at)" in sql
     assert "coalesce(excluded.file_size, gallery_metadata.file_size)" in sql
-    # Empty tag lists are "unknown", not "remove all tags".
     assert "jsonb_array_length(excluded.tags)" in sql
-    # The change-detection WHERE compares the coalesced value, so a payload that
-    # only repeats the stored values does not bump updated_at.
     assert (
         "gallery_metadata.title is distinct from coalesce(excluded.title, gallery_metadata.title)"
         in sql
     )
-
-
-# --------------------------------------------------------------------------
-# P2-1 / P3-9: parse failure vs confirmed zero
-# --------------------------------------------------------------------------
 
 
 def test_parse_favorite_counts_distinguishes_zero_from_parse_failure():
@@ -115,7 +93,6 @@ async def test_fetch_favorites_marks_empty_folder_confirmed():
 @pytest.mark.asyncio
 async def test_fetch_favorites_without_header_is_not_confirmed_empty():
     def handler(request: httpx.Request) -> httpx.Response:
-        # Valid favorites page whose gallery markup no longer parses.
         return httpx.Response(200, text="<html><body>favorites</body></html>")
 
     client = _client(handler)
@@ -173,7 +150,6 @@ async def test_empty_favorite_counts_cache_does_not_mean_zero(monkeypatch):
     monkeypatch.setattr(fav_counts, "_fav_counts_refresh_task", None)
 
     assert await favorites_worker.favorite_counts_cached(wait_on_cold=True) == {}
-    # Unknown is cached under the short TTL, and never stored as a zero mapping.
     assert fav_counts._fav_counts_cache["counts"] is None
     assert await favorites_worker.favorite_counts_cached(wait_on_cold=True) == {}
     assert calls["n"] == 1
@@ -196,11 +172,6 @@ async def test_failed_favorite_counts_refresh_is_cached_briefly(monkeypatch):
     assert await favorites_worker.favorite_counts_cached(wait_on_cold=True) == {}
     assert calls["n"] == 1
     assert fav_counts._fav_counts_cache["counts"] is None
-
-
-# --------------------------------------------------------------------------
-# P2-1 service: prune only when the cloud listing can be trusted
-# --------------------------------------------------------------------------
 
 
 class _FakeRepo:

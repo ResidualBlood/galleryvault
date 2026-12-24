@@ -1,5 +1,3 @@
-"""Shared parameter parsing helpers live in ``galleryvault.app.params``."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime

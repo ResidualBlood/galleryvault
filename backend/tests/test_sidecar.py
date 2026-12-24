@@ -58,7 +58,6 @@ def test_build_galleryvault_json_full_fields() -> None:
         site="exhentai",
     )
     assert raw.endswith(b"\n")
-    # ensure_ascii=False: Japanese characters are not escaped into \uXXXX
     assert "日本語タイトル".encode() in raw
 
     data = json.loads(raw.decode("utf-8"))
@@ -86,13 +85,12 @@ def test_build_galleryvault_json_full_fields() -> None:
 def test_build_galleryvault_json_defaults_and_normalization() -> None:
     raw = build_galleryvault_json(
         title="Only Title",
-        title_jpn="99999",  # pure digits -> ""
-        category="MANGA",  # upper case -> manga
-        quality=None,  # unknown quality -> null
+        title_jpn="99999",
+        category="MANGA",
+        quality=None,
     )
     data = json.loads(raw.decode("utf-8"))
 
-    # All 15 keys must exist, not omitted
     assert set(data.keys()) == EXPECTED_15_KEYS
     assert data["version"] == 1
     assert data["gid"] is None
@@ -112,7 +110,6 @@ def test_build_galleryvault_json_defaults_and_normalization() -> None:
 
 
 def test_build_galleryvault_json_p_tokens_dense_and_gaps() -> None:
-    # Dense tokens with empty strings for missing pages
     tokens = ["tok0", "", "tok2"]
     raw = build_galleryvault_json(title="Gaps", p_tokens=tokens)
     data = json.loads(raw.decode("utf-8"))
@@ -120,7 +117,6 @@ def test_build_galleryvault_json_p_tokens_dense_and_gaps() -> None:
 
 
 def test_parse_galleryvault_json_legacy_downloader() -> None:
-    """Legacy downloader sidecar: has quality/category/title/tags, lacks gid/token/p_tokens."""
     legacy_downloader = {
         "category": "Doujinshi",
         "title": "Legacy Downloader Gallery",
@@ -140,7 +136,6 @@ def test_parse_galleryvault_json_legacy_downloader() -> None:
 
 
 def test_parse_galleryvault_json_legacy_cold_archive() -> None:
-    """Legacy cold archive sidecar: has gid/token/p_tokens, lacks quality, category may be absent."""
     legacy_cold = {
         "gid": 123456,
         "token": "tokabc",
@@ -174,7 +169,6 @@ def test_parse_galleryvault_json_preserves_unknown_keys() -> None:
 
 
 def test_parse_galleryvault_json_tags_formats() -> None:
-    # String tags "ns:name" or "name"
     data = {
         "title": "Tags Format",
         "tags": ["artist:alice", "female:big breasts", "solo"],
@@ -213,7 +207,6 @@ def test_write_and_read_galleryvault_json_directory(tmp_path: Path) -> None:
 
     sidecar_path = target_dir / SIDECAR_FILENAME
     assert sidecar_path.is_file()
-    # Ensure no leftover temp files
     assert sorted(p.name for p in target_dir.iterdir()) == [SIDECAR_FILENAME]
 
     read_data = read_galleryvault_json(target_dir)
@@ -224,7 +217,6 @@ def test_write_and_read_galleryvault_json_directory(tmp_path: Path) -> None:
     assert read_data["quality"] == "resample"
     assert read_data["category"] == "non-h"
 
-    # Corrupted sidecar in directory returns None
     (target_dir / SIDECAR_FILENAME).write_text("invalid json content", encoding="utf-8")
     assert read_galleryvault_json(target_dir) is None
 
@@ -248,13 +240,11 @@ def test_read_galleryvault_json_zip(tmp_path: Path) -> None:
     assert data["token"] == "tok777"
     assert data["quality"] == "original"
 
-    # Zip without sidecar returns None
     empty_zip = tmp_path / "no_sidecar.cbz"
     with zipfile.ZipFile(empty_zip, "w") as zf:
         zf.writestr("0001.jpg", b"img")
     assert read_galleryvault_json(empty_zip) is None
 
-    # Corrupted zip returns None
     corrupt_zip = tmp_path / "corrupt.cbz"
     corrupt_zip.write_bytes(b"not a real zip")
     assert read_galleryvault_json(corrupt_zip) is None
@@ -274,7 +264,7 @@ def test_normalizers() -> None:
     assert normalize_quality(None) is None
 
     assert normalize_title_jpn("日本語") == "日本語"
-    assert normalize_title_jpn("1234567") == ""  # pure digits
+    assert normalize_title_jpn("1234567") == ""
     assert normalize_title_jpn("   ") == ""
     assert normalize_title_jpn(None) == ""
 

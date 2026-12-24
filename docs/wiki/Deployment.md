@@ -315,7 +315,7 @@ docker compose run --rm --entrypoint alembic backend downgrade <上表的修订�
 针对多端迁移历史遗留的超长文件名或 GID 叠加污染，可在离线或维护状态下使用内置的 Python 运维脚本进行修复：
 
 ### 1. 冷库与本地目录全量修复 (repair_cold_archives.py)
-- **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，分片批量回查云端官方 GData API 并更新 `.galleryvault.json` 索引文件。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_records` 的路径/键，避免重复记录失配。
+- **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，分片批量回查云端官方 GData API 并更新 `.galleryvault.json` 索引文件。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_groups` 里副本的路径/键，避免重复记录失配。
 - **参数说明**：
   - 默认只预览（等同 `--dry-run`），不改磁盘和数据库；加 `--execute` 才真正改名并更新数据库；
   - `--cold-root`：临时指定冷存储根目录，缺省用系统设置里的；

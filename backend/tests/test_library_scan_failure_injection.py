@@ -1,18 +1,3 @@
-"""Failure injection (library): an existing root that cannot be read.
-
-NFS/volume drop-out shape: the root still exists and ``stat`` succeeds, but
-traversing it raises ``OSError(EIO)``.  A scan must treat the root as
-unverified instead of "everything under it is gone":
-
-* ``LibraryService.incomplete_roots`` contains the root and
-  ``scan_incomplete`` is true;
-* ``run_scan`` skips expunge entirely, so no row under that root is expunged.
-
-The already-covered "root missing" (``test_scan_consistency_t5.py``) and
-"scan incomplete" (``test_s7_symlink_expunge.py``) cases are intentionally not
-duplicated here; this file pins the read-error variant only.
-"""
-
 from __future__ import annotations
 
 import errno
@@ -34,7 +19,6 @@ from galleryvault.services.tasks import TaskManager
 
 
 def _install_eio_walk(monkeypatch: pytest.MonkeyPatch, failing_root: Path) -> None:
-    """Make ``os.walk(failing_root)`` report ``EIO`` through ``onerror``."""
     real_walk = os.walk
 
     def failing_walk(top, topdown=True, onerror=None, followlinks=False):
@@ -43,7 +27,7 @@ def _install_eio_walk(monkeypatch: pytest.MonkeyPatch, failing_root: Path) -> No
                 if onerror is not None:
                     onerror(OSError(errno.EIO, "Input/output error", str(top)))
                 return
-                yield  # pragma: no cover - makes this a generator
+                yield  # pragma: no cover
 
             return _fail()
         return real_walk(top, topdown=topdown, onerror=onerror, followlinks=followlinks)
@@ -88,8 +72,6 @@ class _FakeSession:
 
 
 class _FakeRepo:
-    """Repo double that records every expunge attempt."""
-
     candidates: ClassVar[list[dict]] = []
     mark_calls: ClassVar[list[list[int]]] = []
     find_calls: ClassVar[int] = 0

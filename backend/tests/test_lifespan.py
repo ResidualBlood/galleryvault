@@ -1,5 +1,3 @@
-"""Tests for app/lifespan.py helper routines and worker lifecycle."""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +29,6 @@ async def test_warmup_database_pool_success() -> None:
 
 
 async def test_warmup_database_pool_none_or_failing() -> None:
-    # Should not raise when session_factory is None
     await warmup_database_pool(None)
 
     class FailingSession:
@@ -41,12 +38,10 @@ async def test_warmup_database_pool_none_or_failing() -> None:
         async def __aexit__(self, exc_type, exc_val, exc_tb):
             pass
 
-    # Should gracefully catch and log warning without raising
     await warmup_database_pool(lambda: FailingSession())
 
 
 async def test_cleanup_partial_downloads(tmp_path: Path) -> None:
-    # Setup test directory
     active_dir = tmp_path / ".gv-123"
     inactive_dir = tmp_path / ".gv-456"
     other_file = tmp_path / "normal_file.txt"
@@ -63,12 +58,10 @@ async def test_cleanup_partial_downloads(tmp_path: Path) -> None:
             pass
 
         async def execute(self, stmt):
-            # 123 is currently downloading
             return [(123,)]
 
     await cleanup_partial_downloads(tmp_path, lambda: MockSession())
 
-    # Active download directory and normal files should remain; inactive should be removed
     assert active_dir.exists()
     assert not inactive_dir.exists()
     assert other_file.exists()

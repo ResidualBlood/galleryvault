@@ -99,7 +99,6 @@ def test_opds_unauthenticated_returns_401_with_realm(opds_test_client: TestClien
 
 
 def test_opds_invalid_basic_auth_returns_401_with_realm(opds_test_client: TestClient) -> None:
-    # 错用户名
     resp_bad_user = opds_test_client.get(
         "/api/opds",
         headers={"authorization": _make_basic_auth("wrong-user", "opds-pass")},
@@ -107,7 +106,6 @@ def test_opds_invalid_basic_auth_returns_401_with_realm(opds_test_client: TestCl
     assert resp_bad_user.status_code == 401
     assert resp_bad_user.headers.get("www-authenticate") == 'Basic realm="GalleryVault OPDS"'
 
-    # 错密码
     resp_bad_pass = opds_test_client.get(
         "/api/opds",
         headers={"authorization": _make_basic_auth("galleryvault", "wrong-pass")},
@@ -115,7 +113,6 @@ def test_opds_invalid_basic_auth_returns_401_with_realm(opds_test_client: TestCl
     assert resp_bad_pass.status_code == 401
     assert resp_bad_pass.headers.get("www-authenticate") == 'Basic realm="GalleryVault OPDS"'
 
-    # 格式错：缺少冒号
     token_no_colon = base64.b64encode(b"invalidformat").decode()
     resp_no_colon = opds_test_client.get(
         "/api/opds",
@@ -124,7 +121,6 @@ def test_opds_invalid_basic_auth_returns_401_with_realm(opds_test_client: TestCl
     assert resp_no_colon.status_code == 401
     assert resp_no_colon.headers.get("www-authenticate") == 'Basic realm="GalleryVault OPDS"'
 
-    # 格式错：非 basic
     resp_bearer = opds_test_client.get(
         "/api/opds",
         headers={"authorization": "Bearer something"},
@@ -151,7 +147,6 @@ def test_opds_valid_basic_auth_returns_atom(
     monkeypatch.setattr(opds_mod, "get_session", fake_session)
     monkeypatch.setattr(opds_mod, "GalleryRepository", Repo)
 
-    # 带 query
     resp = opds_test_client.get(
         "/api/opds?page=1",
         headers={"authorization": _make_basic_auth("galleryvault", "opds-pass")},
@@ -198,7 +193,6 @@ class _ExportSession:
 def test_export_cbz_unauthenticated_returns_401_with_realm(
     opds_test_client: TestClient,
 ) -> None:
-    """OPDS acquisition links must offer HTTP Basic, not a bare 401."""
     resp = opds_test_client.get("/api/galleries/7/export.cbz")
     assert resp.status_code == 401
     assert resp.headers.get("www-authenticate") == 'Basic realm="GalleryVault OPDS"'

@@ -1,10 +1,3 @@
-"""Series rebuild keeps manual decisions (docs/specs/dedup-series.md §3.6, §6.2, §8.7).
-
-The rebuild tests run the real service against PostgreSQL in a throwaway
-database, so the shared test database is never rewritten.  They are skipped
-when no database is reachable; the container acceptance requires 0 skipped.
-"""
-
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
@@ -60,8 +53,6 @@ from galleryvault.services.series import (
     rebuild_series_groups,
 )
 
-# ---- clustering: versions (§3.6 rule 2) -------------------------------------
-
 
 def feat(local_id: int, title: str, tags=None) -> GalleryFeatures:
     return GalleryFeatures(
@@ -113,9 +104,6 @@ def test_versions_never_merge_two_series_nor_start_one() -> None:
     assert ids(clusters) == [[1, 2], [3, 4]]
 
 
-# ---- planning: decisions are inputs (§6.2) ----------------------------------
-
-
 def stored(series_id: int, members: dict[int, str], **kw) -> StoredSeries:
     return StoredSeries(
         id=series_id,
@@ -141,7 +129,6 @@ def cloud_feat(gid: int, title: str) -> GalleryFeatures:
 
 
 def test_a_manual_member_pins_only_itself() -> None:
-    # 12 was moved by hand from T into S; T's cluster must not follow it.
     clusters = clusters_of(
         harbor(10, 1),
         harbor(11, 2),
@@ -171,8 +158,6 @@ def test_a_removed_gid_stays_out_of_that_series_only() -> None:
 
 
 def test_a_series_emptied_by_hand_is_kept_so_the_removals_survive() -> None:
-    # Dropping the row would cascade the removal records and the next rebuild
-    # would put every removed member back.
     clusters = clusters_of(harbor(1, 1), harbor(2, 2))
     emptied = stored(7, {})
 
@@ -319,9 +304,6 @@ def test_a_removed_cloud_member_is_not_offered_again() -> None:
     assert [w.cloud for w in plan.writes] == [[]]
 
 
-# ---- the real rebuild on PostgreSQL ------------------------------------------
-
-
 @asynccontextmanager
 async def throwaway_database():
     url = make_url(get_settings().database_url)
@@ -363,7 +345,6 @@ def gallery(local: int, title: str) -> Gallery:
 
 
 async def add_galleries(factory, titles: dict[int, str]) -> dict[int, int]:
-    """Insert galleries; returns label -> gallery id."""
     async with factory() as session, session.begin():
         rows = {label: gallery(label, title) for label, title in titles.items()}
         session.add_all(rows.values())
@@ -388,7 +369,6 @@ async def add_series(
 
 
 async def snapshot(factory) -> dict[str, tuple]:
-    """name -> (series id, match key, {gallery id: source}, cloud gids)."""
     async with factory() as session:
         series = (await session.scalars(select(Series).order_by(Series.id))).all()
         items = (await session.scalars(select(SeriesItem))).all()
@@ -436,8 +416,6 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
                 9: "[Delta] Collected Favourites",
             },
         )
-        # The shipped rebuild never produced "source=manual" outside what the
-        # user added, in either kind of series.
         await add_series(
             factory,
             "[Alpha] Quiet Harbor",
@@ -451,8 +429,6 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
             {g[4]: "auto", g[5]: "auto"},
             name_manual=True,
         )
-        # Hand-made series holding galleries that would otherwise cluster, plus
-        # a cloud member.
         hand_made = await add_series(
             factory, "My Shelf", None, {g[6]: "manual", g[9]: "manual"}, name_manual=True
         )
@@ -469,7 +445,6 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
         async with factory() as session:
             excluded = (await session.scalars(select(SeriesExclusion.gallery_id))).all()
         assert excluded == [g[8]]
-        # Paper Lantern 2 has no partner left: 6 is hand-made, 8 is excluded.
         assert g[7] not in {gid for row in after.values() for gid in row[2]}
 
         await rebuild_series_groups(factory)
@@ -478,7 +453,6 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
 
 @pytest.mark.asyncio
 async def test_globally_excluded_galleries_never_come_back() -> None:
-    # Rows the old remove endpoint wrote; nothing writes new ones for removals.
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
@@ -516,7 +490,6 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
         async with factory() as session:
             assert (await session.scalars(select(SeriesExclusion))).all() == []
 
-        # Adding it back clears the removal record.
         await call(
             factory, add_series_items, series_id, SeriesItemsRequest(gallery_ids=[g[3]])
         )
@@ -663,7 +636,6 @@ async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
                 6: "[Alpha] Subset Of The First",
             },
         )
-        # An empty table is the normal state before the dedup worker has run.
         await rebuild_series_groups(factory)
         assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
 
@@ -671,7 +643,6 @@ async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
             session.add_all(
                 [
                     DuplicateLink(gid_a=1001, gid_b=1003, tier="version", kind="visual_dense"),
-                    # One-directional and unconfirmed relations bring nobody in.
                     DuplicateLink(
                         gid_a=1001, gid_b=1004, tier="version", kind="part_look", inside_gid=1004
                     ),
@@ -776,7 +747,6 @@ async def test_cloud_members_and_key_reuse() -> None:
                 )
                 for gid in (2, 3)
             )
-        # Another auto row already owns the key the reused row is about to take.
         await add_series(factory, "Stale", "s::alpha::quietharbor", {})
         reused = await add_series(factory, "Old", "s::alpha::oldkey", {})
         async with factory() as session, session.begin():
@@ -816,7 +786,6 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         )
         await favourite(factory, 2001, title="Amber Meadow")
-        # Two namesakes: without the shelf's claim on 2002 they would cluster.
         await favourite(factory, 2002, 2003, title="[Gamma] Paper Lantern")
         await rebuild_series_groups(factory)
         auto = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
@@ -826,7 +795,6 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
                 factory, add_series_cloud_items, series_id, SeriesCloudItemsRequest(gids=[gid])
             )
 
-        # The pair clustered before one of them was put on the shelf.
         stats = await rebuild_series_groups(factory)
         assert stats["kept_manual"] == 1
         assert await cloud_rows(factory) == {(auto, 2001, "manual"), (shelf, 2002, "manual")}
@@ -840,7 +808,6 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
             for m in item["galleries"]
         } == {(auto, 1001): "auto", (auto, 1002): "auto", (auto, 2001): "manual", (shelf, 2002): "manual"}
 
-        # Both get downloaded; the next rebuild turns them into local members.
         g |= await add_galleries(factory, {1001: "Downloaded One", 1002: "Downloaded Two"})
         await rebuild_series_groups(factory)
 
@@ -872,8 +839,6 @@ async def test_a_cloud_member_that_cannot_be_converted_is_left_alone() -> None:
 
         await rebuild_series_groups(factory)
 
-        # The gallery can sit in one series: the other keeps its cloud entry, and
-        # a row whose files are gone is not a local gallery to convert to.
         assert await cloud_rows(factory) == {(second, 2001, "manual"), (second, 2002, "manual")}
         assert (await snapshot(factory))["First"][2] == {g[1001]: "manual"}
 
@@ -892,7 +857,6 @@ async def test_deleting_one_series_leaves_its_namesakes_alone() -> None:
         listed = await call(factory, list_series_tombstones)
         assert listed[0]["member_gids"] == [3, 1001, 1002]
 
-        # Same key, none of the same works.
         async with factory() as session, session.begin():
             for gallery_id in g.values():
                 (await session.get(Gallery, gallery_id)).trashed = True
@@ -954,9 +918,6 @@ async def test_the_rebuild_writes_in_batches() -> None:
         assert created < 30 and len(statements) < 30
 
 
-# ---- galleries without a gid (§6.2) ------------------------------------------
-
-
 async def drop_gids(factory, *gallery_ids: int) -> None:
     async with factory() as session, session.begin():
         for gallery_id in gallery_ids:
@@ -1004,9 +965,6 @@ async def test_a_series_without_any_gid_leaves_no_tombstone() -> None:
         assert await call(factory, list_series_tombstones) == []
 
 
-# ---- adding back lifts cloud removals (§8.7) ----------------------------------
-
-
 @pytest.mark.asyncio
 async def test_adding_back_clears_the_cloud_removal() -> None:
     async with throwaway_database() as (_, factory):
@@ -1026,7 +984,6 @@ async def test_adding_back_clears_the_cloud_removal() -> None:
                 (series_id, 2002),
             }
 
-        # One is added back while still in the cloud, the other after download.
         await call(
             factory,
             add_series_cloud_items,
@@ -1045,9 +1002,6 @@ async def test_adding_back_clears_the_cloud_removal() -> None:
 
         async with factory() as session:
             assert await SeriesRepository(session).get_removals() == set()
-
-
-# ---- the table lock (§6.2: an edit is never overwritten) ----------------------
 
 
 @asynccontextmanager
@@ -1108,7 +1062,6 @@ async def test_slow_reads_block_nobody_and_later_edits_are_kept(monkeypatch) -> 
 
             async def load_then_edit(repo):
                 features = await load_features(repo)
-                # Everything read so far is out of date after these edits.
                 await call(
                     impatient,
                     add_series_items,
@@ -1263,7 +1216,6 @@ async def test_a_manual_member_does_not_join_two_series() -> None:
         assert sorted(sorted(row[2]) for row in state.values()) == sorted(
             sorted(g[n] for n in series) for series in ([1, 2], [3, 4], [5, 6, 7])
         )
-        # Nor does it name the series it was put in, or give it its key.
         assert state["[Gamma] Paper Lantern"][1] == "s::gamma::paperlantern"
 
 
@@ -1314,7 +1266,6 @@ async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
 
         await rebuild_series_groups(factory)
 
-        # The one still favourited stays with a series the user touched.
         expected = {(series_id, 2002, "auto")} if renamed else set()
         assert await cloud_rows(factory) == expected
 

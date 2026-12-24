@@ -1,8 +1,3 @@
-"""B1-E download core fixes (review 01 P2-2/6/7/8, P3-1..5/8..11; review 02 P3-5).
-
-Each test targets one item so a regression can be attributed directly.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,13 +42,7 @@ def _real_jpg() -> bytes:
     return buffer.getvalue()
 
 
-# Archive members are decoded before ingest, so they must be real images.
 ARCHIVE_JPG = _real_jpg()
-
-
-# --------------------------------------------------------------------------- #
-# Fakes
-# --------------------------------------------------------------------------- #
 
 
 class _PageClient:
@@ -149,19 +138,9 @@ class _ArchiveClient:
         return len(data)
 
 
-# --------------------------------------------------------------------------- #
-# P2-2: the dead auto-retry sweep is gone; manual retry is the recovery path
-# --------------------------------------------------------------------------- #
-
-
 def test_auto_retry_sweep_removed() -> None:
     assert not hasattr(dw, "download_retry_sweep_loop")
     assert "sweep_auto_retry" not in inspect.getsource(dw)
-
-
-# --------------------------------------------------------------------------- #
-# P2-6: worker engine is rebuilt for the current loop instead of downgrading
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
@@ -196,22 +175,12 @@ async def test_worker_engine_rebuilt_on_loop_mismatch(monkeypatch) -> None:
     assert disposed, "the loop-bound engine must be disposed when replaced"
 
 
-# --------------------------------------------------------------------------- #
-# P2-7: in-page attempts stay at 5; the constant is documented against AGENTS
-# --------------------------------------------------------------------------- #
-
-
 def test_page_attempt_constant_documents_doc_drift() -> None:
     assert _PAGE_ATTEMPTS == 5
-    source = inspect.getsource(dw)  # imported package must stay consistent
-    assert source  # smoke: download_worker still importable
+    source = inspect.getsource(dw)
+    assert source
     downloader_source = inspect.getsource(Downloader)
     assert "_PAGE_ATTEMPTS" in downloader_source
-
-
-# --------------------------------------------------------------------------- #
-# P2-8: a quality change discards the cached archive zip URL
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
@@ -233,11 +202,6 @@ async def test_archive_quality_change_discards_cached_zip_url(tmp_path: Path) ->
     assert client.urls == ["https://exhentai.org/dl/org.zip"]
     sidecar = json.loads((result.path / ".galleryvault.json").read_text(encoding="utf-8"))
     assert sidecar["quality"] == "original"
-
-
-# --------------------------------------------------------------------------- #
-# P3-2: BaseService calls TaskDispatcher with the right signatures
-# --------------------------------------------------------------------------- #
 
 
 class _RecordingTaskManager:
@@ -280,11 +244,6 @@ async def test_base_service_audit_scope_and_spawn_use_dispatcher_signature() -> 
     task = service.spawn_background_task("bg", background())
     assert task is not None
     await asyncio.wait_for(ran.wait(), timeout=2)
-
-
-# --------------------------------------------------------------------------- #
-# P3-3: started_at keeps the first start and the success attempt is numbered
-# --------------------------------------------------------------------------- #
 
 
 class _DownloadRow:
@@ -372,18 +331,12 @@ async def test_success_preserves_started_at_and_records_attempt(monkeypatch, tmp
 
     await download_attempt._run_download_inner(DownloadTask(999, "tok", "Test", id=1, max_retries=5))
 
-    # B2/T2.1: success is written by the ingest pump, not by the downloader.
     assert row.status == "downloading"
     assert row.ingest_status == "pending"
     assert row.ingest_payload["path"] == str(target)
     assert row.finished_at is None
     assert row.started_at == original_start, "started_at is the first start, not the retry"
     assert recorded[-1][:3] == (1, 3, "success"), "attempt should be retry_count + 1"
-
-
-# --------------------------------------------------------------------------- #
-# P3-5: runtime concurrency resize + stats survive a Downloader rebuild
-# --------------------------------------------------------------------------- #
 
 
 def test_concurrency_limiter_can_be_resized() -> None:
@@ -407,15 +360,9 @@ def test_speed_stats_are_shared_across_instances_and_loops(tmp_path: Path) -> No
     assert stats is not None
     assert stats["speed"] > 0
 
-    # A different loop must not break the shared stats lock (P3-10).
     asyncio.run(second._record_bytes(4242, 1024, 1))
     second._clear_stats(4242)
     assert 4242 not in _SPEED_STATS
-
-
-# --------------------------------------------------------------------------- #
-# P3-8: cancellation markers are bounded
-# --------------------------------------------------------------------------- #
 
 
 def test_cancel_markers_are_bounded() -> None:
@@ -430,11 +377,6 @@ def test_cancel_markers_are_bounded() -> None:
 
     manager.clear_cancelled(limit - 1)
     assert not manager.is_cancelled(limit - 1)
-
-
-# --------------------------------------------------------------------------- #
-# P3-11: a paused download parks page tasks on a shared gate, not per-page polls
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
@@ -458,11 +400,6 @@ async def test_paused_download_waits_then_resumes(tmp_path: Path, monkeypatch) -
         app_state.settings = Settings(global_paused=False)
 
 
-# --------------------------------------------------------------------------- #
-# Review 02 P3-5: resolve_page capability is inspected, not probed via TypeError
-# --------------------------------------------------------------------------- #
-
-
 def test_resolve_page_capability_detection() -> None:
     assert _accepts_skip_hath(_SkipHathClient()) is True
     assert _accepts_skip_hath(_LegacyResolveClient()) is False
@@ -474,6 +411,4 @@ async def test_genuine_type_error_is_not_retried_as_legacy_signature(tmp_path: P
     with pytest.raises(TypeError):
         await Downloader(client, tmp_path).execute(DownloadTask(1, "tok", "Title", id=7))
 
-    # One resolve per page per in-page attempt; the old TypeError probe would
-    # have doubled that (two pages x attempts x 2).
     assert client.resolve_calls == _PAGE_ATTEMPTS * 2

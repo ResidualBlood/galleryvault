@@ -1,5 +1,3 @@
-"""S1: page-less PDFs are rejected and counted as scan errors, not ingested."""
-
 from pathlib import Path
 
 import pytest

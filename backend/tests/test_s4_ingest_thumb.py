@@ -1,10 +1,3 @@
-"""S4 fixes: sidecar title_jpn provenance and thumbnail seeding without page rows.
-
-Covers batch-1 leftovers of review items 05/P2-11 (scanner directory-name guesses
-must not be persisted as ``title_jpn``) and 05/P2-9 (galleries whose
-``gallery_pages`` rows are missing must not be re-seeded hourly).
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,12 +29,9 @@ def _read_sidecar(path: Path) -> dict[str, Any]:
 
 
 def test_sidecar_does_not_persist_guessed_title_jpn(tmp_path: Path) -> None:
-    """A directory-name guess must not become an authoritative title_jpn."""
     gallery_dir = tmp_path / "12345-作者名"
     gallery_dir.mkdir()
 
-    # BareImageDirScanner falls back to the stripped directory name for both
-    # title and title_jpn; source_meta has no explicit title_jpn here.
     meta = _meta(
         gallery_dir,
         gid=12345,
@@ -54,13 +44,11 @@ def test_sidecar_does_not_persist_guessed_title_jpn(tmp_path: Path) -> None:
 
     data = _read_sidecar(gallery_dir)
     assert data["title_jpn"] == ""
-    # Non-title_jpn fields keep the previous behaviour.
     assert data["title"] == "作者名"
     assert data["gid"] == 12345
 
 
 def test_sidecar_keeps_explicit_title_jpn_from_existing_sidecar(tmp_path: Path) -> None:
-    """An explicit sidecar value wins and is never overwritten by a guess."""
     gallery_dir = tmp_path / "200-作者名"
     gallery_dir.mkdir()
     (gallery_dir / ".galleryvault.json").write_text(
@@ -75,7 +63,6 @@ def test_sidecar_keeps_explicit_title_jpn_from_existing_sidecar(tmp_path: Path) 
 
 
 def test_sidecar_writes_title_jpn_supplied_by_scanner_source_meta(tmp_path: Path) -> None:
-    """A scanner-provided (non-guess) title_jpn is still written."""
     gallery_dir = tmp_path / "300-Some Title"
     gallery_dir.mkdir()
 
@@ -125,7 +112,6 @@ async def test_galleries_with_page_rows_filters_missing_rows() -> None:
 
 @pytest.mark.asyncio
 async def test_seed_skips_galleries_without_page_rows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Galleries missing gallery_pages rows are not enqueued (no hourly spin)."""
     pairs = [(1, 2), (2, 3)]
     fake_session = _FakeSession(pairs=pairs, page_rows=[1])
     enqueued: list[list[int]] = []

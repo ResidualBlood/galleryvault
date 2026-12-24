@@ -309,7 +309,7 @@ Without the downgrade the older image fails to start on the unknown revision. Do
 To clean up legacy issues from multi-device migrations (such as overlong filenames or stacked GID contamination), built-in Python maintenance scripts can be executed directly inside the backend container or on the host:
 
 ### 1. Cold Archive & Local Directory Repair (repair_cold_archives.py)
-- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), queries upstream official GData APIs in chunks, and updates `.galleryvault.json` sidecar indexes. Successful renames also update the database `path_hash` and the affected `duplicate_records` paths/keys so duplicate tracking does not become stale.
+- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), queries upstream official GData APIs in chunks, and updates `.galleryvault.json` sidecar indexes. Successful renames also update the database `path_hash` and the copy paths/keys recorded in `duplicate_groups` so duplicate tracking does not become stale.
 - **Parameters**:
   - Preview only by default (same as `--dry-run`): neither disk nor database is touched. Pass `--execute` to rename files and update the database;
   - `--cold-root`: Override the cold storage root (defaults to the configured one);

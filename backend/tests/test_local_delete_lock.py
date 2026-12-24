@@ -1,8 +1,3 @@
-"""The global local-delete lock (docs/specs/dedup-series.md §13.4, assertion 24).
-
-Every file touched here is created by the test under ``tmp_path``.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -50,7 +45,6 @@ SHORT = 0.3
 
 @pytest.fixture
 def private_lock_key(monkeypatch) -> None:
-    # xdist workers share one database, and these tests count and kill lock holders.
     monkeypatch.setattr(deletion, "_LOCK_KEY", deletion._LOCK_KEY + os.getpid())
 
 
@@ -141,7 +135,6 @@ async def test_child_task_outliving_the_holder_takes_its_own_lock(admin) -> None
 
 
 async def test_holder_stays_outside_a_transaction(admin, monkeypatch) -> None:
-    # Holding for minutes must not trip the server's idle-in-transaction reaper.
     monkeypatch.setitem(deletion._LOCK_SERVER_SETTINGS, "idle_in_transaction_session_timeout", "100")
     async with local_delete_lock() as lock:
         await asyncio.sleep(0.5)
@@ -177,12 +170,7 @@ async def test_released_lock_does_not_claim_to_be_held(admin) -> None:
         await lock.ensure_held()
 
 
-# --- the entries of the §13.4 table -------------------------------------
-
-
 class World:
-    """Real rows in the test database pointing at files this test created."""
-
     def __init__(self, tmp_path: Path, factory) -> None:
         self.factory = factory
         self.root = tmp_path
@@ -281,7 +269,6 @@ def short_wait(monkeypatch):
 
 @contextlib.asynccontextmanager
 async def held_elsewhere():
-    """Another request owns the delete lock for the duration of the block."""
     held, release = asyncio.Event(), asyncio.Event()
 
     async def holder() -> None:
@@ -396,8 +383,6 @@ async def test_busy_is_answered_with_409_delete_busy(world, short_wait) -> None:
 
 
 class _Cloud:
-    """Stands in for the EH client manager; records what reaches the cloud."""
-
     def __init__(self, during=None) -> None:
         self.removed: list[int] = []
         self.during = during
@@ -439,7 +424,6 @@ async def test_busy_favorite_removal_never_reaches_the_cloud(world, short_wait) 
             with pytest.raises(LocalDeleteBusy):
                 await _remove_favorite(world, cloud, gallery.gid, **{flag: True})
         assert cloud.removed == []
-        # Removing from the cloud alone deletes nothing and needs no lock.
         await _remove_favorite(world, cloud, gallery.gid)
     assert cloud.removed == [gallery.gid]
     await _assert_untouched(world, gallery)

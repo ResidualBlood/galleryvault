@@ -1,18 +1,3 @@
-"""T2.6: dead favorites routes are gone; live entrypoints stay reachable.
-
-Removed in this task (INV-API-1, no caller):
-  POST /api/favorites/sync                (no-op alias)
-  POST /api/favorites/check               (alias, ``{favcat}/check`` kept)
-  POST /api/favorites/compute-sizes       (size sync still runs via download-missing)
-  GET  /api/favorites/metadata-status     (internal task state)
-  POST /api/favorites/fetch-categories    (alias, /sync-categories kept)
-  POST /api/favorites/categories          (GET kept: userscript + frontend)
-
-Kept: GET /api/favorites/categories, POST /api/favorites/{favcat}/check,
-POST /api/favorites/sync-categories, POST /api/favorites/check-all,
-GET /api/favorites/check-status, POST /api/favorites/download-missing.
-"""
-
 from __future__ import annotations
 
 from galleryvault.app.routers import favorites

@@ -1,11 +1,3 @@
-"""T10.1d: the repair script only maintains ``duplicate_groups``.
-
-The script used to dual-write the retired ``duplicate_records`` table (its
-"until T5.3" comment outlived the migration). These tests pin that a rename
-rewrites the converged group payloads, that no legacy table is scanned, and
-that the CLI summary keeps the legacy ``duplicate_records_updated`` key name.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -33,8 +25,6 @@ class _ScalarRows:
 
 
 class _GroupSession:
-    """Minimal async session answering the same-gid duplicate group scan."""
-
     def __init__(self, rows: list[Any]) -> None:
         self.rows = rows
         self.queries: list[str] = []
@@ -45,7 +35,7 @@ class _GroupSession:
 
 
 class _BoomSession:
-    async def scalars(self, _query: Any) -> _ScalarRows:  # pragma: no cover - guard
+    async def scalars(self, _query: Any) -> _ScalarRows:  # pragma: no cover
         raise AssertionError("preloaded rows must not trigger a table scan")
 
 
@@ -82,7 +72,6 @@ async def test_rename_rewrites_matching_group_payload() -> None:
         "path": new_path,
         "key": path_hash(Path(new_path)),
     }
-    # A copy that was not at ``old_path`` keeps its own path/key.
     assert matched.payload["copies"][1] == {"path": other_path, "key": "other-key"}
     assert untouched.payload is untouched_payload
     assert session.queries, "the same-gid groups must be scanned once"
@@ -125,8 +114,6 @@ async def test_session_without_scalars_is_a_noop() -> None:
 
 
 class _EmptySession:
-    """Session over an empty galleries table (no repairs needed)."""
-
     async def __aenter__(self) -> Self:
         return self
 
@@ -136,10 +123,10 @@ class _EmptySession:
     async def execute(self, _query: Any) -> _ScalarRows:
         return _ScalarRows([])
 
-    def add(self, _instance: Any) -> None:  # pragma: no cover - unused
+    def add(self, _instance: Any) -> None:  # pragma: no cover
         raise AssertionError("empty repair run must not add rows")
 
-    async def commit(self) -> None:  # pragma: no cover - unused
+    async def commit(self) -> None:  # pragma: no cover
         raise AssertionError("empty repair run must not commit")
 
 

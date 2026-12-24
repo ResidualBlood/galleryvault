@@ -1,5 +1,3 @@
-"""Tests for Unit of Work pattern (galleryvault.db.uow)."""
-
 import pytest
 
 from galleryvault.db.uow import UnitOfWork
@@ -37,7 +35,6 @@ async def test_uow_commit_on_success():
     async with uow:
         assert uow.session is fake_session
         assert fake_session.begun is True
-        # Access repositories
         assert uow.galleries is not None
         assert uow.downloads is not None
         assert uow.favorites is not None
@@ -105,14 +102,11 @@ async def test_resolve_session_wraps_generator_and_closes_safely():
         assert gen_exited is False
         return resolved
 
-    # Run in separate asyncio task to check task-level auto-close
     task = asyncio.create_task(run_in_task())
     wrapper = await task
     await asyncio.sleep(0.01)
-    # Generator must be automatically closed on task finish without pool leaks
     assert gen_exited is True
 
-    # Calling aclose() idempotently must be safe
     await wrapper.aclose()
 
     class MockDbSession(AsyncSession):

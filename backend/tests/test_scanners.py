@@ -126,7 +126,6 @@ def test_cbr_is_recognized_without_import_time_failure(tmp_path: Path) -> None:
 
 
 def test_candidates_pruning_does_not_descend_into_gallery_subdirs(tmp_path: Path) -> None:
-    """Candidates should yield gallery directories and archives without listing images."""
     gallery_dir = tmp_path / "123-My Gallery"
     gallery_dir.mkdir()
     (gallery_dir / "00000001.jpg").write_bytes(b"image 1")
@@ -147,12 +146,10 @@ def test_candidates_pruning_does_not_descend_into_gallery_subdirs(tmp_path: Path
     assert gallery_dir in candidate_paths
     assert nested_sub in candidate_paths
     assert archive_file in candidate_paths
-    # Images inside galleries must NOT be returned as candidates
     assert not any(p.suffix == ".jpg" for p in candidate_paths)
 
 
 def test_cold_directory_without_ehviewer_is_scanned_and_readable(tmp_path: Path) -> None:
-    """Cold storage directory without .ehviewer: scanned via .galleryvault.json + 0001.ext."""
     cold_dir = tmp_path / "12345"
     cold_dir.mkdir()
     (cold_dir / "0001.jpg").write_bytes(b"page 1 bytes")
@@ -189,7 +186,6 @@ def test_cold_directory_without_ehviewer_is_scanned_and_readable(tmp_path: Path)
         {"namespace": "female", "name": "big breasts"},
     ]
 
-    # Verify flip-page / open_page works
     stream = scanner.open_page(meta, meta.pages[0])
     try:
         content = stream.read()
@@ -199,7 +195,6 @@ def test_cold_directory_without_ehviewer_is_scanned_and_readable(tmp_path: Path)
 
 
 def test_bare_image_dir_scanner_title_jpn_handling(tmp_path: Path) -> None:
-    # 1. gid-日文 directory retains japanese title
     jpn_dir = tmp_path / "12345-日本語タイトル"
     jpn_dir.mkdir()
     (jpn_dir / "0001.jpg").write_bytes(b"p1")
@@ -209,7 +204,6 @@ def test_bare_image_dir_scanner_title_jpn_handling(tmp_path: Path) -> None:
     assert meta.gid == 12345
     assert meta.title_jpn == "日本語タイトル"
 
-    # 2. Pure digit rest or pure digit title_jpn in json is dropped
     digit_dir = tmp_path / "67890"
     digit_dir.mkdir()
     (digit_dir / "0001.jpg").write_bytes(b"p1")
@@ -224,8 +218,6 @@ def test_bare_image_dir_scanner_title_jpn_handling(tmp_path: Path) -> None:
 
 
 def test_cbz_scanner_reads_galleryvault_json_with_filename_gid_priority(tmp_path: Path) -> None:
-    """CbzZipScanner reads .galleryvault.json to supplement gid/token/tags; filename gid has priority."""
-    # Case 1: Filename has gid=99999, but .galleryvault.json has gid=888 -> filename gid (99999) wins
     cbz_with_gid = tmp_path / "99999-my_safe_title.cbz"
     gv_payload = {
         "gid": 888,
@@ -241,13 +233,12 @@ def test_cbz_scanner_reads_galleryvault_json_with_filename_gid_priority(tmp_path
     scanner = registry.for_path(cbz_with_gid)
     assert isinstance(scanner, CbzZipScanner)
     meta = scanner.scan(cbz_with_gid)
-    assert meta.gid == 99999  # Filename gid has priority
+    assert meta.gid == 99999
     assert meta.token == "tok999"
     assert meta.tags == [{"namespace": "artist", "name": "ArtistA"}]
     assert meta.title == "Zip Title"
     assert meta.category == "doujinshi"
 
-    # Case 2: Filename has NO gid (e.g. hash-title for ungid archive) -> gid supplemented from json
     cbz_ungid = tmp_path / "abcdef0123456789-ungid_title.cbz"
     gv_payload_2 = {
         "gid": 77777,
@@ -259,12 +250,11 @@ def test_cbz_scanner_reads_galleryvault_json_with_filename_gid_priority(tmp_path
         z.writestr(".galleryvault.json", json.dumps(gv_payload_2))
 
     meta2 = scanner.scan(cbz_ungid)
-    assert meta2.gid == 77777  # Supplemented from .galleryvault.json
+    assert meta2.gid == 77777
     assert meta2.token == "tok777"
     assert meta2.tags == [{"namespace": "misc", "name": "tag1"}]
     assert meta2.category == "misc"
 
-    # Test open_page on CBZ
     stream = scanner.open_page(meta2, meta2.pages[0])
     try:
         assert stream.read() == b"ungid first page"
@@ -273,7 +263,6 @@ def test_cbz_scanner_reads_galleryvault_json_with_filename_gid_priority(tmp_path
 
 
 def test_cbz_scanner_short_volume_prefix_not_extracted_as_gid(tmp_path: Path) -> None:
-    """Archives with short volume prefixes (e.g. 01-Chapter 1.cbz) keep gid as None and preserve title."""
     cbz_file = tmp_path / "01-Chapter 1.cbz"
     with zipfile.ZipFile(cbz_file, "w") as z:
         z.writestr("0001.jpg", b"chapter page 1")
@@ -286,17 +275,14 @@ def test_cbz_scanner_short_volume_prefix_not_extracted_as_gid(tmp_path: Path) ->
 
 
 def test_library_candidates_includes_cold_directory_and_cbz(tmp_path: Path) -> None:
-    """Library candidates traversal picks up both cold directory without .ehviewer and cold cbz."""
     cold_root = tmp_path / "cold"
     cold_root.mkdir()
 
-    # Partitioned cold dir: {cold}/dir/ab/cd/12345/
     cold_dir = cold_root / "dir" / "ab" / "cd" / "12345"
     cold_dir.mkdir(parents=True)
     (cold_dir / "0001.jpg").write_bytes(b"p1")
     (cold_dir / ".galleryvault.json").write_text(json.dumps({"gid": 12345, "token": "t1"}))
 
-    # Partitioned cold cbz: {cold}/cbz/ef/01/67890-title.cbz
     cold_cbz_parent = cold_root / "cbz" / "ef" / "01"
     cold_cbz_parent.mkdir(parents=True)
     cold_cbz = cold_cbz_parent / "67890-title.cbz"
@@ -309,15 +295,12 @@ def test_library_candidates_includes_cold_directory_and_cbz(tmp_path: Path) -> N
 
     assert cold_dir in candidates
     assert cold_cbz in candidates
-    # Internal page images must not be yielded as separate candidates
     assert not any(p.suffix == ".jpg" for p in candidates)
 
 
 def test_library_scan_batches_preserves_cold_gallery_metadata_and_pages(tmp_path: Path) -> None:
-    """End-to-end: scan_batches picks up cold dir and cbz, preserving gid/token/tags and flippable pages."""
     cold_root = tmp_path / "cold"
 
-    # Cold dir gallery
     cold_dir = cold_root / "dir" / "ab" / "cd" / "55555"
     cold_dir.mkdir(parents=True)
     (cold_dir / "0001.jpg").write_bytes(b"cold dir page 1")
@@ -332,7 +315,6 @@ def test_library_scan_batches_preserves_cold_gallery_metadata_and_pages(tmp_path
         encoding="utf-8",
     )
 
-    # Cold cbz gallery
     cold_cbz_parent = cold_root / "cbz" / "12" / "34"
     cold_cbz_parent.mkdir(parents=True)
     cold_cbz = cold_cbz_parent / "66666-CbzTitle.cbz"
@@ -362,7 +344,6 @@ def test_library_scan_batches_preserves_cold_gallery_metadata_and_pages(tmp_path
     assert dir_g.title == "Dir Title"
     assert len(dir_g.pages) == 2
 
-    # Verify flip-page for dir gallery
     scanner_dir = registry.for_path(dir_g.path)
     assert scanner_dir is not None
     with scanner_dir.open_page(dir_g, dir_g.pages[0]) as stream:
@@ -374,7 +355,6 @@ def test_library_scan_batches_preserves_cold_gallery_metadata_and_pages(tmp_path
     assert cbz_g.title == "Cbz Title"
     assert len(cbz_g.pages) == 1
 
-    # Verify flip-page for cbz gallery
     scanner_cbz = registry.for_path(cbz_g.path)
     assert scanner_cbz is not None
     with scanner_cbz.open_page(cbz_g, cbz_g.pages[0]) as stream:
@@ -390,15 +370,12 @@ def test_cbz_scanner_open_page_consecutive_reads(tmp_path: Path) -> None:
     scanner = CbzZipScanner()
     meta = scanner.scan(cbz_file)
 
-    # First open_page call
     with scanner.open_page(meta, meta.pages[0]) as s1:
         assert s1.read() == b"page-1-bytes"
 
-    # Second open_page call on same CBZ
     with scanner.open_page(meta, meta.pages[1]) as s2:
         assert s2.read() == b"page-2-bytes"
 
-    # Third open_page call on first page again (reusing cached ZipFile)
     with scanner.open_page(meta, meta.pages[0]) as s3:
         assert s3.read() == b"page-1-bytes"
 
@@ -417,7 +394,6 @@ def test_strip_gid_prefix() -> None:
 
 
 def test_scanners_strip_gid_prefix_on_fallback(tmp_path: Path) -> None:
-    # 1. EhviewerDirScanner with directory name 12345-CleanTitle
     eh_dir = tmp_path / "12345-CleanTitle"
     eh_dir.mkdir()
     (eh_dir / ".ehviewer").write_text("VERSION1\n0\n12345\ntoken\n1\n1\n1\n1\n0 pt\n")
@@ -425,14 +401,12 @@ def test_scanners_strip_gid_prefix_on_fallback(tmp_path: Path) -> None:
     eh_meta = EhviewerDirScanner().scan(eh_dir)
     assert eh_meta.title == "CleanTitle"
 
-    # 2. BareImageDirScanner with double GID in directory name
     bare_dir = tmp_path / "12345-12345-BareTitle"
     bare_dir.mkdir()
     (bare_dir / "0001.jpg").write_bytes(b"page")
     bare_meta = BareImageDirScanner().scan(bare_dir)
     assert bare_meta.title == "BareTitle"
 
-    # 3. CbzZipScanner with GID prefix in filename
     cbz_path = tmp_path / "12345-ArchiveTitle.cbz"
     with zipfile.ZipFile(cbz_path, "w") as z:
         z.writestr("0001.jpg", b"page")
@@ -526,28 +500,23 @@ def test_delete_local_copy_in_archive_root_allowed(monkeypatch: pytest.MonkeyPat
 def test_infer_category_metadata_and_parent_fallback(tmp_path: Path) -> None:
     from galleryvault.scanners.base import infer_category
 
-    # 1. Metadata has valid category -> normalized
     cat_dir = tmp_path / "somedir" / "123-title"
     assert infer_category(cat_dir, {"category": "Doujinshi"}) == "doujinshi"
     assert infer_category(cat_dir, {"category": "MANGA"}) == "manga"
 
-    # 2. Metadata has misc/other -> falls back to parent directory if valid
     manga_dir = tmp_path / "Manga" / "123-title"
     assert infer_category(manga_dir, {"category": "misc"}) == "manga"
     assert infer_category(manga_dir, {"category": "other"}) == "manga"
 
-    # 3. No category in metadata -> infers from parent directory
     cg_dir = tmp_path / "Artist CG" / "456-title"
     assert infer_category(cg_dir, {}) == "artistcg"
     assert infer_category(cg_dir, None) == "artistcg"
 
-    # 4. Neither metadata nor parents contain valid category -> fallback to misc
     unknown_dir = tmp_path / "UnknownParent" / "Subdir" / "789-title"
     assert infer_category(unknown_dir, {}) == "misc"
 
 
 def test_cbz_scanner_sidecar_title_overrides_comicinfo_title(tmp_path: Path) -> None:
-    """Sidecar title must override ComicInfo Title (fixing priority inversion)."""
     cbz_path = tmp_path / "456-archive.cbz"
     gv_payload = {
         "version": 1,
@@ -568,13 +537,11 @@ def test_cbz_scanner_sidecar_title_overrides_comicinfo_title(tmp_path: Path) -> 
 
 
 def test_directory_ingest_sync_sidecar_backfills_incomplete_and_skips_complete(tmp_path: Path) -> None:
-    """GalleryIngestService._sync_directory_sidecars backfills incomplete sidecars and skips complete v1."""
     import time
 
     from galleryvault.scanners.base import GalleryMeta, PageInfo
     from galleryvault.services.ingest import GalleryIngestService
 
-    # 1. Directory missing sidecar -> backfills complete v1 sidecar
     gallery_dir = tmp_path / "100-BackfillDir"
     gallery_dir.mkdir()
     (gallery_dir / "0001.jpg").write_bytes(b"page1")
@@ -604,13 +571,11 @@ def test_directory_ingest_sync_sidecar_backfills_incomplete_and_skips_complete(t
     assert data["quality"] == "resample"
     assert data["category"] == "doujinshi"
 
-    # 2. Already complete v1 sidecar -> skip write (mtime remains unchanged)
     initial_mtime = sidecar_path.stat().st_mtime_ns
     time.sleep(0.05)
     svc._sync_directory_sidecars([meta])
     assert sidecar_path.stat().st_mtime_ns == initial_mtime
 
-    # 3. Incomplete legacy sidecar (missing version / quality / category) -> backfilled
     incomplete_dir = tmp_path / "200-IncompleteDir"
     incomplete_dir.mkdir()
     (incomplete_dir / "0001.jpg").write_bytes(b"page1")
@@ -636,7 +601,6 @@ def test_directory_ingest_sync_sidecar_backfills_incomplete_and_skips_complete(t
     assert updated_data["quality"] == "original"
     assert updated_data["token"] == "tok200"
 
-    # 4. CBZ archives are strictly never modified by _sync_directory_sidecars
     archive_cbz = tmp_path / "300-archive.cbz"
     with zipfile.ZipFile(archive_cbz, "w") as z:
         z.writestr("0001.jpg", b"data")

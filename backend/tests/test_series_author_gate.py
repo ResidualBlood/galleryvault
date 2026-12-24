@@ -1,5 +1,3 @@
-"""Series author gate (docs/specs/dedup-series.md §3.6 rule 1, assertion 9)."""
-
 import random
 from itertools import combinations, permutations
 
@@ -41,7 +39,6 @@ def test_gallery_authors_is_artist_tags_plus_parsed_title() -> None:
 def test_different_authors_are_not_joined_by_same_title_and_parody() -> None:
     a = feat(1, "[Alpha] Quiet Harbor 1", PARODY)
     b = feat(2, "[Beta] Quiet Harbor 2", PARODY)
-    # The score alone connects them (exact core + parody); only the gate stops it.
     assert calculate_series_score(a, b)[1] is True
 
     clusters, blocked = cluster_series([a, b])
@@ -113,8 +110,6 @@ def test_clusters_do_not_depend_on_input_order() -> None:
 
 
 def test_a_japanese_and_a_romanised_name_count_as_different_authors() -> None:
-    """Kept deliberately: nothing tells whether the two are one person, and
-    letting such pairs join only added different authors to series."""
     a = feat(1, "[Alpha] Quiet Harbor 1", PARODY)
     b = feat(2, "[アルファ] Quiet Harbor 2", PARODY)
     assert calculate_series_score(a, b)[1] is True
@@ -131,7 +126,6 @@ def test_a_gallery_without_authors_does_not_bridge_two_authors() -> None:
 
     clusters, blocked = cluster_series(feats)
 
-    # Equal evidence on both sides: the first gallery by id wins.
     assert ids(clusters) == [[1, 2]]
     assert blocked == 2
 
@@ -157,8 +151,6 @@ def test_a_collaboration_does_not_join_its_two_authors() -> None:
 
 
 def test_each_gallery_without_authors_follows_its_own_best_evidence() -> None:
-    """The two without authors match each other best, but each has a stronger
-    case for one author than the other has."""
     series_tag = ("other", "multi-work series")
     feats = [
         feat(1, "[Alpha] Quiet Harbor 1", CIRCLE),
@@ -203,7 +195,6 @@ def test_no_series_mixes_different_authors_whatever_the_input_order() -> None:
         shuffled = rng.sample(books, len(books))
         again = cluster_series(shuffled)
         assert (ids(again[0]), again[1]) == (ids(clusters), blocked)
-        # Still so with a book fewer.
         fewer = shuffled[1:]
         assert ids(cluster_series(fewer)[0]) == ids(cluster_series(fewer[::-1])[0])
 

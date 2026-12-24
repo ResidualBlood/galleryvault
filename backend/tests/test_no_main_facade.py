@@ -1,5 +1,3 @@
-"""Guard test: Ensure production code and tests do not depend on app.main facade."""
-
 from __future__ import annotations
 
 import ast
@@ -52,13 +50,11 @@ def _check_tests_for_main_monkeypatch(file_path: Path) -> list[str]:
         return violations
 
     for node in ast.walk(tree):
-        # Check monkeypatch.setattr(main, ...)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setattr":
             if node.args and isinstance(node.args[0], ast.Name) and node.args[0].id == "main":
                 violations.append(f"{file_path}:{node.lineno}: monkeypatch.setattr(main, ...)")
             elif node.args and isinstance(node.args[0], ast.Attribute) and isinstance(node.args[0].value, ast.Name) and node.args[0].value.id == "main":
                 violations.append(f"{file_path}:{node.lineno}: monkeypatch.setattr(main.X, ...)")
-        # Check from galleryvault.app import main
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if module in ("galleryvault.app",) and any(a.name == "main" for a in node.names):
@@ -67,7 +63,6 @@ def _check_tests_for_main_monkeypatch(file_path: Path) -> list[str]:
 
 
 def test_production_code_has_no_main_facade_references():
-    """Verify that galleryvault/ codebase (excluding app/main.py) does not import or inspect main."""
     all_violations: list[str] = []
     for root, _, files in os.walk(PACKAGE_ROOT):
         for f in files:
@@ -83,7 +78,6 @@ def test_production_code_has_no_main_facade_references():
 
 
 def test_tests_have_no_main_monkeypatch_or_facade_imports():
-    """Verify that tests/ codebase does not monkeypatch main or import main facade."""
     all_violations: list[str] = []
     for root, _, files in os.walk(TESTS_ROOT):
         for f in files:

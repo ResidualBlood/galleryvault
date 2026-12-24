@@ -173,7 +173,7 @@ found under more than one scan root: `keep_first` (default, the already-stored
 copy wins), `prefer_more_pages`, `prefer_newer`, `prefer_larger`,
 `prefer_smaller`, or `manual` (never auto-resolve — everything is reported for
 manual cleanup on the *Duplicate copies* page). All duplicates are recorded in
-`duplicate_records` regardless of policy.
+`duplicate_groups` (`kind = 'same_gid'`) regardless of policy.
 
 `archive_roots` specifies multiple cold storage directories (multi-line string in Settings UI).
 When cold archiving is triggered, the archiver queries remaining free disk space across all

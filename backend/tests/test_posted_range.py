@@ -1,5 +1,3 @@
-"""T1.4: date-only ``posted_to`` filters include the whole end day (UTC)."""
-
 from datetime import UTC, datetime
 
 import pytest
@@ -19,8 +17,6 @@ class _Rows:
 
 
 class _FakeSession:
-    """Fake async session that records compiled PostgreSQL SQL."""
-
     def __init__(self, total=0, rows=None):
         self.total = total
         self.rows = rows or []

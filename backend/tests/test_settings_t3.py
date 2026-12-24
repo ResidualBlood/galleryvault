@@ -1,5 +1,3 @@
-"""T3 regressions: settings save must fail closed and only then apply runtime state."""
-
 from __future__ import annotations
 
 import pytest
@@ -93,7 +91,6 @@ def test_settings_read_failure_is_5xx_and_writes_nothing(
     assert response.status_code >= 500
     assert "connection reset" not in response.text
     assert repo.saved is None
-    # Runtime settings must not be mutated when persistence was impossible.
     assert app_state.settings.model_dump() == before
 
 
@@ -115,7 +112,6 @@ def test_settings_save_failure_does_not_apply_runtime(
 def test_settings_save_keeps_keys_missing_from_request(
     settings_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A partial POST must not wipe unrelated persisted keys."""
     from galleryvault.app.routers import settings as settings_router
 
     stored = {
@@ -139,11 +135,6 @@ def test_settings_save_keeps_keys_missing_from_request(
 def test_settings_save_keeps_plaintext_cookies_in_runtime(
     settings_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Saving cookies encrypts the DB copy only; runtime must keep plaintext.
-
-    Regression: the ciphertext was fed to ``update_runtime_settings`` which
-    could not parse it, so the rebuilt EhClient ran without any cookie.
-    """
     from galleryvault import secrets
     from galleryvault.app.routers import settings as settings_router
 
