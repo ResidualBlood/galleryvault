@@ -32,6 +32,7 @@ from galleryvault.db.models import (
     TaskRun,
 )
 from galleryvault.db.repositories.favorites import FavoritesRepository
+from galleryvault.services.dedup import copies as dedup_copies
 from galleryvault.services.dedup.worker import worker_state
 from galleryvault.services.deletion import (
     DeleteLock,
@@ -1023,6 +1024,141 @@ async def test_resolve_stops_deleting_when_the_lock_is_lost(
 
     assert body["failed_paths"] == [str(other)]
     assert other.exists() and copies["forgotten"] == []
+
+
+def _after_review(monkeypatch, action) -> None:
+    async def scan_then_act(path):
+        action()
+        return path
+
+    monkeypatch.setattr(duplicates, "_scan_copy", scan_then_act)
+
+
+async def test_resolve_keeps_a_copy_that_changed_after_it_was_compared(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    other = _folder(tmp_path / "other", "a", "b")
+    copies["paths"] += [keep, other]
+    _after_review(monkeypatch, lambda: (other / "099.jpg").write_bytes(b"never compared"))
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(other)]
+    assert (other / "099.jpg").exists() and (other / "000.jpg").exists()
+    assert copies["forgotten"] == []
+
+
+async def test_resolve_deletes_nothing_once_the_keeper_changed(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    other = _cbz(tmp_path / "other.cbz", "a", "b")
+    copies["paths"] += [keep, other]
+    _after_review(monkeypatch, lambda: _cbz(keep, "z"))
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(other)]
+    assert other.exists()
+
+
+async def test_resolve_compares_the_keeper_again_before_every_copy(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    first = _cbz(tmp_path / "first.cbz", "a")
+    second = _cbz(tmp_path / "second.cbz", "a")
+    copies["paths"] += [keep, first, second]
+    real = duplicates._delete_path
+
+    def delete_then_lose_the_keeper(path):
+        real(path)
+        keep.unlink()
+
+    monkeypatch.setattr(duplicates, "_delete_path", delete_then_lose_the_keeper)
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(second)]
+    assert not first.exists() and second.exists()
+
+
+async def test_resolve_keeps_a_copy_that_changed_while_another_was_read(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    second = _folder(tmp_path / "second", "a")
+    third = _cbz(tmp_path / "third.cbz", "b")
+    copies["paths"] += [keep, second, third]
+    real = dedup_copies.read_copy
+
+    def read_and_grow(path, storage_type, *, keeper):
+        if path == third:
+            (second / "099.jpg").write_bytes(b"never compared")
+        return real(path, storage_type, keeper=keeper)
+
+    monkeypatch.setattr(dedup_copies, "read_copy", read_and_grow)
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(second)]
+    assert (second / "099.jpg").exists() and not third.exists()
+
+
+async def test_resolve_keeps_a_copy_that_appeared_after_the_comparison(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    late = tmp_path / "late.cbz"
+    copies["paths"] += [keep, late]
+    _after_review(monkeypatch, lambda: _cbz(late, "only here"))
+
+    body = await api.post(RESOLVE, _request(keep, confirm_not_contained=True))
+
+    assert body["failed_paths"] == [str(late)]
+    assert late.exists()
+
+
+async def test_resolve_keeps_a_copy_whose_state_could_not_be_recorded(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+    real = dedup_copies._stamp
+
+    def unreadable(path):
+        if path == other:
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(dedup_copies, "_stamp", unreadable)
+
+    body = await api.post(RESOLVE, _request(keep, confirm_not_contained=True))
+
+    assert body["failed_paths"] == [str(other)]
+    assert other.exists()
+
+
+async def test_resolve_is_not_stopped_by_the_sidecar_ingest_writes_into_the_keeper(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _folder(tmp_path / "keep", "a", "b")
+    (keep / ".galleryvault.json").write_bytes(b"{}")
+    other = _cbz(tmp_path / "other.cbz", "a")
+    copies["paths"] += [keep, other]
+
+    def rewrite_sidecar() -> None:
+        (keep / "new").write_bytes(b"{\"version\": 1}")
+        (keep / "new").replace(keep / ".galleryvault.json")
+
+    _after_review(monkeypatch, rewrite_sidecar)
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == []
+    assert not other.exists()
 
 
 # -- engine status and check (spec §8.2) ----------------------------------------

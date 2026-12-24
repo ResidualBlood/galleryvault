@@ -24,7 +24,14 @@ from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repository import GalleryRepository
 from ...db.session import safe_transaction
 from ...scanners import registry
-from ...services.dedup.copies import review_copies, shares_files, unsupported
+from ...services.dedup.copies import (
+    Stamp,
+    files_intact,
+    review_copies,
+    shares_files,
+    stamp_or_none,
+    unsupported,
+)
 from ...services.dedup.links import mark_all_stale
 from ...services.dedup.status import engine_status
 from ...services.dedup.verify import start_verify
@@ -271,24 +278,48 @@ async def _require_contained(
         )
 
 
+def _stamps(paths: list[Path]) -> dict[Path, Stamp | None]:
+    return {path: stamp_or_none(path) for path in paths}
+
+
+def _delete_if_unchanged(
+    target: Path, path: Path, kept: Path, seen: dict[Path, Stamp | None]
+) -> bool:
+    if not files_intact(kept, seen[kept]):
+        return False
+    if seen[path] is None or stamp_or_none(path) != seen[path]:
+        return False
+    _delete_path(target)
+    return True
+
+
 async def _delete_copies(
-    chosen: Path, copies: list[dict[str, Any]], lock: DeleteLock
+    chosen: Path,
+    kept: Path,
+    doomed: list[dict[str, Any]],
+    seen: dict[Path, Stamp | None],
+    lock: DeleteLock,
 ) -> list[str]:
-    """Delete every other copy inside the roots; returns those that are still there."""
     failed_paths: list[str] = []
-    for copy in copies:
-        target = Path(str(copy.get("path"))).resolve()
+    for copy in doomed:
+        path = Path(str(copy.get("path")))
+        target = path.resolve()
         if target == chosen or not _in_roots(target):
             continue
         try:
             await lock.ensure_held()
-            await run_in_threadpool(_delete_path, target)
+            if await run_in_threadpool(_delete_if_unchanged, target, path, kept, seen):
+                continue
+            logger.warning(
+                "duplicate copy kept: files changed since they were compared",
+                extra={"path": str(target)},
+            )
         except (OSError, LocalDeleteLockLost) as exc:
             logger.warning(
                 "duplicate copy deletion failed",
                 extra={"path": str(target), "error": str(exc) or type(exc).__name__},
             )
-            failed_paths.append(str(target))
+        failed_paths.append(str(target))
     return failed_paths
 
 
@@ -312,6 +343,10 @@ async def _resolve_copy(
 
     if lock is not None:
         keep, doomed = _split_copies(copies, picked, chosen)
+        kept = Path(str(keep["path"]))
+        seen = await run_in_threadpool(
+            _stamps, [kept, *(Path(str(copy["path"])) for copy in doomed)]
+        )
         await _require_separate(keep, doomed)
         if content_engine():
             # The review reads whole archives; no transaction stays open meanwhile.
@@ -324,7 +359,7 @@ async def _resolve_copy(
 
     failed_paths: list[str] = []
     if lock is not None:
-        failed_paths = await _delete_copies(chosen, copies, lock)
+        failed_paths = await _delete_copies(chosen, kept, doomed, seen, lock)
         if failed_paths:
             # Keep the duplicate record when a copy survived on disk: deleting it
             # would leave that copy both untracked and invisible on the dedupe page.

@@ -40,7 +40,9 @@ from galleryvault.db.models import (
     LocalListItem,
     ReadingProgress,
     Series,
+    SeriesCloudExclusion,
     SeriesItem,
+    SeriesItemRemoval,
     Tag,
 )
 from galleryvault.db.repositories import dedup_transfer
@@ -679,6 +681,75 @@ async def test_auto_series_and_progress_of_a_smaller_copy_stay_behind(world, she
     assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
     data = await user_data(world, keeper)
     assert data["series"] is None and data["page"] is None
+
+
+@pytest.mark.parametrize("record", [SeriesItemRemoval, SeriesCloudExclusion])
+async def test_the_keeper_does_not_return_to_a_series_it_was_taken_out_of(
+    world, shelf, record
+) -> None:
+    doomed, keeper = await pair(world)
+    left = await shelf.add(Series(name="made-up left"), shelf.series)
+    await shelf.add(record(series_id=left.id, gid=keeper.gid))
+    await shelf.add(SeriesItem(series_id=left.id, gallery_id=doomed.id, source="manual"))
+
+    assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
+    assert (await user_data(world, keeper))["series"] is None
+
+
+async def test_a_removal_from_another_series_does_not_stop_the_membership(
+    world, shelf
+) -> None:
+    doomed, keeper = await pair(world)
+    left = await shelf.add(Series(name="made-up left"), shelf.series)
+    kept = await shelf.add(Series(name="made-up kept"), shelf.series)
+    await shelf.add(SeriesItemRemoval(series_id=left.id, gid=keeper.gid))
+    await shelf.add(SeriesItem(series_id=kept.id, gallery_id=doomed.id, source="manual"))
+
+    assert outcome(await run(world, (doomed, keeper))) == [("deleted", None)]
+    assert (await user_data(world, keeper))["series"] == (kept.id, "manual")
+
+
+def before_the_files_go(monkeypatch, action) -> None:
+    real = local_deletion.delete_galleries_local
+
+    async def act_then_delete(*args, **kwargs):
+        await action()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(deletion, "delete_galleries_local", act_then_delete)
+
+
+async def test_a_gallery_moved_after_the_review_is_left_where_it_now_is(
+    world, monkeypatch
+) -> None:
+    doomed, keeper = await pair(world)
+    moved = world.write("downloaded-again", PAGES, "cbz")
+    before_the_files_go(
+        monkeypatch, lambda: change_row(world, doomed, storage_path=str(moved))
+    )
+
+    assert outcome(await run(world, (doomed, keeper))) == [("failed", "delete_failed")]
+    assert moved.exists() and doomed.path.exists()
+    row = await world.row(doomed.id)
+    assert (row.storage_path, row.trashed) == (str(moved), False)
+
+
+@pytest.mark.parametrize("changed", ["doomed", "keeper"])
+async def test_files_changed_after_the_last_look_stop_the_delete(
+    world, monkeypatch, changed
+) -> None:
+    doomed = await world.gallery(PAGES, kind="folder")
+    keeper = await world.gallery(PAGES, kind="folder")
+    target = doomed if changed == "doomed" else keeper
+
+    async def grow() -> None:
+        (target.path / "099.jpg").write_bytes(b"never compared")
+
+    before_the_files_go(monkeypatch, grow)
+
+    assert outcome(await run(world, (doomed, keeper))) == [("failed", "delete_failed")]
+    await assert_kept(world, doomed, keeper)
+    assert (target.path / "099.jpg").exists() and (doomed.path / "001.jpg").exists()
 
 
 async def test_failed_transfer_keeps_the_doomed_copy_and_moves_nothing(

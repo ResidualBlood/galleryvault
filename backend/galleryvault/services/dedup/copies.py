@@ -20,6 +20,7 @@ from pathlib import Path
 from gallery_dedup import contains, resolve_copies
 
 from ...logging import log_extra
+from ...metadata.sidecar import SIDECAR_FILENAME
 from .fingerprints import (
     FOLDER_TYPES,
     ZIP_TYPES,
@@ -34,12 +35,15 @@ from .regenerable import MAX_READ, is_regenerable
 __all__ = [
     "CopiesReview",
     "CopyReading",
+    "Stamp",
+    "files_intact",
     "missing_from",
     "missing_pages",
     "read_copy",
     "read_page_keys",
     "review_copies",
     "shares_files",
+    "stamp_or_none",
     "suggest_deletion",
     "unaccounted_files",
     "unsupported",
@@ -75,12 +79,37 @@ def _walk(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
             yield from _walk(child)
 
 
-def _stamp(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
+Stamp = tuple[tuple[str, int, int, int, int], ...]
+
+
+def _stamp(path: Path) -> Stamp:
     return tuple(
         sorted(
             (str(item), info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode)
             for item, info in _walk(path)
         )
+    )
+
+
+def stamp_or_none(path: Path) -> Stamp | None:
+    if not os.path.lexists(path):
+        return ()
+    try:
+        return _stamp(path)
+    except OSError:
+        return None
+
+
+def files_intact(path: Path, before: Stamp | None) -> bool:
+    now = stamp_or_none(path)
+    if not before or now is None:
+        return False
+    present = set(now)
+    sidecar = str(path / SIDECAR_FILENAME)
+    return all(
+        entry in present
+        for entry in before
+        if not stat.S_ISDIR(entry[4]) and entry[0] != sidecar
     )
 
 

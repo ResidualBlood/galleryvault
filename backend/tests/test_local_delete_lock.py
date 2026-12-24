@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import threading
 import time
 import uuid
 import zipfile
@@ -613,3 +614,79 @@ async def test_restore_removes_the_cold_pack_only_under_the_lock(
         )
     assert restored is not None and restored.exists()
     assert packed.exists() is busy
+
+
+def _lose_the_lock_after(monkeypatch, module) -> list[Path]:
+    judged: list[Path] = []
+    real = module.may_delete_copy
+
+    def judge_then_drop(keep, doomed, **kwargs):
+        verdict = real(keep, doomed, **kwargs)
+        if verdict:
+            judged.append(Path(doomed))
+            _terminate_lock_holder()
+        return verdict
+
+    monkeypatch.setattr(module, "may_delete_copy", judge_then_drop)
+    return judged
+
+
+async def test_archive_keeps_the_source_once_the_lock_is_lost(
+    world, cold, monkeypatch, caplog
+) -> None:
+    gallery = await world.gallery(kind="folder")
+    judged = _lose_the_lock_after(monkeypatch, orchestrate)
+    with caplog.at_level(logging.WARNING):
+        await _archive(world, gallery, cold)
+    assert judged and gallery.path.exists()
+    assert "Delete lock lost" in caplog.text
+
+
+async def test_purge_keeps_the_source_and_stops_once_the_lock_is_lost(
+    world, cold, monkeypatch
+) -> None:
+    pages = [b"cold page one", b"cold page two"]
+    sources = []
+    for name in ("first", "second"):
+        packed = world.write(name, pages, "cbz").replace(cold / f"{name}.cbz")
+        gallery = await world.gallery(pages, path=packed)
+        sources.append(world.write(f"{gallery.gid}-left", pages, "folder"))
+    judged = _lose_the_lock_after(monkeypatch, orchestrate)
+
+    assert await orchestrate.purge_archived_sources_internal(world.factory) == 0
+    assert all(source.exists() for source in sources)
+    assert len(judged) == 1
+
+
+async def test_restore_keeps_the_cold_pack_once_the_lock_is_lost(
+    world, cold, monkeypatch, caplog
+) -> None:
+    gallery = await world.gallery(kind="cbz")
+    packed = await _archive(world, gallery, cold)
+    downloads = Path(app_state.settings.download_root)
+    downloads.mkdir()
+    judged = _lose_the_lock_after(monkeypatch, restore)
+
+    with caplog.at_level(logging.WARNING):
+        restored = await restore.unarchive_one(
+            gallery.id, download_root=downloads, cold_root=cold, session_factory=world.factory
+        )
+    assert restored is not None and restored.exists()
+    assert judged and packed.exists()
+    assert "Delete lock lost" in caplog.text
+
+
+async def test_archive_removes_the_source_off_the_event_loop(world, cold, monkeypatch) -> None:
+    gallery = await world.gallery(kind="folder")
+    threads: list[threading.Thread] = []
+    real = orchestrate.shutil.rmtree
+
+    def spy(path, *args, **kwargs):
+        if Path(path) == gallery.path:
+            threads.append(threading.current_thread())
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrate.shutil, "rmtree", spy)
+    await _archive(world, gallery, cold)
+    assert not gallery.path.exists()
+    assert threads and threading.main_thread() not in threads

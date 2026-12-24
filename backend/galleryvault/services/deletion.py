@@ -50,6 +50,7 @@ class DeleteLock:
 
     def __init__(self, connection: AsyncConnection) -> None:
         self._connection = connection
+        self._loop = asyncio.get_running_loop()
         self.released = False
         self.lost = False
 
@@ -72,6 +73,9 @@ class DeleteLock:
         if not held:
             self.lost = True
             raise LocalDeleteLockLost
+
+    def ensure_held_from_thread(self) -> None:
+        asyncio.run_coroutine_threadsafe(self.ensure_held(), self._loop).result()
 
     async def _release(self) -> None:
         self.released = True
