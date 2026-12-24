@@ -18,7 +18,7 @@ from ...db.repository import DownloadRepository, GalleryUpdatesRepository
 from ...logging import bind_log_context, log_extra
 from ..download_worker import notify_new_task
 from .updates_finalize import finalize_gallery_update
-from .updates_normalize import normalize_update_title
+from .updates_normalize import normalize_update_title, split_title_parts
 
 # Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.updates_worker")
@@ -60,7 +60,7 @@ async def detect_gallery_updates() -> None:
                     if nt and nt not in by_title:
                         by_title[nt] = (gid, str(token), int(favcat))
                     if "|" in (title or ""):
-                        for part in title.split("|"):
+                        for part in split_title_parts(title):
                             p_nt = normalize_update_title(part)
                             if p_nt and p_nt not in by_title:
                                 by_title[p_nt] = (gid, str(token), int(favcat))
@@ -89,7 +89,7 @@ async def detect_gallery_updates() -> None:
                         if not match and title_jpn:
                             match = by_title.get(normalize_update_title(title_jpn))
                         if not match and "|" in (title or ""):
-                            for part in title.split("|"):
+                            for part in split_title_parts(title):
                                 match = by_title.get(normalize_update_title(part))
                                 if match:
                                     break

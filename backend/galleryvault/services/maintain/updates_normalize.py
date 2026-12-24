@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 
 from gallery_dedup import is_noise_bracket
 
-__all__ = ["normalize_update_title"]
+__all__ = ["normalize_update_title", "split_title_parts"]
 
 #: Release notes the rule package does not count as noise. They match whole words
 #: only, so that "Colorful Days" or a circle named "山田組" stays in the title.
@@ -34,6 +35,19 @@ _BONUS_MARKERS = ("特典", "リーフレット", "小冊子", "おまけ付")
 _COUNT_RE = re.compile(r"\d{2,} ?(?:p|pics|pcs)|第?\d+(?:[-~]\d+)?[話话]")
 _LIST_SEPARATOR_RE = re.compile(r"[,、/&+|]")
 _BRACKET_RE = re.compile(r"\s*(?:\[([^\[\]]*)\]|\(([^()]*)\))\s*")
+
+
+_FULL_WIDTH_BRACKETS = str.maketrans("【［〖〔（】］〗〕）", "[[[[(]]]])")
+_PAIRED_RE = re.compile(r"\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}")
+
+
+def split_title_parts(title: str) -> list[str]:
+    masked, found = title.translate(_FULL_WIDTH_BRACKETS), 1
+    while found:
+        masked, found = _PAIRED_RE.subn(lambda m: "_" * len(m.group()), masked)
+    cuts = [-1, *(i for i, char in enumerate(masked) if char == "|"), len(title)]
+    parts = (title[a + 1 : b].strip() for a, b in pairwise(cuts))
+    return [part for part in parts if part]
 
 
 def _is_release_note(text: str, square: bool) -> bool:
@@ -72,7 +86,7 @@ def normalize_update_title(title: str) -> str:
 
     # If bilingual title separated by | or ／, take primary part
     if "|" in text:
-        parts = [p.strip() for p in text.split("|") if p.strip()]
+        parts = split_title_parts(text)
         if parts:
             text = parts[0]
 
