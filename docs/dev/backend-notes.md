@@ -38,7 +38,7 @@
 
 取图：
 
-- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，5000 页封顶。
+- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。
 - 下载用 `resolve_urls=False` 只拿页面链接，`resolve_page` 在下载每一页之前才取图片地址：地址带时效签名，过期后 H@H 节点回 403。
 - `showkey` 也会过期。每次走 HTML 解析都要用新页面里的值更新 `ShowkeyState`，否则后面每一页都先失败一次再回退。
 - 没有可用封面时站点给一张 1×1 的 GIF，`fetch_gallery_cover` 按小于 200 字节识别。封禁通知同样很短，要先过 `_check_limits`。
@@ -116,7 +116,7 @@
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。
 - `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。
-- 标题归一化（`updates_normalize.py`）里 `_BONUS_MARKERS` 和 `_COUNT_RE` 只认方括号：圆括号里的「特典」可能就是作品本身，圆括号里的页数用来区分不同图包。`_COUNT_RE` 至少要两位数，因为 `[3p]` 是内容标签。`_drop_release_note` 只能留一个空格，两个空格在后面会被当成副标题分隔。
+- 标题归一化（`updates_normalize.py`）里 `_BONUS_MARKERS` 和 `_COUNT_RE` 只认方括号：圆括号里的「特典」可能就是作品本身，圆括号里的页数用来区分不同图包。`_COUNT_RE` 里的页数至少要两位，因为 `[3p]` 是内容标签。`_drop_release_note` 只能留一个空格，两个空格在后面会被当成副标题分隔。
 
 ## 日志与指标
 
@@ -124,7 +124,7 @@
 
 ## 构建与 CI
 
-- `backend/pyproject.toml` 的 ruff `select` 是把 ruff 0.17.5 的默认规则加上 0.17 去掉的几条 0.16 规则逐条抄出来的，为的是升级 ruff 时闸门不悄悄变。要更新这份清单，看 `ruff check --show-settings --isolated` 的输出。
+- `backend/pyproject.toml` 的 ruff `select` 是把 ruff 0.17 的默认规则加上它去掉的 7 条 0.16 规则（`DTZ` 开头）逐条抄出来的，为的是升级 ruff 时闸门不悄悄变。要更新这份清单，看 `ruff check --show-settings --isolated` 的输出。
 - `backend/.importlinter` 的多数契约开着 `allow_indirect_imports`，只查源模块里直接写的 import。间接导入是有的，例如 `db` 会经 `config` 导入 `services`，关掉这个选项，16 条契约里 14 条会失败。
 - `backend/tests/contract/test_frontend_endpoints_exist.py` 要读 `frontend/src/api/*.ts`，目录不在就跳过。所以 `ci-backend.yml` 从仓库根跑 `backend/tests/contract`、有跳过就判失败，并且只改 `frontend/src/api/` 也会触发后端 CI。
 - `entrypoint.sh` 给 uvicorn 的 `--forwarded-allow-ips` 写死为 `172.16.0.0/12` 和 `127.0.0.1`，与 `TRUSTED_PROXIES` 设置无关；改了可信网段，uvicorn 这一层不会跟着变。
