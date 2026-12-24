@@ -51,7 +51,9 @@
       "metadata": "元数据同步",
       "archive": "冷库归档",
       "unarchive": "冷库还原",
-      "purge-archived-sources": "清理已归档源目录"
+      "purge-archived-sources": "清理已归档源目录",
+      "dedup-compute": "查重数据计算",
+      "dedup-verify": "查重切换前核对"
     }
   },
   "welcome": {
