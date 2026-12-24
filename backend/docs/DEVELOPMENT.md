@@ -385,7 +385,10 @@ docker compose -f docker-compose.dev.yml up -d --build   # backend + database
   in-memory state returned to a page must call `mask_sensitive`.
 - httpx names the raw address in its proxy errors, so build proxied clients
   with `proxied_client` (`services/http_client.py`), never with
-  `httpx.AsyncClient(proxy=...)`. A new request field holding a credential
+  `httpx.AsyncClient(proxy=...)`. For an unparseable address it returns a
+  client that refuses every request, so the app still starts; loops that spend
+  a retry budget check `proxy_usable` first. Never fall back to a direct
+  connection. A new request field holding a credential
   must be listed for `redact_validation_errors` (`redaction.py`), or 422
   responses echo it.
 - Do not commit cookies, `.env`, `TEMP/*`, or `media/`. (There is no longer a

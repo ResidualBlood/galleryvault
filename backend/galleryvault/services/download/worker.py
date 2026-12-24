@@ -13,6 +13,7 @@ from ...db.repository import DownloadRepository
 from ...logging import log_extra
 from ..downloader import DownloadTask
 from ..eh_client import eh_cooldown
+from ..http_client import proxy_usable
 from . import wake
 from .attempt import challenge_probe_loop, retry_backoff, run_download
 from .wake import notify_new_task, pool
@@ -72,7 +73,7 @@ async def _download_worker() -> None:
                 # Global pause: stop claiming new galleries (current page finishes)
                 try:
                     _settings = app_state.settings or get_settings()
-                    if getattr(_settings, "global_paused", False):
+                    if getattr(_settings, "global_paused", False) or not proxy_usable(_settings):
                         await asyncio.sleep(5)
                         continue
                 except Exception:  # noqa: BLE001, S110

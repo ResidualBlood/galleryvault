@@ -18,6 +18,7 @@ from ..services.downloader import Downloader
 from ..services.eh_client import EhClient, eh_cooldown
 from ..services.favorites import FavoritesService
 from ..services.favorites_worker import FavoriteDownloadQueue, FavoritesRepositoryProxy
+from ..services.http_client import proxy_usable
 from ..services.telegram import TelegramNotifier
 from ..services.telegram_bot import TelegramBotService
 from .base_service import BaseService
@@ -219,7 +220,7 @@ def start_telegram_bot() -> None:
         app_st.extra["telegram_bot_task"] = None
 
     settings = app_st.settings or get_settings()
-    if settings.telegram_bot_token and app_st.telegram is not None:
+    if settings.telegram_bot_token and app_st.telegram is not None and proxy_usable(settings):
         from ..app.dependencies import spawn_task
         from ..services.tgbot import get_root_router
 

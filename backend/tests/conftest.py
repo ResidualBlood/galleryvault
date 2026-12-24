@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import hashlib
 import inspect
+import logging
 import os
 import warnings
 from typing import Any
@@ -41,6 +43,7 @@ hashlib.pbkdf2_hmac = _fast_pbkdf2_hmac
 
 import pytest
 
+from galleryvault import logging as gv_logging
 from galleryvault.app.main import app
 from galleryvault.app.state import app_state
 from galleryvault.services.tasks import default_task_manager
@@ -228,3 +231,32 @@ def bind_runtime(**kwargs):
 @pytest.fixture
 def runtime():
     return bind_runtime
+
+
+@pytest.fixture
+def restore_logging():
+    names = ("", "uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpcore")
+    saved = {
+        name: (
+            logging.getLogger(name).handlers[:],
+            logging.getLogger(name).level,
+            logging.getLogger(name).propagate,
+        )
+        for name in names
+    }
+    handle_error = logging.Handler.handleError
+    log_file, log_root = gv_logging._current_log_file, gv_logging._current_log_root
+    gv_logging.clear_recent_logs()
+    yield
+    for name, (handlers, level, propagate) in saved.items():
+        logger = logging.getLogger(name)
+        for handler in logger.handlers:
+            if handler not in handlers:
+                with contextlib.suppress(OSError):
+                    handler.close()
+        logger.handlers[:] = handlers
+        logger.setLevel(level)
+        logger.propagate = propagate
+    logging.Handler.handleError = handle_error
+    gv_logging._current_log_file, gv_logging._current_log_root = log_file, log_root
+    gv_logging.clear_recent_logs()

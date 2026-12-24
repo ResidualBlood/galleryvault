@@ -19,7 +19,7 @@ from ..eh_parsers import (
     _is_auth_failure_page,
     _is_ip_banned_page,
 )
-from ..http_client import proxied_client
+from ..http_client import InvalidProxyError, proxied_client
 from . import cooldown
 
 logger = logging.getLogger("galleryvault.services.eh_client")
@@ -325,7 +325,8 @@ class EhSession:
             # failure must surface as EhClientError so callers retry instead of
             # treating a dead proxy/DNS blip as a permanent per-gallery failure.
             logger.warning("ExHentai request failed", extra=log_extra(error=type(exc).__name__))
-            raise EhClientError("ExHentai request failed") from exc
+            reason = exc.message if isinstance(exc, InvalidProxyError) else "ExHentai request failed"
+            raise EhClientError(reason) from exc
         except httpx.HTTPStatusError as exc:
             # ``_request`` already converts these; kept as a defensive catch so a
             # raw httpx status error never escapes the EhClient contract.

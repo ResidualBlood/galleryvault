@@ -45,6 +45,7 @@ from ..eh_parsers import (
     parse_newer_gallery,
     parse_online_gallery,
 )
+from ..http_client import InvalidProxyError
 from . import cooldown
 from .session import EXHENTAI_API_CHUNK_SIZE, _quota_exceeded_error
 
@@ -82,6 +83,8 @@ async def check_login(client) -> tuple[str, str]:
             response = await client._request("GET", "/uconfig.php")
         except EhBannedError as exc:
             return "ip_banned", str(exc)
+        except InvalidProxyError as exc:
+            return "failed", exc.message
         except httpx.RequestError as exc:
             last_error = exc
             last_response = None

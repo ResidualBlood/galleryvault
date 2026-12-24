@@ -26,7 +26,7 @@ from .eh_client import (
     eh_cooldown,
 )
 from .eh_metadata import refresh_gdata
-from .http_client import proxied_client
+from .http_client import proxied_client, proxy_usable
 from .tag_sync import TagSyncService
 from .tag_translation import load_translations, merge_translation_data
 
@@ -613,6 +613,9 @@ async def _tag_sync_worker() -> None:
             tm.clear_cancelled("tag-sync")
             _sync_context["last_activity"] = _time.monotonic()
             await asyncio.sleep(1)
+            continue
+        if not proxy_usable(app_state.settings or get_settings()):
+            await asyncio.sleep(5)
             continue
         claimed = await claim_jobs(JOB_TAG_SYNC, 1)
         if not claimed:

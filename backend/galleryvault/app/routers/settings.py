@@ -31,6 +31,7 @@ from ...logging import (
 )
 from ...secrets import encrypt, encrypt_json, encryption_enabled, is_encrypted
 from ...services.eh_client import probe_cookie_health
+from ...services.http_client import check_proxy, proxy_usable
 from ...services.settings_service import (
     SettingsService,
     is_public_site,
@@ -52,7 +53,7 @@ from ..dependencies import (
     spawn_task,
 )
 from ..schemas import LogLevelRequest, SettingsRequest
-from ..state import app_state
+from ..state import app_state, sync_state
 from . import saved_searches
 from .saved_searches import (
     saved_searches_add,
@@ -328,6 +329,7 @@ async def _save_settings(
     for proxy_key in ("http_proxy", "socks5_proxy"):
         if values.get(proxy_key) == "":
             values[proxy_key] = None
+        check_proxy(values.get(proxy_key))
     if "favorites" in values:
         favorites = values.pop("favorites")
 
@@ -458,7 +460,16 @@ async def _save_settings(
 
     # Runtime (in-memory) settings only change once the database write succeeded,
     # so a failed save cannot make the running app diverge from disk state.
+    recovering_proxy = not proxy_usable(get_current_settings())
     update_runtime_settings(runtime_values)
+    if recovering_proxy:
+        cleared = {
+            key: None
+            for key in ("http_proxy", "socks5_proxy")
+            if key in runtime_values and runtime_values[key] is None
+        }
+        app_state.settings = get_current_settings().model_copy(update=cleared)
+        sync_state()
 
     old_base = str(db_settings.get("exhentai_base_url") or "")
     new_base = str(values.get("exhentai_base_url") or old_base)

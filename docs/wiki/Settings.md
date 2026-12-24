@@ -56,7 +56,7 @@
 | ExHentai 基础 URL | `exhentai_base_url` | 仅支持 `exhentai.org` / `e-hentai.org` 或其子域。 |
 | Cookie 认证 | `ipb_member_id`<br>`ipb_pass_hash`<br>`igneous` | 配置后通过「测试登录」验证，字段只写不回显；状态由 `exhentai_cookie_configured` 表示。获取流程见 [入门向导与 Cookie 配置](Usage#配置-exhentai-cookie)。 |
 | 连通性探活 | 周期探活 | 启动时探活，之后每 30 分钟检查一次；Cookie 失效、无里站权限或 IP 封禁显示可关闭的警告横幅（网络失败不显示），点击横幅进入设置页。 |
-| 网络代理 | `http_proxy` / `socks5_proxy` | 二选一，同时填写会被拒绝。换用另一个实际生效的代理会解除当前的 IP 封禁 / 图片配额暂停（见 [下载管理](Downloads#运行控制与风控限制)）。 |
+| 网络代理 | `http_proxy` / `socks5_proxy` | 二选一，同时填写会被拒绝。须带协议头，用户名和密码里的特殊字符要做 URL 编码；无法解析的地址保存时会被拒绝，已存的坏地址会让 E 站、Telegram 和标签同步暂停（不会改为直连），改正或清空并保存后恢复。换用另一个实际生效的代理会解除当前的 IP 封禁 / 图片配额暂停（见 [下载管理](Downloads#运行控制与风控限制)）。 |
 | 使用 H@H 节点 | `use_hah` | 向 EH 请求时是否附带 H@H 偏好（`uh` cookie），影响图片由 H@H 节点还是主站提供。 |
 | 在线并发 | `online_reader_concurrency` | 在线解析与代理共用上限，默认 3（1–16）。 |
 | 在线缓存上限 | `online_cache_max_mb` | 仅服务器代理回退时的图片缓存，默认 512 MB。 |

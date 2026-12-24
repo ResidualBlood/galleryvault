@@ -31,6 +31,8 @@ from ..secrets import (
 from ..services.api_token import lock_runtime_auth
 from ..services.downloader import holds_paid_archive
 from ..services.eh_client import eh_cooldown
+from ..services.http_client import InvalidProxyError, proxy_usable
+from ..services.notifications import push_notification
 from ..services.settings_service import (
     decrypt_user_settings,
     start_telegram_bot,
@@ -252,6 +254,8 @@ async def startup() -> None:
     services = create_services(settings_obj)
     for key, obj in services.items():
         setattr(app_state, key, obj)
+    if not proxy_usable(settings_obj):
+        push_notification("proxy_invalid", "代理不可用", InvalidProxyError().message)
 
     start_telegram_bot()
     sync_state()

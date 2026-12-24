@@ -4,7 +4,6 @@ import asyncio
 import io
 import json
 import logging
-from collections.abc import Iterator
 from pathlib import Path
 
 import httpcore
@@ -39,31 +38,6 @@ BOT_URL = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 PROXY_PASSWORD = "fakeProxyPass42"
 COOKIE_VALUE = "0123456789abcdef0123456789abcdef"
 API_TOKEN = "fakeApiToken_abcdefghijklmnopqrstuvwx-"
-
-
-@pytest.fixture
-def restore_logging() -> Iterator[None]:
-    names = ("", "uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpcore")
-    saved = {
-        name: (
-            logging.getLogger(name).handlers[:],
-            logging.getLogger(name).level,
-            logging.getLogger(name).propagate,
-        )
-        for name in names
-    }
-    log_file = gv_logging._current_log_file
-    log_root = gv_logging._current_log_root
-    gv_logging.clear_recent_logs()
-    yield
-    for name, (handlers, level, propagate) in saved.items():
-        logger = logging.getLogger(name)
-        logger.handlers[:] = handlers
-        logger.setLevel(level)
-        logger.propagate = propagate
-    gv_logging._current_log_file = log_file
-    gv_logging._current_log_root = log_root
-    gv_logging.clear_recent_logs()
 
 
 def _unauthorized_client() -> httpx.AsyncClient:

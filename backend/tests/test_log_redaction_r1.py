@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import os
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -39,16 +39,32 @@ def _no_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name.lower(), raising=False)
 
 
-def _eh_session(settings: Settings) -> object:
-    return EhSession(None, settings)
+def _eh_session(settings: Settings) -> httpx.AsyncClient:
+    return EhSession(None, settings).client
 
 
-def _telegram_on_start(settings: Settings) -> None:
-    TelegramNotifier(settings.model_copy(update={"telegram_bot_token": BOT_TOKEN}))
+def _telegram_on_start(settings: Settings) -> httpx.AsyncClient:
+    with_token = settings.model_copy(update={"telegram_bot_token": BOT_TOKEN})
+    client = TelegramNotifier(with_token).client
+    assert client is not None
+    return client
 
 
-def _telegram_per_call(settings: Settings) -> None:
-    TelegramNotifier(settings)._get_client(httpx.Timeout(1.0))
+def _telegram_per_call(settings: Settings) -> httpx.AsyncClient:
+    return TelegramNotifier(settings)._get_client(httpx.Timeout(1.0))[0]
+
+
+CLIENT_SITES: list[Callable[[Settings], httpx.AsyncClient]] = [
+    _eh_session,
+    _telegram_on_start,
+    _telegram_per_call,
+]
+
+
+def _request_through(
+    site: Callable[[Settings], httpx.AsyncClient], settings: Settings
+) -> None:
+    asyncio.run(site(settings).get("https://blocked.invalid/"))
 
 
 def _translation_download(settings: Settings) -> None:
@@ -60,10 +76,8 @@ def _translation_download(settings: Settings) -> None:
         app_state.settings = original
 
 
-CLIENT_SITES: list[Callable[[Settings], object]] = [
-    _eh_session,
-    _telegram_on_start,
-    _telegram_per_call,
+REQUEST_SITES: list[Callable[[Settings], object]] = [
+    *(partial(_request_through, site) for site in CLIENT_SITES),
     _translation_download,
 ]
 
@@ -87,7 +101,7 @@ def _assert_safe_proxy_error(call: Callable[[], object]) -> None:
     assert "代理地址无法解析" in str(caught.value)
 
 
-@pytest.mark.parametrize("site", CLIENT_SITES)
+@pytest.mark.parametrize("site", REQUEST_SITES)
 @pytest.mark.parametrize("proxy", BROKEN_PROXIES)
 def test_broken_proxy_error_never_carries_the_address(
     site: Callable[[Settings], object], proxy: str
@@ -101,7 +115,7 @@ def test_broken_environment_proxy_is_reported_without_the_address(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("HTTPS_PROXY", f"http://proxyuser:{PASSWORD}#9@127.0.0.1:1")
-    _assert_safe_proxy_error(lambda: _telegram_per_call(Settings()))
+    _assert_safe_proxy_error(lambda: _request_through(_telegram_per_call, Settings()))
 
 
 @pytest.mark.parametrize(
@@ -125,33 +139,19 @@ def test_broken_environment_proxy_is_reported_without_the_address(
         "http://proxyuser:密码@127.0.0.1:7890",
     ],
 )
-@pytest.mark.parametrize("site", CLIENT_SITES[:3])
-def test_working_proxy_spellings_still_build_a_client(
-    site: Callable[[Settings], object], proxy: str
+@pytest.mark.parametrize("site", CLIENT_SITES)
+def test_working_proxy_spellings_still_build_a_proxied_client(
+    site: Callable[[Settings], httpx.AsyncClient], proxy: str
 ) -> None:
     field = "socks5_proxy" if proxy.startswith("socks") else "http_proxy"
-    site(Settings(**{field: proxy}))
+    client = site(Settings(**{field: proxy}))
+    assert client._transport_for_url(httpx.URL("https://exhentai.org/")) is not client._transport
 
 
 def test_the_configured_proxy_is_the_one_mounted() -> None:
     session = EhSession(None, Settings(http_proxy="http://127.0.0.1:7890"))
     transport = session.client._transport_for_url(httpx.URL("https://exhentai.org/"))
     assert transport._pool._proxy_url.port == 7890
-
-
-@pytest.fixture
-def restore_logging() -> Iterator[None]:
-    root = logging.getLogger()
-    handlers, level = root.handlers[:], root.level
-    handle_error = logging.Handler.handleError
-    yield
-    for handler in root.handlers:
-        if handler not in handlers:
-            with contextlib.suppress(OSError):
-                handler.close()
-    root.handlers[:] = handlers
-    root.setLevel(level)
-    logging.Handler.handleError = handle_error
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
