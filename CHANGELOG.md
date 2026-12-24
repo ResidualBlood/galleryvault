@@ -55,7 +55,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
      导回只写能确认对象没变的记录，不删任何系列。输出里：
      - `restored`：各项自动带回的条数。
      - `skipped`：没写回的行和原因，需要的话到系列页或查重页手工处理。`series_gone`（原系列已不在）、`series_changed`（原系列的匹配键变了，或导出时的成员只剩一半以下）、`unverifiable`（导出文件没记该系列当时的成员）、`gallery_gone`（画廊已删或在回收站）、`removed_later` / `moved_later` / `present_again`（之后移出过、挪去了别处、又出现在系列里）、`dismissed_later` / `decided_later`（回退期间做过更晚的查重决定）。
-     - `returned_series`：你删过、又被旧版建回来的系列（编号、名称、成员数）。到系列页再删一次即可，删除记录已导回，以后不会再生成。
+     - `returned_series`：你删过、又被旧版建回来的系列（编号、名称、成员数）。先核对成员再删：导出时就在的系列如果在旧版里吸收了已删系列的多数成员，也会列在这里。确认是要删的，到系列页再删一次即可，删除记录已导回，以后不会再生成。
   3. `docker compose up -d backend frontend`。查重设置不导回：再升级后用默认的旧方式（`title` 引擎、工作进程关闭），要用内容引擎按设置页提示重新开启任务、核对、切换。
 - 下面几种导回带不回来，请到系列页核对：
   - 手动成员占一半及以上的系列，旧版重建清掉它们后确认不了是同一个系列，相关记录列在 `skipped`。
