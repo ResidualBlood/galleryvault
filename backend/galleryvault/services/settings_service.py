@@ -1,5 +1,3 @@
-"""Service for managing, encrypting, decrypting, and refreshing application settings."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,7 +45,6 @@ def _is_mock_or_test_instance(obj: Any, real_type: Any) -> bool:
 
 
 def _get_app_state() -> Any | None:
-    """Safely obtain global app_state if available, avoiding rigid module-level binding."""
     try:
         from ..app.state import app_state
 
@@ -60,12 +57,6 @@ _RETIRED_TASKS: set[asyncio.Task[None]] = set()
 
 
 def _worker_running(app_st: Any, name: str) -> bool:
-    """Return whether a supervised background worker is currently running.
-
-    Runtime workers are owned by ``app_state.workers``.  The ``<name>_task``
-    extra lookup keeps pre-registry test doubles working until the remaining
-    ``AppState.extra`` keys are migrated (T11.2).
-    """
     workers = getattr(app_st, "workers", None)
     if workers is not None and workers.is_running(name):
         return True
@@ -75,7 +66,6 @@ def _worker_running(app_st: Any, name: str) -> bool:
 
 
 def _spawn_retired_task(coro: Any) -> None:
-    """Spawn a drain coroutine while holding a strong reference (RUF006)."""
     try:
         task = asyncio.get_running_loop().create_task(coro)
     except RuntimeError:
@@ -174,7 +164,6 @@ def update_runtime_settings(values: dict[str, Any]) -> None:
     filtered = {k: v for k, v in values.items() if k in allowed and v is not None}
     if "exhentai_cookies" in filtered:
         c = filtered["exhentai_cookies"]
-        # Runtime state must hold plaintext; accept at-rest ciphertext defensively.
         if is_encrypted(c):
             c = decrypt_json_or_value(c)
         if isinstance(c, str):
@@ -245,7 +234,6 @@ def start_telegram_bot() -> None:
 
 
 async def refresh_services() -> None:
-    """Rebuild network-bound services so changed proxy/cookies apply immediately."""
     app_st = _get_app_state()
     if app_st is None:
         return
@@ -254,7 +242,6 @@ async def refresh_services() -> None:
     old_client = app_st.eh_client
     old_telegram = app_st.telegram
 
-    # 1. Drain retired TelegramNotifier in background without blocking ongoing requests
     if old_telegram is not None:
         if _is_mock_or_test_instance(old_telegram, TelegramNotifier):
             if hasattr(old_telegram, "aclose"):
@@ -282,7 +269,6 @@ async def refresh_services() -> None:
             if tg_task is None:
                 _spawn_retired_task(_drain_telegram(old_telegram))
 
-    # 2. Build new client and retire old EhClient gracefully
     client = EhClient(settings, max_concurrency=settings.exhentai_max_concurrency)
     client_mgr = getattr(app_st, "eh_client_manager", None)
     if _is_mock_or_test_instance(old_client, EhClient):
@@ -341,8 +327,6 @@ async def refresh_services() -> None:
     ):
         setattr(app_st, key, obj)
 
-    # A different proxy means a different IP: a ban on the old one no longer
-    # applies. Only once the new client is in place, or the old IP is still used.
     previous = getattr(old_client, "settings", None)
     if previous is not None:
         old_exit, new_exit = eh_cooldown.exit_of(previous), eh_cooldown.exit_of(settings)
@@ -431,8 +415,6 @@ def settings_public() -> dict[str, Any]:
 
 
 class SettingsService(BaseService):
-    """Service governing application configuration, hot-reload, and persistence."""
-
     def __init__(
         self,
         uow: UnitOfWork | None = None,
@@ -441,20 +423,16 @@ class SettingsService(BaseService):
         super().__init__(uow=uow, task_dispatcher=task_dispatcher)
 
     def get_public_settings(self) -> dict[str, Any]:
-        """Return public/sanitized settings dict suitable for API and frontend display."""
         return settings_public()
 
     async def get_persisted_settings(self) -> dict[str, Any]:
-        """Fetch raw decrypted persisted user settings from database."""
         async with self.transaction():
             persisted = await self.uow.settings.get()
             return decrypt_user_settings(persisted)
 
     async def save_runtime_auth(self, value: dict[str, Any]) -> None:
-        """Persist non-editable runtime settings (e.g. password hash)."""
         async with self.transaction():
             await self.uow.settings.save_extra(value)
 
     async def reload_services(self) -> None:
-        """Trigger hot reload of network-bound services (EhClient, Downloader, Telegram, etc.)."""
         await refresh_services()

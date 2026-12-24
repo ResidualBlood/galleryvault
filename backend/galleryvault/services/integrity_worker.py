@@ -1,5 +1,3 @@
-"""Integrity magic scan worker (background scan for bad page headers)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,15 +14,11 @@ from ..logging import bind_log_context, log_extra
 logger = logging.getLogger(__name__)
 
 MAGIC_SCAN_GALLERY_CONCURRENCY = 2
-# Created lazily on first use: asyncio primitives bind to the loop of their
-# first waiter, but module import happens before any loop exists (report 01
-# P3-10).
 _integrity_scan_lock: asyncio.Lock | None = None
 _integrity_scan_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_integrity_scan_lock() -> asyncio.Lock:
-    """Return the integrity scan lock bound to the current event loop."""
     global _integrity_scan_lock, _integrity_scan_lock_loop
     loop = asyncio.get_running_loop()
     if _integrity_scan_lock is None or _integrity_scan_lock_loop is not loop:
@@ -34,7 +28,6 @@ def _get_integrity_scan_lock() -> asyncio.Lock:
 
 
 def gallery_has_bad_page_magic(storage_path: str, page_count: int) -> bool:
-    """Check whether a gallery has missing, unreadable, or invalid magic page files."""
     if not storage_path:
         return False
     storage_dir = Path(storage_path)
@@ -68,7 +61,6 @@ def gallery_has_bad_page_magic(storage_path: str, page_count: int) -> bool:
 
 
 async def run_integrity_magic_scan() -> None:
-    """Background task scanning complete galleries for bad image magic bytes."""
     if not app_state.session_factory:
         return
 

@@ -1,9 +1,3 @@
-"""E-Hentai quota (GP balance + image limits) use case.
-
-Moved out of ``app/routers/tasks.py`` so both the HTTP router and the Telegram
-bot call the same service instead of the bot importing the router module.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -14,13 +8,11 @@ from ..logging import log_extra, mask_sensitive
 
 logger = logging.getLogger(__name__)
 
-# Stable, generic text for /api/quota failures: exception strings may embed
-# cookies, tokens or internal paths, so they only go to the log.
 _QUOTA_ERROR_MESSAGE = "quota check failed"
 
 
-_GP_CACHE_TTL = 1800  # 30 min, same as cookie probe
-_IL_FAIL_TTL = 60  # retry Image Limit sooner than GP after a fetch error
+_GP_CACHE_TTL = 1800
+_IL_FAIL_TTL = 60
 _GP_LOCK = None
 
 
@@ -34,7 +26,6 @@ def _get_gp_lock():
 
 
 async def get_quota() -> dict[str, object]:
-    """Cached GP balance + Image Limits (low-frequency, 30 min TTL)."""
     from datetime import UTC, datetime
 
     settings = app_state.settings or get_settings()

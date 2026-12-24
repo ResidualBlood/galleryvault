@@ -1,5 +1,3 @@
-"""Unified background task state machine and registry."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,18 +23,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Cancelled-task markers are consumed when the task reaches a terminal state,
-# but a pending task that is cancelled and then deleted/never claimed would
-# otherwise leave its marker behind forever (report 01 P3-8). Keep the most
-# recent markers only; older ones belong to tasks that are long gone.
 _MAX_CANCELLED_MARKERS = 512
 _HISTORY_LIMIT = 200
 
-# Persisting every progress tick would write once per gallery/page; T7.5 requires
-# at most one heartbeat per second unless the reported status actually changed.
 _PROGRESS_PERSIST_INTERVAL = 1.0
 
-# Indirection so tests can advance the throttle clock without sleeping.
 _monotonic = time.monotonic
 
 _STATUS_ALIASES = {
@@ -49,11 +40,6 @@ _STATUS_ALIASES = {
 
 
 def _normalize_finished_status(value: Any) -> str:
-    """Map the loose status strings used by ``record_task`` callers.
-
-    ``TaskDispatcher`` reports ``"completed"`` while task workers use
-    ``"success"``/``"failed"``; the ledger CHECK only accepts the canonical set.
-    """
     status = str(value or "").strip().lower()
     status = _STATUS_ALIASES.get(status, status)
     if status in FINISHED_STATUSES:
@@ -107,8 +93,6 @@ class TaskProgress:
 
 
 class TaskTracker:
-    """Wrapper around task state dictionary for structured progress reporting."""
-
     def __init__(
         self,
         task_name: str,
@@ -141,15 +125,12 @@ class TaskTracker:
 
 
 class TaskManager:
-    """Manages live task states, cancellation flags, and history persistence."""
-
     def __init__(self, session_factory: Callable[[], AsyncSession] | None = None):
         self.session_factory = session_factory
         self.task_history: list[dict[str, Any]] = []
         self._cancelled_tasks: set[str | int] = set()
         self._cancelled_order: deque[str | int] = deque()
 
-        # In-memory backward-compatible state dictionaries
         self.scan_state: dict[str, Any] = {
             "running": False,
             "last": None,
@@ -258,14 +239,10 @@ class TaskManager:
         }
         self.dynamic_states: dict[str, Any] = {}
         self._active_tasks: dict[str, int] = {}
-        # Durable ledger wiring (T7.5). The run id of the active run per task
-        # name, the throttle bookkeeping, and the fire-and-forget heartbeat
-        # tasks that ``track_task`` drains before writing the terminal row.
         self._run_ids: dict[str, str] = {}
         self._last_persist: dict[str, tuple[float, int, int, str | None, tuple[Any, ...]]] = {}
         self._persist_jobs: set[asyncio.Task[Any]] = set()
 
-    # Cancellation flags
     def request_cancel(self, task_key: str | int) -> None:
         if task_key not in self._cancelled_tasks:
             self._cancelled_order.append(task_key)
@@ -370,7 +347,6 @@ class TaskManager:
 
     @staticmethod
     def _state_signature(state: dict[str, Any]) -> tuple[Any, ...]:
-        """Fields whose change must bypass the 1s heartbeat throttle."""
         return (
             state.get("stage"),
             state.get("last_error"),
@@ -380,7 +356,6 @@ class TaskManager:
         )
 
     def _spawn_persist(self, coroutine: Any, operation: str) -> None:
-        """Schedule a ledger write without letting it affect the task itself."""
         try:
             from ..app.dependencies import spawn_task
 
@@ -400,19 +375,12 @@ class TaskManager:
         task.add_done_callback(self._persist_jobs.discard)
 
     async def _drain_persist_jobs(self) -> None:
-        """Wait for in-flight heartbeats so the terminal write is last."""
         while self._persist_jobs:
             pending = list(self._persist_jobs)
             self._persist_jobs.clear()
             await asyncio.gather(*pending, return_exceptions=True)
 
     def begin_task(self, task_name: str, *, cancellable: bool = False) -> dict[str, Any]:
-        """Mark a dict-backed task as running (no ledger write yet).
-
-        Routers and legacy workers used to mutate ``*_state`` directly; going
-        through this method keeps the lifecycle fields consistent and lets
-        :meth:`track_task` own the durable ``running`` row.
-        """
         state = self._resolve_task_state(task_name)
         now = _utc_now_iso()
         if task_name == "gallery-updates":
@@ -428,11 +396,9 @@ class TaskManager:
         return state
 
     def set_task_running(self, task_name: str, running: bool) -> None:
-        """Flip only the ``running`` flag (e.g. seeding found no pending work)."""
         self._resolve_task_state(task_name)["running"] = bool(running)
 
     def mark_cancelling(self, task_name: str) -> None:
-        """Expose the "cancel requested" UI state without touching the ledger."""
         state = self._resolve_task_state(task_name)
         state["status"] = "cancelling"
         state["running"] = False
@@ -449,12 +415,6 @@ class TaskManager:
     async def begin_persisted_task(
         self, task_name: str, *, cancellable: bool = True
     ) -> dict[str, Any]:
-        """Start a dict-backed task that is not wrapped in :meth:`track_task`.
-
-        ``thumbs`` is driven by the background job queue rather than a single
-        coroutine, so the router opens the ledger row itself; the worker's final
-        ``record_task`` call closes it.
-        """
         state = self.begin_task(task_name, cancellable=cancellable)
         canonical = self._canonical_name(task_name)
         await self._persist_start(canonical, cancellable, state)
@@ -575,7 +535,6 @@ class TaskManager:
             )
 
     async def _persist_record(self, record: dict[str, Any]) -> None:
-        """Persist one ``record_task`` entry into ``task_runs``."""
         session_cm = self.session_factory
         if session_cm is None:
             return
@@ -620,13 +579,6 @@ class TaskManager:
             )
 
     async def history_records(self, limit: int = _HISTORY_LIMIT) -> list[dict[str, Any]]:
-        """Return the finished task log, reading ``task_runs`` (T7.5).
-
-        The process-local ``task_history`` is merged in to cover the short
-        window before a fire-and-forget write lands; after a restart the ledger
-        is the only source.  When the ledger is unreachable the in-memory list
-        is returned (a warning was already logged by the writer).
-        """
         local = list(self.task_history)
         session_cm = self.session_factory
         if session_cm is None:
@@ -656,13 +608,6 @@ class TaskManager:
         }
 
     async def restore_state(self) -> None:
-        """Reconcile leftover running rows and rehydrate the live dicts.
-
-        Called once at startup, before any worker runs: every ``running`` row is
-        marked ``interrupted`` (a previous process died mid-task), then the
-        newest row per task name is copied back into the corresponding
-        ``*_state`` dict with ``running=False``.
-        """
         session_cm = self.session_factory
         if session_cm is None:
             return
@@ -686,10 +631,6 @@ class TaskManager:
         await self._prune_task_runs(session_cm)
 
     async def _prune_task_runs(self, session_cm: Callable[[], AsyncSession]) -> None:
-        """Cap ``task_runs`` history once per startup (T11.2c).
-
-        A failed prune must never block startup: the table is a log, not state.
-        """
         try:
             async with session_cm() as session, session.begin():
                 await TaskRunRepository(session).prune(keep_per_name=_HISTORY_LIMIT)
@@ -730,7 +671,6 @@ class TaskManager:
         cancellable: bool = False,
         record_if_empty: bool = True,
     ):
-        """Asynchronous context manager tracking task lifecycle, error logging, and history persistence."""
         state = self._resolve_task_state(task_name)
         active_count = self._active_tasks.get(task_name, 0) + 1
         self._active_tasks[task_name] = active_count
@@ -838,7 +778,6 @@ class TaskManager:
                     completed_at,
                 )
 
-    # History & Recording
     def record_task(
         self,
         task: str,
@@ -878,11 +817,6 @@ class TaskManager:
         )
 
     def _merge_history(self, stored: Any, local: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Merge persisted and in-memory history, newest first and de-duplicated.
-
-        Re-reading and merging keeps records written by other workers intact
-        (report 01 P3-9).
-        """
         merged: dict[tuple[Any, ...], dict[str, Any]] = {}
         candidates = list(stored or []) + list(local)
         for record in candidates:
@@ -1018,7 +952,6 @@ _CANCELLABLE_TASKS = {"scan", "tag-sync", "thumbs", "metadata", "archive", "unar
 
 
 async def _clear_jobs(job_type: str) -> None:
-    """Delete pending background-job rows for a task type (best effort)."""
     from ..app.state import app_state
     from ..db.repository import BackgroundJobsRepository
     from ..db.session import safe_transaction
@@ -1036,12 +969,6 @@ async def cancel_background_task(
     clear_jobs: Any | None = None,
     tag_sync_seeding: bool = False,
 ) -> dict[str, object]:
-    """Request cancellation of a recognised background task.
-
-    Shared by ``POST /api/logs/{task}/cancel`` and the Telegram ``/kill``
-    command; the router injects its module-level ``_clear_jobs`` so existing
-    monkeypatch targets stay effective.
-    """
     from ..app.exceptions import ConflictError, NotFoundError
 
     task_key = "metadata" if task in {"metadata", "metadata-sync"} else task

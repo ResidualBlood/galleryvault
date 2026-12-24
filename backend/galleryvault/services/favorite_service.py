@@ -12,11 +12,6 @@ from .base_service import BaseService
 
 
 class FavoriteService(BaseService):
-    """Service orchestrating favorite folders, item management,
-
-    dual-state synchronization with ExHentai, and consistency guarantees.
-    """
-
     def __init__(
         self,
         uow: UnitOfWork,
@@ -28,11 +23,9 @@ class FavoriteService(BaseService):
         self.eh_client_manager = eh_client_manager
 
     async def list_categories(self) -> list[FavoritesMonitor]:
-        """Fetch all monitored favorite folder categories."""
         return await self.uow.favorites.list_categories()
 
     async def get_category(self, favcat: int) -> FavoritesMonitor:
-        """Fetch single favorite category monitor; raises NotFoundError if missing."""
         monitor = await self.uow.favorites.get_category(favcat)
         if monitor is None:
             raise NotFoundError(f"Favorite category {favcat} not found")
@@ -44,7 +37,6 @@ class FavoriteService(BaseService):
         target_favcat: int,
         sync_cloud: bool = True,
     ) -> BatchOperationResult:
-        """Move favorite items to a target folder, respecting ExHentai dual-state consistency."""
         valid_gids = list(dict.fromkeys([int(g) for g in gids if g is not None]))
         if not valid_gids:
             return BatchOperationResult(total=0, succeeded=0, failed=0, errors=[])
@@ -52,7 +44,6 @@ class FavoriteService(BaseService):
         successful_gids: list[int] = []
         errors: list[str] = []
 
-        # Dual-state check: Cloud first if enabled and configured
         if (
             sync_cloud
             and self.eh_client_manager is not None
@@ -65,7 +56,6 @@ class FavoriteService(BaseService):
                             valid_gids, target_favcat
                         )
                         if isinstance(cloud_failed, (list, set, tuple)):
-                            # The client returns the gids it could NOT move.
                             failed_set = {int(g) for g in cloud_failed}
                             successful_gids = [
                                 g for g in valid_gids if g not in failed_set
@@ -89,7 +79,6 @@ class FavoriteService(BaseService):
         else:
             successful_gids = valid_gids
 
-        # Update local DB only for confirmed successful gids
         if successful_gids:
             async with (
                 self.audit_scope(
@@ -117,7 +106,6 @@ class FavoriteService(BaseService):
         favcat: int | None = None,
         sync_cloud: bool = True,
     ) -> BatchOperationResult:
-        """Remove favorites locally and from cloud, maintaining dual-state consistency."""
         valid_gids = list(dict.fromkeys([int(g) for g in gids if g is not None]))
         if not valid_gids:
             return BatchOperationResult(total=0, succeeded=0, failed=0, errors=[])
@@ -135,7 +123,6 @@ class FavoriteService(BaseService):
                     if hasattr(client, "remove_favorites"):
                         cloud_failed = await client.remove_favorites(valid_gids)
                         if isinstance(cloud_failed, (list, set, tuple)):
-                            # The client returns the gids it could NOT remove.
                             failed_set = {int(g) for g in cloud_failed}
                             successful_gids = [
                                 g for g in valid_gids if g not in failed_set
@@ -159,7 +146,6 @@ class FavoriteService(BaseService):
         else:
             successful_gids = valid_gids
 
-        # Update local DB only for confirmed items
         if successful_gids:
             async with (
                 self.audit_scope(
@@ -188,13 +174,6 @@ class FavoriteService(BaseService):
         favcat: int | None = None,
         sync_cloud: bool = True,
     ) -> bool:
-        """Update note for a favorite gallery, cloud first then DB.
-
-        ExHentai has no dedicated note endpoint: notes are written through the
-        same ``gallerypopups.php?act=addfav`` form as adding a favorite
-        (``add_favorite(..., note=...)``).  The local note must never be
-        written before the cloud confirms it.
-        """
         item = await self.uow.favorites.item_for_gid(int(gid))
         if item is None:
             return False
@@ -235,21 +214,18 @@ class FavoriteService(BaseService):
         name: str | None = None,
         enabled: bool | None = None,
     ) -> FavoritesMonitor:
-        """Create or update favorite monitor configuration."""
         async with self.transaction():
             return await self.uow.favorites.upsert_category(
                 favcat=favcat, name=name, enabled=enabled
             )
 
     async def delete_category(self, favcat: int, delete_items: bool = True) -> bool:
-        """Delete favorite monitor configuration and optionally delete folder items."""
         async with self.transaction():
             return await self.uow.favorites.delete_category(
                 favcat=favcat, delete_items=delete_items
             )
 
     async def cloud_size_breakdown(self, favcat: int) -> dict[str, int]:
-        """Fetch estimated cloud size metrics for a favorite folder."""
         known_bytes, unknown_count = await self.uow.favorites.cloud_size_breakdown(
             favcat
         )

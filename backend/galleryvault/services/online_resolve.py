@@ -1,25 +1,3 @@
-"""Resolve one online-reader page to a short-lived direct H@H image URL.
-
-The reader does not proxy image bytes: a single ExHentai ``showpage`` call
-yields an H@H URL that the browser fetches directly.  This module keeps the
-server-side cost at one page-budget request per page and never touches the
-image semaphore.
-
-Cache / concurrency contract (see PLAN §3.4):
-
-* the per-gallery ``showkey`` and the preview-page pTokens are cached so the
-  steady state is exactly one ``showpage`` per page;
-* resolved URLs live for 600 s (inside the 900 s keystamp window); a cached
-  response is returned without any upstream request;
-* identical concurrent requests share one in-flight upstream call;
-* ``retry>=1`` re-fetches the viewer HTML with ``nl=<skip key>`` so ExHentai
-  picks another H@H node (showpage itself cannot switch nodes);
-* ``/509.gif`` / ``/509s.gif`` placeholders surface as ``image_limit`` and are
-  never cached;
-* image hosts outside the Eh allow-list are rejected before the URL leaves the
-  API.  Image URLs, showkeys and pTokens are never logged.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,11 +25,7 @@ from .eh_client import (
 
 logger = logging.getLogger(__name__)
 
-# Resolved URLs expire well inside the 900 s keystamp window so a reader that
-# flips back to a page never has to hit an already-dead H@H signature.
 RESOLVE_TTL_SECONDS = 600.0
-# The showkey / pTokens only change when ExHentai rotates the session; a
-# longer TTL avoids paying for a preview page on every reader session.
 SHOWKEY_TTL_SECONDS = 1800.0
 PTOKEN_TTL_SECONDS = 1800.0
 _CACHE_MAX = 256
@@ -63,14 +37,11 @@ _PTOKEN_CACHE = "eh_online_ptoken_cache"
 _INFLIGHT = "eh_online_resolve_inflight"
 _LIMITERS = "eh_online_reader_limiters"
 
-# H@H image names embed the served dimensions as ``-<size>-<w>-<h>-wbp``.
 _IMAGE_DIM_RE = re.compile(r"-(\d+)-(\d+)-(?:wbp|p)(?:/|$)", re.IGNORECASE)
 _LIMIT_SUFFIXES = ("/509.gif", "/509s.gif")
 
 
 class OnlineResolveError(Exception):
-    """A resolve failure the router maps to ``{detail: {code}}``."""
-
     def __init__(self, status_code: int, code: str) -> None:
         super().__init__(code)
         self.status_code = status_code
@@ -215,7 +186,6 @@ def _image_dimensions(url: str) -> tuple[int, int]:
 
 
 async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
-    """Return the viewer pToken for ``page`` (cached per preview page)."""
     preview_page = (page - 1) // _PREVIEW_PAGE_SIZE
     cached = _ptokens_get(gid, token, preview_page)
     if cached is None:
@@ -233,8 +203,6 @@ async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
         raise OnlineResolveError(404, "page_out_of_range")
     p_token = (cached.get("ptokens") or {}).get(page)
     if not p_token:
-        # A missing token on a page the gallery says exists means the preview
-        # markup drifted; refusing is safer than sending a bogus imgkey.
         if total is None:
             raise OnlineResolveError(502, "upstream")
         raise OnlineResolveError(404, "page_out_of_range")
@@ -244,9 +212,7 @@ async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
 async def _resolve_with_client(
     client: Any, gid: int, token: str, page: int, retry: int
 ) -> tuple[dict[str, Any], str | None]:
-    # Refuse before the preview page, not only at the image resolve after it.
     eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
-    # Also for requests queued behind the one that runs out. Scoped to this task.
     eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
     p_token = await _page_token(client, gid, token, page)
     viewer_url = _viewer_url(client, gid, p_token, page)
@@ -268,9 +234,6 @@ async def _resolve_with_client(
             resolved = await _call(_with_nl(viewer_url, str(skip_key)), html_state)
             showkey = html_state
         else:
-            # No cached skip key (first-ever request was already a retry): one
-            # normal resolution discovers ``nl``, then the HTML re-fetch switches
-            # the node.  Two requests only in this cold edge case.
             first = await _call(viewer_url, showkey)
             skip_key = first.skip_hath_key
             if skip_key:
@@ -335,7 +298,6 @@ async def _resolve_and_cache(
 async def resolve_online_page(
     client_mgr: Any, gid: int, token: str, page: int, retry: int = 0
 ) -> dict[str, Any]:
-    """Resolve one reader page, reusing caches and coalescing concurrent calls."""
     gid = int(gid)
     page = int(page)
     retry = max(0, int(retry))
@@ -361,8 +323,6 @@ async def resolve_online_page(
             if inflight.get(key) is done:
                 inflight.pop(key, None)
             if not done.cancelled():
-                # Consume the exception so a cancelled caller cannot leave an
-                # "exception was never retrieved" warning behind.
                 done.exception()
 
         task.add_done_callback(_cleanup)

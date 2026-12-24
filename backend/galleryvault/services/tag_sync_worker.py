@@ -1,5 +1,3 @@
-"""Background worker loop for tag synchronization and translation database updater."""
-
 from __future__ import annotations
 
 import asyncio
@@ -44,24 +42,16 @@ _TAG_SYNC_IDLE_SECONDS = 5.0
 
 _worker_tasks: list[asyncio.Task] = []
 _target_tag_sync_concurrency: int = 4
-# Jobs being synced right now; the batch is not over while any remains.
 _in_flight = 0
 _sync_event: asyncio.Event | None = None
 
 
 def notify_tag_sync() -> None:
-    """Wake up tag sync workers when a new task is enqueued or concurrency adjusted."""
     if _sync_event is not None:
         _sync_event.set()
 
 
 def finalize_cancelled_run(tm: Any, state: dict[str, Any], task_name: str) -> None:
-    """Mark one cancelled run terminal without stopping the resident worker.
-
-    Cancelling a run must not leave ``running=True`` forever (the old loops did,
-    because they ``break``ed before the terminal-state code).  The worker keeps
-    polling afterwards; only ``asyncio.CancelledError`` ends it (shutdown).
-    """
     completed_at = datetime.now(UTC).isoformat()
     state["running"] = False
     state["completed_at"] = completed_at
@@ -83,8 +73,6 @@ def finalize_cancelled_run(tm: Any, state: dict[str, Any], task_name: str) -> No
 
 
 def _get_background_session_factory() -> Any:
-    """Worker-pool session factory, so background job churn never competes
-    with HTTP requests for the API pool (falls back to the API pool)."""
     return getattr(app_state, "background_session_factory", None) or app_state.session_factory
 
 _sync_context: dict[str, Any] = {
@@ -97,7 +85,6 @@ _TAG_FACETS_TTL = 120.0
 
 
 async def tag_facets_cached() -> list[tuple[str, int]]:
-    """Per-namespace tag counts, cached."""
     now = _time.time()
     if now - float(_tag_facets_cache.get("ts", 0.0)) < _TAG_FACETS_TTL:
         return list(_tag_facets_cache.get("facets", []))
@@ -174,7 +161,6 @@ async def requeue_job(
 
 
 async def enqueue_tag_sync(gallery_ids: list[int]) -> int:
-    """Queue gallery ids for background tag synchronization, de-duplicating."""
     session_factory = _get_background_session_factory()
     if not session_factory:
         return 0
@@ -270,23 +256,16 @@ def _is_public_site(url: str | None) -> bool:
 
 
 async def _hold_for_cooldown(gallery_id: int) -> None:
-    """A ban or quota pause is not this gallery's fault: hold it until it ends."""
     tm = app_state.task_manager
-    if tm:  # the batch must not be recorded as a success
+    if tm:
         tm.tag_sync_state["last_error"] = "ExHentai 暂停中，任务已改期"
-    delay = eh_cooldown.remaining() or 60  # already over: retry soon
+    delay = eh_cooldown.remaining() or 60
     until = datetime.now(UTC) + timedelta(seconds=delay)
     eh_cooldown.held_jobs[gallery_id] = until
     await requeue_job(JOB_TAG_SYNC, gallery_id, next_attempt_at=until)
 
 
 async def _confirm_gone(gid: int, token: str | None) -> bool | None:
-    """Double-check a ``GalleryGoneError`` via gdata (``expunged``).
-
-    Returns ``True`` if gdata confirms the gallery is gone (expunged or
-    missing with a valid token), ``False`` if gdata says it still exists,
-    ``None`` if the check itself failed (network) — caller should requeue.
-    """
     if gid is None or not token:
         return None
     client = app_state.eh_client
@@ -296,18 +275,15 @@ async def _confirm_gone(gid: int, token: str | None) -> bool | None:
         result = await client.fetch_gmetadata([(int(gid), str(token))])
     except (EhBannedError, EhQuotaExceededError):
         raise
-    except Exception:  # noqa: BLE001 - transient, do not mark deleted
+    except Exception:  # noqa: BLE001
         return None
     entry = result.get(int(gid))
     if entry is None:
-        # gdata did not return the gid — token mismatch or API hiccup, treat
-        # as not confirmed to avoid false deleted.
         return None
     return bool(entry.get("expunged"))
 
 
 async def category_refresh_once() -> int:
-    """Backfill the 大分类 for galleries stuck in ``other`` via batch gdata."""
     tm = app_state.task_manager
     state = tm.tag_sync_state if tm else {}
     if state.get("category_refresh_running"):
@@ -339,9 +315,6 @@ async def category_refresh_once() -> int:
         gmeta: dict[int, dict[str, Any]] = {}
         if pairs:
             try:
-                # ``refresh_gdata`` persists network results through the given
-                # session; no explicit begin() so it can release the connection
-                # before the gdata call and write in a short transaction.
                 session_factory = _get_background_session_factory()
                 async with session_factory() as session:
                     gmeta = await refresh_gdata(session, pairs, client=app_state.eh_client)
@@ -477,7 +450,6 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
             await _hold_for_cooldown(gallery_id)
             return None
         except GalleryGoneError as exc:
-            # Confirm via gdata before reclassifying — see category_refresh_once.
             gid_for_confirm: int | None = None
             token_for_confirm: str | None = None
             try:
@@ -496,7 +468,6 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                     await _hold_for_cooldown(gallery_id)
                     return None
             if confirmed is False:
-                # gdata says still alive → transient HTML gone, requeue for retry
                 logger.warning(
                     "tag sync gone not confirmed by gdata, requeueing",
                     extra=log_extra(gallery_id=gallery_id, gid=gid_for_confirm),
@@ -507,7 +478,6 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                     tag_sync_state["retries"] = int(tag_sync_state.get("retries", 0)) + 1
                     await requeue_job(JOB_TAG_SYNC, gallery_id)
                     return None
-                # fall through to mark synced without deleted after retries
             elif confirmed is None and gid_for_confirm is not None:
                 logger.warning(
                     "tag sync gdata check inconclusive, requeueing",
@@ -547,7 +517,6 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                     extra=log_extra(gallery_id=gallery_id, error=str(exc)),
                 )
                 return None
-            # Requeued case: treat as transient failure without marking deleted
             try:
                 async with app_state.session_factory() as session, session.begin():
                     await GalleryRepository(session).mark_tag_synced(gallery_id)
@@ -607,8 +576,6 @@ async def _tag_sync_worker() -> None:
         tm = app_state.task_manager
         tag_sync_state = tm.tag_sync_state if tm else {}
         if tm and tm.is_cancelled("tag-sync"):
-            # Finish this run as cancelled, then keep polling: only shutdown
-            # (CancelledError) may stop the resident worker.
             finalize_cancelled_run(tm, tag_sync_state, "tag-sync")
             tm.clear_cancelled("tag-sync")
             _sync_context["last_activity"] = _time.monotonic()
@@ -621,7 +588,7 @@ async def _tag_sync_worker() -> None:
         if not claimed:
             if (
                 tag_sync_state.get("running")
-                and not _in_flight  # another worker's job may still fail the batch
+                and not _in_flight
                 and _time.monotonic() - float(_sync_context.get("last_activity", 0.0)) >= _TAG_SYNC_IDLE_SECONDS
             ):
                 tag_sync_state["running"] = False

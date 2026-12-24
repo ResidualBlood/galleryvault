@@ -1,5 +1,3 @@
-"""Resolve titles and follow ExHentai replacement chains before enqueue."""
-
 from __future__ import annotations
 
 import logging
@@ -80,7 +78,6 @@ async def _local_gids(gids: list[int]) -> set[int]:
 
 
 async def prepare_galleries(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
-    # These lookups lead to a download: queued ones stop when the quota runs out.
     with eh_cooldown.needs_quota():
         return await _prepare(pairs)
 
@@ -92,7 +89,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
     cache = await _cached_map(gids)
     client = app_state.eh_client
     session_cm = app_state.session_factory
-    # Lookups refused by a ban or rate limit: nothing is learned about a gallery.
     blocked: list[Exception] = []
 
     def _paused() -> bool:
@@ -102,7 +98,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
         if isinstance(exc, (EhBannedError, EhQuotaExceededError)):
             blocked.append(exc)
 
-    # 1. Batch refresh missing or cold gdata into cache and persist to DB
     if _paused():
         pass
     elif session_cm is not None:
@@ -126,7 +121,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
                 extra=log_extra(error=type(exc).__name__),
             )
 
-    # 2. Resolve each gallery individually
     async def _resolve_one(
         gid: int,
         token: str,
@@ -144,8 +138,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
         has_newer = meta.get("newer_gid") is not None
         is_replaced = bool(meta.get("is_replaced", False))
 
-        # Normal, non-expunged gallery with no replacement flag:
-        # use gdata title directly without requesting HTML /g/.
         if (
             not is_expunged
             and not has_newer
@@ -161,13 +153,11 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
                 gone=False,
             )
 
-        # HTML probe only for expunged, known newer banner, or missing title
         newer_pair: tuple[int, str] | None = None
         html_gone = False
         html_title: str | None = None
         html_title_jpn: str | None = None
 
-        # While paused (ban or rate limit) do not probe gallery pages.
         if client is not None and not _paused():
             if session_cm is not None:
                 try:
@@ -205,7 +195,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
         title = title or html_title
         title_jpn = title_jpn or html_title_jpn
 
-        # If replaced by newer gallery: follow chain
         if newer_pair is not None:
             new_gid, new_token = newer_pair
             if new_gid not in cache and not _paused():
@@ -236,7 +225,6 @@ async def _prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
             nested.title_jpn = nested.title_jpn or title_jpn
             return nested
 
-        # A paused client cannot look titles up; that says nothing about the gallery.
         unknown = not title and not title_jpn and client is not None and not _paused()
         if is_expunged or html_gone or unknown:
             return PreparedGallery(

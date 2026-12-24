@@ -1,5 +1,3 @@
-"""Safe local gallery and file deletion service."""
-
 from __future__ import annotations
 
 import asyncio
@@ -29,11 +27,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# docs/specs/dedup-series.md §13.4
 DEDUP_DELETE_LOCK_TIMEOUT_S = 30
 DEDUP_DELETE_LOCK_POLL_S = 0.25
 _LOCK_KEY = 0x6776_6465_6C65_7465
-# The holder sits idle while whole archives are verified.
 _LOCK_SERVER_SETTINGS = {"idle_session_timeout": "0"}
 
 
@@ -46,8 +42,6 @@ class LocalDeleteLockLost(Exception):
 
 
 class DeleteLock:
-    """One held instance of the delete lock, living on its own connection."""
-
     def __init__(self, connection: AsyncConnection) -> None:
         self._connection = connection
         self._loop = asyncio.get_running_loop()
@@ -55,7 +49,6 @@ class DeleteLock:
         self.lost = False
 
     async def ensure_held(self) -> None:
-        """Ask the server whether this connection still owns the lock."""
         if self.released or self.lost:
             raise LocalDeleteLockLost
         try:
@@ -83,11 +76,10 @@ class DeleteLock:
             await self._connection.execute(
                 text("SELECT pg_advisory_unlock(:key)"), {"key": _LOCK_KEY}
             )
-        except Exception as exc:  # noqa: BLE001 - closing the session frees it anyway
+        except Exception as exc:  # noqa: BLE001
             logger.warning("delete lock unlock failed", extra=log_extra(error=str(exc)))
 
 
-# Keyed by the owning task: a child task copies the context but holds nothing.
 _held: ContextVar[tuple[asyncio.Task[Any] | None, DeleteLock] | None] = ContextVar(
     "gv_local_delete_lock", default=None
 )
@@ -109,10 +101,6 @@ def _lock_engine() -> AsyncEngine:
 async def local_delete_lock(
     *, timeout: float = DEDUP_DELETE_LOCK_TIMEOUT_S
 ) -> AsyncIterator[DeleteLock]:
-    """Serialize local deletions across the process and its database (§13.4).
-
-    Re-entrant within one task.  Raises :class:`LocalDeleteBusy` after ``timeout``.
-    """
     task = asyncio.current_task()
     holder = _held.get()
     if holder is not None and holder[0] is task and not holder[1].released:
@@ -142,13 +130,6 @@ async def local_delete_lock(
 
 
 def in_scan_roots(path: Path, roots: list[str]) -> bool:
-    """True when ``path`` (resolved) sits strictly under one of the configured scan roots.
-
-    A configured root itself is never a valid deletion target: ``is_relative_to``
-    returns True for equal paths, so a single bad ``storage_path`` pointing at a
-    root would otherwise wipe the whole library.  The filesystem root is refused
-    for the same reason.
-    """
     try:
         resolved = path.resolve()
     except (ValueError, TypeError, OSError):
@@ -173,7 +154,6 @@ def _is_in_download_root(path: Path) -> bool:
     except (ValueError, TypeError, OSError):
         return False
 
-    # 1. 首选通过 get_settings().download_root 判定
     try:
         from ..config import get_settings
 
@@ -186,8 +166,6 @@ def _is_in_download_root(path: Path) -> bool:
     except (AttributeError, ValueError, TypeError, OSError):
         pass
 
-    # 2. 优雅动态兜底回退：安全尝试检查 app_state.downloader.root
-    # 兼容测试用例注入与动态配置场景，绝不反向硬依赖抛错
     try:
         from ..app.state import app_state
 
@@ -205,7 +183,6 @@ def _is_in_download_root(path: Path) -> bool:
 
 
 def delete_local_copy(path: Path, roots: list[str] | None = None) -> bool:
-    """Delete one on-disk copy (directory or single file) with scan root boundary check."""
     scan_roots = roots if roots is not None else _scan_roots_default()
     if not in_scan_roots(path, scan_roots):
         logger.error(
@@ -230,7 +207,6 @@ def delete_local_copy(path: Path, roots: list[str] | None = None) -> bool:
 
 
 def prune_merged_stale_pages(path: Path, new_files: tuple[str, ...] = ()) -> int:
-    """Prune superseded images when an original quality download merges in-place."""
     if not path.is_dir():
         return 0
 
@@ -274,11 +250,6 @@ _COLLAPSE_ORIGINAL_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".avif"}
 
 
 def collapse_same_stem_pages(path: Path) -> int:
-    """Collapse same-stem image variants in a gallery directory.
-
-    Keeps the first non-empty original format (.jpg/.jpeg/.png/.gif/.avif), or
-    the largest file if no original format is valid, unlinking any duplicates.
-    """
     if not path.is_dir():
         return 0
 
@@ -336,14 +307,6 @@ def collapse_same_stem_pages(path: Path) -> int:
 
 
 def _scan_roots_default() -> list[str]:
-    """Roots where a deletion target is allowed to live.
-
-    Besides the library and download roots, archive/cold-storage roots are valid
-    deletion targets: a gallery archived into cold storage must still be
-    removable.  They are resolved through ``cold_archive.resolve_archive_roots``
-    so deletion shares the archive writer's notion of configured archive roots
-    (``archive_roots``, falling back to ``cold_storage_root``).
-    """
     from ..app.dependencies import get_scan_roots
 
     roots = list(get_scan_roots())
@@ -369,13 +332,6 @@ async def delete_galleries_local(
     delete_fn: Callable[[Path], bool] | None = None,
     trash: bool | None = None,
 ) -> list[dict]:
-    """Delete galleries (DB rows + optional on-disk copies) with safety boundary checks.
-
-    Phase 1: Query metadata and targets in a short read session with security pre-check.
-    Phase 2: Persist DB status (trash/delete) in a write transaction first.
-    Phase 3: Perform disk I/O outside of the DB write transaction; log failures.
-    Phase 4: Finalize multi-copy staged items if any copy failed disk deletion.
-    """
     async with local_delete_lock() as lock:
         return await _delete_galleries_locked(
             lock,
@@ -455,7 +411,6 @@ async def _delete_galleries_locked(
         except TypeError:
             return deleter_fn(p)
 
-    # Phase 1: Query metadata and duplicate targets in a short read session
     items_meta: list[dict[str, Any]] = []
     galleries_map: dict[int, Gallery] = {}
     async with get_cm() as sess:
@@ -504,7 +459,6 @@ async def _delete_galleries_locked(
     if not items_meta:
         return []
 
-    # Phase 2: Persist DB status (trash/delete) in a write transaction first
     auto_trash = trash
     async with get_cm() as sess:
         begin_ctx = sess.begin() if hasattr(sess, "begin") and callable(sess.begin) else None
@@ -562,10 +516,6 @@ async def _delete_galleries_locked(
                         item["db_removed"] = True
                         item["trashed"] = False
                         item["staged"] = False
-                        # Hard delete without file removal (purge with
-                        # delete_files=false): the on-disk copies are kept but no
-                        # longer tracked by any row, so report them instead of
-                        # dropping the paths silently.
                         if targets:
                             orphan_paths = [str(t) for t in targets]
                             item["orphan_paths"] = orphan_paths
@@ -577,7 +527,6 @@ async def _delete_galleries_locked(
                             )
             await sess.flush()
 
-    # Phase 3: Perform disk I/O outside of the write transaction
     for item in items_meta:
         targets = item["targets"]
         deleted_paths: list[str] = []
@@ -616,7 +565,6 @@ async def _delete_galleries_locked(
         item["deleted_paths"] = deleted_paths
         item["failed_paths"] = failed_paths
 
-    # Phase 4: Finalize multi-copy staged items if any copy failed disk deletion
     staged_items = [it for it in items_meta if it.get("staged")]
     if staged_items:
         async with get_cm() as sess:
@@ -655,9 +603,6 @@ async def _delete_galleries_locked(
                         item["db_removed"] = False
                         item["trashed"] = True
                         if delete_all_copies and deleted_paths and gid is not None:
-                            # T5.3: the multi-copy group lives in
-                            # ``duplicate_groups``; dropping the deleted copies
-                            # from its payload keeps the cleanup page honest.
                             await remove_group_copies(
                                 sess, "same_gid", str(gid), deleted_paths
                             )
@@ -674,8 +619,6 @@ async def _delete_galleries_locked(
                                     new_path = surviving[0]
                                     gallery.storage_path = str(new_path)
                                     gallery.path_hash = path_hash(new_path)
-                                    # The surviving copy defines the tier again:
-                                    # a recovered pointer may leave the cold root.
                                     sync_storage_tier(gallery, new_path)
                                     gallery.trashed = False
                                     gallery.trashed_at = None
@@ -704,7 +647,6 @@ async def remove_superseded_copy(
     *,
     scan_roots: list[str] | None = None,
 ) -> None:
-    """Delete a previous physical copy of the same gid after a successful download."""
     import asyncio
 
     if hasattr(old_path, "storage_path"):

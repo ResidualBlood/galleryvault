@@ -1,8 +1,3 @@
-"""Optional Telegram long-polling control plane.
-
-This module deliberately accepts an injected HTTP client so tests never contact Telegram.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -154,8 +149,6 @@ class TelegramBotService:
         }
 
     def _build_default_router(self) -> CommandRouter:
-        # Import at call time so telegram_bot can finish loading first.
-        # Module-level import of tgbot/__init__ would circular-import this class.
         from .tgbot import get_root_router
 
         return get_root_router()

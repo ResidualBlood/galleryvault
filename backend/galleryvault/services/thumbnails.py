@@ -1,11 +1,3 @@
-"""Static thumbnail generation and on-disk caching.
-
-Thumbnails live in a dedicated cache directory (``thumbnail_cache_dir``,
-default ``/gv-cache/thumbs``) keyed by gallery id and page index — never in
-the gallery archive itself, so downloaded galleries are never modified.
-Animated formats (WebP) are rendered as their first, static frame.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -25,11 +17,6 @@ from .storage_usage import safe_stat_size, storage_tracker
 
 
 class _TruncationSwitch:
-    """Stands in for Pillow's ``LOAD_TRUNCATED_IMAGES``, which it reads as a bool.
-
-    Thumbnails stay tolerant; a thread inside :meth:`strict` does not.
-    """
-
     def __init__(self) -> None:
         self._local = threading.local()
 
@@ -38,7 +25,7 @@ class _TruncationSwitch:
 
     @contextmanager
     def strict(self) -> Iterator[None]:
-        ImageFile.LOAD_TRUNCATED_IMAGES = self  # whatever was assigned since
+        ImageFile.LOAD_TRUNCATED_IMAGES = self
         self._local.strict = True
         try:
             yield
@@ -51,15 +38,11 @@ ImageFile.LOAD_TRUNCATED_IMAGES = truncated_images
 
 logger = logging.getLogger(__name__)
 
-# Display boxes are roughly 240px wide; cap width and let the height follow
-# the aspect ratio (bounded so very tall pages don't produce huge files).
 THUMB_MAX_WIDTH = 240
 THUMB_MAX_HEIGHT = 480
 THUMB_QUALITY = 70
 JPEG_MIME = "image/jpeg"
 
-# Limit maximum allowed image pixels (64 million pixels) to prevent
-# decompression bomb Denial of Service (DoS) memory exhaustion.
 Image.MAX_IMAGE_PIXELS = 64_000_000
 
 
@@ -68,7 +51,6 @@ class ThumbnailError(Exception):
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path`` atomically (tmp file + os.replace)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -92,7 +74,6 @@ class ThumbnailService:
         return self.root / str(gallery_id) / f"{page_index}.jpg"
 
     def failure_path(self, gallery_id: int, page_index: int) -> Path:
-        """Marker recording which source version of a page failed to decode."""
         return self.cache_path(gallery_id, page_index).with_suffix(".failed")
 
     def clear_failures(self, gallery_id: int) -> None:
@@ -138,7 +119,6 @@ class ThumbnailService:
         page_index: int,
         page_bytes: bytes,
     ) -> Path:
-        """Return a cached thumbnail path, generating it from raw page bytes."""
         path = self.cache_path(gallery_id, page_index)
         try:
             if path.is_file() and path.stat().st_size > 0:
@@ -151,24 +131,12 @@ class ThumbnailService:
         return path
 
     def missing_pages(self, gallery_id: int, page_count: int) -> list[int]:
-        """Page indexes that have no cached thumbnail yet."""
         return [i for i in range(page_count) if self.cached(gallery_id, i) is None]
 
     def has_missing_pages(self, gallery_id: int, page_count: int) -> bool:
-        """Whether any page still lacks a real thumbnail.
-
-        Zero-byte files left by earlier versions after a failed page do not
-        count as cached.
-        """
         return bool(self.missing_pages(gallery_id, page_count))
 
     def prune_dup_cache(self, valid_keys: set[str]) -> int:
-        """Delete ``dup/<hash>`` thumbnail dirs whose copy key is no longer valid.
-
-        Duplicate-copy thumbnails are keyed by path hash and are not covered by
-        the numeric-orphan cleanup in ``thumbnail_worker``; without this they
-        leak forever once a duplicate copy is removed or merged away.
-        """
         dup_root = self.root / "dup"
         if not dup_root.is_dir():
             return 0
@@ -191,11 +159,6 @@ class ThumbnailService:
         return removed
 
     def get_or_create_dup(self, key: str, page_bytes: bytes) -> Path:
-        """Cached thumbnail for a duplicate copy, keyed by its path hash.
-
-        Duplicate copies are not (yet) gallery rows, so they cannot use the
-        id-based cache; the key keeps them under ``<root>/dup/<key>/0.jpg``.
-        """
         path = self.root / "dup" / key / "0.jpg"
         if path.is_file():
             return path

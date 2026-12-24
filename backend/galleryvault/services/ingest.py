@@ -20,13 +20,6 @@ ARCHIVE_STORAGE_TYPES = {"cbz", "zip", "pdf", "cbr", "rar"}
 
 
 def _explicit_title_jpn(gallery: GalleryMeta, raw: dict[str, Any]) -> str | None:
-    """Return ``title_jpn`` only when a scanner/sidecar supplied it explicitly.
-
-    Scanners fall back to the directory name (minus the ``<gid>-`` prefix) when no
-    Japanese title is known. Persisting such a guess as ``title_jpn`` turns it into
-    authoritative metadata that later cloud metadata can never replace, so guesses
-    are not written. Values already present in the sidecar win (never overwritten).
-    """
     candidates = [raw.get("title_jpn")]
     source_meta = getattr(gallery, "source_meta", None)
     if isinstance(source_meta, dict):
@@ -43,9 +36,6 @@ class GalleryIngestService:
         self.batch_size = max(1, batch_size)
 
     async def ingest(self, galleries: Sequence[GalleryMeta]) -> None:
-        # Reuse cached gdata metadata: galleries the favorites monitor already
-        # saw (gid known) get tags/title/category/posted/uploader/file_count filled in here, so no
-        # per-gallery ExHentai fetch is needed after ingest.
         cand_gids = [
             g.gid
             for g in galleries
@@ -68,9 +58,7 @@ class GalleryIngestService:
 
     @staticmethod
     def sync_directory_sidecars(galleries: Sequence[GalleryMeta]) -> None:
-        """Backfill full v1 .galleryvault.json for directory-based galleries missing critical keys."""
         for gallery in galleries:
-            # Strictly directories only; archives (cbz, cbr, pdf, etc.) must NEVER be modified
             if gallery.storage_type in ARCHIVE_STORAGE_TYPES:
                 continue
             try:
@@ -89,7 +77,6 @@ class GalleryIngestService:
                 except (OSError, json.JSONDecodeError, UnicodeDecodeError):
                     raw = None
 
-            # Skip if already a complete v1 sidecar containing all critical keys
             if raw is not None and all(k in raw for k in CRITICAL_SIDECAR_KEYS):
                 continue
 
@@ -98,14 +85,12 @@ class GalleryIngestService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to sync sidecar for %s: %s", gallery.path, exc)
 
-    # Backward compatibility alias
     _sync_directory_sidecars = sync_directory_sidecars
 
     @staticmethod
     def _write_directory_sidecar(gallery: GalleryMeta, raw: dict[str, Any] | None) -> None:
         raw_dict = raw if isinstance(raw, dict) else {}
 
-        # Preserve unknown extra keys for forward compatibility
         known_keys = {
             "version",
             "gid",

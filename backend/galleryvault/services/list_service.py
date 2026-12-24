@@ -1,5 +1,3 @@
-"""Business service for local custom lists management and gallery associations."""
-
 from __future__ import annotations
 
 import logging
@@ -16,8 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class ListService(BaseService):
-    """Business service governing user-defined lists, membership, and sorting."""
-
     def __init__(
         self,
         uow: UnitOfWork | None = None,
@@ -26,7 +22,6 @@ class ListService(BaseService):
         super().__init__(uow=uow, task_dispatcher=task_dispatcher)
 
     async def list_all_lists(self) -> list[dict[str, Any]]:
-        """Retrieve all local lists with their gallery counts."""
         async with self.transaction():
             rows = await self.uow.lists.list_all()
             return [
@@ -40,7 +35,6 @@ class ListService(BaseService):
             ]
 
     async def get_list_detail(self, list_id: int) -> dict[str, Any]:
-        """Fetch list details including member galleries."""
         async with self.transaction():
             local_list = await self.uow.lists.get(list_id)
             if local_list is None:
@@ -69,7 +63,6 @@ class ListService(BaseService):
             }
 
     async def create_list(self, name: str) -> dict[str, Any]:
-        """Create a new local list with unique name validation."""
         clean_name = name.strip() if name else ""
         if not clean_name:
             raise ValidationError("List name cannot be empty", details={"field": "name"})
@@ -91,7 +84,6 @@ class ListService(BaseService):
             }
 
     async def rename_list(self, list_id: int, name: str) -> dict[str, Any]:
-        """Rename an existing local list."""
         clean_name = name.strip() if name else ""
         if not clean_name:
             raise ValidationError("List name cannot be empty", details={"field": "name"})
@@ -115,7 +107,6 @@ class ListService(BaseService):
             }
 
     async def delete_list(self, list_id: int) -> bool:
-        """Delete a local list and all its associations."""
         async with self.transaction():
             deleted = await self.uow.lists.delete_list(list_id)
             if not deleted:
@@ -123,7 +114,6 @@ class ListService(BaseService):
             return True
 
     async def add_galleries_to_list(self, list_id: int, gallery_ids: list[int]) -> int:
-        """Associate galleries with a local list."""
         if not gallery_ids:
             return 0
 
@@ -146,7 +136,6 @@ class ListService(BaseService):
         return added_count
 
     async def remove_galleries_from_list(self, list_id: int, gallery_ids: list[int]) -> int:
-        """Disassociate galleries from a local list."""
         if not gallery_ids:
             return 0
 

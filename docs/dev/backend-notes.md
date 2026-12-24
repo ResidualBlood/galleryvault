@@ -97,6 +97,24 @@
 - `_KNOWN_BAD_FILES` 只记普通文件。文件夹画廊可能只是一时读盘出错，它的签名不变，记进去就不再重试了。
 - 封面是唯一按画廊逐个向站点发的请求，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存。
 - `_fav_counts_cache` 里的 `None` 表示没能确认，不是收藏夹为空；确认为空是 `{favcat: 0}`。
+- `COMPUTE_TASK`（`duplicate_groups.py`）必须等于 `dedup/worker.py` 的 `TASK_NAME`；直接导入会循环引用，所以写了两份。
+- `_record_status` 要在改重复组的状态之前调用。组先标成已忽略的话，这些对会被记成「迁移来的」，而不是用户自己的决定。
+- `runtime_auth` 一行里放着密码、会话密钥和 API token 的哈希。写它的代码都要在同一个事务里先调 `lock_runtime_auth` 再读，否则旧快照会把刚撤销的 token 写回去。
+- 删除锁的连接在核对整包时一直空闲，所以 `_LOCK_SERVER_SETTINGS` 关掉了空闲会话超时。`_held` 里同时记着任务：子任务会继承上下文变量，但并没有持锁。
+- 保存设置会新建 `Downloader`，进行中的下载还在用旧的那个，所以速度统计 `_SPEED_STATS` 按 gid 放在模块上，不能挪进实例。
+- 页任务出错或被取消时，`Downloader` 要等所有写页任务停下再抛出，否则调用方删 `.gv-<gid>` 时还有人在往里写。
+- `_write_metadata` 按每页 20 张缩略图计算预览页数，这是站点画廊页的排法，Ehviewer 靠它找缺少 pToken 的页；`.ehviewer` 第 2 行固定留给它的阅读位置。
+- `_extract_zip` 遇到坏成员写一个空文件而不是抛错：坏页由后面的逐页检查报出来，不值得因此重新花 GP 买归档。
+- `refresh_gdata` 联网前会归还数据库连接，但调用方在 `session.begin()` 块里、或会话里还有已加载的 ORM 对象时不会归还。新调用方要避开这两种写法，否则联网期间一直占着连接。
+- 批量加收藏不支持每项单独写备注：站点一次请求只收一条备注，允许的话本地和云端会不一致。
+- 画廊页说「不存在」不能直接信，`_confirm_gone` 要再问一次 `gdata`：只有返回 `expunged` 才标成已删除，没返回这个 gid 也只算没确认（token 对不上或接口出错都会这样）。
+- `gdata` 某一批失败时会原样交回缓存里的旧行，所以标签同步只在带标签、或本来就没有缓存行时才采用结果；直接采用会把画廊的标签清空。
+- 换代理时的 `switch_exit` 要在新客户端就位之后才调用：早了，旧客户端还会从被封的出口发请求。
+- 在线阅读换 H@H 节点只能重新取看图页并带上 `nl`，`showpage` 接口换不了节点。解析结果的有效期 `RESOLVE_TTL_SECONDS` 必须小于图片地址签名的 900 秒。
+- 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
+- 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
+- `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
+- Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。
 - `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。
 - 标题归一化（`updates_normalize.py`）里 `_BONUS_MARKERS` 和 `_COUNT_RE` 只认方括号：圆括号里的「特典」可能就是作品本身，圆括号里的页数用来区分不同图包。`_COUNT_RE` 至少要两位数，因为 `[3p]` 是内容标签。`_drop_release_note` 只能留一个空格，两个空格在后面会被当成副标题分隔。
 

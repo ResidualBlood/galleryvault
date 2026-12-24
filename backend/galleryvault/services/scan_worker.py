@@ -1,5 +1,3 @@
-"""Library scanning, duplicate synchronization, and image quality backfill."""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,15 +24,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Created lazily on first use rather than at import time: an asyncio.Lock binds
-# to the loop of its first waiter while module import happens before any loop
-# exists, which surfaced as "attached to a different loop" (report 01 P3-10).
 _scan_lock: asyncio.Lock | None = None
 _scan_lock_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_scan_lock() -> asyncio.Lock:
-    """Return the scan lock bound to the current event loop."""
     global _scan_lock, _scan_lock_loop
     loop = asyncio.get_running_loop()
     if _scan_lock is None or _scan_lock_loop is not loop:
@@ -44,7 +38,6 @@ def _get_scan_lock() -> asyncio.Lock:
 
 
 def _normalize_root(root: str) -> str:
-    """Resolve a scan root so ``/library`` and ``/library/`` dedupe to one path."""
     text = str(root).strip()
     if not text:
         return ""
@@ -84,7 +77,6 @@ def _get_background_session_factory() -> Any:
 def scan_summary_message(
     last: dict[str, Any], duplicates: int, duplicate_gids: list[int], lang: str = "zh"
 ) -> str:
-    """Human-readable scan completion message for Telegram notifications."""
     return messages.scan_summary(
         last.get("persisted", 0),
         last.get("expunged", 0),
@@ -95,7 +87,6 @@ def scan_summary_message(
 
 
 async def _prune_duplicate_thumbnail_cache(settings: Any) -> int:
-    """Drop ``dup/<hash>`` thumbnails whose copy is no longer a duplicate row."""
     from .thumbnails import ThumbnailService
 
     session_factory = _get_background_session_factory()
@@ -116,7 +107,6 @@ async def _prune_duplicate_thumbnail_cache(settings: Any) -> int:
 
 
 async def backfill_image_quality(should_stop: Callable[[], bool] | None = None) -> int:
-    """Infer image_quality for local galleries missing it, fetching cold gdata batches."""
     client = app_state.eh_client
     session_factory = _get_background_session_factory()
     if client is None or not session_factory:
@@ -156,9 +146,6 @@ async def backfill_image_quality(should_stop: Callable[[], bool] | None = None) 
                     "image quality backfill gdata round failed",
                     extra=log_extra(error=type(exc).__name__),
                 )
-                # The cursor has already advanced past this batch; retrying the
-                # remaining batches would silently skip these rows for good.
-                # Stop here so the next scan starts over from the beginning.
                 break
 
         if should_stop is not None and should_stop():
@@ -287,9 +274,6 @@ async def run_scan() -> None:
                     expunged = 0
                     scan_incomplete = bool(getattr(service, "scan_incomplete", False))
                     if scan_incomplete:
-                        # A root was missing/unreadable or yielded nothing: the
-                        # seen-path set does not cover the library, so expunging
-                        # would mark healthy rows as deleted.
                         incomplete_roots = sorted(getattr(service, "incomplete_roots", ()))
                         logger.warning(
                             "library scan incomplete; skipping expunge",
@@ -337,9 +321,6 @@ async def run_scan() -> None:
                                             ]
                                 records = [group.record() for group in service.last_duplicates]
                             if not tm.is_cancelled("scan"):
-                                # Single source of truth (T5.3): the scan result
-                                # lands in ``duplicate_groups`` (``kind='same_gid'``);
-                                # ``duplicate_records`` is no longer written.
                                 try:
                                     async with session_factory() as session, session.begin():
                                         await GalleryRepository(session).sync_duplicates(records)
@@ -411,10 +392,6 @@ async def run_scan() -> None:
                         }
                         tracker.update(last=last_dict)
                         logger.info("library scan persisted", extra=log_extra(**last_dict))
-                        # Series rebuild is best-effort: a failure (or a rebuild
-                        # already running from the HTTP route) must not skip the
-                        # cross-gid dedup scan below, and must not turn the scan
-                        # result into an error.
                         try:
                             series_module = __import__(
                                 "galleryvault.services.series",

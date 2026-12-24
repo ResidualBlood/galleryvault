@@ -1,11 +1,3 @@
-"""Unified ExHentai metadata service.
-
-Single source of truth for:
-- Batch gdata querying and caching (refresh_gdata)
-- HTML replacement banner resolution (enrich_html_newer)
-- Applying cached metadata to local galleries or ingest items (apply_cached_metadata)
-"""
-
 from __future__ import annotations
 
 import logging
@@ -40,27 +32,11 @@ EXHENTAI_API_CHUNK_SIZE = 25
 
 
 def _explicit_transaction_context(session: Any) -> bool:
-    """Whether the caller owns an ``async with session.begin():`` block.
-
-    Releasing the connection inside such a block closes the transaction the
-    context manager still owns; a later ``session.begin()`` then raises
-    ``InvalidRequestError: Can't operate on closed transaction inside context
-    manager``.  Out-of-scope callers that still use that shape keep the previous
-    behaviour (connection held across the network) instead of crashing.
-    """
     sync_session = getattr(session, "sync_session", session)
     return getattr(sync_session, "_trans_context_manager", None) is not None
 
 
 def _live_instance_count(session: Any) -> int:
-    """Loaded ORM instances the caller could still use after a rollback.
-
-    A rollback expires every loaded instance.  Callers such as the maintenance
-    script keep using live instances after ``refresh_gdata``, so they must not
-    be released here (they keep the pre-T6.1 behaviour).  Instances that are
-    already expired (e.g. after a previous release) are ignored, because the
-    caller has already copied out the values it needs.
-    """
     identity_map = getattr(session, "identity_map", None)
     if identity_map is None:
         return 0
@@ -74,7 +50,6 @@ def _live_instance_count(session: Any) -> int:
 
 
 def is_metadata_complete(meta: dict[str, Any] | None) -> bool:
-    """Check if cached metadata has all core fields so network gdata can be skipped."""
     if not meta:
         return False
     if meta.get("expunged"):
@@ -95,13 +70,6 @@ async def refresh_gdata(
     batch_size: int = EXHENTAI_API_CHUNK_SIZE,
     blocked: list[Exception] | None = None,
 ) -> dict[int, dict[str, Any]]:
-    """Batch refresh metadata from gdata API into gallery_metadata cache.
-
-    If cached and complete, network fetch is skipped unless force=True.
-    Fetches missing or incomplete entries in chunks of 25 and persists them.
-    Returns metadata dict for all requested gids: {gid: {...}}. A ban or rate
-    limit is not raised but appended to ``blocked``: rows are then unfetched.
-    """
     if not pairs:
         return {}
 
@@ -126,12 +94,6 @@ async def refresh_gdata(
     if active_client is None or not hasattr(active_client, "fetch_gmetadata"):
         return cached
 
-    # Read phase finished (cached metadata + missing list above are plain
-    # values): hand the pooled connection back before the gdata network loop.
-    # Two caller shapes cannot be released safely and keep old behaviour:
-    #   * an explicit ``session.begin()`` context (closed-transaction error),
-    #   * sessions with ORM instances already loaded before this call (rollback
-    #     would expire objects the caller still uses, e.g. the repair script).
     can_release = not _explicit_transaction_context(session) and caller_instances == 0
     if can_release:
         await release_session(session)
@@ -150,20 +112,16 @@ async def refresh_gdata(
             if blocked is not None and isinstance(exc, (EhBannedError, EhQuotaExceededError)):
                 blocked.append(exc)
             if isinstance(exc, EhQuotaExceededError):
-                break  # further batches would only deepen the limit
+                break
 
     if fetched:
         entries = [{"gid": gid, **meta} for gid, meta in fetched.items()]
         if not can_release:
-            # Caller's transaction is still open and will commit/rollback it.
             await repo.upsert_metadata(entries)
             refreshed = await repo.metadata_map(list(fetched.keys()))
         else:
-            # The pre-network release ended the caller's read transaction, so
-            # the network results are persisted in a fresh short transaction.
             async with safe_transaction(session):
                 await repo.upsert_metadata(entries)
-                # Reload fully formatted metadata rows from repository
                 refreshed = await repo.metadata_map(list(fetched.keys()))
         cached.update(refreshed)
 
@@ -176,13 +134,6 @@ async def enrich_html_newer(
     token: str,
     client: EhClient | None = None,
 ) -> tuple[int, str] | None:
-    """Check HTML /g/ banner for newer replacement version.
-
-    Only invoked when caller explicitly needs replacement tracking or
-    gdata reported expunged=True. Persists newer_gid and is_replaced to
-    gallery_metadata without overwriting gdata tags or titles.
-    Returns (newer_gid, newer_token) if replaced, or None.
-    """
     active_client = client or app_state.eh_client
     if active_client is None:
         return None
@@ -259,10 +210,6 @@ async def apply_cached_metadata(
     favcat: int | None = None,
     limit: int = 200,
 ) -> int:
-    """Apply cached metadata from gallery_metadata to local Gallery records.
-
-    Delegates to GalleryRepository.apply_cached_metadata.
-    """
     repo = GalleryRepository(session)
     return await repo.apply_cached_metadata(galleries, favcat=favcat, limit=limit)
 
@@ -271,7 +218,6 @@ def apply_cached_metadata_to_meta(
     gallery: GalleryMeta | Any,
     meta: dict[str, Any],
 ) -> None:
-    """Apply cached metadata dict to an in-memory GalleryMeta object (used during ingest)."""
     tags = getattr(gallery, "tags", None)
     if not tags and meta.get("tags"):
         gallery.tags = [

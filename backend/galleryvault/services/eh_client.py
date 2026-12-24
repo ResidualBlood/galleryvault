@@ -1,13 +1,3 @@
-"""Composition facade for the ExHentai client.
-
-The transport, loop-wide limiters and in-flight counter live in
-:mod:`galleryvault.services.eh.session`; per-domain behaviour lives in
-:mod:`galleryvault.services.eh.{gallery,search,favorites,archive,images}`.
-``EhClient`` keeps the historical public surface and delegates one-to-one, so
-instance-level stubs (``client._get = fake``) and the parser re-exports keep
-working unchanged.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -41,7 +31,7 @@ from .eh.session import (  # noqa: F401
     _retry_after_seconds,
     _shared_limiter,
 )
-from .eh_parsers import (  # noqa: F401 - re-exported for backwards compatibility
+from .eh_parsers import (  # noqa: F401
     _FAVORITES_AUTH_FAILURE_MARKERS,
     _FAVORITES_PAGE_FAVCAT_RE,
     _NEWER_BLOCK,
@@ -210,8 +200,6 @@ logger = logging.getLogger(__name__)
 
 
 class EhClient:
-    """Facade over :class:`~galleryvault.services.eh.session.EhSession`."""
-
     def __init__(
         self,
         settings: Settings | None = None,
@@ -278,7 +266,6 @@ class EhClient:
 
     @property
     def in_flight_requests(self) -> int:
-        """Number of long-lived transfers (image / cover / archive) still running."""
         return self._session.in_flight_requests
 
     async def __aenter__(self) -> Self:
@@ -443,13 +430,6 @@ async def probe_cookie_health() -> dict[str, Any]:
 
 
 def _report_cookie_health(tracker: Any, health: dict[str, Any]) -> None:
-    """Record a cookie-health probe result on a task tracker.
-
-    ``check_login`` reports ``ok`` / ``not_logged_in`` / ``no_exhentai_access`` /
-    ``ip_banned`` / ``failed`` (never ``valid``/``expired``), so the tracker must
-    key off those names or it always reported "nothing done" and dropped the
-    failure detail.
-    """
     state = health.get("state")
     tracker.update(done=1 if state == "ok" else 0, total=1, stage=state)
     if state != "ok":
@@ -457,13 +437,8 @@ def _report_cookie_health(tracker: Any, health: dict[str, Any]) -> None:
 
 
 async def cookie_health_loop(interval_seconds: int = 1800) -> None:
-    """Periodically probe ExHentai cookie health while the app is running.
-
-    Interval defaults to 30 min; loop is cancellable via task cancel.
-    """
     import asyncio
 
-    # Initial delay so startup probe has a chance to run first
     try:
         await asyncio.sleep(60)
     except asyncio.CancelledError:

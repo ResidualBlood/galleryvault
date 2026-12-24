@@ -1,14 +1,3 @@
-"""Background worker loops and synchronization tasks for favorites and duplicates.
-
-The cover-cache, favorite-counts and check/poll clusters now live in the
-``galleryvault.services.favorites`` domain package (``cover_cache``, ``counts``,
-``poll``), and the duplicates scan lives in
-``galleryvault.services.maintain.favorite_duplicates``.  This module stays the
-import facade for callers and tests: it keeps the repository proxies, the
-download queue, the cloud-size estimate and the favorite size sync, and
-re-exports everything that moved so existing imports keep working (CR1).
-"""
-
 from __future__ import annotations
 
 import logging
@@ -263,9 +252,6 @@ async def favorite_size_sync(favcat: int) -> None:
             if pairs:
                 async with session_factory() as session:
                     if hasattr(session, "scalars"):
-                        # refresh_gdata releases the read transaction before the
-                        # gdata network call and writes in a short transaction;
-                        # an explicit begin() here would keep the connection.
                         fetched = await refresh_gdata(
                             session,
                             pairs,
@@ -274,8 +260,6 @@ async def favorite_size_sync(favcat: int) -> None:
                             blocked=blocked,
                         )
                     elif app_state.eh_client:
-                        # Only reached for session doubles without ``scalars``.
-                        # Fetch outside any transaction; persist in a short one.
                         gal = GalleryRepository(session)
                         missing = [
                             (gid, token)
@@ -363,8 +347,6 @@ async def favorite_size_sync(favcat: int) -> None:
             for _ in range(100):
                 if tm.is_cancelled("metadata"):
                     break
-                # After a ban nothing is stamped synced; nor is it while the
-                # cache holds rows never fetched. The next run retries.
                 if blocked or eh_cooldown.remaining(eh_cooldown.BANNED):
                     tracker.update(last_error="ExHentai 暂停中，元数据未套用")
                     break
@@ -392,6 +374,4 @@ async def favorite_size_sync(favcat: int) -> None:
         _size_sync_inflight.discard(favcat)
 
 
-# The check flow (poll) spawns the size sync after a successful run; register
-# the implementation without poll importing this facade.
 _poll.register_size_sync(favorite_size_sync)

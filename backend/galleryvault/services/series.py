@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 打分常量（达 SCORE_THRESHOLD=50 连边）
 SCORE_THRESHOLD = 50
 SCORE_SERIES_BOTH = 40
 SCORE_SERIES_SINGLE = 8
@@ -47,9 +46,7 @@ _SUBTITLE_SUFFIX_RE = re.compile(
     r"(?<!\s)\s*(?:催眠[編编]|前[編编]|[後后][編编]|中[編编]|完[結结][編编]|上[巻卷]|下[巻卷])\s*$"
 )
 _BRACKET_SEGMENT_OR_TAIL_RE = re.compile(r"[\(\[\{（【［][^\)\]\}）】］]*([\)\]\}）】］])?")
-# 引导作者段：[] 或 【】。
 _ARTIST_LEAD_RE = re.compile(r"^\s*(?:\[([^\]]+)\]|【([^】]+)】)\s*")
-# A - B 拆分的左段最大长度（与 gallery-dedup 0.2.0 护栏一致）。
 _DASH_ARTIST_MAX_LEN = 24
 
 
@@ -62,7 +59,6 @@ def _blank_bracket_segments(text: str, is_noise: Callable[[str], object]) -> str
 
 
 def _core_effective_length(core: str) -> int:
-    """Calculate effective length where CJK/Hangul characters count as 2 and ASCII counts as 1."""
     return sum(
         2
         if (
@@ -78,20 +74,8 @@ def _core_effective_length(core: str) -> int:
 
 
 def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
-    """Parse raw title according to PLAN-系列匹配:
-
-    1. Repeatedly strip leading ()/（） event prefixes.
-    2. Strip whole version/translation noise brackets ([DL版]/【無修正】/[中国翻訳]…).
-    3. Extract artist: inner of [Circle (Artist)] / [Artist] / 【Artist】; else
-       Artist - Title (-/–/—) when the left side is short enough and the right
-       side has a usable core. Skip C\\d+ and noise segments. artist="" if not found.
-    4. Strip remaining local noise brackets whole-segment.
-    5. Strip trailing volume numbers attached to end of title (do not strip internal numbers).
-    6. Strip trailing subtitle terms (e.g. 催眠編/前編/後編/中編/完結編/上巻/下巻).
-    """
     cleaned = (raw or "").strip()
 
-    # 1. 循环剥前导 ()/（） 活动前缀
     while True:
         m = _LEADING_EVENT_RE.match(cleaned)
         if not m:
@@ -101,10 +85,8 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
             break
         cleaned = rem
 
-    # 2. 先删噪声括号再取作者，否则 [DL版]/[English] 会被吃成作者
     cleaned = _blank_bracket_segments(cleaned, is_noise_bracket).strip()
 
-    # 3. 作者
     artist = ""
     while True:
         m = _ARTIST_LEAD_RE.match(cleaned)
@@ -112,7 +94,6 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
             break
         inner = (m.group(1) or m.group(2) or "").strip()
         cleaned = cleaned[m.end() :].strip()
-        # 内层若是 C\d+ 或噪声 token 则跳过再找
         if re.fullmatch(r"[cC]\d+", inner) or is_noise_bracket(inner):
             continue
         sub = re.search(r"\(([^)]+)\)", inner[: inner.rfind(")") + 1])
@@ -131,7 +112,6 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
                 _core_effective_length(normalize_title(right))
                 >= CORE_MIN_EFFECTIVE_LEN
             )
-            # 与 gallery-dedup 同款护栏：长左段（含空格且 >24 字）或过短右段不拆
             if (
                 left
                 and right
@@ -142,33 +122,24 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
                 artist = left.lower()
                 cleaned = right
 
-    # 4. 噪声括号整段删（宁少勿滥）
     cleaned = _blank_bracket_segments(cleaned, _NOISE_WORD_RE.search).strip()
 
-    # 5. 卷号：删末尾及紧贴书名末字的卷号
     cleaned = _VOL_SUFFIX_RE.sub("", cleaned).strip()
 
-    # 6. 核心末尾整词副标题（可无空格）
     cleaned = _SUBTITLE_SUFFIX_RE.sub("", cleaned).strip()
 
-    # 若副标题移除后末尾显露出卷号，再清一次末尾卷号
     cleaned = _VOL_SUFFIX_RE.sub("", cleaned).strip()
 
     return artist, cleaned
 
 
 def compute_series_key(title: str | None, title_jpn: str | None) -> str:
-    """Normalize title after stripping event, artist, noise, volume, and subtitle."""
     raw = title or title_jpn or ""
     _, stripped = extract_artist_and_stripped_title(raw)
     return normalize_title(stripped)
 
 
 def compute_match_key(title: str | None, title_jpn: str | None) -> str | None:
-    """Compute single-gallery s::{artist}::{core} match key.
-
-    Returns None if effective length of core < 6.
-    """
     raw = title or title_jpn or ""
     if not raw.strip():
         return None
@@ -184,11 +155,6 @@ def gallery_authors(
     title_jpn: str | None,
     tags: Iterable[tuple[str, str]] | None,
 ) -> set[str]:
-    """Who made a gallery: its artist tags plus the artist parsed from the title.
-
-    The single definition shared by the series gate and the duplicate engine's
-    author keys (docs/specs/dedup-series.md §3.6).
-    """
     parsed_artist, _ = extract_artist_and_stripped_title(title or title_jpn or "")
     names = {parsed_artist} if parsed_artist else set()
     for ns, name in tags or []:
@@ -198,8 +164,6 @@ def gallery_authors(
 
 
 class GalleryFeatures:
-    """Features extracted from a gallery or cloud favorite item for series scoring."""
-
     def __init__(
         self,
         gallery: Gallery | None = None,
@@ -259,43 +223,30 @@ class GalleryFeatures:
 def calculate_series_score(
     f1: GalleryFeatures, f2: GalleryFeatures
 ) -> tuple[int, bool]:
-    """Calculate similarity score between two galleries and determine edge validity.
-
-    Returns (score, can_edge).
-    """
     score = 0
 
-    # 1. 系列标签
     if f1.has_series_tag and f2.has_series_tag:
         score += SCORE_SERIES_BOTH
     elif f1.has_series_tag or f2.has_series_tag:
         score += SCORE_SERIES_SINGLE
 
-    # 2. 作者分（30 / 20 互斥）
-    # 作者相同（解析或 artist: 交集）：30；与「一方无作者」20 互斥
-    # 作者双方非空且无交集：作者分=0
     has_same_artist = False
     if f1.artists and f2.artists:
         if f1.artists & f2.artists:
             score += SCORE_ARTIST_SAME
             has_same_artist = True
         else:
-            # 双方非空且无交集：作者分=0
             pass
     else:
-        # 一方无作者（含双方均无作者）：20
         score += SCORE_ARTIST_ONE_EMPTY
 
-    # 3. group: 交集
     has_same_group = bool(f1.groups and f2.groups and (f1.groups & f2.groups))
     if has_same_group:
         score += SCORE_GROUP_INTERSECT
 
-    # 4. parody: 交集（停用 original/オリジナル/western/misc）
     if f1.parodies and f2.parodies and (f1.parodies & f2.parodies):
         score += SCORE_PARODY_INTERSECT
 
-    # 5. core 精确与真前缀
     is_exact = False
     is_prefix = False
 
@@ -305,8 +256,6 @@ def calculate_series_score(
                 is_exact = True
                 score += SCORE_CORE_EXACT
         else:
-            # 检查真前缀（非子串），且仅当作者相同或社团相同
-            # 短 core 有效长度需 >= CORE_MIN_EFFECTIVE_LEN
             if (has_same_artist or has_same_group) and (
                 (
                     len(f1.core) < len(f2.core)
@@ -322,14 +271,11 @@ def calculate_series_score(
                 is_prefix = True
                 score += SCORE_CORE_PREFIX
 
-    # 条款：系列标签+同 parody 只对 exact 或真前缀补边。
-    # 无作者/社团的前缀边禁止。
     can_edge = (is_exact or is_prefix) and score >= SCORE_THRESHOLD
     return score, can_edge
 
 
 def compute_cluster_match_key(features: list[GalleryFeatures]) -> str:
-    """Compute cluster match_key: s::{众数作者或空}::{簇内最短 core}."""
     valid_cores = [
         f.core for f in features if f.core and f.core_len >= CORE_MIN_EFFECTIVE_LEN
     ]
@@ -352,8 +298,6 @@ def compute_cluster_match_key(features: list[GalleryFeatures]) -> str:
 
 
 class UnionFind:
-    """Disjoint-set data structure with path compression and rank heuristic."""
-
     def __init__(self, elements: Iterable[int]) -> None:
         self.parent = {x: x for x in elements}
         self.rank = {x: 0 for x in elements}
@@ -384,14 +328,12 @@ class UnionFind:
 
 
 def authors_conflict(a: GalleryFeatures, b: GalleryFeatures) -> bool:
-    """Both name an author, none in common, and no circle in common either."""
     if not a.artists or not b.artists or a.artists & b.artists:
         return False
     return not a.groups & b.groups
 
 
 def _order(feature: GalleryFeatures) -> tuple[int, int]:
-    """Local galleries by id, then cloud items by gid."""
     if feature.local_id is not None:
         return (0, feature.local_id)
     return (1, feature.gid or 0)
@@ -401,16 +343,9 @@ def cluster_series(
     features: Iterable[GalleryFeatures],
     version_pairs: Iterable[tuple[int, int]] = (),
 ) -> tuple[list[list[GalleryFeatures]], int]:
-    """Group features into series (docs/specs/dedup-series.md §3.6).
-
-    ``version_pairs`` are gid pairs that are versions of each other.  Returns
-    the clusters of two or more, members and clusters in a stable order, and
-    the number of scoring edges the author gate refused.
-    """
     feats = sorted(features, key=_order)
     by_key = {f.key: f for f in feats}
 
-    # 阻塞（Blocking）：非空作者 / 非空 group / 精确 core
     blocks: dict[tuple[str, str], list[str]] = defaultdict(list)
     for feat in feats:
         for artist in feat.artists:
@@ -441,16 +376,6 @@ def _join(
     by_key: Mapping[str, GalleryFeatures],
     candidate_pairs: Iterable[tuple[str, str]],
 ) -> int:
-    """Join scoring edges into clusters that never mix conflicting authors.
-
-    The gate holds for whole clusters, not just the two ends of an edge, so a
-    gallery without authors cannot bridge two authors (§3.6 rule 1).  Edges
-    between authored galleries go first, then those from an authorless gallery
-    to an authored one, so it goes where its own strongest match leads; edges
-    among the authorless come last.  Ties are settled by gallery order.
-    Returns the number of edges refused.
-    """
-    #: cluster root -> one member per distinct set of authors and circles
     authored: dict[str, dict[tuple, GalleryFeatures]] = {
         key: {(frozenset(f.artists), frozenset(f.groups)): f} if f.artists else {}
         for key, f in by_key.items()
@@ -485,12 +410,6 @@ def _attach_versions(
     uf: UnionFind,
     version_pairs: Iterable[tuple[int, int]],
 ) -> None:
-    """Bring lone galleries into the series one of their versions belongs to.
-
-    Only a lone gallery ever moves, so two series are never merged and two lone
-    versions never start one (§3.6 rule 2).  Rounds follow chains of versions
-    without depending on the order of the pairs.
-    """
     by_gid: dict[int, list[str]] = defaultdict(list)
     for feat in feats:
         if feat.gid is not None:
@@ -522,15 +441,11 @@ def _attach_versions(
 
 @dataclass
 class StoredSeries:
-    """An automatic series (one with a match key) as it is before a rebuild."""
-
     id: int
     match_key: str
     name: str
     name_manual: bool
-    #: gallery id -> "auto" | "manual"
     members: dict[int, str] = field(default_factory=dict)
-    #: gids of automatic and of hand-added cloud members
     cloud: set[int] = field(default_factory=set)
     manual_cloud: set[int] = field(default_factory=set)
     has_manual: bool = field(init=False)
@@ -541,22 +456,16 @@ class StoredSeries:
 
 @dataclass
 class SeriesDecisions:
-    """What the user decided by hand (docs/specs/dedup-series.md §6.2)."""
-
-    #: (series id, gid) taken out of that series
     removed: set[tuple[int, int]] = field(default_factory=set)
-    #: (match key, member gids) of deleted automatic series
     tombstones: list[tuple[str, frozenset[int]]] = field(default_factory=list)
 
 
 @dataclass
 class SeriesWrite:
-    """A series row as it must be after the rebuild."""
-
-    series_id: int | None  # None: create it
+    series_id: int | None
     match_key: str
-    name: str | None  # None: leave the stored name
-    local: list[int] = field(default_factory=list)  # automatic members only
+    name: str | None
+    local: list[int] = field(default_factory=list)
     cloud: list[int] = field(default_factory=list)
 
 
@@ -564,19 +473,16 @@ class SeriesWrite:
 class SeriesPlan:
     writes: list[SeriesWrite] = field(default_factory=list)
     drop: list[int] = field(default_factory=list)
-    #: hand-added members kept inside automatic series
     kept_manual: int = 0
     skipped_tombstoned: int = 0
 
 
-# The suffix a rebuild adds when two series would get the same key.
 _KEY_SUFFIX_RE = re.compile(r"^(s::(?:[^:\n]|:(?!:))*::.*)::\d+$")
 
 
 def blocked_by_tombstone(
     key: str, gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
 ) -> bool:
-    """Whether a cluster is a deleted series come back (§6.2)."""
     base = _KEY_SUFFIX_RE.sub(r"\1", key)
     return any(
         (shared := len(gids & gone))
@@ -591,16 +497,8 @@ def plan_series(
     decisions: SeriesDecisions,
     local_by_gid: Mapping[int, int] | None = None,
 ) -> SeriesPlan:
-    """Reconcile fresh clusters with the stored automatic series.
-
-    Hand-made series are not passed in, so nothing here can touch them.
-    ``local_by_gid`` names the library gallery of each gid the rebuild may
-    place, clustered or not.
-    """
     stored = sorted(stored, key=lambda s: s.id)
     local_by_gid = local_by_gid or {}
-    # A hand-added member is fixed where it is and says nothing about where the
-    # rest of its cluster belongs.
     pinned = {g for s in stored for g, source in s.members.items() if source == "manual"}
     pinned_cloud = {gid for s in stored for gid in s.manual_cloud}
     auto = {s.id: s.members.keys() - pinned for s in stored}
@@ -609,7 +507,6 @@ def plan_series(
         removed[series_id].add(gid)
 
     gids = [{f.gid for f in members if f.gid is not None} for members in clusters]
-    #: per cluster, gallery id -> gid of the members free to be placed
     local = [
         {
             f.local_id: f.gid
@@ -625,7 +522,6 @@ def plan_series(
     ]
     keys = [compute_cluster_match_key(members) for members in clusters]
 
-    #: cluster index -> series id
     target: dict[int, int] = {}
     taken: set[int] = set()
 
@@ -634,8 +530,6 @@ def plan_series(
             target[i] = series_id
             taken.add(series_id)
 
-    # Cloud members are matched by gid so a downloaded one still counts.  Indexed
-    # by member: this runs while series edits wait.
     auto_home = {g: series_id for series_id, ids in auto.items() for g in ids}
     cloud_home: dict[int, list[int]] = defaultdict(list)
     for s in stored:
@@ -649,7 +543,6 @@ def plan_series(
     for _, series_id, i in sorted(overlaps):
         claim(i, series_id)
 
-    #: series the user renamed, added to or removed from are never dropped
     touched = {
         s.id
         for s in stored
@@ -657,8 +550,6 @@ def plan_series(
     }
     plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
     skipped: set[int] = set()
-    # A touched series that still has members of its own is not handed an
-    # unrelated namesake, which would push those members out.
     namesakes: dict[str, list[int]] = defaultdict(list)
     for s in stored:
         if not (s.id in touched and (auto[s.id] or s.cloud)):
@@ -674,7 +565,6 @@ def plan_series(
     plan.skipped_tombstoned = len(skipped)
     cluster_of = {series_id: i for i, series_id in target.items()}
 
-    #: (order of the cluster, write); match keys are made unique afterwards
     pending: list[tuple[int, SeriesWrite]] = []
     used_keys: set[str] = set()
     dispersed: list[StoredSeries] = []
@@ -710,7 +600,6 @@ def plan_series(
         used_keys.add(write.match_key)
         plan.writes.append(write)
 
-    # A touched series whose cluster is gone keeps the members nothing else took.
     placed_local = {g for w in plan.writes for g in w.local}
     placed_cloud = {gid for w in plan.writes for gid in w.cloud}
     for s in dispersed:
@@ -734,7 +623,6 @@ def plan_series(
 
 
 def determine_group_name(galleries: list[Any]) -> str:
-    """Determine group name from shortest title/title_jpn with trailing digits removed."""
     candidates: list[str] = []
     for g in galleries:
         for t in (getattr(g, "title", None), getattr(g, "title_jpn", None)):
@@ -747,23 +635,12 @@ def determine_group_name(galleries: list[Any]) -> str:
     return cleaned or shortest
 
 
-# Shared between the HTTP rebuild route and the scan-worker tail so the two
-# entry points cannot stack full-library scoring passes.  Plain dict (not an
-# ``asyncio.Lock``) because both callers are coroutines on the same loop and
-# only need check-and-set atomicity, which a dict provides between awaits.
 series_rebuild_state: dict[str, bool] = {"running": False}
 
 
 async def rebuild_series_groups_guarded(
     session_factory: async_sessionmaker | None = None,
 ) -> dict[str, int] | None:
-    """Run :func:`rebuild_series_groups` unless a rebuild is already running.
-
-    Returns ``None`` when the guard is held (HTTP route in flight or another
-    scan tail), so background callers can log a skip instead of queueing a
-    redundant pass.  Exceptions from the rebuild itself propagate; the guard
-    is always released.
-    """
     if series_rebuild_state["running"]:
         return None
     series_rebuild_state["running"] = True
@@ -782,13 +659,6 @@ def _content_engine_serves() -> bool:
 async def rebuild_series_groups(
     session_factory: async_sessionmaker | None = None,
 ) -> dict[str, int]:
-    """Rebuild the automatic series (docs/specs/dedup-series.md §3.6, §6.2).
-
-    The library is read and clustered first, without a lock.  Series, members
-    and decisions are then read and written in one transaction that series
-    edits and gallery deletions wait for, so no edit is overwritten and a
-    failure leaves the old series as they were.
-    """
     if session_factory is None:
         from ..app.state import app_state
 
@@ -805,8 +675,6 @@ async def rebuild_series_groups(
             features = await _load_features(repo)
             version_pairs = await repo.get_version_pairs() if _content_engine_serves() else []
             by_hand = _hand_added(await _load_auto_series(repo), features)
-        # Hand-added members stay where they are and take no part in clustering:
-        # they are not scored, joined or named from (§6.2).
         features = [f for f in features if f.local_id not in by_hand]
         clusters, blocked = cluster_series(features, version_pairs)
 
@@ -852,11 +720,6 @@ async def rebuild_series_groups(
 def _hand_added(
     stored: list[StoredSeries], features: list[GalleryFeatures]
 ) -> set[int]:
-    """Library galleries the user added to an automatic series.
-
-    A hand-added cloud member that has since been downloaded counts: the rebuild
-    turns it into a local member only later, under the lock (§6.2).
-    """
     ids = {g for s in stored for g, source in s.members.items() if source == "manual"}
     gids = {gid for s in stored for gid in s.manual_cloud}
     return ids | {f.local_id for f in features if f.gid in gids and f.local_id}
@@ -868,12 +731,6 @@ async def _drop_outdated(
     clusters: list[list[GalleryFeatures]],
     stored: list[StoredSeries],
 ) -> tuple[list[list[GalleryFeatures]], dict[int, int]]:
-    """Take out what was deleted or placed by hand since the library was read.
-
-    Also narrows the stored members to galleries that are still there, and the
-    stored cloud members to favourites and library galleries.  Returns the
-    clusters and the library gallery of each gid stored as a cloud member.
-    """
     listed = {gid for s in stored for gid in s.cloud}
     found = {
         f.gid: f.local_id
@@ -892,7 +749,6 @@ async def _drop_outdated(
     cloud_only = {f.gid for f in features if f.local_id is None}
     for series in stored:
         series.members = {g: src for g, src in series.members.items() if g in held}
-        # One no longer favourited would otherwise linger as a bare gid.
         series.cloud &= cloud_only | local_by_gid.keys()
     kept = [
         [
@@ -952,8 +808,6 @@ async def _load_features(repo: SeriesRepository) -> list[GalleryFeatures]:
 async def _apply_plan(
     repo: SeriesRepository, plan: SeriesPlan, auto_series_ids: list[int]
 ) -> tuple[int, int]:
-    """Write the plan in batches; returns (series created, members placed)."""
-    # Keys are cleared first: a new key may still be held by another row.
     await repo.clear_auto_series_items(auto_series_ids)
     await repo.delete_series_many(plan.drop)
     await repo.update_series(

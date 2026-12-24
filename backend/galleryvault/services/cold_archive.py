@@ -1,9 +1,3 @@
-"""Legacy facade for the cold archive service package.
-
-All implementation lives in :mod:`galleryvault.services.cold`; this module only
-re-exports the historical public surface so existing importers keep working.
-"""
-
 from __future__ import annotations
 
 from ..storage_paths import is_under_cold, resolve_archive_roots

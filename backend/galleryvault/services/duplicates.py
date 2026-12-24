@@ -28,22 +28,12 @@ from .duplicate_groups import mark_kind_scanned
 
 logger = logging.getLogger(__name__)
 
-# Process-wide guard shared by the HTTP refresh endpoint and the scan worker:
-# both read the same in-memory snapshot, so overlapping scans only double the
-# full-library read and the memory peak.  Callers go through
-# ``scan_library_cross_gid_groups_locked`` instead of touching this lock.
 cross_gid_scan_lock = asyncio.Lock()
 
 
 async def scan_library_cross_gid_groups_locked(
     session_factory: Any = None, *, wait: bool
 ) -> list[dict[str, Any]] | None:
-    """Run the cross-gid scan while holding ``cross_gid_scan_lock``.
-
-    ``wait=False`` returns ``None`` when a scan already owns the lock so the
-    HTTP endpoint can answer 409 instead of queueing; ``wait=True`` waits for
-    the running scan and then runs its own (scan-worker tail, T11).
-    """
     if not wait and cross_gid_scan_lock.locked():
         return None
     async with cross_gid_scan_lock:
@@ -51,11 +41,6 @@ async def scan_library_cross_gid_groups_locked(
 
 
 def _gallery_candidate(row: Any) -> dict[str, Any]:
-    """Materialise a ``galleries`` row before it leaves the event loop.
-
-    ``find_gallery_duplicate_groups`` runs in a worker thread; plain dicts keep
-    ORM instances and their lazy-load state out of that thread.
-    """
     return {
         "id": row.id,
         "gid": row.gid,
@@ -73,9 +58,6 @@ def _gallery_candidate(row: Any) -> dict[str, Any]:
 
 
 async def _artist_tag_map(fav_repo: Any, gallery_ids: list[int]) -> dict[int, list[tuple[str, str]]]:
-    # Dedup only reads artist tags (gallery_dedup/__init__.py:513-516).  Prefer
-    # the narrowed query; repositories/test doubles that only expose the
-    # generic loader still work.
     load_tags = getattr(fav_repo, "artist_tags_for_gallery_ids", None)
     if load_tags is None:
         load_tags = fav_repo.tags_for_gallery_ids
@@ -85,11 +67,6 @@ async def _artist_tag_map(fav_repo: Any, gallery_ids: list[int]) -> dict[int, li
 async def scan_library_cross_gid_groups(
     session_factory: Any = None,
 ) -> list[dict[str, Any]]:
-    """Scan library galleries and uningested favorites across gids and cache result in app_state.
-
-    Does nothing under the content engine: its lists come from the stored
-    relations, and the title rows keep their members for a switch back (§7.4).
-    """
     from ..app.dependencies import get_current_settings
 
     if get_current_settings().active_dedup_engine == "content":
@@ -111,8 +88,6 @@ async def scan_library_cross_gid_groups(
     from ..db.repository import FavoritesRepository
 
     async with session_factory() as session:
-        # Only the columns the clustering reads reach Python: whole entities
-        # would drag the ``source_meta`` JSONB blob along.
         gallery_stmt = (
             select(Gallery)
             .options(
@@ -215,8 +190,6 @@ async def scan_library_cross_gid_groups(
         )
 
     all_candidates: list[Any] = list(galleries) + cloud_candidates
-    # Clustering is pure CPU (0.23ms/gallery, 20s+ at 1e5); keep it off the
-    # event loop that also serves HTTP and the scan worker.
     groups = await asyncio.to_thread(
         find_gallery_duplicate_groups,
         all_candidates,
@@ -224,15 +197,9 @@ async def scan_library_cross_gid_groups(
         fav_gids=fav_gids,
     )
 
-    # Kind-isolated persistence (T5.3): the cross-GID scan no longer filters the
-    # result through the legacy favorites ignore table.  A dismissed group is a
-    # ``duplicate_groups`` row of this kind, so ``sync`` keeps the decision and
-    # only ``present``/payload change between scans.
     try:
         async with session_factory() as session, safe_transaction(session):
             await DuplicateGroupRepository(session).sync("cross_gid", groups)
-            # ``ready`` needs a durable "scanned" flag: a clean library scans
-            # to zero groups, which is not the same as "never scanned".
             await mark_kind_scanned(session, "cross_gid")
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -243,11 +210,6 @@ async def scan_library_cross_gid_groups(
     return groups
 
 async def run_cross_gid_scan(session_factory: Any = None) -> list[dict[str, Any]]:
-    """Background wrapper for the HTTP refresh: tracks progress and persists.
-
-    The endpoint only spawns this coroutine (202); the scan lock serialises it
-    with the library-scan tail so two full-library reads never overlap.
-    """
     from ..app.dependencies import get_task_manager
 
     tm = get_task_manager()
