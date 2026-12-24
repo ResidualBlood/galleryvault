@@ -29,7 +29,9 @@ import {
   isLocalItem,
   isRedundantItem,
   itemTitle as contentItemTitle,
+  resolveEmptyPageFallback,
   type ContentDupGroup,
+  type ContentDupItem,
 } from "./components/dedupContentHelpers";
 import {
   DEDUP_CONTENT_PAGE_SIZE,
@@ -48,7 +50,7 @@ import {
   type DedupDeleteTarget,
   type DedupTier,
 } from "@/api/duplicates";
-import { apiErrorCode, formatDeleteError } from "@/api/errors";
+import { apiErrorCode, formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import { useUiStore } from "@/stores/ui";
 import { formatBytes } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
@@ -91,6 +93,8 @@ const deleting = ref(false);
 const deleteResultOpen = ref(false);
 const deleteResultSummary = ref<DedupDeleteRunSummary | null>(null);
 const deleteResultTitles = ref<Record<number, string>>({});
+const unfavDialogOpen = ref(false);
+const unfavTargets = ref<Array<{ gid: number; title: string }>>([]);
 
 let seq = 0;
 
@@ -430,6 +434,20 @@ async function load(): Promise<void> {
     }
     if (token !== seq) return;
     applyResponse(data);
+    if (data.engine === "content") {
+      const fallback = resolveEmptyPageFallback({
+        page: page.value,
+        pageSize: data.page_size ?? DEDUP_CONTENT_PAGE_SIZE,
+        groupCount: data.groups?.length ?? 0,
+        totalGroups: data.total_groups,
+      });
+      if (fallback !== null) {
+        void router.replace({
+          name: "duplicates-cross-gid",
+          query: buildContentQuery({ page: fallback }),
+        });
+      }
+    }
   } catch (cause) {
     if (token !== seq) return;
     error.value = cause instanceof Error ? cause.message : String(cause);
@@ -535,6 +553,11 @@ async function confirmRemove(): Promise<void> {
       };
     }
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      return;
+    }
     ui.error(formatDeleteError(cause, t));
   }
 }
@@ -593,6 +616,61 @@ async function dismissSelected(): Promise<void> {
 
 /* --------------------------------------------------- content-engine actions */
 
+const selectedContentFavoritedTargets = computed<Array<{ gid: number; title: string }>>(() =>
+  selectedContentDeleteTargets.value
+    .filter((target) => target.favorited)
+    .map((target) => ({ gid: target.gid, title: target.title })),
+);
+
+function openContentUnfav(item: ContentDupItem): void {
+  if (!item.favorited) return;
+  unfavTargets.value = [{ gid: item.gid, title: contentItemTitle(item) }];
+  unfavDialogOpen.value = true;
+}
+
+function openSelectedContentUnfav(): void {
+  if (!selectedContentFavoritedTargets.value.length) return;
+  unfavTargets.value = [...selectedContentFavoritedTargets.value];
+  unfavDialogOpen.value = true;
+}
+
+async function confirmContentUnfav(): Promise<void> {
+  if (actionBusy.value || !unfavTargets.value.length) return;
+  const gids = unfavTargets.value.map((entry) => entry.gid);
+  unfavDialogOpen.value = false;
+  unfavTargets.value = [];
+  actionBusy.value = true;
+  try {
+    const result = await removeFavorites(gids, false);
+    const removedCount = result.successful_gids?.length ?? gids.length;
+    let message = t("maintenance.duplicates.content.unfavDialog.doneOk", { n: removedCount });
+    if (!result.cloud_ok) message += ` · ${t("maintenance.duplicates.favorites.cloudFailed")}`;
+    ui.success(message);
+    selected.value = [];
+    await load();
+  } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      return;
+    }
+    ui.error(formatDeleteError(cause, t));
+  } finally {
+    actionBusy.value = false;
+  }
+}
+
+const contentUnfavBody = computed(() => {
+  if (unfavTargets.value.length === 1) {
+    return t("maintenance.duplicates.content.unfavDialog.bodyOne", {
+      title: unfavTargets.value[0].title,
+    });
+  }
+  return t("maintenance.duplicates.content.unfavDialog.bodyMany", {
+    n: unfavTargets.value.length,
+  });
+});
+
 function openContentDelete(targets: DedupDeleteTarget[]): void {
   if (!targets.length) return;
   deleteTargets.value = targets;
@@ -623,20 +701,23 @@ async function runContentDelete(
     deleteTargets.value = [];
     selected.value = [];
 
-    if (result.timedOut) {
-      // Spec §8.5: timeout is NOT treated as failure; reload the list.
-      deleteResultOpen.value = false;
-      ui.info(t("maintenance.duplicates.content.deleteDialog.timeoutNotice"));
+    const stoppedEarly = result.timedOut || result.deleteBusy || Boolean(result.errorMessage);
+    if (stoppedEarly) {
       await load();
-      return;
-    }
-    if (result.deleteBusy) {
-      ui.error(t("common.deleteBusy"));
-      return;
-    }
-    if (result.errorMessage) {
-      ui.error(result.errorMessage);
-      await load();
+      if (result.timedOut) {
+        ui.info(t("maintenance.duplicates.content.deleteDialog.timeoutNotice"));
+      } else if (result.deleteBusy) {
+        ui.error(t("common.deleteBusy"));
+      } else if (result.errorMessage) {
+        ui.error(result.errorMessage);
+      }
+      if (result.results.length > 0) {
+        deleteResultTitles.value = titles;
+        deleteResultSummary.value = result;
+        deleteResultOpen.value = true;
+      } else {
+        deleteResultOpen.value = false;
+      }
       return;
     }
 
@@ -944,6 +1025,20 @@ void contentItemTitle;
       testid="dupxgid-selection"
       @clear="clearSelection"
     >
+      <Button
+        v-if="selectedContentFavoritedTargets.length"
+        variant="outlined"
+        icon="favorite-outline"
+        :disabled="actionBusy || deleting"
+        data-testid="dupxgid-content-unfav-selected"
+        @click="openSelectedContentUnfav"
+      >
+        {{
+          t("maintenance.duplicates.content.action.unfavSelected", {
+            n: selectedContentFavoritedTargets.length,
+          })
+        }}
+      </Button>
       <template #danger>
         <Button
           variant="filled"
@@ -1062,6 +1157,7 @@ void contentItemTitle;
           @toggle-select="toggle"
           @select-group-redundant="selectGroupRedundant"
           @request-delete="openContentDelete"
+          @request-unfav="openContentUnfav"
           @dismiss-group="dismissContentGroup"
           @restore-group="restoreContentGroup"
           @decide-pair="decideReviewPair"
@@ -1246,6 +1342,16 @@ void contentItemTitle;
       @close="deleteResultOpen = false"
       @open-duplicates="goLibraryDuplicates"
       @retry="retryContentDelete"
+    />
+
+    <ConfirmDialog
+      :open="unfavDialogOpen"
+      :title="t('maintenance.duplicates.content.unfavDialog.title')"
+      :body="contentUnfavBody"
+      :confirm-label="t('maintenance.duplicates.content.unfavDialog.confirm')"
+      testid="dupxgid-content-unfav-dialog"
+      @confirm="confirmContentUnfav"
+      @cancel="unfavDialogOpen = false; unfavTargets = []"
     />
   </section>
 </template>

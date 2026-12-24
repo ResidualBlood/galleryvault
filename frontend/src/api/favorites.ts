@@ -1,4 +1,4 @@
-import { ep, request } from "./client";
+import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
 
 export const favoriteCategoriesEp = ep("GET", "/api/favorites/categories");
 export const favoriteItemsEp = ep("GET", "/api/favorites/{id}/items");
@@ -315,6 +315,7 @@ export async function removeFavorite(
 ): Promise<FavoriteMutationResult> {
   const data = await request<FavoriteMutationResult>(removeFavoritesEp, {
     body: gidListBody(gids),
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
   return {

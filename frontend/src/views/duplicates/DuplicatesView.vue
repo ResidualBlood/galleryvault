@@ -26,7 +26,12 @@ import {
   type LibraryDuplicateCopy,
   type LibraryDuplicateGroup,
 } from "@/api/duplicates";
-import { apiErrorCode, apiErrorDetail, isDeleteBusyError } from "@/api/errors";
+import {
+  apiErrorCode,
+  apiErrorDetail,
+  isDeleteBusyError,
+  isDeleteUncertainError,
+} from "@/api/errors";
 import { useUiStore } from "@/stores/ui";
 import { formatBytes, formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
@@ -306,6 +311,11 @@ async function runResolve(
       );
     }
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      return;
+    }
     const code = apiErrorCode(cause);
     if (isDeleteBusyError(cause)) {
       ui.error(t("common.deleteBusy"));

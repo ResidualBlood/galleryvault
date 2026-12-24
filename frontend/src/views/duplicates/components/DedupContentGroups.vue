@@ -49,6 +49,7 @@ const emit = defineEmits<{
   toggleSelect: [gid: number];
   selectGroupRedundant: [group: ContentDupGroup];
   requestDelete: [targets: DedupDeleteTarget[]];
+  requestUnfav: [item: ContentDupItem];
   dismissGroup: [group: ContentDupGroup];
   restoreGroup: [group: ContentDupGroup];
   decidePair: [payload: { group: ContentDupGroup; verdict: "distinct" | "same"; gids: number[] }];
@@ -117,6 +118,10 @@ function canDeleteItem(group: ContentDupGroup, item: ContentDupItem): boolean {
     isLocalItem(item) &&
     Boolean(buildDeleteTarget(group, item))
   );
+}
+
+function canUnfavItem(item: ContentDupItem): boolean {
+  return props.status === "open" && Boolean(item.favorited);
 }
 
 function groupHasDeletable(group: ContentDupGroup): boolean {
@@ -321,6 +326,17 @@ function versionBadges(group: ContentDupGroup): string[] {
               </DuplicateBadge>
             </template>
             <template #actions>
+              <Button
+                v-if="canUnfavItem(wholeItemOf(group)!)"
+                variant="outlined"
+                size="sm"
+                icon="favorite-outline"
+                :disabled="busy"
+                :data-testid="`dedup-unfav-${wholeItemOf(group)!.gid}`"
+                @click="emit('requestUnfav', wholeItemOf(group)!)"
+              >
+                {{ t("maintenance.duplicates.content.action.unfavOnly") }}
+              </Button>
               <a
                 v-if="detailHref(wholeItemOf(group)!)"
                 class="content-groups__action-link"
@@ -400,6 +416,17 @@ function versionBadges(group: ContentDupGroup): string[] {
                 </DuplicateBadge>
               </template>
               <template #actions>
+                <Button
+                  v-if="canUnfavItem(part)"
+                  variant="outlined"
+                  size="sm"
+                  icon="favorite-outline"
+                  :disabled="busy"
+                  :data-testid="`dedup-unfav-${part.gid}`"
+                  @click="emit('requestUnfav', part)"
+                >
+                  {{ t("maintenance.duplicates.content.action.unfavOnly") }}
+                </Button>
                 <a
                   v-if="detailHref(part)"
                   class="content-groups__action-link"
@@ -514,6 +541,17 @@ function versionBadges(group: ContentDupGroup): string[] {
                 @click="requestDeleteOne(group, item)"
               >
                 {{ t("maintenance.duplicates.content.action.deleteOne") }}
+              </Button>
+              <Button
+                v-if="canUnfavItem(item)"
+                variant="outlined"
+                size="sm"
+                icon="favorite-outline"
+                :disabled="busy"
+                :data-testid="`dedup-unfav-${item.gid}`"
+                @click="emit('requestUnfav', item)"
+              >
+                {{ t("maintenance.duplicates.content.action.unfavOnly") }}
               </Button>
               <a
                 v-if="detailHref(item)"

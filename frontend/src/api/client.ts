@@ -204,3 +204,4 @@ export function requestForm<T = unknown>(
 }
 
 export const REQUEST_DEFAULT_TIMEOUT_MS = DEFAULT_TIMEOUT_MS;
+export const DELETE_LOCK_TIMEOUT_MS = 110_000;

@@ -36,7 +36,7 @@ import {
   redownloadExpunged,
   restoreGalleries,
 } from "@/api/recycle";
-import { formatDeleteError } from "@/api/errors";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import { useViewMode } from "@/composables/useViewMode";
 import { formatDate, PAGE_SIZES } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
@@ -317,6 +317,15 @@ async function purge(): Promise<void> {
     await load();
     await loadCounts();
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      clearSelection();
+      purgeOpen.value = false;
+      deleteFiles.value = false;
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      await loadCounts();
+      return;
+    }
     ui.error(formatDeleteError(cause, t));
   }
 }

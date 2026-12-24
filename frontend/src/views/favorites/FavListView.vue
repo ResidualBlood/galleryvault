@@ -37,7 +37,7 @@ import {
   type FavoriteCategory,
   type FavoriteItem,
 } from "@/api/favorites";
-import { formatDeleteError } from "@/api/errors";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import type { GalleryItem } from "@/api/library";
 import type { TableColumn } from "@/components/gallery/table-columns";
 import {
@@ -507,6 +507,13 @@ async function confirmRemove(): Promise<void> {
     clearSelection();
     await loadInitial();
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      dialog.value = "";
+      clearSelection();
+      ui.info(t("common.deleteTimeout"));
+      await loadInitial();
+      return;
+    }
     ui.error(formatDeleteError(cause, t, t("legacy.error")));
   } finally {
     busy.value = false;

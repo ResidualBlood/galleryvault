@@ -52,6 +52,20 @@ export function itemPages(item: ContentDupItem): number | null {
   return item.page_count ?? item.pages ?? null;
 }
 
+export function resolveEmptyPageFallback(params: {
+  page: number;
+  pageSize: number;
+  groupCount: number;
+  totalGroups: number | null | undefined;
+}): number | null {
+  const { page, pageSize, groupCount, totalGroups } = params;
+  if (groupCount > 0) return null;
+  if (totalGroups == null || totalGroups <= 0) return null;
+  const lastPage = Math.max(1, Math.ceil(totalGroups / Math.max(1, pageSize)));
+  if (lastPage >= page) return null;
+  return lastPage;
+}
+
 export function isKeeperItem(group: ContentDupGroup, item: ContentDupItem): boolean {
   if (item.role === "keeper") return true;
   return group.keeper_gid != null && item.gid === group.keeper_gid;

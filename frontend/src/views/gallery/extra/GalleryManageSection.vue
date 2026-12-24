@@ -9,7 +9,7 @@ import Select from "@/components/ui/Select.vue";
 import Switch from "@/components/ui/Switch.vue";
 import TextArea from "@/components/ui/TextArea.vue";
 import { ApiError } from "@/api/client";
-import { formatDeleteError } from "@/api/errors";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   deleteGallery,
   downloadGalleryOriginal,
@@ -387,6 +387,12 @@ async function confirmDelete(): Promise<void> {
     deleteOpen.value = false;
     await router.push({ name: "library" });
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      deleteOpen.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("refresh");
+      return;
+    }
     deleteError.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;

@@ -334,7 +334,16 @@
         "viewDetail": "查看详情",
         "openReader": "阅读预览",
         "openOnline": "在线详情",
-        "openExternal": "原站查看"
+        "openExternal": "原站查看",
+        "unfavOnly": "移出收藏夹",
+        "unfavSelected": "只移出收藏夹 ({n})"
+      },
+      "unfavDialog": {
+        "title": "只移出收藏夹",
+        "bodyOne": "将「{title}」从收藏夹移出？本地文件会保留，不会被删除。",
+        "bodyMany": "将所选 {n} 项从收藏夹移出？本地文件会保留，不会被删除。",
+        "confirm": "移出收藏夹（保留本地）",
+        "doneOk": "已从收藏夹移出 {n} 项，本地文件已保留"
       },
       "decision": {
         "markedDistinct": "已标记为不是重复，以后不再提示",
@@ -357,7 +366,10 @@
         "confirm": "确认删除 ({n})",
         "deleting": "校验并删除中…",
         "deletedOk": "已安全删除 {n} 本多余副本",
-        "timeoutNotice": "删除请求已超时，服务端可能仍在校验或删除，已为您重新拉取最新列表确认结果。",
+        "timeoutNotice": "删除请求超时，结果还不确定，已刷新列表。请确认当前状态，不要直接重试。",
+        "stoppedTimeout": "后续批次请求超时，结果还不确定，已刷新列表；后面的批次没有执行（其余 {n} 项未处理）。",
+        "stoppedBusy": "后续批次遇到其他删除操作正在进行，后面的批次没有执行（其余 {n} 项未处理），列表已刷新。",
+        "stoppedError": "后续批次执行出错（{error}），后面的批次没有执行（其余 {n} 项未处理），列表已刷新。",
         "resultTitle": "删除结果明细",
         "resultSummary": "成功 {deleted} 本，已拒绝 {rejected} 本，失败 {failed} 本。",
         "statusDeleted": "已删除",

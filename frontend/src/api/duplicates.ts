@@ -1,5 +1,5 @@
-import { ApiError, ep, request } from "./client";
-import { isDeleteBusyError } from "./errors";
+import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
+import { isDeleteBusyError, isDeleteUncertainError } from "./errors";
 
 /* ----------------------------------------------------- library duplicate scan */
 
@@ -63,10 +63,8 @@ export const removeFavoritesEp = ep("POST", "/api/favorites/remove");
 
 /* ------------------------------------------------------- contract constants */
 
-/** Spec §8.5: sum of distinct keeper file_size per batch <= 2 GiB. */
 export const DEDUP_DELETE_BATCH_BYTES = 2 * 1024 * 1024 * 1024;
-/** Spec §8.5: delete verification reads keepers; use 110s timeout (proxy is 120s). */
-export const DEDUP_DELETE_TIMEOUT_MS = 110_000;
+export const DEDUP_DELETE_TIMEOUT_MS = DELETE_LOCK_TIMEOUT_MS;
 /** Spec §8.5: at most 20 items per delete request. */
 export const DEDUP_DELETE_MAX_ITEMS = 20;
 /** Spec §8.8: server-side page size for content-engine duplicate lists. */
@@ -395,6 +393,8 @@ export interface DedupDeleteRunSummary {
   failed: number;
   removeFavorite: boolean;
   batchesSent: number;
+  batchesTotal: number;
+  skippedCount: number;
   timedOut: boolean;
   deleteBusy: boolean;
   errorMessage: string;
@@ -460,7 +460,7 @@ export function resolveLibraryDuplicate(
       method: resolveDuplicateEp.method,
       path: resolveDuplicateEp.path.replace("{gid}", String(gid)),
     },
-    { body, signal },
+    { body, timeoutMs: DELETE_LOCK_TIMEOUT_MS, signal },
   );
 }
 
@@ -663,6 +663,8 @@ export async function executeDedupDeletes(
     failed: 0,
     removeFavorite: options.removeFavorite,
     batchesSent: 0,
+    batchesTotal: batches.length,
+    skippedCount: 0,
     timedOut: false,
     deleteBusy: false,
     errorMessage: "",
@@ -684,7 +686,7 @@ export async function executeDedupDeletes(
       summary.rejected += response.rejected ?? 0;
       summary.failed += response.failed ?? 0;
     } catch (cause) {
-      if (cause instanceof ApiError && (cause.code === "timeout" || cause.code === "network")) {
+      if (isDeleteUncertainError(cause)) {
         summary.timedOut = true;
         break;
       }
@@ -697,6 +699,7 @@ export async function executeDedupDeletes(
     }
   }
 
+  summary.skippedCount = Math.max(0, targets.length - summary.results.length);
   return summary;
 }
 
@@ -757,6 +760,7 @@ export function removeFavorites(
 ): Promise<RemoveFavoritesResult> {
   return request<RemoveFavoritesResult>(removeFavoritesEp, {
     body: { gids, delete_local: deleteLocal },
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
 }
