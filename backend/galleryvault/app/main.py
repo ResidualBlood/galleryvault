@@ -7,12 +7,15 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..config import Settings, get_settings
 from ..db.session import create_database, create_worker_database
 from ..logging import configure_logging, log_extra
 from ..observability import request_id_middleware
+from ..redaction import mask_sensitive
 from ..services.tasks import default_task_manager
 from .core.eh_client_manager import EhClientManager
 from .core.task_dispatcher import TaskDispatcher
@@ -92,10 +95,17 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
             exc,
             extra=log_extra(error_code=exc.code, path=request.url.path, status_code=exc.status_code),
         )
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=exc.to_dict(),
-        )
+        content = exc.to_dict()
+        content["detail"] = mask_sensitive(content["detail"])
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    @application.exception_handler(StarletteHTTPException)
+    async def redacted_http_error_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> Response:
+        if isinstance(exc.detail, str):
+            exc.detail = mask_sensitive(exc.detail)
+        return await http_exception_handler(request, exc)
 
     application.middleware("http")(auth_and_csrf_middleware)
     application.middleware("http")(request_id_middleware)

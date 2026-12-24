@@ -17,6 +17,7 @@ from ..config import get_settings
 from ..db.models import Gallery
 from ..db.repository import BackgroundJobsRepository, GalleryRepository
 from ..logging import bind_log_context, log_extra
+from ..redaction import mask_sensitive
 from .eh_client import (
     EhBannedError,
     EhClientError,
@@ -254,7 +255,7 @@ async def translation_update_loop() -> None:
             raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("tag translation loop error", extra={"error": str(exc)})
-            translation_state["last_error"] = str(exc)
+            translation_state["last_error"] = mask_sensitive(str(exc))
         deadline = asyncio.get_event_loop().time() + minutes * 60
         while asyncio.get_event_loop().time() < deadline:
             await asyncio.sleep(min(1, max(0.1, deadline - asyncio.get_event_loop().time())))

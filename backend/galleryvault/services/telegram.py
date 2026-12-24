@@ -8,6 +8,7 @@ import httpx
 
 from ..config import Settings, get_settings
 from ..logging import log_extra
+from ..redaction import mask_sensitive
 from .messages import (
     archive_batch_result,
     archive_fail,
@@ -85,6 +86,7 @@ class TelegramNotifier:
         """
         from .notifications import notify_download
 
+        detail = mask_sensitive(detail)
         notify_download(kind, title, detail)
         token = self.settings.telegram_bot_token
         if not token or self.settings.telegram_notify_level == "off":
@@ -147,6 +149,7 @@ class TelegramNotifier:
         - immediate: sent immediately
         - summary: buffered, flushed when idle or cap reached
         """
+        detail = mask_sensitive(detail)
         if ring:
             from .notifications import notify_archive
 

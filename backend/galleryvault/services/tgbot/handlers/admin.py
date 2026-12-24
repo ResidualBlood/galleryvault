@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from galleryvault.app.state import app_state
+from galleryvault.redaction import mask_sensitive
 from galleryvault.services.messages import (
     bot_cookie_health,
     bot_pong,
@@ -91,7 +92,7 @@ async def cmd_cookie(ctx: BotContext) -> None:
             bot_cookie_health(state, detail=detail, checked_at=checked_at, lang=ctx.lang)
         )
     except Exception as exc:  # noqa: BLE001
-        await ctx.reply_text(bot_cookie_health("failed", detail=str(exc), lang=ctx.lang))
+        await ctx.reply_text(bot_cookie_health("failed", detail=mask_sensitive(str(exc)), lang=ctx.lang))
 
 
 @router.command(["quota"], description="Check E-Hentai image quota")
@@ -113,7 +114,7 @@ async def cmd_quota(ctx: BotContext) -> None:
             err = res.get("error") or "Quota unavailable"
             await ctx.reply_text(bot_quota(detail=str(err), lang=ctx.lang))
     except Exception as exc:  # noqa: BLE001
-        await ctx.reply_text(bot_quota(detail=str(exc), lang=ctx.lang))
+        await ctx.reply_text(bot_quota(detail=mask_sensitive(str(exc)), lang=ctx.lang))
 
 
 @router.command(["storage"], description="Check storage usage and disk capacity")

@@ -18,6 +18,7 @@ from ...app.state import app_state
 from ...config import get_settings
 from ...db.repository import FavoritesRepository
 from ...logging import bind_log_context, log_extra
+from ...redaction import mask_sensitive
 from . import counts as favorite_counts
 from .cover_cache import _get_background_session_factory
 
@@ -296,7 +297,7 @@ async def _run_favorites_check_inner(
                 spawn_task(_size_sync_runner(favcat), f"favorite size sync {favcat}")
             _spawn_gallery_updates_detect()
         except Exception as exc:  # noqa: BLE001
-            entry["error"] = str(exc)
+            entry["error"] = mask_sensitive(str(exc))
             tracker.update(last_error=str(exc))
             logger.error(
                 "favorites check failed",

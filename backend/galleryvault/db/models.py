@@ -14,12 +14,27 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from ..redaction import mask_sensitive
+
+
+class RedactedText(TypeDecorator[str]):
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value: str | None, dialect: Dialect) -> str | None:
+        return mask_sensitive(value)
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> str | None:
+        return mask_sensitive(value)
 
 
 class Base(DeclarativeBase):
@@ -178,14 +193,14 @@ class DownloadTask(Base):
     quality: Mapped[str | None] = mapped_column(String(16))
     archive_fallback: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     archive_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    archive_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archive_error: Mapped[str | None] = mapped_column(RedactedText, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     max_retries: Mapped[int] = mapped_column(Integer, default=10)
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     max_pages: Mapped[int | None] = mapped_column(Integer)
     current_page: Mapped[int] = mapped_column(Integer, default=0)
     total_pages: Mapped[int | None] = mapped_column(Integer)
-    error_message: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(RedactedText)
     target_path: Mapped[str | None] = mapped_column(Text)
     # B2/T2.1: download success is only reported after the gallery is in the
     # library. ``status='downloading' AND ingest_status='pending'`` means the
@@ -265,7 +280,7 @@ class GalleryUpdate(Base):
     download_task_id: Mapped[int | None] = mapped_column(
         ForeignKey("download_tasks.id", ondelete="SET NULL"), nullable=True
     )
-    error_message: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(RedactedText)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -508,7 +523,7 @@ class FavoritesCheckLog(Base):
     discovered_gids: Mapped[list[int]] = mapped_column(JSON, default=list)
     attempts: Mapped[int] = mapped_column(Integer, default=1)
     success: Mapped[bool] = mapped_column(Boolean, default=False)
-    error_message: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(RedactedText)
     __table_args__ = (Index("idx_favorites_check_logs_category", "favcat", "checked_at"),)
 
 
@@ -518,7 +533,7 @@ class DownloadAttempt(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("download_tasks.id", ondelete="CASCADE"))
     attempt: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16))
-    error_message: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(RedactedText)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("idx_download_attempts_task", "task_id"),)
 
@@ -584,8 +599,8 @@ class TaskRun(Base):
     total: Mapped[int] = mapped_column(
         Integer, default=0, server_default=text("0"), nullable=False
     )
-    last_error: Mapped[str | None] = mapped_column(Text)
-    reason: Mapped[str | None] = mapped_column(Text)
+    last_error: Mapped[str | None] = mapped_column(RedactedText)
+    reason: Mapped[str | None] = mapped_column(RedactedText)
     payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
     )

@@ -80,7 +80,7 @@ Split into two tabs:
 2. **System Logs**: Live diagnostic runtime logs from the backend memory ring buffer (startup backfills only the tail of the log file and never reads a large history in full):
    - **Dynamic log level**: Change global log level (`DEBUG` / `INFO` / `WARNING` / `ERROR`) online without restarting containers;
    - **Real-time filtering & search**: Filter by minimum severity level (`INFO+` / `WARN+` / `ERROR+`) and instant text search; changing the search term or level issues a single request, and stale responses never overwrite the current result;
-   - **Exception stack traces & context**: Expandable exception tracebacks with request IDs, worker coroutine context (`gid` / `task_id`), and automated sensitive credential masking (`ipb_*` cookies, Telegram bot token, secrets);
+   - **Exception stack traces & context**: Expandable exception tracebacks with request IDs, worker coroutine context (`gid` / `task_id`), and automated sensitive credential masking (`ipb_*` cookies, Telegram bot token, proxy credentials, API token, secrets; the same in container output, this page, and exported files);
    - **Export logs**: Click **Export Log** to download `galleryvault.log` (ring buffer plus on-disk rotated files via `GET /api/system/logs/download`, restricted to the current log root);
    - **Noise filtering**: Successful httpx requests (2xx/3xx, including Telegram `getUpdates` 30s long-polling) are omitted; 4xx/5xx responses and application WARNING/ERROR events remain logged.
 

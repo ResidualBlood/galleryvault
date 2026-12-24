@@ -376,8 +376,13 @@ docker compose -f docker-compose.dev.yml up -d --build   # backend + database
   Production code directly imports source modules; tests use dependency overrides or `app_state`.
   Each handler is a plain `async def`.
 - All errors returned to the client are `HTTPException` (or `_db_error` for
-  SQLAlchemy failures). Never leak raw exception text – secrets/cookies are
-  already scrubbed in `logging.py`.
+  SQLAlchemy failures). Never leak raw exception text.
+- Credential masking has one implementation, `mask_sensitive` in
+  `redaction.py`. Log output goes through it (`_Formatter.format`,
+  `RingBufferHandler.emit`, uvicorn's own handlers via `_RedactingFormatter`,
+  log download via `iter_redacted_file`). New database columns holding error
+  text must use `RedactedText` (`db/models.py`), and error text put into
+  in-memory state returned to a page must call `mask_sensitive`.
 - Do not commit cookies, `.env`, `TEMP/*`, or `media/`. (There is no longer a
   `config.json`; settings persist in the database.)
 - **Runtime settings come from `app_state.settings`.** `get_settings()` /

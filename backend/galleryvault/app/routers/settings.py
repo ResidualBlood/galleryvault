@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from ...logging import (
     get_log_level,
     get_log_root,
     get_recent_logs,
+    iter_redacted_file,
     log_extra,
     mask_sensitive,
     set_log_level,
@@ -557,10 +558,10 @@ def system_logs_download() -> Response:
         if not resolved.exists() or not resolved.is_file():
             raise HTTPException(status_code=404, detail="Log file not found")
 
-        return FileResponse(
-            str(resolved),
+        return StreamingResponse(
+            iter_redacted_file(resolved),
             media_type="text/plain; charset=utf-8",
-            filename=download_filename,
+            headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
         )
 
     recent = get_recent_logs(min_level="DEBUG", limit=2000)

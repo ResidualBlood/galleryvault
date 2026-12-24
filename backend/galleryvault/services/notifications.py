@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..app.state import app_state
+from ..redaction import mask_sensitive
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,8 @@ def load_notifications() -> None:
             if isinstance(items, list):
                 for item in items[-RING_MAX:]:
                     if isinstance(item, dict):
+                        if "detail" in item:
+                            item["detail"] = mask_sensitive(item["detail"])
                         ring.append(item)
                         try:
                             seq = max(seq, int(item.get("id") or 0))
@@ -101,7 +104,7 @@ def push_notification(
         "id": seq,
         "kind": kind,
         "title": title,
-        "detail": detail or "",
+        "detail": mask_sensitive(detail or ""),
         "created_at": datetime.now().astimezone().isoformat(),
         "read": False,
     }
