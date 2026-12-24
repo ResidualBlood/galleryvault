@@ -180,8 +180,8 @@ new endpoint is needed, add it to the matching domain file first, then call it.
 declarations to measure coverage. The legacy `frontend/assets` tree is gone, so
 the snapshot is the only source and the self-check reports 0 unrecorded hits.
 Declaring an endpoint does not cover it: the constant or a wrapper around it must
-be imported by a non-test file outside `src/api/`, or by an `e2e/real` file that
-contains `@parity`.
+be imported by a non-test `.ts` or `.vue` file in `src/` outside `src/api/`, or by
+an `e2e/real` file that contains `@parity`.
 
 ## i18n
 
@@ -244,8 +244,10 @@ Hash mode. The authoritative route → view → data map is `docs/ui/README.md`;
   `goto` does not boot the app again and would keep the previous theme.
 - Real specs share one library, one account and one EH quota. They do not submit
   a password change, generate an API token (it would end up in traces), run a
-  library scan or purge archived sources; a spec that changes rows or settings
-  puts them back itself. `online.spec.ts` skips when the sample search
+  library scan or purge archived sources. Restore changed rows and settings in
+  `finally`. Known gaps: V-09, G-05 (global pause) and V-15 (ignored group)
+  restore without `finally`, N-02 leaves a page 1 progress entry when there was
+  none, and G-04 marks notifications read for good. `online.spec.ts` skips when the sample search
   is not `ok` instead of retrying, and `audit.spec.ts` captures online pages only
   with `GV_AUDIT_ONLINE=1`.
 - In real specs the `app` fixture has already loaded `/`, and hash navigation
@@ -302,8 +304,8 @@ Hash mode. The authoritative route → view → data map is `docs/ui/README.md`;
   backend again after a container is recreated, over IPv4 only (uvicorn listens on
   `0.0.0.0`). A fixed `proxy_pass` host broke logins right after upgrades.
 - The thumbnail / page location and the online image proxy location have no
-  `limit_req` on purpose: the 30 r/s API limit answered bursts with 503 and left
-  broken images.
+  `limit_req` on purpose: the 30 r/s API limit answered thumbnail bursts with 503
+  and left broken images.
 - The manifest type is set with `default_type`; `add_header Content-Type` would
   send a second header.
 

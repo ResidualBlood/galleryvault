@@ -87,7 +87,8 @@ Token 与组件规范不在这里复制：规范正文见
 - `computeGroupSave`（`src/views/settings/save.ts`）只发改过的字段，不要改成整组提交：没改的字段不该被界面上的默认值覆盖。
 - `parity/settings-map.json` 的 `securitySensitiveKeys` 要和后端 `_SECURITY_SENSITIVE_KEYS` 一致，没有检查保证。
 - `ARCHIVE_PACK_DIFFERS`（`src/views/downloads/format.ts`）要和后端 `services/cold/orchestrate.py` 的 `ADOPT_REFUSED` 逐字相同，下载页靠整句比对认出这种失败。
-- `CrossGidView.vue` 的 `load` 第一次请求带分页参数，因为还不知道后端用哪个引擎。返回的若是标题引擎的一页，要再不带参数取一次全量：标题引擎的筛选在前端做。
+- `CrossGidView.vue` 和 `FavoriteDuplicatesView.vue` 的 `load` 第一次请求带分页参数，因为还不知道后端用哪个引擎。返回的若是标题引擎的一页，要再不带参数取一次全量：标题引擎的筛选在前端做。
+- `addFavoritesBatch`（`src/api/favorites.ts`）每批 25 个、批间停 200 毫秒，用来压低对 EH 的请求频率，别为了提速去掉。`src/stores/favorites.ts` 和批量收藏只按接口返回的 `successful_gids` 改界面状态，不按请求参数先改。
 - `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryThumb.vue` 把封面放进 `src` 前都过了它们，别绕开。
 
 ### 列表与虚拟滚动
@@ -97,25 +98,31 @@ Token 与组件规范不在这里复制：规范正文见
 - `VirtualGrid.vue` 的 `lastLayout` 只能在新布局渲染之后更新：切换网格、列表、表格时，要用里面的旧行高和旧列数算出首个可见画廊，再滚回同一画廊。
 - `table-columns.ts` 的 `hideBelow` 比的是表格容器的宽度，不是视口宽度：同样的视口，侧栏展开时能放的列更少。
 - `favoriteToGalleryItem` 给出的 `id` 是 EH 的 gid，不是本地画廊 id：收藏单夹的选择、下载、移动、移除都按 gid 提交。
+- `FAV_TABLE_COLUMNS` 只给标题列 `sortKey`：收藏接口的页数、大小、评分只有降序，遇到不认识的 `order_by` 不报错，直接按 `last_seen_desc` 排。要让别的列也能排，先在后端补升序。
 - 共用卡片的 `posted_at` 不一定是发布时间：收藏单夹放 `first_seen_at`，历史放 `last_read_at`，回收站放 `trashed_at` 或 `updated_at`。
-- `FavListView.vue` 的 `onCollectionClick` 和 `OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，要抢在共用卡片自己的点击之前。前者防止云端条目按 gid 跳到 `#/gallery/<gid>`，后者把标签追加到当前搜索词，而不是整个替换。
+- `FavListView.vue` 的 `onCollectionClick` 和 `OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，要抢在共用卡片自己的点击之前。前者处理所有收藏条目：卡片链接拼的是 `#/gallery/<gid>`，本地条目要由 `openFavorite` 改用 `gallery_id` 打开，云端条目按 `planFavoriteOpen` 打开。后者把标签追加到当前搜索词，而不是整个替换。
+
+### 导航
+
+- `NavLink.vue` 的 `targetTo` 里 `void route.path` 不能删：`lastMaintenancePath` 读的是 `localStorage`，不是响应式数据，靠它在换页后重算维护中心的去向。
 
 ### 对话框与浮层
 
 - `FavPicker.vue` 在两种宽度下共用同一个 `<dialog>`，只换样式。打开期间跨断点时若换成另一个组件，对话框和焦点会一起丢（用例在 `frontend/e2e/dialog-review-fixes.spec.ts`）。
-- `Toast.vue` 监听 `ui.toasts` 用 `flush: "pre"`：先显示 popover 宿主，再插入文字，读屏才能播报。
-- `TagMenu.vue` 的 `captureRestoreTarget` 要在 `onBeforeMount` 里调：菜单渲染后，`elementFromPoint` 取到的会是菜单自己，关闭后焦点就回不到原来的标签。
+- `Toast.vue` 监听 `ui.toasts` 用 `flush: "pre"`：先显示 popover 宿主，再插入文字，否则读屏可能不播报。
+- `TagMenu.vue` 的 `captureRestoreTarget` 要在 `onBeforeMount` 里调：焦点在 `<body>` 上时它靠 `elementFromPoint` 找标签，菜单渲染后取到的会是菜单自己，关闭后焦点就回不到原来的标签。
+- `Dialog.vue`、`Sheet.vue` 关闭时在 `close()` 之后加 `aria-hidden`：离场动画期间元素还在页面上，要先对读屏隐藏。
 
 ### 输入框
 
-- `Input.vue` 拦掉了回车的默认提交，改发 `enter` 事件；放进 `<form>` 时要监听 `enter` 自己提交。它不发 `keydown` 事件，`TagSuggest.vue` 因此在外层监听冒泡上来的按键。
+- `Input.vue` 拦掉了回车的默认提交，改发 `enter` 事件；放进 `<form>` 时要监听 `enter` 自己提交。它没有声明 `keydown` 事件，`TagSuggest.vue` 在外层监听冒泡上来的按键。
 
 ### 阅读器
 
 - `#/reader/:id/:page` 和在线阅读路由的 `page` 都从 0 起数，在线进度接口的 `page` 从 1 起数（`OnlineReaderShell.vue` 的 `sendProgress`、`boot`）。在线路由的 0 另有含义：接着上次的进度，没有进度才从第一页开始。
 - 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源没有 `saveProgress`，两者都没有时 `sendProgress` 会写本地进度接口，而 EH 的 gid 可能和某个本地画廊的 id 相同。
-- `ReaderShell` 按页缓存已解析的图片地址，不会自己重新解析。在线直连翻到地址已过期的页时，`OnlineReaderShell.vue` 的 `onPageChange` 靠 `reloadKey` 重挂它来换新地址。
-- `ReaderShell.vue` 的点按分区是 `<button>`，`isControlTarget` 要先排除它们再判断按钮，否则分区上的缩放、拖动和双击都会失效。
+- `ReaderShell` 按页缓存已解析的图片地址，不会自己重新解析。在线直连翻到地址已过期的页、点重试或换取图方式时，`OnlineReaderShell.vue` 靠 `reloadKey` 加一来换新地址：它既重挂 `ReaderShell`，也让 `source` 重建页面源。`source` 里的 `void reloadKey.value` 不能删，否则重试仍用旧页面源，命中其中的 `blockedPages` 会立刻再失败。
+- `loadImageSize`（`src/reader/sources/online-direct.ts`）在显示前先把图加载一遍：加载失败，或宽高都不超过 `ONLINE_PLACEHOLDER_MAX_EDGE`，就递增 `retry` 重新解析。删掉它，坏节点的图会直接裂开，不会自动换节点。4 是原作者按 H@H 的 509 占位图估的，没有实测。
 
 ## 交付门槛
 

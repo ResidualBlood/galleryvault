@@ -397,14 +397,6 @@ function errorMessage(error) {
   return ERROR_MESSAGES[key] || "请求失败，请稍后重试。";
 }
 
-/**
- * @param {object} [options]
- * @param {Document} [options.doc]
- * @param {Location|{pathname:string}} [options.location]
- * @param {object} [options.store]
- * @param {(request:object)=>Promise<{status:number,responseText:string}>} [options.request]
- * @param {object} [options.logger] never receives the API token
- */
 export function createCompanion(options = {}) {
   const doc =
     options.doc || (typeof document !== "undefined" ? document : null);
