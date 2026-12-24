@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from galleryvault.app.dependencies import get_settings
 from galleryvault.app.state import app_state
 from galleryvault.db.models import DownloadTask as DownloadTaskModel
 from galleryvault.db.repository import DownloadRepository
@@ -41,10 +40,6 @@ _MANUAL_RETRY_MAX = 10
 
 async def _set_global_paused(ctx: BotContext, value: bool) -> None:
     """Set and persist global download paused setting."""
-    s = ctx.settings or app_state.settings or get_settings()
-    new_s = s.model_copy(update={"global_paused": value})
-    ctx.settings = new_s
-    app_state.settings = new_s
     update_runtime_settings({"global_paused": value})
     try:
         if app_state.session_factory:

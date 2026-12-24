@@ -189,6 +189,7 @@ async def load_persisted_settings() -> None:
                 persisted = await SettingsRepository(session).get()
             eh_cooldown.restore(persisted)
             update_runtime_settings(decrypt_user_settings(persisted))
+            app_state.extra["persisted_settings_loaded"] = True
     except Exception:  # noqa: BLE001
         logger.warning("user settings could not be loaded at startup")
     await check_dedup_engine()

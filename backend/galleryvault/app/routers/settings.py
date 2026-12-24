@@ -161,7 +161,8 @@ async def settings_get(
 ) -> dict[str, object]:
     try:
         persisted = await service.get_persisted_settings()
-        update_runtime_settings(persisted)
+        if not app_state.extra.get("persisted_settings_loaded"):
+            update_runtime_settings(persisted)
     except SQLAlchemyError as exc:
         # A failed re-read must not look like a successful load: the in-memory
         # values may be stale, so fail loudly with a generic message.

@@ -38,10 +38,7 @@ async def cmd_ping(ctx: BotContext) -> None:
 @router.command(["status"], description="Query system status and download queue overview")
 async def cmd_status(ctx: BotContext) -> None:
     """Show system and download status."""
-    paused = bool(
-        getattr(ctx.settings, "global_paused", False)
-        or getattr(app_state.settings, "global_paused", False)
-    )
+    paused = bool(getattr(app_state.settings, "global_paused", False))
     uptime_seconds: float | None = None
     try:
         started_at = getattr(app_state, "started_at", None)
@@ -183,10 +180,7 @@ async def cmd_scan(ctx: BotContext) -> None:
     from galleryvault.app.dependencies import get_task_manager, spawn_task
     from galleryvault.services.scan_worker import run_scan
 
-    paused = bool(
-        getattr(ctx.settings, "global_paused", False)
-        or getattr(app_state.settings, "global_paused", False)
-    )
+    paused = bool(getattr(app_state.settings, "global_paused", False))
     if paused:
         await ctx.reply_text(bot_scan_triggered("paused", lang=ctx.lang))
         return

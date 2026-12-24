@@ -138,10 +138,7 @@ def get_root_router() -> CommandRouter:
 
         from galleryvault.app.state import app_state
 
-        paused = bool(
-            getattr(ctx.settings, "global_paused", False)
-            or (app_state.settings and getattr(app_state.settings, "global_paused", False))
-        )
+        paused = bool(getattr(app_state.settings, "global_paused", False))
         if not paused:
             from galleryvault.app.dependencies import resolve_display_title
             from galleryvault.services.download_prepare import prepare_galleries
