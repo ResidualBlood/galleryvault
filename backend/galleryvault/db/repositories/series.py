@@ -527,7 +527,11 @@ class SeriesRepository(BaseRepository[Series]):
             .where(SeriesItem.series_id == series.id, Gallery.gid.is_not(None))
         )
         cloud = select(SeriesCloudItem.gid).where(SeriesCloudItem.series_id == series.id)
-        gids = (await self.session.scalars(local.union(cloud))).all()
+        removed = [
+            select(model.gid).where(model.series_id == series.id)
+            for model in (SeriesItemRemoval, SeriesCloudExclusion)
+        ]
+        gids = (await self.session.scalars(local.union(cloud, *removed))).all()
         if not gids:
             return False
         self.session.add(

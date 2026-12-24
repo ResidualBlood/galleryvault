@@ -537,6 +537,10 @@ class StoredSeries:
     #: gids of automatic and of hand-added cloud members
     cloud: set[int] = field(default_factory=set)
     manual_cloud: set[int] = field(default_factory=set)
+    has_manual: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.has_manual = bool(self.manual_cloud) or "manual" in self.members.values()
 
 
 @dataclass
@@ -653,10 +657,7 @@ def plan_series(
     touched = {
         s.id
         for s in stored
-        if s.name_manual
-        or removed[s.id]
-        or s.manual_cloud
-        or "manual" in s.members.values()
+        if s.name_manual or removed[s.id] or s.has_manual
     }
     plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
     skipped: set[int] = set()
