@@ -17,13 +17,17 @@ from collections.abc import Collection, Iterable
 from typing import Any
 
 from gallery_dedup import Item, Link, make_item, relate, title_tokens
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.dedup_links import DedupLinkRepository
 from ...logging import log_extra
-from .fingerprints import gallery_done, item_evidence, version_chains
+from .fingerprints import (
+    gallery_done,
+    item_evidence,
+    raise_if_database_lost,
+    version_chains,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +67,14 @@ def _relate_all(own: Item, others: Iterable[Item], skipped: Collection[str] = ()
     return [link for link in found if link is not None]
 
 
-def _log_failure(exc: Exception, message: str, **context: int) -> None:
+async def _log_failure(
+    session_factory: async_sessionmaker[AsyncSession],
+    exc: Exception,
+    message: str,
+    **context: int,
+) -> None:
     """One gallery must not stop the rest (§5.5); a lost database stops everything."""
-    if isinstance(exc, DBAPIError) and exc.connection_invalidated:
-        raise exc
+    await raise_if_database_lost(session_factory, exc)
     logger.error(message, exc_info=exc, extra=log_extra(**context))
 
 
@@ -114,7 +122,7 @@ async def recompute_pending(
         try:
             done += await _recompute_one(session_factory, gallery_id, chains)
         except Exception as exc:  # noqa: BLE001 - left stale for the next round
-            _log_failure(exc, "Relations failed", gallery_id=gallery_id)
+            await _log_failure(session_factory, exc, "Relations failed", gallery_id=gallery_id)
         await gallery_done(started)
     return done
 
@@ -160,7 +168,7 @@ async def _recompute_cloud_items(
             done += 1
         except Exception as exc:  # noqa: BLE001 - the digest stays unsettled, so it reruns
             complete = False
-            _log_failure(exc, "Cloud favourite relations failed", gid=gid)
+            await _log_failure(session_factory, exc, "Cloud favourite relations failed", gid=gid)
         await gallery_done(started)
     return done, complete
 

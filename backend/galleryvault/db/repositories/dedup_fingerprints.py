@@ -220,7 +220,12 @@ class DedupFingerprintRepository:
         return (await self.session.execute(_CHANGE_PROBE, params)).one()
 
     async def progress(
-        self, *, algo: int, dense_max_pages: int, folder_types: Collection[str]
+        self,
+        *,
+        algo: int,
+        dense_max_pages: int,
+        dense_complete: float,
+        folder_types: Collection[str],
     ) -> Row[Any]:
         """Counts over the valid local galleries and their fingerprints."""
         row = GalleryFingerprint
@@ -238,7 +243,7 @@ class DedupFingerprintRepository:
                 rows.filter(row.error.in_(("missing", "unreadable"))).label("errors_retrying"),
                 rows.filter(complete).label("look_complete"),
                 rows.filter(dense).label("look_dense"),
-                rows.filter(dense, row.looks_count >= row.page_count).label(
+                rows.filter(dense, row.looks_count >= dense_complete * row.page_count).label(
                     "look_dense_complete"
                 ),
                 rows.filter(folder).label("folders"),

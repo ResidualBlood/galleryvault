@@ -40,6 +40,7 @@ from gallery_dedup import (
     title_tokens,
 )
 from PIL import Image
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -498,9 +499,13 @@ def _read_looks(
                 continue
             # The first look takes whatever is cached.
             if previous is not None and not carried:
-                since = previous.looks_checked_ns if same_file and not disproven else None
-                if since is None:
-                    since = _replaced_at(source, page)
+                checked = previous.looks_checked_ns
+                if disproven:
+                    since = max(_replaced_at(source, page), checked or 0)
+                else:
+                    since = checked if same_file else None
+                    if since is None:
+                        since = _replaced_at(source, page)
                 if thumb[1] < since:
                     continue
             value = _hash_thumbnail(thumb[0])
@@ -782,6 +787,15 @@ async def _refresh_one(
     return True
 
 
+async def raise_if_database_lost(
+    session_factory: async_sessionmaker[AsyncSession], exc: Exception
+) -> None:
+    if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+        raise exc
+    async with session_factory() as session:
+        await session.execute(select(1))
+
+
 async def _refresh_each(
     session_factory: async_sessionmaker[AsyncSession],
     gallery_ids: list[int],
@@ -803,8 +817,7 @@ async def _refresh_each(
             )
         except Exception as exc:
             # One gallery must not stop the rest (§5.5).
-            if isinstance(exc, DBAPIError) and exc.connection_invalidated:
-                raise
+            await raise_if_database_lost(session_factory, exc)
             logger.exception("Fingerprint failed", extra=log_extra(gallery_id=gallery_id))
         await gallery_done(started)
     return done
