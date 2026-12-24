@@ -218,27 +218,43 @@ def is_trusted_proxy(host: str | None) -> bool:
         return False
 
 
+def _parse_ip(raw: str | None) -> str | None:
+    if not raw or len(raw) > 128:
+        return None
+    candidate = raw.strip()
+    if not candidate or len(candidate) > 64:
+        return None
+    try:
+        ipaddress.ip_address(candidate)
+        return candidate
+    except ValueError:
+        return None
+
+
+def _client_ip_from_forwarded(forwarded: str | None) -> str | None:
+    if not forwarded or not forwarded.strip():
+        return None
+    parts = [p.strip() for p in forwarded.rsplit(",", 16)[-16:] if p.strip()]
+    last_valid: str | None = None
+    for part in reversed(parts):
+        candidate = _parse_ip(part)
+        if candidate is None:
+            break
+        last_valid = candidate
+        if not is_trusted_proxy(candidate):
+            return candidate
+    return last_valid
+
+
 def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     if is_trusted_proxy(peer):
-        real = request.headers.get("x-real-ip")
-        if real and len(real) <= 128 and real.strip():
-            candidate = real.strip()
-            try:
-                ipaddress.ip_address(candidate)
-                return candidate
-            except ValueError:
-                pass
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded and len(forwarded) <= 512 and forwarded.strip():
-            parts = [p.strip() for p in forwarded.split(",")][:16]
-            for part in parts:
-                if part and len(part) <= 64:
-                    try:
-                        ipaddress.ip_address(part)
-                        return part
-                    except ValueError:
-                        pass
+        forwarded_ip = _client_ip_from_forwarded(request.headers.get("x-forwarded-for"))
+        if forwarded_ip is not None:
+            return forwarded_ip
+        real_ip = _parse_ip(request.headers.get("x-real-ip"))
+        if real_ip is not None:
+            return real_ip
     return str(peer)[:64]
 
 

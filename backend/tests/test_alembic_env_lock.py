@@ -4,6 +4,7 @@ from pathlib import Path
 
 import alembic.context as alembic_context
 import pytest
+from sqlalchemy.exc import InvalidRequestError
 
 ENV_PATH = Path(__file__).resolve().parent.parent / "alembic" / "env.py"
 
@@ -30,8 +31,10 @@ class _AsyncContextManager:
 class FakeConnection:
     def __init__(self, events):
         self.events = events
+        self._in_tx = False
 
     async def execute(self, statement, parameters=None):
+        self._in_tx = True
         self.events.append(("execute", str(statement), parameters))
         return FakeResult()
 
@@ -39,9 +42,15 @@ class FakeConnection:
         return fn(self)
 
     async def commit(self):
+        self._in_tx = False
         self.events.append(("commit",))
 
     def begin(self):
+        if self._in_tx:
+            raise InvalidRequestError(
+                "A transaction is already begun on this Connection"
+            )
+        self.events.append(("begin",))
         return _AsyncContextManager(self)
 
 
@@ -146,11 +155,38 @@ def test_lock_timeout_does_not_leak_into_migration_ddl(monkeypatch):
     module.run_migrations_online()
 
     executed = _executed(events)
-    reset = [event for event in executed if "lock_timeout" in event[1].lower()]
-    assert reset, "lock_timeout was not reset after acquiring the lock"
-    reset_index = events.index(reset[0])
+    reset_lock = [
+        event for event in executed if event[1].strip().lower() == "reset lock_timeout"
+    ]
+    reset_stmt = [
+        event
+        for event in executed
+        if event[1].strip().lower() == "reset statement_timeout"
+    ]
+    assert reset_lock, "lock_timeout was not reset after acquiring the lock"
+    assert reset_stmt, "statement_timeout was not reset after acquiring the lock"
+
+    lock_index = events.index(executed[0])
+    reset_lock_index = events.index(reset_lock[0])
+    reset_stmt_index = events.index(reset_stmt[0])
+    begin_index = events.index(("begin",))
     migration_index = events.index(("run_migrations",))
-    assert reset_index < migration_index
+    unlock_index = events.index(executed[-1])
+
+    commits_before_begin = [
+        idx
+        for idx, event in enumerate(events)
+        if event == ("commit",) and max(reset_lock_index, reset_stmt_index) < idx < begin_index
+    ]
+    commits_after_unlock = [
+        idx for idx, event in enumerate(events) if event == ("commit",) and idx > unlock_index
+    ]
+
+    assert lock_index < reset_stmt_index < begin_index
+    assert lock_index < reset_lock_index < begin_index
+    assert commits_before_begin, "autobegin transaction was not committed before connection.begin()"
+    assert begin_index < migration_index < unlock_index
+    assert commits_after_unlock, "unlock transaction was not committed"
 
 
 def test_unlock_runs_when_migration_fails(monkeypatch):

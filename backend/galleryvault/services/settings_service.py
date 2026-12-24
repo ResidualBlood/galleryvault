@@ -430,9 +430,5 @@ class SettingsService(BaseService):
             persisted = await self.uow.settings.get()
             return decrypt_user_settings(persisted)
 
-    async def save_runtime_auth(self, value: dict[str, Any]) -> None:
-        async with self.transaction():
-            await self.uow.settings.save_extra(value)
-
     async def reload_services(self) -> None:
         await refresh_services()

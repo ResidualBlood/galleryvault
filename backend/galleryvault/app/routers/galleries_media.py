@@ -288,7 +288,7 @@ async def get_thumbnail(
         raise HTTPException(status_code=404, detail="Gallery not found")
 
     if row.page_count is not None and row.page_count > 0 and page_index >= row.page_count:
-        raise HTTPException(status_code=404, detail="Page allowance exceeded" if False else "Page not found")
+        raise HTTPException(status_code=404, detail="Page not found")
 
     service = gal._get_thumb_service()
 

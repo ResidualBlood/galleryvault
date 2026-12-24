@@ -86,11 +86,6 @@ async def set_pause(
         from ..dependencies import db_error
 
         raise db_error(exc) from exc
-    try:
-
-        pass
-    except Exception:  # noqa: BLE001, S110
-        pass
     return {"paused": paused}
 
 

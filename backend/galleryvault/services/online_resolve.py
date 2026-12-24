@@ -203,9 +203,7 @@ async def _page_token(client: Any, gid: int, token: str, page: int) -> str:
         raise OnlineResolveError(404, "page_out_of_range")
     p_token = (cached.get("ptokens") or {}).get(page)
     if not p_token:
-        if total is None:
-            raise OnlineResolveError(502, "upstream")
-        raise OnlineResolveError(404, "page_out_of_range")
+        raise OnlineResolveError(502, "upstream")
     return str(p_token)
 
 

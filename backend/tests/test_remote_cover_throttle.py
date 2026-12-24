@@ -236,3 +236,88 @@ async def test_cover_endpoint_cache_headers(
 
     miss = await galleries_router.get_thumbnail(7, 0)
     assert miss.headers["cache-control"] == "public, max-age=300"
+
+
+async def test_remote_cover_data_batch_skips_negative_cached_gids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FailingClient()
+    monkeypatch.setattr(app_state, "eh_client", client)
+    monkeypatch.setattr(fw, "_remote_cover_cache_dir", lambda: tmp_path)
+
+    meta = {GID: {"thumb": THUMB}}
+    first = await fw.remote_cover_data_batch([(GID, "a" * 10)], metadata=meta)
+    assert first == {}
+    assert client.download_calls == 1
+
+    second = await fw.remote_cover_data_batch([(GID, "a" * 10)], metadata=meta)
+    assert second == {}
+    assert client.download_calls == 1
+
+
+async def test_favorite_cover_uses_slot_and_negative_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from fastapi import HTTPException
+
+    from galleryvault.app.routers import favorites as favorites_router
+    from galleryvault.config import Settings
+
+    slot_entries = 0
+
+    @asynccontextmanager
+    async def counting_slot():
+        nonlocal slot_entries
+        slot_entries += 1
+        yield
+
+    monkeypatch.setattr(favorites_router, "_remote_cover_slot", counting_slot, raising=False)
+    monkeypatch.setattr(fw, "_remote_cover_slot", counting_slot, raising=False)
+
+    orig_settings = app_state.settings
+    orig_client = app_state.eh_client
+    client = _FailingClient()
+    app_state.eh_client = client
+    app_state.settings = Settings(
+        auth_required=False,
+        thumbnail_cache_dir=str(tmp_path / "thumbs" / "cache.db"),
+        exhentai_cookies='{"ipb_member_id": "1", "ipb_pass_hash": "abc"}',
+    )
+
+    class _DummySession:
+        async def scalar(self, *args, **kwargs):
+            return None
+
+        async def scalars(self, *args, **kwargs):
+            class _Empty:
+                def __iter__(self):
+                    return iter(())
+
+                def all(self):
+                    return []
+
+            return _Empty()
+
+    async def _dummy_get_session():
+        yield _DummySession()
+
+    monkeypatch.setattr(favorites_router, "get_session", _dummy_get_session)
+    token = "a" * 10
+    try:
+        with pytest.raises(HTTPException) as first_exc:
+            await favorites_router.favorite_cover(GID, token=token)
+        assert first_exc.value.status_code == 404
+        assert client.cover_calls == 1
+        assert slot_entries == 1
+        assert fw._cover_neg_get(GID) is True
+
+        with pytest.raises(HTTPException) as second_exc:
+            await favorites_router.favorite_cover(GID, token=token)
+        assert second_exc.value.status_code == 404
+        assert client.cover_calls == 1
+        assert slot_entries == 1
+    finally:
+        app_state.settings = orig_settings
+        app_state.eh_client = orig_client

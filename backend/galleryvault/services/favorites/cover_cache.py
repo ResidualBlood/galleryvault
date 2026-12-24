@@ -378,6 +378,7 @@ async def remote_cover_data_batch(
     cache_dir = _remote_cover_cache_dir()
     result: dict[int, str] = {}
     need_download: list[tuple[int, str]] = []
+    queued_gids: set[int] = set()
     for gid, _ in pairs:
         cached_file = _cover_cache_file(cache_dir, gid)
         if cached_file is not None:
@@ -389,8 +390,11 @@ async def remote_cover_data_batch(
                 except OSError:
                     pass
             continue
+        if not download or _cover_neg_get(gid):
+            continue
         thumb_url = str((metadata.get(gid) or {}).get("thumb") or "")
-        if download and thumb_url:
+        if thumb_url and gid not in queued_gids:
+            queued_gids.add(gid)
             need_download.append((gid, thumb_url))
 
     if need_download and app_state.eh_client is not None:
@@ -406,6 +410,8 @@ async def remote_cover_data_batch(
                         uri = _img_data_uri(raw)
                         if uri:
                             result[gid] = uri
+                else:
+                    _cover_neg_set(gid, _cover_failure_ttl(None))
             except Exception as exc:  # noqa: BLE001
                 _cover_neg_set(gid, _cover_failure_ttl(exc))
                 logger.debug("cover download failed", extra=log_extra(gid=gid, error=str(exc)))

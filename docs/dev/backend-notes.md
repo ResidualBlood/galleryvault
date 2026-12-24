@@ -68,7 +68,8 @@
 - `load_settings`（`config.py`）只给环境变量和内置默认值，整个进程只算一次；用户在设置页改的值在数据库里，运行时要读 `app_state.settings`（或 `get_current_settings`）。改环境变量的测试要先调 `load_settings.cache_clear()`。
 - `secrets.py` 的 `_SALT`、`_ITERATIONS`、`_NONCE_BYTES` 是 `enc:v1:` 密文格式的一部分。改了任何一个，库里已有的 Cookie、Bot token、`auth_secret` 和密码哈希都解不开，而且 `decrypt` 不报错，原样返回密文。要改就换新的版本前缀，并写好旧密文的重新加密。换 `ENCRYPTION_KEY` 同样没有自动重新加密，见 wiki 的 Encryption 页。
 - `online_reading_progress` 只存 E 站域名的缩略图地址，不存解析出来的图片地址：后者很快过期。
-- CSRF 同源比较只比主机名不比端口（`_auth_and_csrf`）：自带的 `frontend/nginx.conf` 传 `$http_host`（带端口），但用户自己的外层反向代理常传 `$host`（不带端口），比端口会误拒这类非默认端口的部署。
+- CSRF 同源比较只比主机名不比端口（`_auth_and_csrf`）：自带的 `frontend/nginx.conf` 传 `$http_host`（带端口），但用户自己的外层反向代理常传 `$host`（不带端口），比端口会误拒这类非默认端口的部署；`X-Forwarded-Host` 仅在来源属于 `is_trusted_proxy` 时采用，避免不可信直连伪造。
+- `client_ip`（`auth.py`）对可信代理优先从右往左解析 `X-Forwarded-For` 并跳过 `is_trusted_proxy` 命中的跳数（仅在缺少有效 `X-Forwarded-For` 时回落 `X-Real-IP`），防止前端 `nginx.conf` 覆写 `X-Real-IP $remote_addr` 时掩盖外层反代后的真实客户端 IP，同时不被客户端伪造左侧条目。`frontend/nginx.conf` 未配置 `set_real_ip_from`，其自身的 `limit_req_zone $binary_remote_addr` 仍按直接来访者计。
 - 安全响应头有两份：`SECURITY_HEADERS`（直接访问后端时用）和 `frontend/nginx.conf`，改 CSP 的图片来源一类规则时两边都要改；`nginx.conf` 里每个写了 `add_header` 的 `location` 各有一份，也要一起改。
 - `reconcile_storage_tier` 在启动时、各 worker 之前补齐 `galleries.storage_tier`（`GALLERYVAULT_ENABLE_WORKERS=0` 的进程不跑）：迁移 0044 不知道运行时配置的冷存储根，填不了。
 - `AppState.background_session_factory` 发现事件循环换了会重建 worker 引擎，不能图省事一直退回接口的连接池，那样后台任务会占满接口的连接。
@@ -78,10 +79,10 @@
 - `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
 - `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式要照 PostgreSQL 的 `pg_get_indexdef` 输出写，中间的括号也要一样，否则 `alembic check` 会报索引有变化（大小写、空格和 `::` 类型转换的差别它会忽略）。
 - asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要切开（`_chunked`，`series.py` 里按 `_INSERT_CHUNK`），多行插入也要分批；要在一条语句里写完时用数组传参，见下面的 `_insert_arrays`。
-- `alembic/env.py` 拿到迁移锁之后的 `RESET statement_timeout`、`RESET lock_timeout` 和紧跟着的 `commit()` 都不能删：超时上限只是给等锁用的，不还原，超过上限（默认 120 秒）的迁移语句会被中断；前面的语句已经自动开了事务，不提交，`connection.begin()` 会报 `InvalidRequestError`，迁移跑不起来。`commit()` 不会放掉锁，它是会话级的。`test_alembic_env_lock.py` 用的是假连接，删掉 `RESET statement_timeout` 或 `commit()` 它照样通过，改这里要连真库跑一次 `alembic upgrade head`。
+- `alembic/env.py` 拿到迁移锁之后的 `RESET statement_timeout`、`RESET lock_timeout` 和紧跟着的 `commit()` 都不能删：超时上限只是给等锁用的，不还原，超过上限（默认 120 秒）的迁移语句会被中断；前面的语句已经自动开了事务，不提交，`connection.begin()` 会报 `InvalidRequestError`，迁移跑不起来。`commit()` 不会放掉锁，它是会话级的。`test_alembic_env_lock.py` 的 `FakeConnection` 会检查这两条 `RESET` 与 `commit()` 顺序，改这里后仍建议连真库跑一次 `alembic upgrade head`。
 - `SettingsRepository.patch_statement` 删顶层键用 `jsonb - text[]`，不能换成 `#-`（那会把整个列表当成一条嵌套路径）；合并要加括号，因为 `-` 比 `||` 先结合。
 - `recover_orphans` 只重置没有 `ingest_status` 的下载行。文件已在磁盘、等着入库的行归入库循环管，重置会把画廊再下载一遍。
-- `prune` 在记录不少于 `_PRUNE_MIN_RECORDED` 条、而这次列表不到记录的一半时不清理：多半是翻页悄悄断了，不是真的大批取消收藏。
+- `prune`（`db/repositories/favorites.py`）在记录不少于 `_PRUNE_MIN_RECORDED` 条、而这次列表不到记录的一半时不清理：多半是翻页悄悄断了，不是真的大批取消收藏。删除条件用 `!= ALL(ARRAY[...])` 单数组传参，避开 `not_in` 超过 asyncpg 32767 参数上限的问题。
 - `upsert_metadata` 逐字段保留旧值，因为 `gdata` 对部分画廊会少给字段，直接覆盖会把以前取全的元数据抹掉；`expunged` 一旦为真就不改回。
 - `mark_tag_not_visible` 不把画廊标成已删除：表站查不到里站专属画廊，只说明没有权限。切回里站后由 `resume_not_visible` 重新排队。
 - `transfer_user_data` 必须在删除旧画廊行之前、同一个事务里执行，否则阅读进度、历史、列表和系列归属会被级联删除带走。标签、页、更新记录、后台任务和收藏备注故意不迁移：前几样属于旧版本，备注是云端的镜像。

@@ -11,7 +11,12 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from ..auth import ensure_runtime_auth_secret, verify_login_password, verify_session
+from ..auth import (
+    ensure_runtime_auth_secret,
+    is_trusted_proxy,
+    verify_login_password,
+    verify_session,
+)
 from ..logging import log_extra
 from ..services import api_token as api_token_service
 from .dependencies import get_current_settings
@@ -240,7 +245,10 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
                     {"detail": "Cross-origin request rejected"},
                     status_code=403,
                 )
-            host_header = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+            peer = request.client.host if request.client else None
+            host_header = (
+                request.headers.get("x-forwarded-host") if is_trusted_proxy(peer) else None
+            ) or request.headers.get("host", "")
             parsed_host = urlparse("//" + host_header)
             request_host = (parsed_host.hostname or "").lower()
             origin = request.headers.get("origin")

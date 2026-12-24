@@ -24,7 +24,6 @@ from gallery_dedup import (
 
 from ..db.repositories.duplicates import DuplicateGroupRepository
 from ..db.session import safe_transaction
-from .duplicate_groups import mark_kind_scanned
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +199,6 @@ async def scan_library_cross_gid_groups(
     try:
         async with session_factory() as session, safe_transaction(session):
             await DuplicateGroupRepository(session).sync("cross_gid", groups)
-            await mark_kind_scanned(session, "cross_gid")
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "cross-gid duplicate persistence failed",

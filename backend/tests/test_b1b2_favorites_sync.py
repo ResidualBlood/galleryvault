@@ -87,6 +87,22 @@ async def test_prune_empty_listing_requires_allow_empty():
     assert len(session.statements) == 1
 
 
+@pytest.mark.asyncio
+async def test_prune_large_gid_set_stays_within_asyncpg_param_limit():
+    from sqlalchemy.dialects.postgresql import asyncpg
+
+    session = _FakeSession(recorded=40_000, rowcount=5)
+    repo = FavoritesRepository(session)  # type: ignore[arg-type]
+
+    removed = await repo.prune(0, set(range(1, 40_001)))
+
+    assert removed == 5
+    assert len(session.statements) == 1
+    compiled = session.statements[0].compile(dialect=asyncpg.dialect())
+    assert not any(bind.expanding for bind in compiled.binds.values())
+    assert len(compiled.params) <= 2
+
+
 class _FakeInsert:
     def __init__(self, rows: list[dict[str, Any]], captured: list[list[dict[str, Any]]]) -> None:
         self.rows = rows

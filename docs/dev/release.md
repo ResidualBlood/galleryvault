@@ -56,7 +56,7 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 ## 文档同步
 
 - 权威源是 `docs/wiki/`（中英成对）。dev 推送后 `sync-wiki.yml` 用 `rsync --delete` 同步到 wiki 仓，**不要直接改 wiki 仓**。
-- `API.md`、`Development.md`、`openapi.json` 归 `sync-docs.yml`；`sync-wiki.yml` 和 `scripts/sync-wiki.sh` 的 `rsync --delete` 必须排除这三个文件，否则会把它们删掉。
+- `API.md`、`Development.md`、`openapi.json` 归 `sync-docs.yml`；`sync-wiki.yml` 的 `rsync --delete` 必须排除这三个文件，否则会把它们删掉。
 - `docs-site/scripts/sync-pages.sh` 生成站点页面时会补链接的 `.md` 后缀，并用 `escape-bare-html.py` 转义 `<host>` 这类尖括号（VitePress 会当成 HTML 标签），`docs/wiki/` 里照常写。
 - 本地 wiki clone 可能与远端分叉；一律以 CI 同步结果为准，不手工 push wiki。
 - wiki 图片引用 `raw.githubusercontent.com/.../main/docs/screenshots/...`，新截图要等 `main` 更新后才在 wiki 显示。

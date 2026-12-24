@@ -638,3 +638,95 @@ def test_other_api_cookie_only_unchanged(client: TestClient) -> None:
     assert resp.status_code == 200
     assert "library_roots" in resp.json()
 
+
+def test_client_ip_behind_external_trusted_proxy_ignores_nginx_x_real_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from galleryvault.app.state import app_state
+    from galleryvault.auth import client_ip as _client_ip
+    from galleryvault.config import Settings
+
+    orig = app_state.settings
+    app_state.settings = Settings(
+        trusted_proxies=["172.16.0.0/12", "192.168.1.0/24"],
+        auth_required=False,
+    )
+    try:
+        proxied = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "203.0.113.50, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(proxied) == "203.0.113.50"
+
+        spoofed = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "1.1.1.1, 203.0.113.50, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(spoofed) == "203.0.113.50"
+
+        flood = ",".join(f"198.51.100.{i}" for i in range(1, 22))
+        flooded = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": f"{flood}, 203.0.113.77, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(flooded) == "203.0.113.77"
+
+        lan_client = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "192.168.1.55, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(lan_client) == "192.168.1.55"
+    finally:
+        app_state.settings = orig
+
+
+def test_csrf_ignores_x_forwarded_host_from_untrusted_peer(client: TestClient) -> None:
+    from galleryvault.app.state import app_state
+
+    with TestClient(
+        app, client=("198.51.100.9", 50000), base_url="http://galleryvault.local"
+    ) as ext_client:
+        ext_client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
+        resp = ext_client.post(
+            "/api/tasks/scan",
+            headers={
+                "Origin": "http://evil.example",
+                "X-Forwarded-Host": "evil.example",
+            },
+        )
+        assert resp.status_code == 403
+        assert resp.json() == {"detail": "Cross-origin request rejected"}
+
+    orig = app_state.settings
+    assert orig is not None
+    app_state.settings = orig.model_copy(update={"trusted_proxies": ["192.168.1.0/24"]})
+    try:
+        with TestClient(
+            app, client=("192.168.1.10", 50000), base_url="http://backend:8001"
+        ) as proxy_client:
+            proxy_client.cookies.set(
+                "galleryvault_session", create_session("unit-test-secret", 60)
+            )
+            resp = proxy_client.post(
+                "/api/tasks/scan",
+                headers={
+                    "Origin": "https://vault.example",
+                    "X-Forwarded-Host": "vault.example",
+                },
+            )
+            assert resp.status_code != 403
+    finally:
+        app_state.settings = orig
+
