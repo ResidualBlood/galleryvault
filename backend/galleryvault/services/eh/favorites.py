@@ -3,13 +3,16 @@ from __future__ import annotations
 import html
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
 from ...logging import log_extra
 from ..eh_parsers import (
+    EhAuthRequiredError,
+    EhBannedError,
     EhClientError,
     EhQuotaExceededError,
     FavoriteData,
@@ -34,10 +37,12 @@ def _validate_favorites_write_response(
     response: httpx.Response, *, target_favcat: int | None = None
 ) -> None:
     if response.status_code in (401, 403) or "login" in str(response.url).lower():
-        raise EhClientError("ExHentai authentication is required or expired")
+        raise EhAuthRequiredError("ExHentai authentication is required or expired")
     body = response.text or ""
-    if _is_favorites_auth_failure_page(body) or _is_ip_banned_page(body):
-        raise EhClientError("ExHentai authentication is required or expired")
+    if _is_ip_banned_page(body):
+        raise EhBannedError("ExHentai IP address is banned")
+    if _is_favorites_auth_failure_page(body):
+        raise EhAuthRequiredError("ExHentai authentication is required or expired")
     if not body.strip():
         raise EhClientError("ExHentai favorites response was empty")
     favcats = _favorites_page_favcats(body)
@@ -47,6 +52,100 @@ def _validate_favorites_write_response(
         raise EhClientError(
             f"ExHentai favorites move to folder {int(target_favcat)} was not confirmed"
         )
+
+
+def _is_fatal_favorites_error(exc: Exception) -> bool:
+    if isinstance(exc, (EhAuthRequiredError, EhBannedError, EhQuotaExceededError)):
+        return True
+    if isinstance(exc, EhClientError):
+        msg = str(exc).lower()
+        return any(
+            marker in msg
+            for marker in ("authentication", "expired", "banned", "rate limited")
+        )
+    return False
+
+
+async def _mutate_favorites_batched(
+    gids: list[int],
+    post_batch: Callable[[list[int]], Awaitable[None]],
+    *,
+    action: str,
+    extra_ctx: dict[str, Any] | None = None,
+) -> list[int]:
+    chunks = [
+        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
+        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
+    ]
+    failed: list[int] = []
+    succeeded_any = False
+    ctx = dict(extra_ctx or {})
+
+    for chunk_idx, chunk in enumerate(chunks):
+        try:
+            await post_batch(chunk)
+            succeeded_any = True
+            continue
+        except Exception as exc:
+            if _is_fatal_favorites_error(exc):
+                if not succeeded_any:
+                    raise
+                remaining = [g for rest in chunks[chunk_idx:] for g in rest]
+                logger.warning(
+                    f"batch favorites {action} stopped on fatal error after partial success",
+                    extra=log_extra(remaining=len(remaining), error=str(exc), **ctx),
+                )
+                failed.extend(remaining)
+                break
+            if len(chunk) == 1:
+                if (
+                    isinstance(exc, EhClientError)
+                    and not succeeded_any
+                    and chunk_idx == len(chunks) - 1
+                ):
+                    raise
+                logger.warning(
+                    f"per-gid favorites {action} failed on cloud",
+                    extra=log_extra(gid=chunk[0], error=str(exc), **ctx),
+                )
+                failed.append(chunk[0])
+                continue
+            logger.info(
+                f"batch favorites {action} failed; retrying per gid",
+                extra=log_extra(chunk_size=len(chunk), error=str(exc), **ctx),
+            )
+            abort_batch = False
+            for idx, gid in enumerate(chunk):
+                try:
+                    await post_batch([gid])
+                    succeeded_any = True
+                except Exception as single_exc:
+                    if _is_fatal_favorites_error(single_exc):
+                        if not succeeded_any:
+                            raise
+                        remaining = list(chunk[idx:]) + [
+                            g for rest in chunks[chunk_idx + 1 :] for g in rest
+                        ]
+                        logger.warning(
+                            f"per-gid favorites {action} stopped on fatal error after partial success",
+                            extra=log_extra(
+                                gid=gid,
+                                remaining=len(remaining),
+                                error=str(single_exc),
+                                **ctx,
+                            ),
+                        )
+                        failed.extend(remaining)
+                        abort_batch = True
+                        break
+                    logger.warning(
+                        f"per-gid favorites {action} failed on cloud",
+                        extra=log_extra(gid=gid, error=str(single_exc), **ctx),
+                    )
+                    failed.append(gid)
+            if abort_batch:
+                break
+    return failed
 
 async def fetch_favorites(
     client,
@@ -153,7 +252,6 @@ async def fetch_favorite_counts(client) -> dict[int, int] | None:
 async def remove_favorites(client, gids: list[int]) -> list[int]:
     if not gids:
         return []
-    failed: list[int] = []
 
     async def _post(gids_batch: list[int]) -> None:
         form = {
@@ -173,36 +271,13 @@ async def remove_favorites(client, gids: list[int]) -> list[int]:
         client._raise_for_status(response)
         _validate_favorites_write_response(response)
 
-    for chunk in (
-        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
-        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
-    ):
-        try:
-            await _post(chunk)
-        except EhClientError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.info(
-                "batch favorites remove failed; retrying per gid",
-                extra=log_extra(chunk_size=len(chunk), error=str(exc)),
-            )
-            for gid in chunk:
-                try:
-                    await _post([gid])
-                except Exception as single_exc:  # noqa: BLE001
-                    logger.warning(
-                        "per-gid favorites remove failed on cloud",
-                        extra=log_extra(gid=gid, error=str(single_exc)),
-                    )
-                    failed.append(gid)
-    return failed
+    return await _mutate_favorites_batched(gids, _post, action="remove")
 
 async def move_favorites(client, gids: list[int], target_favcat: int) -> list[int]:
     if not gids:
         return []
     if not (0 <= target_favcat <= 9):
         raise ValueError("target_favcat must be between 0 and 9")
-    failed: list[int] = []
 
     async def _post(gids_batch: list[int]) -> None:
         form = {
@@ -222,33 +297,12 @@ async def move_favorites(client, gids: list[int], target_favcat: int) -> list[in
         client._raise_for_status(response)
         _validate_favorites_write_response(response, target_favcat=target_favcat)
 
-    for chunk in (
-        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
-        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
-    ):
-        try:
-            await _post(chunk)
-        except EhClientError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.info(
-                "batch favorites move failed; retrying per gid",
-                extra=log_extra(
-                    chunk_size=len(chunk), target_favcat=target_favcat, error=str(exc)
-                ),
-            )
-            for gid in chunk:
-                try:
-                    await _post([gid])
-                except Exception as single_exc:  # noqa: BLE001
-                    logger.warning(
-                        "per-gid favorites move failed on cloud",
-                        extra=log_extra(
-                            gid=gid, target_favcat=target_favcat, error=str(single_exc)
-                        ),
-                    )
-                    failed.append(gid)
-    return failed
+    return await _mutate_favorites_batched(
+        gids,
+        _post,
+        action="move",
+        extra_ctx={"target_favcat": target_favcat},
+    )
 
 async def add_favorite(
     client, gid: int, token: str, favcat: int, note: str = ""

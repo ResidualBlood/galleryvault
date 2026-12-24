@@ -987,7 +987,7 @@ class Downloader:
             if funds is None and hasattr(self.client, "fetch_gp_balance"):
                 funds = await self.client.fetch_gp_balance()
             eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
-            if cost and funds is not None and funds < cost:
+            if cost is not None and cost > 0 and funds is not None and funds < cost:
                 raise ArchiveNotRetryableError(
                     f"insufficient GP for archive download ({cost} GP needed, {funds} GP available)"
                 )
@@ -996,6 +996,8 @@ class Downloader:
             )
             if not url:
                 raise ArchiveNotRetryableError("ExHentai archive is unavailable for this gallery")
+            if cost is None:
+                raise ArchiveNotRetryableError("ExHentai archive download cost could not be determined")
             dltype = "org" if tier == "original" else "res"
             zip_url = await self.client.request_archive(url, dltype)
             state = {"quality": tier, "zip_url": zip_url}

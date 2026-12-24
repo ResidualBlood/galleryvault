@@ -160,6 +160,8 @@ async def _stream_archive(
                     )
                     dest.unlink(missing_ok=True)
                 raise EhClientError("ExHentai archive range is not satisfiable")
+            if response.status_code in (404, 410):
+                raise ArchiveExpiredError("archive URL is expired or not found")
             if response.status_code not in (200, 206):
                 raise client._status_error(response)
             if response.headers.get("content-type", "").lower().startswith("text/"):

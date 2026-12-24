@@ -210,12 +210,21 @@ async def fetch_gallery(
     seen: set[str] = set()
     gid_pattern = re.compile(rf"/s/[0-9a-fA-F]+/{int(gid)}-\d+", re.IGNORECASE)
 
-    def _collect_hrefs(page_body: str, limit: int | None = None) -> int:
-        collected = 0
+    def _extract_hrefs(page_body: str) -> list[str]:
+        found: list[str] = []
+        local_seen: set[str] = set()
         for href in re.findall(
             r'<a[^>]+href=["\']([^"\']+)["\']', page_body, re.IGNORECASE
         ):
-            if gid_pattern.search(href) and href not in seen:
+            if gid_pattern.search(href) and href not in local_seen:
+                local_seen.add(href)
+                found.append(href)
+        return found
+
+    def _collect_hrefs(page_body: str, limit: int | None = None) -> int:
+        collected = 0
+        for href in _extract_hrefs(page_body):
+            if href not in seen:
                 seen.add(href)
                 page_hrefs.append(href)
                 collected += 1
@@ -260,39 +269,85 @@ async def fetch_gallery(
                 raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
             return offset, page_response.text
 
+        results = await asyncio.gather(
+            *(_fetch_page(o) for o in offsets),
+            return_exceptions=True,
+        )
+        for item in results:
+            if isinstance(item, BaseException) and not isinstance(item, Exception):
+                raise item
+            if isinstance(item, (EhBannedError, EhChallengeError, EhQuotaExceededError)):
+                raise item
+
         fetched: dict[int, str] = {}
-        try:
-            for offset, text in await asyncio.gather(
-                *(_fetch_page(o) for o in offsets)
-            ):
-                fetched[offset] = text
-        except (EhBannedError, EhChallengeError, EhQuotaExceededError):
-            raise
-        except Exception:  # noqa: BLE001
-            fetched = {}
-        if fetched:
-            for offset in sorted(fetched):
-                if _collect_hrefs(fetched[offset], max_pages) == 0:
+        failed_offsets: list[int] = []
+        for offset, item in zip(offsets, results, strict=True):
+            if isinstance(item, Exception):
+                failed_offsets.append(offset)
+            else:
+                fetched[item[0]] = item[1]
+
+        for offset in failed_offsets:
+            _, text = await _fetch_page(offset)
+            fetched[offset] = text
+
+        extracted = {offset: _extract_hrefs(fetched[offset]) for offset in offsets}
+        for idx, offset in enumerate(offsets):
+            collected = _collect_hrefs(fetched[offset], max_pages)
+            if collected == 0:
+                later_has_new = any(
+                    any(href not in seen for href in extracted[later])
+                    for later in offsets[idx + 1 :]
+                )
+                under_estimate = estimate > 0 and len(page_hrefs) < estimate
+                if later_has_new or under_estimate:
+                    _, retry_text = await _fetch_page(offset)
+                    collected = _collect_hrefs(retry_text, max_pages)
+                if collected == 0:
+                    if later_has_new or under_estimate:
+                        raise EhClientError(
+                            f"ExHentai gallery preview page {offset} returned no page links"
+                        )
                     break
-                if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
-                    break
-            start = max(offsets) + 1
+            if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
+                truncated_by_limit = True
+                break
+        start = max(offsets) + 1
     if not truncated_by_limit:
         offset = start
         empty_streak = 0
+        pending_empty_offset: int | None = None
         while True:
             if offset > 5000:
                 break
             page_response = await client._get(f"{base}?p={offset}")
             if not str(page_response.url.path).startswith("/g/"):
                 raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
-            collected = _collect_hrefs(page_response.text, max_pages)
-            if collected == 0:
+            page_new_hrefs = [
+                href for href in _extract_hrefs(page_response.text) if href not in seen
+            ]
+            if not page_new_hrefs:
                 empty_streak += 1
+                if pending_empty_offset is None:
+                    pending_empty_offset = offset
                 if empty_streak >= 2:
                     break
                 offset += 1
                 continue
+            if pending_empty_offset is not None:
+                retry_response = await client._get(f"{base}?p={pending_empty_offset}")
+                if not str(retry_response.url.path).startswith("/g/"):
+                    raise EhChallengeError(
+                        "ExHentai is challenging this client (temporary anti-abuse)"
+                    )
+                if _collect_hrefs(retry_response.text, max_pages) == 0:
+                    raise EhClientError(
+                        f"ExHentai gallery preview page {pending_empty_offset} returned no page links"
+                    )
+                pending_empty_offset = None
+                if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
+                    break
+            _collect_hrefs(page_response.text, max_pages)
             empty_streak = 0
             if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
                 break

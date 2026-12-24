@@ -40,20 +40,20 @@ ARCHIVER_LOCATION_RE = re.compile(r'document\.location\s*=\s*["\']([^"\']+)["\']
 @dataclass(frozen=True)
 class ArchiveInfo:
     funds: int | None
-    original_cost: int
+    original_cost: int | None
     original_size: int
     original_url: str | None
-    resample_cost: int
+    resample_cost: int | None
     resample_size: int
     resample_url: str | None
 
 
-def _parse_archive_cost(text: str) -> int:
+def _parse_archive_cost(text: str) -> int | None:
     if "free" in text.lower():
         return 0
     match = re.search(r"[0-9][0-9,.]*", text)
     if not match:
-        return 0
+        return None
     return int(float(match.group(0).replace(",", "")))
 
 
@@ -82,7 +82,7 @@ def _parse_archive_info(body: str) -> ArchiveInfo:
     funds_match = ARCHIVE_FUNDS_RE.search(body)
     if funds_match:
         funds = int(float(funds_match.group(1).replace(",", "")))
-    costs: dict[str, int] = {"org": 0, "res": 0}
+    costs: dict[str, int | None] = {"org": None, "res": None}
     sizes: dict[str, int] = {"org": 0, "res": 0}
     urls: dict[str, str | None] = {"org": None, "res": None}
     for form in re.finditer(
@@ -110,6 +110,8 @@ def _parse_archive_info(body: str) -> ArchiveInfo:
             urls[dltype] = None
         if cost_match:
             costs[dltype] = _parse_archive_cost(cost_match.group(1))
+        if costs[dltype] is None:
+            urls[dltype] = None
         if size_match:
             sizes[dltype] = _parse_archive_size(size_match.group(1))
     return ArchiveInfo(

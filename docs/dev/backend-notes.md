@@ -20,13 +20,15 @@
 
 - `fetch_gp_balance` 从 GP 兑换页读余额（页面以千为单位），因为 `archiver.php` 多数情况下不再显示。`_parse_archive_info` 读归档页余额用的 `ARCHIVE_FUNDS_RE` 只认 `You have … GP`，不要加「任意数字加 GP」的兜底，那会把 `Download Cost` 读成余额。
 - `request_archive` 的那次 POST 就是扣 GP 的动作。`Downloader._download_archive_once` 把返回的链接存进 `.archive.json`，重试先用存下的链接，不重新申请。
-- `_parse_archive_info` 遇到大小为 `N/A` 的档位会清掉它的链接：该画廊没有这一档，不能拿去申请。
+- `_parse_archive_info` 遇到大小为 `N/A` 或费用未匹配（`_parse_archive_cost` 返回 `None`，与明确免费 `0` 区分）的档位会清掉它的链接：前者表示该画廊没有这一档，后者防止站点改版时把收费归档当免费扣 GP；`Downloader._download_archive_once` 也会拒绝费用为 `None` 的归档请求。
+- `_stream_archive` 必须在通用状态错误之前拦截 HTTP 404/410 并抛出 `ArchiveExpiredError`，让 `Downloader._download_archive_once` 删掉 `.archive.json` 丢弃死链。
 - `download_archive` 故意不设总时限，几 GB 的归档本来就慢；停住的由 30 秒读超时中断，太慢的由 `image_slow_warmup_seconds` 和 `image_min_speed_kb_s` 中断。
 - 封禁和超限通知是状态码 200 的文本页。`_stream_archive` 要在动本地 zip 之前认出来，那份没下完的 zip 已经付过 GP。
 
 页面与会话：
 
 - 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以移动和移除收藏时，`_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。加收藏（`add_favorite`）走弹窗页，只查登录失效和封禁。
+- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非认证/非限流/非封禁的 `EhClientError` 时降级逐个 gid 重试以隔离坏 gid；只要已有前序分块在云端成功，后续分块遇任何错误（含认证失效、封禁、限流）都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
 - `fetch_favorites` 离开 `/favorites.php` 就报错：首页一类的通用页面也有 `/g/` 链接，当成收藏导入后，清理会误删真实记录。
 - 只有页头的数量能证明收藏夹是空的（`confirmed_empty`）或没翻完（`truncated`）。调用方在 `confirmed_empty` 为假时不能因为列表为空就删本地记录。
 - 收藏页把整张标签表套在标题链接里，标题取 `<div class="glink">`，找不到这个标记才退回整个链接的文字。
@@ -38,7 +40,7 @@
 
 取图：
 
-- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。
+- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。并发抓取与末尾续翻遇到单页失败或中间缺页（后续页仍有新链接，或未收满 `gdata` 的 `file_count`）时重试一次，仍失败或仍无链接则抛错，绝不静默截断当成功。
 - 下载用 `resolve_urls=False` 只拿页面链接，`resolve_page` 在下载每一页之前才取图片地址：地址带时效签名，过期后 H@H 节点回 403。
 - `showkey` 也会过期。每次走 HTML 解析都要用新页面里的值更新 `ShowkeyState`，否则后面每一页都先失败一次再回退。
 - `_showpage` 要像浏览器那样带 `Referer`（看图页地址）和 `Origin`，站点的 JSON 接口按这个来。
@@ -111,14 +113,14 @@
 - `_extract_zip` 遇到坏成员写一个空文件而不是抛错：坏页由后面的逐页检查报出来，不值得因此重新花 GP 买归档。
 - `refresh_gdata` 联网前会归还数据库连接，但调用方在 `session.begin()` 块里、或会话里还有已加载的 ORM 对象时不会归还。新调用方要避开这两种写法，否则联网期间一直占着连接。
 - 批量加收藏不支持每项单独写备注：`EhClient.add_favorites` 整批只收一个 `note`，放行每项的备注，本地会记下云端没有的内容。
-- 画廊页说「不存在」不能直接信，标签同步要经 `_confirm_gone` 再问一次 `gdata`：返回 `expunged` 才算确认，没返回这个 gid 只算没确认（token 对不上或接口出错都会这样）。
+- 画廊页说「不存在」不能直接信：标签同步 `_sync_one` 要经 `_confirm_gone` 再问一次 `gdata`，仅在 `confirmed is True` 时才标终态（查库异常、缺少 `gid` 或接口未返回该 `gid` 均视为未确认并重试，不得误标 `deleted`）；`enrich_html_newer`（`eh_metadata.py`）遇到 `GalleryGoneError` 同样须经 `_confirm_expunged_via_gdata` 确认后才写 `expunged=True`，且必须重新抛出 `GalleryGoneError` 让 `download_prepare._prepare` 命中 `html_gone` 分支。
 - `gdata` 某一批失败时会原样交回缓存里的旧行，所以标签同步（`fetch_plan`）只在结果带标签，或者带分类而本来没有缓存行时才采用；直接采用会把画廊的标签清空。
 - 换代理时的 `switch_exit` 要在新客户端就位之后才调用：它会解除全局的封禁暂停，新客户端没建成就调用，暂停没了，出口却还是被封的那个。
 - 在线阅读换 H@H 节点只能重新取看图页并带上 `nl`，`showpage` 接口换不了节点。解析结果的有效期 `RESOLVE_TTL_SECONDS` 必须小于图片地址签名的 900 秒。
 - 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
 - `measure_dir_bytes`（`storage_usage.py`）的 `du -sbx` 带 `-x`，只算起始目录所在的文件系统，挂在库目录下的冷存储才不会重复计入。没有 `du` 时退回的 `_walk` 不分文件系统，会算进去。
 - 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
-- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。
+- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本逐条先改名再 `commit()`，DB 失败时尝试将文件改回原名并回滚；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。
 - `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -41,6 +42,18 @@ logging.basicConfig(
 logger = logging.getLogger("repair_cold_archives")
 
 EXHENTAI_API_CHUNK_SIZE = 25
+_UNGID_STABLE_RE = re.compile(r"^([0-9a-fA-F]{64})(?:-|$)")
+
+
+def _stable_ungid_key(path_text: str, gallery: Gallery) -> str:
+    name = Path(path_text).name
+    stem = name[:-4] if name.lower().endswith(".cbz") else name
+    match = _UNGID_STABLE_RE.match(stem)
+    if match:
+        return match.group(1).lower()
+    if gallery.path_hash:
+        return str(gallery.path_hash)
+    return hashlib.sha256(f"gallery:{gallery.id}".encode()).hexdigest()
 
 
 def parse_cold_storage_info(
@@ -58,6 +71,11 @@ def parse_cold_storage_info(
         if len(parts) >= 4 and parts[0] in {"cbz", "dir", "ungid"}:
             if override_cold_root:
                 return override_cold_root, inner, True
+            for cr in configured_cold_roots:
+                if (cr / inner).exists():
+                    return cr, inner, True
+            if configured_cold_roots:
+                return configured_cold_roots[0], inner, True
             return "cold", inner, True
         return None
 
@@ -189,7 +207,7 @@ def _rewrite_duplicate_payload(payload: dict[str, Any], old_path: str, new_path:
     return touched
 
 
-async def update_duplicate_records_for_rename(
+async def update_duplicate_groups_for_rename(
     session: AsyncSession,
     old_path: str,
     new_path: str,
@@ -227,6 +245,44 @@ async def update_duplicate_records_for_rename(
         row.winner_path = payload["winner_path"]
         changed += 1
     return changed
+
+
+update_duplicate_records_for_rename = update_duplicate_groups_for_rename
+
+
+def _resolve_cold_target(
+    raw_path: str,
+    cold_root: Path | str,
+    sub_or_inner: str,
+    is_prefix: bool,
+    *,
+    gallery: Gallery,
+    is_cbz: bool,
+) -> tuple[Path | None, Path | None, str]:
+    disk_root = cold_root.resolve() if isinstance(cold_root, Path) else None
+    stable_key = (
+        _stable_ungid_key(sub_or_inner if is_prefix else raw_path, gallery)
+        if gallery.gid is None
+        else None
+    )
+    compute_root = disk_root if disk_root is not None else Path("/cold_placeholder")
+    computed = compute_cold_path(
+        compute_root,
+        is_cbz=is_cbz,
+        gid=gallery.gid,
+        title=gallery.title,
+        stable=stable_key,
+    )
+    if is_prefix:
+        rel_computed = computed.relative_to(compute_root.resolve()).as_posix()
+        expected_storage_path = f"cold:{rel_computed}"
+        old_disk_path = (disk_root / sub_or_inner) if disk_root is not None else None
+        new_disk_path = computed if disk_root is not None else None
+    else:
+        expected_storage_path = str(computed)
+        old_disk_path = Path(raw_path)
+        new_disk_path = computed
+    return old_disk_path, new_disk_path, expected_storage_path
 
 
 async def repair_cold_archives(
@@ -475,6 +531,9 @@ async def repair_cold_archives(
                                 exc,
                             )
 
+                if execute and titles_cleansed > 0:
+                    await session.commit()
+
             for gallery in galleries:
                 raw_path = gallery.storage_path
                 if not raw_path:
@@ -490,21 +549,20 @@ async def repair_cold_archives(
                     if not fix_cold:
                         continue
                     cold_archived_count += 1
-                    cold_root, _sub_type, is_prefix = cold_info
+                    cold_root, sub_or_inner, is_prefix = cold_info
                     is_cbz = (
                         raw_path.lower().endswith(".cbz")
                         or gallery.storage_type == "cbz"
                     )
 
                     try:
-                        computed = compute_cold_path(
-                            cold_root
-                            if not isinstance(cold_root, str) or cold_root != "cold"
-                            else Path("/cold_placeholder"),
+                        old_p, new_p, expected_storage_path = _resolve_cold_target(
+                            raw_path,
+                            cold_root,
+                            sub_or_inner,
+                            is_prefix,
+                            gallery=gallery,
                             is_cbz=is_cbz,
-                            gid=gallery.gid,
-                            title=gallery.title,
-                            stable=gallery.path_hash,
                         )
                     except (ValueError, TypeError, OSError) as exc:
                         logger.warning(
@@ -515,13 +573,7 @@ async def repair_cold_archives(
                         )
                         continue
 
-                    if is_prefix and isinstance(cold_root, str) and cold_root == "cold":
-                        rel_computed = computed.relative_to(Path("/cold_placeholder"))
-                        expected_storage_path = f"cold:{rel_computed}"
-                    else:
-                        expected_storage_path = str(computed)
-
-                    filename = Path(raw_path).name
+                    filename = Path(sub_or_inner if is_prefix else raw_path).name
                     has_double_gid = False
                     if gallery.gid is not None:
                         gid_s = str(gallery.gid)
@@ -537,8 +589,6 @@ async def repair_cold_archives(
                         continue
 
                     needs_repair_count += 1
-                    old_p = Path(raw_path)
-                    new_p = Path(expected_storage_path)
 
                     tag_log = "[DOUBLE GID]" if has_double_gid else "[PATH MISMATCH]"
                     logger.info(
@@ -553,11 +603,11 @@ async def repair_cold_archives(
                     if not execute:
                         continue
 
-                    if not old_p.exists():
+                    if old_p is None or new_p is None or not old_p.exists():
                         logger.warning(
                             "[SKIP: SOURCE MISSING] Gallery ID %d: source file not found on disk: %s",
                             gallery.id,
-                            old_p,
+                            old_p if old_p is not None else raw_path,
                         )
                         skipped_missing_source += 1
                         continue
@@ -571,30 +621,62 @@ async def repair_cold_archives(
                         skipped_conflict += 1
                         continue
 
+                    orig_storage_path = gallery.storage_path
+                    orig_path_hash = gallery.path_hash
+                    orig_storage_tier = getattr(gallery, "storage_tier", None)
+                    orig_cold_at = getattr(gallery, "cold_at", None)
                     try:
                         new_p.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(old_p, new_p)
-                        gallery.storage_path = expected_storage_path
-                        gallery.path_hash = path_hash(new_p)
-                        sync_storage_tier(
-                            gallery,
-                            expected_storage_path,
-                            cold_roots=[cold_root] if isinstance(cold_root, Path) else None,
-                        )
-                        duplicates_updated += await update_duplicate_records_for_rename(
-                            session, raw_path, expected_storage_path
-                        )
-                        repaired_count += 1
-                        logger.info(
-                            "[SUCCESS] Renamed on disk and updated DB for Gallery ID %d",
-                            gallery.id,
-                        )
                     except OSError as exc:
                         logger.error(
                             "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
                             gallery.id,
                             old_p,
                             new_p,
+                            exc,
+                        )
+                        skipped_error += 1
+                        continue
+
+                    try:
+                        gallery.storage_path = expected_storage_path
+                        gallery.path_hash = path_hash(new_p)
+                        sync_storage_tier(
+                            gallery,
+                            new_p,
+                            cold_roots=[cold_root] if isinstance(cold_root, Path) else None,
+                        )
+                        dup_delta = await update_duplicate_groups_for_rename(
+                            session, raw_path, expected_storage_path
+                        )
+                        await session.commit()
+                        duplicates_updated += dup_delta
+                        repaired_count += 1
+                        logger.info(
+                            "[SUCCESS] Renamed on disk and committed DB for Gallery ID %d",
+                            gallery.id,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        try:
+                            os.replace(new_p, old_p)
+                        except OSError as revert_exc:
+                            logger.error(
+                                "[ERROR] Failed to revert rename for Gallery ID %d (%s -> %s): %s",
+                                gallery.id,
+                                new_p,
+                                old_p,
+                                revert_exc,
+                            )
+                        if hasattr(session, "rollback"):
+                            await session.rollback()
+                        gallery.storage_path = orig_storage_path
+                        gallery.path_hash = orig_path_hash
+                        gallery.storage_tier = orig_storage_tier
+                        gallery.cold_at = orig_cold_at
+                        logger.error(
+                            "[ERROR] DB commit failed after rename for Gallery ID %d; reverted disk rename: %s",
+                            gallery.id,
                             exc,
                         )
                         skipped_error += 1
@@ -679,20 +761,13 @@ async def repair_cold_archives(
                         local_skipped_conflict += 1
                         continue
 
+                    orig_storage_path = gallery.storage_path
+                    orig_path_hash = gallery.path_hash
+                    orig_storage_tier = getattr(gallery, "storage_tier", None)
+                    orig_cold_at = getattr(gallery, "cold_at", None)
                     try:
                         new_p.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(old_p, new_p)
-                        gallery.storage_path = expected_storage_path
-                        gallery.path_hash = path_hash(new_p)
-                        sync_storage_tier(gallery, expected_storage_path)
-                        duplicates_updated += await update_duplicate_records_for_rename(
-                            session, raw_path, expected_storage_path
-                        )
-                        local_repaired_count += 1
-                        logger.info(
-                            "[SUCCESS] Renamed local path and updated DB for Gallery ID %d",
-                            gallery.id,
-                        )
                     except OSError as exc:
                         logger.error(
                             "[ERROR] Failed to rename local path for Gallery ID %d (%s -> %s): %s",
@@ -702,17 +777,45 @@ async def repair_cold_archives(
                             exc,
                         )
                         local_skipped_error += 1
+                        continue
 
-            if execute and (
-                repaired_count > 0 or local_repaired_count > 0 or titles_cleansed > 0
-            ):
-                await session.commit()
-                logger.info(
-                    "Successfully committed DB changes (repaired cold: %d, repaired local: %d, cleansed titles: %d).",
-                    repaired_count,
-                    local_repaired_count,
-                    titles_cleansed,
-                )
+                    try:
+                        gallery.storage_path = expected_storage_path
+                        gallery.path_hash = path_hash(new_p)
+                        sync_storage_tier(gallery, new_p)
+                        dup_delta = await update_duplicate_groups_for_rename(
+                            session, raw_path, expected_storage_path
+                        )
+                        await session.commit()
+                        duplicates_updated += dup_delta
+                        local_repaired_count += 1
+                        logger.info(
+                            "[SUCCESS] Renamed local path and committed DB for Gallery ID %d",
+                            gallery.id,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        try:
+                            os.replace(new_p, old_p)
+                        except OSError as revert_exc:
+                            logger.error(
+                                "[ERROR] Failed to revert local rename for Gallery ID %d (%s -> %s): %s",
+                                gallery.id,
+                                new_p,
+                                old_p,
+                                revert_exc,
+                            )
+                        if hasattr(session, "rollback"):
+                            await session.rollback()
+                        gallery.storage_path = orig_storage_path
+                        gallery.path_hash = orig_path_hash
+                        gallery.storage_tier = orig_storage_tier
+                        gallery.cold_at = orig_cold_at
+                        logger.error(
+                            "[ERROR] DB commit failed after local rename for Gallery ID %d; reverted disk rename: %s",
+                            gallery.id,
+                            exc,
+                        )
+                        local_skipped_error += 1
     finally:
         if should_dispose:
             await engine.dispose()
