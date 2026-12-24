@@ -480,6 +480,13 @@ async def _save_settings(
         except Exception as exc:  # noqa: BLE001
             logger.warning("could not resume not-visible galleries", extra={"error": str(exc)})
     await refresh_services()
+    if any(
+        key in runtime_values
+        for key in ("http_proxy", "socks5_proxy", "exhentai_cookies", "exhentai_base_url")
+    ):
+        from ...services.favorites_worker import clear_remote_cover_negative
+
+        clear_remote_cover_negative()
 
     disp = dispatcher or _resolve_dispatcher(None)
     disp.spawn(probe_cookie_health(), "cookie health probe after settings save")

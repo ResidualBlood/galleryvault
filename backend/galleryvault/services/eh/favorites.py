@@ -13,6 +13,7 @@ from ...logging import log_extra
 from ..eh_parsers import (
     EhAuthRequiredError,
     EhBannedError,
+    EhChallengeError,
     EhClientError,
     EhQuotaExceededError,
     FavoriteData,
@@ -54,14 +55,33 @@ def _validate_favorites_write_response(
         )
 
 
+_PER_GID_CIRCUIT_BREAKER_LIMIT = 3
+_HTTP_5XX_RE = re.compile(r"\bhttp\s+5\d\d\b")
+
+
 def _is_fatal_favorites_error(exc: Exception) -> bool:
-    if isinstance(exc, (EhAuthRequiredError, EhBannedError, EhQuotaExceededError)):
+    if isinstance(
+        exc, (EhAuthRequiredError, EhBannedError, EhQuotaExceededError, EhChallengeError)
+    ):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500:
         return True
     if isinstance(exc, EhClientError):
         msg = str(exc).lower()
+        if _HTTP_5XX_RE.search(msg):
+            return True
         return any(
             marker in msg
-            for marker in ("authentication", "expired", "banned", "rate limited")
+            for marker in (
+                "authentication",
+                "expired",
+                "banned",
+                "rate limited",
+                "challenging",
+                "was empty",
+                "not the favorites page",
+                "left the favorites page",
+            )
         )
     return False
 
@@ -115,10 +135,12 @@ async def _mutate_favorites_batched(
                 extra=log_extra(chunk_size=len(chunk), error=str(exc), **ctx),
             )
             abort_batch = False
+            consecutive_zero_success_failures = 0
             for idx, gid in enumerate(chunk):
                 try:
                     await post_batch([gid])
                     succeeded_any = True
+                    consecutive_zero_success_failures = 0
                 except Exception as single_exc:
                     if _is_fatal_favorites_error(single_exc):
                         if not succeeded_any:
@@ -143,6 +165,24 @@ async def _mutate_favorites_batched(
                         extra=log_extra(gid=gid, error=str(single_exc), **ctx),
                     )
                     failed.append(gid)
+                    if not succeeded_any:
+                        consecutive_zero_success_failures += 1
+                        if consecutive_zero_success_failures >= _PER_GID_CIRCUIT_BREAKER_LIMIT:
+                            remaining = list(chunk[idx + 1 :]) + [
+                                g for rest in chunks[chunk_idx + 1 :] for g in rest
+                            ]
+                            logger.warning(
+                                f"per-gid favorites {action} tripped circuit breaker after consecutive failures with zero successes",
+                                extra=log_extra(
+                                    gid=gid,
+                                    remaining=len(remaining),
+                                    error=str(single_exc),
+                                    **ctx,
+                                ),
+                            )
+                            failed.extend(remaining)
+                            abort_batch = True
+                            break
             if abort_batch:
                 break
     return failed

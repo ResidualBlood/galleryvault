@@ -59,7 +59,7 @@ export class ProgressWriter {
     }, this.debounceMs);
   }
 
-  flushNow(): void {
+  flushNow(options: { force?: boolean } = {}): void {
     if (this.disposed) return;
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -70,7 +70,16 @@ export class ProgressWriter {
       this.retryTimer = null;
     }
     if (this.inflight) {
-      if (this.pending) this.flushRequested = true;
+      if (this.pending) {
+        if (options.force) {
+          const job = this.pending;
+          this.pending = null;
+          this.flushRequested = false;
+          this.invoke(job).catch(() => undefined);
+          return;
+        }
+        this.flushRequested = true;
+      }
       return;
     }
     this.flush();

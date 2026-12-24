@@ -245,6 +245,16 @@ async def fetch_gallery(
         estimate = 0
     gallery_pages = max(1, (estimate + 19) // 20) if estimate > 0 else 0
     _collect_hrefs(body, max_pages)
+    first_page_empty = False
+    if not page_hrefs and (estimate > 0 or title):
+        retry_first = await client._get(base)
+        if not str(retry_first.url.path).startswith("/g/"):
+            raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
+        _collect_hrefs(retry_first.text, max_pages)
+        if not page_hrefs:
+            if estimate > 0:
+                raise EhClientError("ExHentai gallery preview page 0 returned no page links")
+            first_page_empty = True
     start = 1
     truncated_by_limit = (
         max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages
@@ -352,6 +362,8 @@ async def fetch_gallery(
             if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
                 break
             offset += 1
+    if first_page_empty and page_hrefs:
+        raise EhClientError("ExHentai gallery preview page 0 returned no page links")
     if not page_hrefs:
         raise EhParseError("gallery HTML did not contain a title and page links")
     if resolve_urls:

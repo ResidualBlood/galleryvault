@@ -138,8 +138,10 @@ async def test_negative_cache_expires_then_retries_once(
 async def test_missing_thumb_uses_long_negative_ttl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from galleryvault.services.eh_client import GalleryGoneError
+
     now = _clock(monkeypatch)
-    client = _FailingClient(RuntimeError("no usable thumb"))
+    client = _FailingClient(GalleryGoneError("no usable thumb"))
     monkeypatch.setattr(app_state, "eh_client", client)
 
     assert await fw.ensure_remote_cover(
@@ -321,3 +323,57 @@ async def test_favorite_cover_uses_slot_and_negative_cache(
     finally:
         app_state.settings = orig_settings
         app_state.eh_client = orig_client
+
+
+def test_cover_failure_ttl_distinguishes_missing_from_transient() -> None:
+    from galleryvault.services.eh_client import (
+        EhAuthRequiredError,
+        EhClientError,
+        GalleryGoneError,
+    )
+
+    assert fw._cover_failure_ttl(None) == fw.REMOTE_COVER_NEG_TTL_MISSING
+    assert fw._cover_failure_ttl(GalleryGoneError("gone")) == fw.REMOTE_COVER_NEG_TTL_MISSING
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 404"))
+        == fw.REMOTE_COVER_NEG_TTL_MISSING
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 410"))
+        == fw.REMOTE_COVER_NEG_TTL_MISSING
+    )
+
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 503"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai request failed"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai authentication is required or expired"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhAuthRequiredError("expired"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert fw._cover_failure_ttl(TimeoutError("timed out")) == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    assert fw._cover_failure_ttl(OSError("conn refused")) == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+
+
+def test_updating_proxy_or_cookies_clears_remote_cover_negative_cache() -> None:
+    from galleryvault.services.settings_service import update_runtime_settings
+
+    fw._cover_neg_set(GID, fw.REMOTE_COVER_NEG_TTL_TRANSIENT)
+    assert fw._cover_neg_get(GID) is True
+    update_runtime_settings({"http_proxy": "http://127.0.0.1:8080"})
+    assert fw._cover_neg_get(GID) is False
+
+    fw._cover_neg_set(GID, fw.REMOTE_COVER_NEG_TTL_TRANSIENT)
+    assert fw._cover_neg_get(GID) is True
+    update_runtime_settings(
+        {"exhentai_cookies": {"ipb_member_id": "1", "ipb_pass_hash": "abc"}}
+    )
+    assert fw._cover_neg_get(GID) is False

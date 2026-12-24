@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import time as _time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -21,11 +22,8 @@ from ...fsutil import write_atomic
 from ...logging import log_extra
 from ..eh_client import (
     EXHENTAI_API_CHUNK_SIZE,
-    EhAuthRequiredError,
-    EhBannedError,
-    EhChallengeError,
-    EhImageSlowError,
-    EhQuotaExceededError,
+    EhClientError,
+    GalleryGoneError,
 )
 from ..eh_metadata import refresh_gdata
 from ..storage_usage import storage_tracker
@@ -104,24 +102,19 @@ def clear_remote_cover_negative(gid: int | None = None) -> None:
         _cover_neg_cache.pop(int(gid), None)
 
 
+_COVER_MISSING_HTTP_RE = re.compile(r"\bhttp\s+(?:404|410)\b")
+
+
 def _cover_failure_ttl(exc: BaseException | None) -> float:
     if exc is None:
         return REMOTE_COVER_NEG_TTL_MISSING
-    if isinstance(
-        exc,
-        (
-            EhChallengeError,
-            EhAuthRequiredError,
-            EhBannedError,
-            EhImageSlowError,
-            EhQuotaExceededError,
-            httpx.HTTPError,
-            OSError,
-            TimeoutError,
-        ),
-    ):
-        return REMOTE_COVER_NEG_TTL_TRANSIENT
-    return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, GalleryGoneError):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, EhClientError) and _COVER_MISSING_HTTP_RE.search(str(exc).lower()):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    return REMOTE_COVER_NEG_TTL_TRANSIENT
 
 
 def _remote_cover_cache_dir() -> Path:

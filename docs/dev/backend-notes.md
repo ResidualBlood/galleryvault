@@ -28,7 +28,7 @@
 页面与会话：
 
 - 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以移动和移除收藏时，`_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。加收藏（`add_favorite`）走弹窗页，只查登录失效和封禁。
-- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非认证/非限流/非封禁的 `EhClientError` 时降级逐个 gid 重试以隔离坏 gid；只要已有前序分块在云端成功，后续分块遇任何错误（含认证失效、封禁、限流）都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
+- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非致命 `EhClientError` 时降级逐个 gid 重试以隔离坏 gid；空白页、非收藏页、HTTP 5xx、`EhChallengeError` 及认证/限流/封禁均由 `_is_fatal_favorites_error` 判为致命错误立即停止不降级，且单块在 0 成功时连续 3 次单 gid 失败（`_PER_GID_CIRCUIT_BREAKER_LIMIT`）即熔断止损；只要已有前序分块在云端成功，后续分块遇任何错误都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
 - `fetch_favorites` 离开 `/favorites.php` 就报错：首页一类的通用页面也有 `/g/` 链接，当成收藏导入后，清理会误删真实记录。
 - 只有页头的数量能证明收藏夹是空的（`confirmed_empty`）或没翻完（`truncated`）。调用方在 `confirmed_empty` 为假时不能因为列表为空就删本地记录。
 - 收藏页把整张标签表套在标题链接里，标题取 `<div class="glink">`，找不到这个标记才退回整个链接的文字。
@@ -40,7 +40,7 @@
 
 取图：
 
-- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。并发抓取与末尾续翻遇到单页失败或中间缺页（后续页仍有新链接，或未收满 `gdata` 的 `file_count`）时重试一次，仍失败或仍无链接则抛错，绝不静默截断当成功。
+- `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。首预览页、并发抓取与末尾续翻遇到单页失败或零链接（含首预览页有标题/总页数但 0 链接，或后续页仍有新链接，或未收满 `gdata` 的 `file_count`）时重试一次，仍失败或仍无链接则抛错，绝不静默截断或错位当成功。
 - 下载用 `resolve_urls=False` 只拿页面链接，`resolve_page` 在下载每一页之前才取图片地址：地址带时效签名，过期后 H@H 节点回 403。
 - `showkey` 也会过期。每次走 HTML 解析都要用新页面里的值更新 `ShowkeyState`，否则后面每一页都先失败一次再回退。
 - `_showpage` 要像浏览器那样带 `Referer`（看图页地址）和 `Origin`，站点的 JSON 接口按这个来。
@@ -106,7 +106,7 @@
 - `_resolve_notify_old_gid` 要在入库之前算：入库后库里已经有这个 gid，每次新下载都会被通知成「更新」。
 - 画廊被新版本替换、任务又改不到新 gid 时，`_finalize_replacement_skip` 必须写成终态；一直停在 `downloading` 会占着 `idx_download_tasks_active_gid`，这个 gid 以后再也排不进队。
 - `_KNOWN_BAD_FILES` 只记普通文件。文件夹画廊可能只是一时读盘出错，它的签名不变，记进去就不再重试了。
-- 云端收藏的封面按画廊逐个向站点取，没有失败缓存的话，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存（`_cover_neg_get`、`_cover_neg_set`）。
+- 云端收藏的封面按画廊逐个向站点取，没有失败缓存的话，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存（`_cover_neg_get`、`_cover_neg_set`）；`_cover_failure_ttl` 仅在明确确认封面不存在（`GalleryGoneError`、空字节、HTTP 404/410）时使用 6 小时 `REMOTE_COVER_NEG_TTL_MISSING`，其余瞬态/网络/5xx/认证失败一律用短时长 `REMOTE_COVER_NEG_TTL_TRANSIENT`，并在更新代理、Cookie 或站点地址时调用 `clear_remote_cover_negative()`。
 - `_fav_counts_cache` 里的 `None` 表示没能确认，不是收藏夹为空；确认为空是 `{favcat: 0}`。
 - `COMPUTE_TASK`（`duplicate_groups.py`）必须等于 `dedup/worker.py` 的 `TASK_NAME`；直接导入会循环引用，所以写了两份。
 - `_record_status` 要在改重复组的状态之前调用。组先标成已忽略的话，这些对会被记成「迁移来的」，而不是用户自己的决定。
@@ -125,7 +125,7 @@
 - 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
 - `measure_dir_bytes`（`storage_usage.py`）的 `du -sbx` 带 `-x`，只算起始目录所在的文件系统，挂在库目录下的冷存储才不会重复计入。没有 `du` 时退回的 `_walk` 不分文件系统，会算进去。
 - 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
-- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本逐条先改名再 `commit()`，DB 失败时尝试将文件改回原名并回滚；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
+- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本先将待修记录提取为普通 `_GallerySnap` 值对象，逐条先改名再在独立会话按 `id` 加载并 `commit()`，DB 失败时回滚会话、还原磁盘文件且只读 `_GallerySnap` 字段（避免 `rollback()` 后访问过期 ORM 属性触发 `MissingGreenlet`）并继续后续条目；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。
 - `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。

@@ -192,4 +192,75 @@ describe("ReaderShell progress, online safety, and retry", () => {
     expect(wrapper.get('[data-testid="reader-page"][data-page="0"] img').attributes("src")).not.toContain("?r=");
     wrapper.unmount();
   });
+
+  it("flushes debounced and in-flight progress to the old gallery id when switching galleries", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseFirst: () => void = () => {};
+      const calls: Array<{ id: number | string; current_page: number; total_pages: number }> = [];
+      vi.mocked(saveReaderProgress).mockImplementation((id, payload) => {
+        calls.push({ id, ...payload });
+        if (calls.length === 1) {
+          return new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return Promise.resolve();
+      });
+
+      const wrapper = mount(ReaderShell, {
+        props: {
+          galleryId: 7,
+          pageCount: 200,
+          initialPage: 0,
+        },
+        global: { plugins: [createPinia(), i18n] },
+      });
+      await flushPromises();
+      expect(calls).toEqual([{ id: 7, current_page: 0, total_pages: 200 }]);
+
+      (wrapper.vm as unknown as { goToPage: (p: number) => void }).goToPage(199);
+      await wrapper.setProps({ galleryId: 8, pageCount: 300, initialPage: 0 });
+      await flushPromises();
+
+      releaseFirst();
+      await flushPromises();
+
+      expect(calls).toContainEqual({ id: 7, current_page: 199, total_pages: 200 });
+      expect(calls).not.toContainEqual({ id: 8, current_page: 199, total_pages: 200 });
+      expect(calls).toContainEqual({ id: 8, current_page: 0, total_pages: 300 });
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends the latest page immediately on pagehide even while an earlier progress request is in flight", async () => {
+    const calls: Array<{ id: number | string; current_page: number; total_pages: number }> = [];
+    vi.mocked(saveReaderProgress).mockImplementation((id, payload) => {
+      calls.push({ id, ...payload });
+      if (calls.length === 1) {
+        return new Promise<void>(() => {});
+      }
+      return Promise.resolve();
+    });
+
+    const wrapper = mount(ReaderShell, {
+      props: {
+        galleryId: 7,
+        pageCount: 200,
+        initialPage: 0,
+      },
+      global: { plugins: [createPinia(), i18n] },
+    });
+    await flushPromises();
+    expect(calls).toEqual([{ id: 7, current_page: 0, total_pages: 200 }]);
+
+    (wrapper.vm as unknown as { goToPage: (p: number) => void }).goToPage(199);
+    window.dispatchEvent(new Event("pagehide"));
+    await flushPromises();
+
+    expect(calls).toContainEqual({ id: 7, current_page: 199, total_pages: 200 });
+    wrapper.unmount();
+  });
 });

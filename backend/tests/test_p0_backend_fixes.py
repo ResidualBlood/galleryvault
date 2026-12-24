@@ -23,9 +23,12 @@ from galleryvault.services.downloader import (
     Downloader,
     DownloadTask,
 )
+from galleryvault.services.eh import favorites as eh_favorites
+from galleryvault.services.eh import gallery as eh_gallery
 from galleryvault.services.eh_client import (
     ArchiveExpiredError,
     ArchiveInfo,
+    EhChallengeError,
     EhClient,
     EhClientError,
     GalleryData,
@@ -532,7 +535,7 @@ async def test_remove_favorites_degrades_on_eh_client_error_and_isolates_bad_gid
         gids = parsed.get("modifygids[]", [])
         calls.append(gids)
         if "7" in gids:
-            return httpx.Response(500, text="bad gid")
+            return httpx.Response(400, text="bad gid")
         return httpx.Response(200, text=_fav_page())
 
     async with httpx.AsyncClient(
@@ -552,7 +555,7 @@ async def test_move_favorites_preserves_prior_chunk_success_on_later_eh_client_e
         parsed = parse_qs(request.content.decode(errors="replace"))
         gids = parsed.get("modifygids[]", [])
         if "27" in gids:
-            return httpx.Response(500, text="bad gid")
+            return httpx.Response(400, text="bad gid")
         return httpx.Response(200, text=_fav_page())
 
     async with httpx.AsyncClient(
@@ -927,3 +930,287 @@ async def test_repair_cbz_filenames_updates_path_hash_cold_prefix_ungid_and_reve
     )
     assert session2.commit_count == 0
     assert g2.storage_path == str(expected_disk2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "body"),
+    [
+        (200, ""),
+        (503, "Service Unavailable"),
+        (200, "<html><body>Not the favorites page</body></html>"),
+    ],
+)
+async def test_mutate_favorites_stops_immediately_on_sitewide_failure(
+    status_code: int, body: str
+) -> None:
+    calls = 0
+
+    class _SitewideFailClient:
+        def __init__(self) -> None:
+            self.settings = SimpleNamespace(exhentai_base_url="https://exhentai.org")
+            self.client = SimpleNamespace(base_url="https://exhentai.org")
+
+        async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(
+                status_code,
+                text=body,
+                request=httpx.Request(method, f"https://exhentai.org{path}"),
+            )
+
+        def _raise_for_status(self, response: httpx.Response) -> None:
+            if response.status_code >= 400:
+                raise EhClientError(f"ExHentai returned HTTP {response.status_code}")
+
+    gids = list(range(1, 501))
+    with pytest.raises(EhClientError):
+        await eh_favorites.remove_favorites(_SitewideFailClient(), gids)
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_mutate_favorites_stops_on_challenge_and_trips_zero_success_breaker() -> None:
+    challenge_calls = 0
+
+    async def _raise_challenge(batch: list[int]) -> None:
+        nonlocal challenge_calls
+        challenge_calls += 1
+        raise EhChallengeError("ExHentai is challenging this client")
+
+    with pytest.raises(EhChallengeError):
+        await eh_favorites._mutate_favorites_batched(
+            list(range(1, 501)), _raise_challenge, action="remove"
+        )
+    assert challenge_calls == 1
+
+    breaker_calls = 0
+
+    async def _always_fail_nonfatal(batch: list[int]) -> None:
+        nonlocal breaker_calls
+        breaker_calls += 1
+        raise EhClientError("unconfirmed folder")
+
+    failed = await eh_favorites._mutate_favorites_batched(
+        list(range(1, 501)), _always_fail_nonfatal, action="move"
+    )
+    assert breaker_calls == 4
+    assert failed == list(range(1, 501))
+
+
+@pytest.mark.asyncio
+async def test_fetch_gallery_retries_and_raises_when_first_preview_page_has_no_links() -> None:
+    def _links(start_page: int, count: int) -> str:
+        items = "".join(
+            f'<a href="https://exhentai.org/s/aa{i:08x}/999-{i}">p{i}</a>'
+            for i in range(start_page, start_page + count)
+        )
+        return f"<html><head><title>FirstPageTest - ExHentai.org</title></head><body>{items}</body></html>"
+
+    empty_first = "<html><head><title>FirstPageTest - ExHentai.org</title></head><body></body></html>"
+
+    class _FirstPageRecoversClient:
+        def __init__(self) -> None:
+            self.settings = SimpleNamespace(
+                exhentai_base_url="https://exhentai.org",
+                exhentai_max_concurrency=2,
+            )
+            self.first_hits = 0
+
+        async def _get(self, path: str, **kwargs: Any) -> httpx.Response:
+            if "?p=" not in path:
+                self.first_hits += 1
+                html_text = empty_first if self.first_hits == 1 else _links(1, 20)
+                return httpx.Response(
+                    200, text=html_text, request=httpx.Request("GET", f"https://exhentai.org{path}")
+                )
+            offset = int(path.split("?p=")[1])
+            html_text = _links(offset * 20 + 1, 20) if offset < 10 else empty_first
+            return httpx.Response(
+                200, text=html_text, request=httpx.Request("GET", f"https://exhentai.org{path}")
+            )
+
+        async def fetch_gmetadata(self, pairs: list[tuple[int, str]]) -> dict[int, dict[str, Any]]:
+            return {999: {"file_count": 200}}
+
+    recovered = await eh_gallery.fetch_gallery(
+        _FirstPageRecoversClient(), 999, "abcdef1234", resolve_urls=False
+    )
+    assert len(recovered.pages) == 200
+    assert recovered.pages[0].url.endswith("/999-1")
+    assert recovered.pages[199].url.endswith("/999-200")
+
+    class _FirstPageAlwaysEmptyClient(_FirstPageRecoversClient):
+        async def _get(self, path: str, **kwargs: Any) -> httpx.Response:
+            if "?p=" not in path:
+                self.first_hits += 1
+                return httpx.Response(
+                    200, text=empty_first, request=httpx.Request("GET", f"https://exhentai.org{path}")
+                )
+            return await super()._get(path, **kwargs)
+
+    failing = _FirstPageAlwaysEmptyClient()
+    with pytest.raises(EhClientError, match="preview page 0"):
+        await eh_gallery.fetch_gallery(failing, 999, "abcdef1234", resolve_urls=False)
+    assert failing.first_hits == 2
+
+
+@pytest.mark.asyncio
+async def test_repair_scripts_real_async_session_continue_after_first_commit_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from sqlalchemy import create_engine, event, text
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.schema import CreateTable
+    from sqlalchemy.util import await_only
+
+    class _SqliteAsyncEngine(AsyncEngine):
+        def __init__(self, sync_engine: Any) -> None:
+            self.sync_engine = sync_engine
+
+        async def dispose(self, close: bool = True) -> None:
+            self.sync_engine.dispose(close=close)
+
+    def _build_sqlite_factory(db_file: Path) -> tuple[Any, Any]:
+        sync_eng = create_engine(
+            f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
+        )
+        with sync_eng.begin() as conn:
+            conn.execute(CreateTable(Gallery.__table__))
+            conn.execute(
+                text(
+                    "CREATE TABLE duplicate_groups ("
+                    "id INTEGER PRIMARY KEY, kind TEXT, group_key TEXT, status TEXT, "
+                    "member_gids TEXT, legacy_keys TEXT, title TEXT, artist TEXT, "
+                    "payload TEXT, present BOOLEAN, last_seen_at DATETIME, "
+                    "dismissed_at DATETIME, created_at DATETIME, updated_at DATETIME)"
+                )
+            )
+
+        @event.listens_for(sync_eng, "before_cursor_execute")
+        def _require_greenlet(*_args: Any) -> None:
+            await_only(asyncio.sleep(0))
+
+        async_eng = _SqliteAsyncEngine(sync_eng)
+        base_factory = async_sessionmaker(async_eng, expire_on_commit=False)
+        return async_eng, base_factory
+
+    def _fail_first_commit_factory(base_factory: Any) -> Any:
+        commits = 0
+
+        class _FailFirstSession(AsyncSession):
+            async def commit(self) -> None:
+                nonlocal commits
+                commits += 1
+                if commits == 1:
+                    raise RuntimeError("simulated first commit failure")
+                await super().commit()
+
+        return async_sessionmaker(
+            base_factory.kw["bind"], class_=_FailFirstSession, expire_on_commit=False
+        )
+
+    cold_root_1 = tmp_path / "cold1"
+    cbz_dir_1 = cold_root_1 / "cbz" / "11" / "22"
+    cbz_dir_1.mkdir(parents=True)
+    files_1 = []
+    for idx in (1, 2, 3):
+        p = cbz_dir_1 / f"{100 + idx}-{100 + idx}-Item{idx}.cbz"
+        p.write_bytes(f"data-{idx}".encode())
+        files_1.append(p)
+
+    eng1, base1 = _build_sqlite_factory(tmp_path / "repair1.db")
+    try:
+        async with base1() as seed:
+            for idx, p in enumerate(files_1, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=100 + idx,
+                        title=f"Item{idx}",
+                        storage_type="cbz",
+                        storage_path=str(p),
+                        path_hash=path_hash(p),
+                        storage_signature=f"sig-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        summary1 = await repair_cold_archives(
+            _fail_first_commit_factory(base1),
+            execute=True,
+            cold_root_override=cold_root_1,
+            fix_titles=False,
+            fix_local=False,
+        )
+        assert summary1["repaired"] == 2
+        assert summary1["skipped_error"] == 1
+        assert files_1[0].exists()
+        assert not files_1[1].exists()
+        assert not files_1[2].exists()
+        async with base1() as verify:
+            g1 = await verify.get(Gallery, 1)
+            g2 = await verify.get(Gallery, 2)
+            g3 = await verify.get(Gallery, 3)
+            assert g1 is not None and g1.storage_path == str(files_1[0])
+            assert g2 is not None and Path(g2.storage_path).exists()
+            assert g3 is not None and Path(g3.storage_path).exists()
+    finally:
+        await eng1.dispose()
+
+    mod = _load_repair_cbz_module()
+    cold_root_2 = tmp_path / "cold2"
+    cbz_dir_2 = cold_root_2 / "cbz" / "33" / "44"
+    cbz_dir_2.mkdir(parents=True)
+    files_2 = []
+    for idx in (1, 2, 3):
+        p = cbz_dir_2 / f"{200 + idx}-Truncated{idx}.cbz"
+        p.write_bytes(f"cbz-{idx}".encode())
+        files_2.append(p)
+
+    db_file_2 = tmp_path / "repair2.db"
+    eng2, base2 = _build_sqlite_factory(db_file_2)
+    try:
+        async with base2() as seed:
+            for idx, p in enumerate(files_2, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=200 + idx,
+                        title=f"FullTitle{idx}",
+                        storage_type="cbz",
+                        storage_path=str(p),
+                        path_hash=path_hash(p),
+                        storage_signature=f"sig2-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        failing_factory_2 = _fail_first_commit_factory(base2)
+        monkeypatch.setattr(mod, "create_async_engine", lambda *a, **k: eng2)
+        monkeypatch.setattr(mod, "async_sessionmaker", lambda *a, **k: failing_factory_2)
+        summary2 = await mod.repair_cbz_filenames(
+            f"sqlite:///{db_file_2}",
+            execute=True,
+            cold_root_override=cold_root_2,
+        )
+        assert summary2["repaired"] == 2
+        assert summary2["skipped_error"] == 1
+        assert files_2[0].exists()
+        assert not files_2[1].exists()
+        assert not files_2[2].exists()
+    finally:
+        await eng2.dispose()
+
+    verify_sync = create_engine(f"sqlite:///{db_file_2}")
+    try:
+        with verify_sync.connect() as conn:
+            rows = dict(conn.execute(text("SELECT id, storage_path FROM galleries")).all())
+            assert rows[1] == str(files_2[0])
+            assert Path(rows[2]).exists() and rows[2] != str(files_2[1])
+            assert Path(rows[3]).exists() and rows[3] != str(files_2[2])
+    finally:
+        verify_sync.dispose()

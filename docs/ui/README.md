@@ -120,8 +120,8 @@ Token 与组件规范不在这里复制：规范正文见
 ### 阅读器
 
 - `#/reader/:id/:page` 和在线阅读路由的 `page` 都从 0 起数，在线进度接口的 `page` 从 1 起数（`OnlineReaderShell.vue` 的 `sendProgress`、`boot`）。在线路由的 `0` 默认表示接着上次的进度，无进度才从第 1 页开始；从详情页点第 1 张缩略图（`OnlineThumbGrid.vue` / `OnlineDetailView.vue`）会附带 `?exact=1`，`OnlineReaderView.vue` 据此传 `initialPage = 0` 显式从第 1 页开始，翻离第 0 页后清除 `exact`。
-- 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源（`kind !== "local"`）没有 `saveProgress` 且漏传 `progressSender` 时，`ReaderShell.vue` 的 `sendProgress` 会直接拒绝，禁止回退写本地进度接口（避免 EH gid 撞上本地画廊 id）。
-- `ProgressWriter`（`src/reader/progress.ts`）的 `flushAndDispose` 用于 `ReaderShell.vue` 卸载与重载画廊：若前一笔请求仍在途，会保留最后一笔待发进度并在在途请求结束后立即补发；`saveReaderProgress` / `saveOnlineProgress` 启用 `keepalive` 并在 `pagehide` / `visibilitychange` 触发冲刷。
+- 在线阅读必须给 `ReaderShell` 传 `progressSender`。`ReaderShell.vue` 在 `loadGallery` 开头先冲刷并销毁旧的 `ProgressWriter`，新建时通过 `createProgressSender` 把当时的 `galleryId`、`source` 与 `progressSender` 固定捕获进闭包（发送时不读实时 `props.galleryId`，防止切换画廊时把上一本进度串写到下一本）；在线页面源（`kind !== "local"`）没有 `saveProgress` 且漏传 `progressSender` 时直接拒绝，禁止回退写本地进度接口（避免 EH gid 撞上本地画廊 id）。
+- `ProgressWriter`（`src/reader/progress.ts`）的 `flushAndDispose` 用于 `ReaderShell.vue` 卸载与重载画廊：若前一笔请求仍在途，会保留最后一笔待发进度并在在途请求结束后立即补发；`flushNow({ force: true })` 供 `pagehide` 使用，有待发进度时即使上一笔仍在途也立即以 `keepalive` 发出最终页码（后端 `GREATEST` 保证乱序无害）。
 - `ReaderShell.vue` 按页缓存已解析的图片地址。在线模式下单页 `retryPage` 会先调 `source.invalidate?.(page)` 并清掉该页缓存后重新解析（`online-direct` 不拼接 `?r=n` 以免破坏 H@H URL 签名）；`OnlineReaderShell.vue` 切换取图方式或整页重试靠 `reloadKey` 加一重挂 `ReaderShell` 并重建页面源，监听 `source` 的清理函数会立即作废被替换的 `current` 实例（`OnlineDirectPageSource.dispose` 同时唤醒并拒绝排队中的 `waiters`）。`source` 里的 `void reloadKey.value` 不能删。
 - `loadImageSize`（`src/reader/sources/online-direct.ts`）在显示前先把图加载一遍：加载失败，或宽高都不超过 `ONLINE_PLACEHOLDER_MAX_EDGE`（4px），就递增 `retry` 重新解析。后端只能在解析阶段按 URL 后缀拦截 `/509.gif`、`/509s.gif`，直连模式下后端不代下图片，保留 4px 阈值作为 H@H 节点返回 1×1 等极小占位或坏图时的直连兜底换节点机制。
 

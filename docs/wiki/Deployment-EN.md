@@ -209,11 +209,11 @@ The shipped `docker-compose.yml` already comments these backend env vars: `PUID`
 ## Tuning & Concurrency Safeguards
 
 ### 1. Trusted Proxies (TRUSTED_PROXIES)
-To prevent spoofed `X-Forwarded-For` headers from bypassing brute-force login throttles, only loopback addresses are trusted by default. Behind an external reverse proxy, explicitly define your proxy network range:
+To prevent spoofed `X-Forwarded-For` headers from bypassing brute-force login throttles, only loopback addresses are trusted by default. Behind an external reverse proxy, list only the specific reverse proxy host IP (e.g. `/32`) rather than the entire client LAN subnet (e.g. `/24`), so LAN clients accessing nginx directly cannot spoof `X-Forwarded-For` to bypass IP rate limiting or lock out other IPs:
 
 ```yaml
     environment:
-      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.0/24
+      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.10/32
 ```
 
 ### 2. Concurrency Tuning Guide
