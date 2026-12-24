@@ -21,7 +21,7 @@ import Select from "@/components/ui/Select.vue";
 import SelectionBar from "@/components/ui/SelectionBar.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
-import { formatDeleteError } from "@/api/errors";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   addGalleriesToFavorites,
   deleteGalleriesBulk,
@@ -166,6 +166,13 @@ async function confirmBatchDelete(): Promise<void> {
     emit("clear");
     emit("removed", ids, deleted);
   } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      deleteOpen.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("clear");
+      emit("removed", [], 0);
+      return;
+    }
     error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;

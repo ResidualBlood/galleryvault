@@ -46,6 +46,28 @@ const retryableItems = computed<DedupDeleteItemResult[]>(() =>
   (props.summary?.results ?? []).filter((item) => canRetryDeleteResult(item)),
 );
 
+const stoppedNotice = computed(() => {
+  const summary = props.summary;
+  if (!summary) return "";
+  const remaining = Math.max(
+    0,
+    summary.skippedCount ?? Math.max(0, summary.targets.length - summary.results.length),
+  );
+  if (summary.timedOut) {
+    return t("maintenance.duplicates.content.deleteDialog.stoppedTimeout", { n: remaining });
+  }
+  if (summary.deleteBusy) {
+    return t("maintenance.duplicates.content.deleteDialog.stoppedBusy", { n: remaining });
+  }
+  if (summary.errorMessage) {
+    return t("maintenance.duplicates.content.deleteDialog.stoppedError", {
+      error: summary.errorMessage,
+      n: remaining,
+    });
+  }
+  return "";
+});
+
 function targetFor(item: DedupDeleteItemResult): DedupDeleteTarget {
   const existing = props.summary?.targets.find(
     (target) => target.gid === item.gid && target.keeper_gid === item.keeper_gid,
@@ -105,6 +127,15 @@ function statusLabel(status: string): string {
             failed: summary.failed,
           })
         }}
+      </p>
+
+      <p
+        v-if="stoppedNotice"
+        class="del-result__stopped"
+        role="alert"
+        data-testid="dedup-result-stopped"
+      >
+        {{ stoppedNotice }}
       </p>
 
       <ul class="del-result__list">
@@ -223,6 +254,15 @@ function statusLabel(status: string): string {
   margin: 0;
   color: var(--gv-color-on-surface);
   font: var(--gv-type-body-medium);
+}
+
+.del-result__stopped {
+  margin: 0;
+  padding: var(--gv-space-2) var(--gv-space-3);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-warning-container);
+  color: var(--gv-color-on-warning-container);
+  font: var(--gv-type-body-small);
 }
 
 .del-result__list {

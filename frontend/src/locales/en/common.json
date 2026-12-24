@@ -10,5 +10,6 @@
   "errorBody": "Please try again shortly.",
   "notAvailable": "Not available",
   "toastRegion": "Notifications",
-  "deleteBusy": "Another deletion is in progress; please try again shortly."
+  "deleteBusy": "Another deletion is in progress; please try again shortly.",
+  "deleteTimeout": "Request timed out; the outcome is uncertain and the list has been refreshed. Check the current state before retrying."
 }

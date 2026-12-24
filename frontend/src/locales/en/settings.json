@@ -468,6 +468,13 @@
     "engineLabel": "Active mode",
     "engineTitle": "Title matching (legacy)",
     "engineContent": "Page content matching (new)",
+    "fallbackNotice": "Saved mode is page content matching, but title matching (legacy) is running because {reasons}; once the data and check below are ready, restart the backend or re-save the detection mode above to resume.",
+    "fallbackNoticeGeneric": "Saved mode is page content matching, but title matching (legacy) is running; once the data and check below are ready, restart the backend or re-save the detection mode above to resume.",
+    "fallbackReasonSeparator": " and ",
+    "fallbackReason": {
+      "relations_missing": "page duplicate relations have not been computed yet",
+      "never_verified": "pre-switch verification has never passed"
+    },
     "workerLabel": "Background indexing",
     "workerRunning": "Enabled · processing",
     "workerIdle": "Enabled · idle",

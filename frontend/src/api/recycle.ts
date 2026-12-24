@@ -1,4 +1,4 @@
-import { ep, request } from "./client";
+import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
 
 export const trashGalleriesEp = ep("GET", "/api/galleries/trash");
 export const expungedGalleriesEp = ep("GET", "/api/galleries/expunged");
@@ -117,6 +117,7 @@ export function purgeGalleries(
 ): Promise<PurgeResult> {
   return request<PurgeResult>(purgeGalleriesEp, {
     body: { ids, delete_files: deleteFiles },
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
 }

@@ -31,6 +31,30 @@ const canSwitch = computed(
   () => Boolean(status.value) && (status.value?.blockers.length ?? 0) === 0,
 );
 
+const engineFallenBack = computed(
+  () =>
+    Boolean(status.value) &&
+    status.value?.saved_engine === "content" &&
+    status.value?.engine !== "content",
+);
+
+const fallbackMessage = computed(() => {
+  if (!engineFallenBack.value || !status.value) return "";
+  const rawReasons = Array.isArray(status.value.fallback_reasons)
+    ? status.value.fallback_reasons
+    : [];
+  const reasons = rawReasons
+    .map((code) => {
+      const key = `settings.dedup.fallbackReason.${code}`;
+      return te(key) ? t(key) : code;
+    })
+    .filter(Boolean);
+  if (!reasons.length) return t("settings.dedup.fallbackNoticeGeneric");
+  return t("settings.dedup.fallbackNotice", {
+    reasons: reasons.join(t("settings.dedup.fallbackReasonSeparator")),
+  });
+});
+
 const workerCrashed = computed(() => {
   const current = status.value;
   if (!current?.worker_enabled || !current.worker) return false;
@@ -236,6 +260,16 @@ defineExpose({ refresh });
           </dd>
         </div>
       </dl>
+
+      <p
+        v-if="fallbackMessage"
+        class="dedup-panel__fallback"
+        role="status"
+        data-testid="dedup-engine-fallback"
+      >
+        <Icon name="status-warning" size="sm" aria-hidden="true" />
+        <span>{{ fallbackMessage }}</span>
+      </p>
 
       <!-- Worker subprocess crash summary -->
       <p
@@ -457,6 +491,18 @@ defineExpose({ refresh });
 
 .dedup-panel__kv .dedup-panel__err {
   color: var(--gv-color-error);
+}
+
+.dedup-panel__fallback {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gv-space-2);
+  margin: 0;
+  padding: var(--gv-space-3);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-warning-container);
+  color: var(--gv-color-on-warning-container);
+  font: var(--gv-type-body-small);
 }
 
 .dedup-panel__crash {

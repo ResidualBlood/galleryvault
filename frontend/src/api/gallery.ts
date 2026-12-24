@@ -1,5 +1,6 @@
 import {
   ApiError,
+  DELETE_LOCK_TIMEOUT_MS,
   request,
   type Endpoint,
   type HttpMethod,
@@ -165,7 +166,7 @@ export function deleteGallery(
   const separator = endpoint.path.includes("?") ? "&" : "?";
   return request<{ deleted?: boolean }>(
     { method: endpoint.method, path: `${endpoint.path}${separator}delete_files=${deleteFiles ? "true" : "false"}` },
-    options,
+    { timeoutMs: DELETE_LOCK_TIMEOUT_MS, ...options },
   );
 }
 

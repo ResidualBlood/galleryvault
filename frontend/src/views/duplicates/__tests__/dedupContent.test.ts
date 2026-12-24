@@ -10,8 +10,10 @@ import {
   executeDedupDeletes,
   fetchCrossGidDuplicates,
   fetchDedupEngine,
+  fetchFavoriteDuplicatesStatus,
   fetchLibraryDuplicates,
   planDedupDeleteBatches,
+  removeFavorites,
   resolveLibraryDuplicate,
   submitDedupDecision,
   type DedupDeleteTarget,
@@ -19,12 +21,16 @@ import {
 import {
   canRetryDeleteResult,
   deleteResultRemainingFiles,
+  describeContentUnfavOutcome,
   formatDeleteResultReason,
   linkEvidenceLabel,
+  resolveEmptyPageFallback,
 } from "@/views/duplicates/components/dedupContentHelpers";
 import CrossGidView from "@/views/duplicates/CrossGidView.vue";
 import DuplicatesView from "@/views/duplicates/DuplicatesView.vue";
+import FavoriteDuplicatesView from "@/views/duplicates/FavoriteDuplicatesView.vue";
 import DedupEnginePanel from "@/views/settings/DedupEnginePanel.vue";
+import { useUiStore } from "@/stores/ui";
 import { ensureMaintenanceMessages } from "@/views/updates/i18n";
 import { ensureSettingsMessages } from "@/views/settings/messages";
 import { i18n } from "@/i18n";
@@ -34,7 +40,9 @@ vi.mock("@/api/duplicates", async (importOriginal) => {
   return {
     ...actual,
     fetchCrossGidDuplicates: vi.fn(),
+    fetchFavoriteDuplicatesStatus: vi.fn(),
     fetchLibraryDuplicates: vi.fn(),
+    removeFavorites: vi.fn(),
     resolveLibraryDuplicate: vi.fn(),
     submitDedupDecision: vi.fn(),
     revokeDedupDecision: vi.fn(),
@@ -124,9 +132,31 @@ describe("dedup delete batching and timeout handling (Assertion 27)", () => {
 
     expect(seenTimeouts).toEqual([DEDUP_DELETE_TIMEOUT_MS, DEDUP_DELETE_TIMEOUT_MS]);
     expect(summary.batchesSent).toBe(2);
+    expect(summary.batchesTotal).toBe(2);
+    expect(summary.skippedCount).toBe(1);
     expect(summary.deleted).toBe(1);
     expect(summary.timedOut).toBe(true);
     expect(summary.errorMessage).toBe("");
+  });
+});
+
+describe("resolveEmptyPageFallback (shared pagination guard)", () => {
+  it("jumps to the last valid page when empty with totalGroups > 0 and never loops", () => {
+    expect(
+      resolveEmptyPageFallback({ page: 2, pageSize: 50, groupCount: 0, totalGroups: 50 }),
+    ).toBe(1);
+    expect(
+      resolveEmptyPageFallback({ page: 5, pageSize: 50, groupCount: 0, totalGroups: 100 }),
+    ).toBe(2);
+    expect(
+      resolveEmptyPageFallback({ page: 1, pageSize: 50, groupCount: 0, totalGroups: 50 }),
+    ).toBeNull();
+    expect(
+      resolveEmptyPageFallback({ page: 2, pageSize: 50, groupCount: 0, totalGroups: 0 }),
+    ).toBeNull();
+    expect(
+      resolveEmptyPageFallback({ page: 2, pageSize: 50, groupCount: 3, totalGroups: 53 }),
+    ).toBeNull();
   });
 });
 
@@ -336,6 +366,7 @@ describe("CrossGidView in content engine", () => {
 
   beforeEach(() => {
     vi.mocked(fetchCrossGidDuplicates).mockReset();
+    vi.mocked(removeFavorites).mockReset();
     vi.mocked(submitDedupDecision).mockReset();
     vi.mocked(executeDedupDeletes).mockReset();
     i18n.global.locale.value = "zh";
@@ -357,6 +388,8 @@ describe("CrossGidView in content engine", () => {
       failed: 0,
       removeFavorite: false,
       batchesSent: 1,
+      batchesTotal: 1,
+      skippedCount: 1,
       timedOut: true,
       deleteBusy: false,
       errorMessage: "",
@@ -415,6 +448,272 @@ describe("CrossGidView in content engine", () => {
     });
     expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(callsBefore);
   });
+
+  it("allows unfav-only for favorited members in content engine without deleting local files", async () => {
+    const withFav = {
+      ...DELETABLE_RESPONSE,
+      groups: [
+        {
+          ...DELETABLE_RESPONSE.groups[0],
+          items: [
+            { ...DELETABLE_RESPONSE.groups[0].items[0], favorited: true },
+            { ...DELETABLE_RESPONSE.groups[0].items[1], favorited: false },
+          ],
+        },
+      ],
+    };
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(withFav);
+    vi.mocked(removeFavorites).mockResolvedValue({
+      cloud_ok: true,
+      successful_gids: [9001],
+    });
+
+    const { wrapper } = await mountCrossGid();
+
+    expect(wrapper.find('[data-testid="dedup-unfav-9001"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dedup-unfav-9002"]').exists()).toBe(false);
+
+    await wrapper.get('[data-testid="dedup-unfav-9001"]').trigger("click");
+    await flushPromises();
+
+    const dialog = document.querySelector('[data-testid="dupxgid-content-unfav-dialog"]');
+    expect(dialog?.textContent).toContain("本地文件会保留");
+
+    const loadsBefore = vi.mocked(fetchCrossGidDuplicates).mock.calls.length;
+    dialog?.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')?.click();
+    await flushPromises();
+
+    expect(removeFavorites).toHaveBeenCalledWith([9001], false);
+    expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(loadsBefore);
+  });
+
+  it("reports error instead of success when content unfav-only fails or removes zero items", async () => {
+    const withFav = {
+      ...DELETABLE_RESPONSE,
+      groups: [
+        {
+          ...DELETABLE_RESPONSE.groups[0],
+          items: [
+            { ...DELETABLE_RESPONSE.groups[0].items[0], favorited: true },
+            { ...DELETABLE_RESPONSE.groups[0].items[1], favorited: true },
+          ],
+        },
+      ],
+    };
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(withFav);
+    vi.mocked(removeFavorites).mockResolvedValueOnce({
+      cloud_ok: false,
+      successful_gids: [],
+      cloud_failed: [9001],
+    });
+
+    const { wrapper } = await mountCrossGid();
+    const ui = useUiStore();
+
+    await wrapper.get('[data-testid="dedup-unfav-9001"]').trigger("click");
+    await flushPromises();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="dupxgid-content-unfav-dialog"] [data-testid="confirm-accept"]')
+      ?.click();
+    await flushPromises();
+
+    expect(ui.toasts.some((toast) => toast.kind === "success")).toBe(false);
+    expect(ui.toasts.some((toast) => toast.kind === "error" && toast.text.includes("移出失败"))).toBe(true);
+
+    expect(
+      describeContentUnfavOutcome({ cloud_ok: true, successful_gids: [] }, 1, i18n.global.t).kind,
+    ).toBe("error");
+    const partial = describeContentUnfavOutcome(
+      { cloud_ok: false, successful_gids: [9001], cloud_failed: [9002] },
+      2,
+      i18n.global.t,
+    );
+    expect(partial.kind).toBe("error");
+    expect(partial.message).toContain("部分移出失败");
+    expect(partial.message).toContain("1");
+  });
+
+  it("jumps back to the last valid page when current page becomes empty while total_groups > 0", async () => {
+    vi.mocked(fetchCrossGidDuplicates)
+      .mockResolvedValueOnce({
+        engine: "content",
+        ready: true,
+        stale: false,
+        count: 0,
+        total_groups: 50,
+        page: 2,
+        page_size: 50,
+        counts: { deletable: 0, version: 0, review: 50 },
+        groups: [],
+      })
+      .mockResolvedValueOnce({
+        engine: "content",
+        ready: true,
+        stale: false,
+        count: 1,
+        total_groups: 50,
+        page: 1,
+        page_size: 50,
+        counts: { deletable: 0, version: 0, review: 50 },
+        groups: [
+          {
+            id: null,
+            key: "review:81001:81002",
+            status: "open",
+            tier: "review",
+            kind: "title",
+            links: [{ gid_a: 81001, gid_b: 81002, tier: "review", kind: "title" }],
+            items: [
+              { gid: 81001, gallery_id: 11, title: "Synthetic Pair A", role: "member" },
+              { gid: 81002, gallery_id: 12, title: "Synthetic Pair B", role: "member" },
+            ],
+          },
+        ],
+      });
+
+    const { wrapper, router } = await mountCrossGid("/duplicates/cross-gid?tier=review&page=2");
+    await flushPromises();
+
+    expect(router.currentRoute.value.query.page).toBeUndefined();
+    expect(vi.mocked(fetchCrossGidDuplicates)).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="dupxgid-item-81001"]').exists()).toBe(true);
+  });
+
+  it("reloads list, keeps earlier batch results, and explains unexecuted batches on mid-batch delete_busy", async () => {
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(DELETABLE_RESPONSE);
+    vi.mocked(executeDedupDeletes).mockResolvedValue({
+      results: [
+        { gid: 9002, keeper_gid: 9001, status: "deleted", reason: null },
+        { gid: 9003, keeper_gid: 9001, status: "rejected", reason: "same_file" },
+      ],
+      targets: [
+        target(9002, 9001, 1.5 * GiB),
+        target(9003, 9001, 1.5 * GiB),
+        target(9004, 9005, 1.5 * GiB),
+      ],
+      deleted: 1,
+      rejected: 1,
+      failed: 0,
+      removeFavorite: false,
+      batchesSent: 2,
+      batchesTotal: 2,
+      skippedCount: 1,
+      timedOut: false,
+      deleteBusy: true,
+      errorMessage: "",
+    });
+
+    const { wrapper } = await mountCrossGid();
+    const loadsBefore = vi.mocked(fetchCrossGidDuplicates).mock.calls.length;
+
+    await wrapper.get('[data-testid="dedup-delete-9002"]').trigger("click");
+    await flushPromises();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="dupxgid-content-delete-dialog"] [data-testid="confirm-accept"]')
+      ?.click();
+    await flushPromises();
+
+    expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(loadsBefore);
+    const resultDialog = document.querySelector('[data-testid="dupxgid-content-delete-result"]');
+    expect(resultDialog).not.toBeNull();
+    expect(resultDialog?.querySelector('[data-testid="dedup-result-item-9002"]')).not.toBeNull();
+    expect(resultDialog?.querySelector('[data-testid="dedup-result-item-9003"]')).not.toBeNull();
+    const stopped = resultDialog?.querySelector('[data-testid="dedup-result-stopped"]');
+    expect(stopped?.textContent).toContain("后面的批次没有执行");
+    expect(stopped?.textContent).toContain("1 项");
+  });
+});
+
+describe("FavoriteDuplicatesView content-engine unfav-only", () => {
+  let activeWrapper: ReturnType<typeof mount> | null = null;
+
+  beforeEach(() => {
+    vi.mocked(fetchFavoriteDuplicatesStatus).mockReset();
+    vi.mocked(removeFavorites).mockReset();
+    i18n.global.locale.value = "zh";
+  });
+
+  afterEach(() => {
+    activeWrapper?.unmount();
+    activeWrapper = null;
+    document.body.innerHTML = "";
+  });
+
+  it("removes a cloud-only review pair member from favorites without deleting local files", async () => {
+    vi.mocked(fetchFavoriteDuplicatesStatus).mockResolvedValue({
+      engine: "content",
+      running: false,
+      done: 0,
+      total: 0,
+      stale: false,
+      total_groups: 1,
+      page: 1,
+      page_size: 50,
+      counts: { deletable: 0, version: 0, review: 1 },
+      groups: [
+        {
+          id: null,
+          key: "review:65001:65002",
+          status: "open",
+          tier: "review",
+          kind: "title",
+          links: [{ gid_a: 65001, gid_b: 65002, tier: "review", kind: "title" }],
+          items: [
+            {
+              gid: 65001,
+              gallery_id: null,
+              title: "Synthetic Cloud Favorite A",
+              favorited: true,
+              role: "member",
+            },
+            {
+              gid: 65002,
+              gallery_id: null,
+              title: "Synthetic Cloud Favorite B",
+              favorited: true,
+              role: "member",
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(removeFavorites).mockResolvedValue({
+      cloud_ok: true,
+      successful_gids: [65001],
+    });
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/duplicates", name: "duplicates", component: Stub },
+        { path: "/duplicates/favorites", name: "favorites-manage", component: Stub },
+        { path: "/duplicates/cross-gid", name: "duplicates-cross-gid", component: Stub },
+        { path: "/favorites/ignored", name: "favorites-ignored", component: Stub },
+        { path: "/recycle", name: "recycle", component: Stub },
+        { path: "/integrity", name: "integrity", component: Stub },
+        { path: "/archive", name: "archive", component: Stub },
+      ],
+    });
+    await router.push("/duplicates/favorites?tier=review");
+    await router.isReady();
+    const pinia = createPinia();
+    activeWrapper = mount(FavoriteDuplicatesView, {
+      attachTo: document.body,
+      global: { plugins: [pinia, router, i18n] },
+    });
+    await flushPromises();
+
+    await activeWrapper.get('[data-testid="dedup-unfav-65001"]').trigger("click");
+    await flushPromises();
+    const dialog = document.querySelector('[data-testid="dupfav-content-unfav-dialog"]');
+    expect(dialog?.textContent).toContain("本地文件会保留");
+    const loadsBefore = vi.mocked(fetchFavoriteDuplicatesStatus).mock.calls.length;
+    dialog?.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')?.click();
+    await flushPromises();
+
+    expect(removeFavorites).toHaveBeenCalledWith([65001], false);
+    expect(vi.mocked(fetchFavoriteDuplicatesStatus).mock.calls.length).toBeGreaterThan(loadsBefore);
+  });
 });
 
 describe("DedupEnginePanel plain-language status", () => {
@@ -426,6 +725,8 @@ describe("DedupEnginePanel plain-language status", () => {
   it("renders backfill progress, plain-language blockers, and skipped authors", async () => {
     vi.mocked(fetchDedupEngine).mockResolvedValue({
       engine: "title",
+      saved_engine: "title",
+      fallback_reasons: [],
       worker_enabled: true,
       ready: false,
       blockers: ["fingerprints_missing", "verify_missing"],
@@ -482,11 +783,14 @@ describe("DedupEnginePanel plain-language status", () => {
       "synthetic_collective",
     );
     expect(wrapper.find('[data-testid="dedup-worker-crash"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="dedup-engine-fallback"]').exists()).toBe(false);
   });
 
   it("renders a one-sentence worker crash notice and derives switch readiness from blockers", async () => {
     vi.mocked(fetchDedupEngine).mockResolvedValue({
       engine: "title",
+      saved_engine: "title",
+      fallback_reasons: [],
       worker_enabled: true,
       ready: true,
       blockers: ["verify_missing"],
@@ -536,6 +840,72 @@ describe("DedupEnginePanel plain-language status", () => {
     expect(crash).toContain("自动重启");
     // Even though ready=true, blockers is non-empty so switch readiness must stay false
     expect(wrapper.get('[data-testid="dedup-engine-ready"]').text()).toContain("暂不能切换");
+    expect(wrapper.find('[data-testid="dedup-engine-fallback"]').exists()).toBe(false);
+  });
+
+  it("renders a one-sentence fallback notice in zh and en only when saved content engine fell back to title", async () => {
+    vi.mocked(fetchDedupEngine).mockResolvedValue({
+      engine: "title",
+      saved_engine: "content",
+      fallback_reasons: ["relations_missing", "never_verified"],
+      worker_enabled: true,
+      ready: false,
+      blockers: ["fingerprints_missing", "verify_missing"],
+      progress: {
+        galleries: 200,
+        fingerprints: 0,
+        fingerprints_stale: 0,
+        links_stale: 0,
+        errors: 0,
+        errors_retrying: 0,
+        look_complete: 0,
+        running: false,
+      },
+      nomination: {
+        author_block_limit: 1000,
+        skipped_galleries: 0,
+        skipped_authors: [],
+      },
+      verify: {
+        status: "none",
+        completed_at: null,
+        deletable_checked: 0,
+        deletable_failed: 0,
+        dismissed_groups: 0,
+        dismissed_pairs_missing: 0,
+        links: { deletable: 0, version: 0, review: 0 },
+        by_kind: {},
+      },
+      imported: true,
+      worker: {
+        alive: true,
+        failures: 0,
+        last_error: null,
+        retry_at: null,
+      },
+    });
+
+    const wrapper = mount(DedupEnginePanel, {
+      global: { plugins: [createPinia(), i18n] },
+    });
+    await flushPromises();
+
+    const zhNotice = wrapper.get('[data-testid="dedup-engine-fallback"]').text();
+    expect(zhNotice).toContain("旧版标题方式");
+    expect(zhNotice).toContain("还没有算过页面重复关系");
+    expect(zhNotice).toContain("还没有通过过切换前核对");
+    expect(zhNotice).toContain("重启后端");
+    expect(zhNotice).toContain("重新保存");
+
+    i18n.global.locale.value = "en";
+    await nextTick();
+    const enNotice = wrapper.get('[data-testid="dedup-engine-fallback"]').text();
+    expect(enNotice).toContain("title matching (legacy)");
+    expect(enNotice).toContain("page duplicate relations have not been computed yet");
+    expect(enNotice).toContain("pre-switch verification has never passed");
+    expect(enNotice).toContain("restart the backend");
+    expect(enNotice).toContain("re-save");
+    wrapper.unmount();
   });
 });
 
@@ -661,5 +1031,29 @@ describe("DuplicatesView same_file 409 handling", () => {
     await flushPromises();
     expect(sameFileDialog?.textContent).toContain("symlink, hardlink, or nested directory");
     expect(sameFileDialog?.textContent).not.toContain("Delete anyway");
+  });
+
+  it("reloads list with uncertain-outcome info toast and does not auto-retry on resolve timeout", async () => {
+    vi.mocked(fetchLibraryDuplicates).mockResolvedValue({
+      groups: [SAME_GID_GROUP],
+      count: 1,
+    });
+    vi.mocked(resolveLibraryDuplicate).mockRejectedValue(
+      new ApiError("Request timed out after 110000ms", { code: "timeout" }),
+    );
+
+    const wrapper = await mountDuplicates();
+    const ui = useUiStore();
+    const loadsBefore = vi.mocked(fetchLibraryDuplicates).mock.calls.length;
+
+    await wrapper.get('[data-testid="duplicates-keep-delete-copy-keeper"]').trigger("click");
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>('[data-testid="confirm-accept"]')?.click();
+    await flushPromises();
+
+    expect(resolveLibraryDuplicate).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchLibraryDuplicates).mock.calls.length).toBeGreaterThan(loadsBefore);
+    expect(ui.toasts.some((toast) => toast.kind === "info" && toast.text.includes("结果还不确定"))).toBe(true);
+    expect(ui.toasts.some((toast) => toast.kind === "error")).toBe(false);
   });
 });

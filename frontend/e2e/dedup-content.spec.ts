@@ -12,6 +12,7 @@ import {
   duplicateThumbEp,
   favoriteDuplicatesStatusEp,
   libraryDuplicatesEp,
+  removeFavoritesEp,
   resolveDuplicateEp,
 } from "@/api/duplicates";
 import { favoriteCategoriesEp } from "@/api/favorites";
@@ -118,6 +119,7 @@ function makeReviewPairs(total: number) {
           page_count: 28,
           file_size: 42 * 1024 * 1024,
           storage_type: "cbz",
+          favorited: true,
           role: "member",
         },
         {
@@ -128,6 +130,7 @@ function makeReviewPairs(total: number) {
           page_count: 30,
           file_size: 45 * 1024 * 1024,
           storage_type: "cbz",
+          favorited: true,
           role: "member",
         },
       ],
@@ -138,7 +141,10 @@ function makeReviewPairs(total: number) {
 
 interface ContentMockState {
   crossGidLoads: number;
+  favoriteLoads: number;
+  sameGidLoads: number;
   deleteCalls: Array<{ items: Array<{ gid: number; keeper_gid: number }>; remove_favorite: boolean }>;
+  removeFavCalls: Array<{ gids: number[]; delete_local: boolean }>;
   decisionCalls: Array<Record<string, unknown>>;
   revokeCalls: Array<Record<string, unknown>>;
   resolveCalls: Array<Record<string, unknown>>;
@@ -159,16 +165,24 @@ interface ContentMockState {
     | "timeout";
   dismissShouldConflict: boolean;
   sameGidSameFileOnce: boolean;
+  sameGidTimeoutOnce: boolean;
   sameGidNotContainedOnce: boolean;
   sameGidBusyOnce: boolean;
   workerCrashed: boolean;
+  engineFallback: boolean;
   stale: boolean;
 }
 
-async function installContentMock(page: Page): Promise<ContentMockState> {
+async function installContentMock(
+  page: Page,
+  options: { reviewCount?: number } = {},
+): Promise<ContentMockState> {
   const state: ContentMockState = {
     crossGidLoads: 0,
+    favoriteLoads: 0,
+    sameGidLoads: 0,
     deleteCalls: [],
+    removeFavCalls: [],
     decisionCalls: [],
     revokeCalls: [],
     resolveCalls: [],
@@ -179,9 +193,11 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
     deleteMode: "ok",
     dismissShouldConflict: false,
     sameGidSameFileOnce: false,
+    sameGidTimeoutOnce: false,
     sameGidNotContainedOnce: true,
     sameGidBusyOnce: false,
     workerCrashed: false,
+    engineFallback: false,
     stale: true,
   };
 
@@ -374,7 +390,7 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
     },
   ];
 
-  let reviewGroups = makeReviewPairs(1012);
+  let reviewGroups = makeReviewPairs(options.reviewCount ?? 1012);
 
   const sameGidGroups = [
     {
@@ -504,6 +520,8 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
 
   let engineState = {
     engine: "title",
+    saved_engine: "title",
+    fallback_reasons: [] as string[],
     worker_enabled: true,
     ready: false,
     blockers: ["fingerprints_missing", "verify_missing"],
@@ -629,6 +647,7 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
       }
 
       if (path === favoriteDuplicatesStatusEp.path && method === "GET") {
+        state.favoriteLoads += 1;
         const tier = url.searchParams.get("tier") || "deletable";
         const q = (url.searchParams.get("q") || "").trim();
         const pageNum = Math.max(1, Number(url.searchParams.get("page") || 1));
@@ -873,13 +892,41 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
         return;
       }
 
+      if (path === removeFavoritesEp.path && method === "POST") {
+        const gids = Array.isArray(body?.gids) ? (body.gids as number[]) : [];
+        const deleteLocal = Boolean(body?.delete_local);
+        state.removeFavCalls.push({ gids, delete_local: deleteLocal });
+        const removed = new Set(gids);
+        for (const group of deletableGroups) {
+          for (const item of group.items) {
+            if (removed.has(item.gid)) item.favorited = false;
+          }
+        }
+        reviewGroups = reviewGroups.filter(
+          (group) => !group.items.some((item) => removed.has(item.gid)),
+        );
+        await json(route, {
+          gids,
+          cloud_ok: true,
+          successful_gids: gids,
+          deleted_local_galleries: 0,
+        });
+        return;
+      }
+
       if (path === libraryDuplicatesEp.path && method === "GET") {
+        state.sameGidLoads += 1;
         await json(route, { groups: sameGidGroups, count: sameGidGroups.length });
         return;
       }
 
       if (RE_RESOLVE.test(path) && method === "POST") {
         state.resolveCalls.push(body ?? {});
+        if (state.sameGidTimeoutOnce) {
+          state.sameGidTimeoutOnce = false;
+          await route.abort("timedout");
+          return;
+        }
         if (state.sameGidBusyOnce) {
           state.sameGidBusyOnce = false;
           await json(
@@ -1027,7 +1074,14 @@ async function installContentMock(page: Page): Promise<ContentMockState> {
               retry_at: "2030-01-02T03:04:05Z",
             }
           : engineState.worker;
-        await json(route, { ...engineState, worker });
+        const fallbackPatch = state.engineFallback
+          ? {
+              engine: "title",
+              saved_engine: "content",
+              fallback_reasons: ["relations_missing", "never_verified"],
+            }
+          : {};
+        await json(route, { ...engineState, ...fallbackPatch, worker });
         return;
       }
       if (path === dedupVerifyEp.path && method === "POST") {
@@ -1508,9 +1562,81 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await page.waitForTimeout(150);
     await page.screenshot({ path: join(SHOT_DIR, "settings-worker-crash-1280.png") });
 
+    state.workerCrashed = false;
+    state.engineFallback = true;
+    await page.getByTestId("dedup-engine-refresh").click();
+    await expect(page.getByTestId("dedup-engine-fallback")).toBeVisible();
+    await expect(page.getByTestId("dedup-engine-fallback")).toContainText("还没有算过页面重复关系");
+    await expect(page.getByTestId("dedup-engine-fallback")).toContainText("重启后端");
+    await page.getByTestId("dedup-engine-panel").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(SHOT_DIR, "settings-engine-fallback-1280.png") });
+
     expect(csp).toEqual([]);
     const unexpectedConsole = errors.consoleErrors.filter(
       (msg) => !/status of 409/i.test(msg),
+    );
+    expect(unexpectedConsole).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+  });
+
+  test("review I3 fixes: content unfav-only, delete-lock timeout reload, and empty-page fallback", async ({
+    page,
+  }) => {
+    const csp = watchCsp(page);
+    const errors = watchErrors(page);
+    const state = await installContentMock(page, { reviewCount: 52 });
+    state.stale = false;
+
+    await page.goto("/#/duplicates/favorites?tier=review");
+    await expect(page.getByTestId("dedup-unfav-80000")).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setTheme(page, "dark");
+    await dismissToasts(page);
+    await page.getByTestId("dedup-unfav-80000").click();
+    const favUnfavDialog = page.getByTestId("dupfav-content-unfav-dialog");
+    await expect(favUnfavDialog).toBeVisible();
+    await expect(favUnfavDialog).toContainText("本地文件会保留，不会被删除");
+    mkdirSync(SHOT_DIR, { recursive: true });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: join(SHOT_DIR, "content-unfav-only-1280.png") });
+    const favLoadsBefore = state.favoriteLoads;
+    await favUnfavDialog.getByTestId("confirm-accept").click();
+    await expect.poll(() => state.removeFavCalls.length).toBe(1);
+    expect(state.removeFavCalls[0]).toEqual({ gids: [80000], delete_local: false });
+    await expect.poll(() => state.favoriteLoads).toBeGreaterThan(favLoadsBefore);
+
+    await page.goto("/#/duplicates/cross-gid");
+    await expect(page.getByTestId("dedup-unfav-50001")).toBeVisible();
+    await expect(page.getByTestId("dedup-unfav-50003")).toHaveCount(0);
+    const xgidLoadsBefore = state.crossGidLoads;
+    await page.getByTestId("dedup-unfav-50001").click();
+    const xgidUnfavDialog = page.getByTestId("dupxgid-content-unfav-dialog");
+    await expect(xgidUnfavDialog).toContainText("本地文件会保留，不会被删除");
+    await xgidUnfavDialog.getByTestId("confirm-accept").click();
+    await expect.poll(() => state.removeFavCalls.length).toBe(2);
+    expect(state.removeFavCalls[1]).toEqual({ gids: [50001], delete_local: false });
+    await expect.poll(() => state.crossGidLoads).toBeGreaterThan(xgidLoadsBefore);
+
+    await page.goto("/#/duplicates");
+    await expect(page.getByTestId("duplicates-group-77001")).toBeVisible();
+    state.sameGidTimeoutOnce = true;
+    const sameGidLoadsBefore = state.sameGidLoads;
+    await page.getByTestId("duplicates-keep-delete-copy-full").click();
+    await page.getByTestId("duplicates-confirm").getByTestId("confirm-accept").click();
+    await expect.poll(() => state.sameGidLoads).toBeGreaterThan(sameGidLoadsBefore);
+    await expect(page.getByText("结果还不确定，已刷新列表")).toBeVisible();
+    expect(state.resolveCalls).toHaveLength(1);
+
+    await page.goto("/#/duplicates/cross-gid?tier=review&page=2");
+    await expect(page.getByTestId("dedup-review-distinct-80102-80103")).toBeVisible();
+    await page.getByTestId("dedup-review-distinct-80102-80103").click();
+    await expect(page).not.toHaveURL(/page=2/);
+    await expect(page.getByTestId("dupxgid-item-80002")).toBeVisible();
+
+    expect(csp).toEqual([]);
+    const unexpectedConsole = errors.consoleErrors.filter(
+      (msg) => !/ERR_TIMED_OUT|Failed to fetch|status of 409/i.test(msg),
     );
     expect(unexpectedConsole).toEqual([]);
     expect(errors.pageErrors).toEqual([]);

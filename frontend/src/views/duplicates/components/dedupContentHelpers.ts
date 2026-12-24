@@ -6,6 +6,7 @@ import type {
   DedupLink,
   FavoriteDuplicateGroup,
   FavoriteDuplicateItem,
+  RemoveFavoritesResult,
 } from "@/api/duplicates";
 
 export type ContentDupItem = CrossGidItem | FavoriteDuplicateItem;
@@ -50,6 +51,54 @@ export function isLocalItem(item: ContentDupItem): boolean {
 
 export function itemPages(item: ContentDupItem): number | null {
   return item.page_count ?? item.pages ?? null;
+}
+
+export function resolveEmptyPageFallback(params: {
+  page: number;
+  pageSize: number;
+  groupCount: number;
+  totalGroups: number | null | undefined;
+}): number | null {
+  const { page, pageSize, groupCount, totalGroups } = params;
+  if (groupCount > 0) return null;
+  if (totalGroups == null || totalGroups <= 0) return null;
+  const lastPage = Math.max(1, Math.ceil(totalGroups / Math.max(1, pageSize)));
+  if (lastPage >= page) return null;
+  return lastPage;
+}
+
+export function describeContentUnfavOutcome(
+  result: RemoveFavoritesResult,
+  requestedCount: number,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): { kind: "success" | "error"; message: string } {
+  const removed = Array.isArray(result.successful_gids)
+    ? result.successful_gids.length
+    : result.cloud_ok
+      ? requestedCount
+      : 0;
+  const failed = Array.isArray(result.cloud_failed)
+    ? result.cloud_failed.length
+    : Math.max(0, requestedCount - removed);
+  if (removed <= 0) {
+    return {
+      kind: "error",
+      message: t("maintenance.duplicates.content.unfavDialog.failed"),
+    };
+  }
+  if (!result.cloud_ok || failed > 0 || removed < requestedCount) {
+    return {
+      kind: "error",
+      message: t("maintenance.duplicates.content.unfavDialog.partialFailed", {
+        ok: removed,
+        failed: Math.max(1, failed || requestedCount - removed),
+      }),
+    };
+  }
+  return {
+    kind: "success",
+    message: t("maintenance.duplicates.content.unfavDialog.doneOk", { n: removed }),
+  };
 }
 
 export function isKeeperItem(group: ContentDupGroup, item: ContentDupItem): boolean {

@@ -468,6 +468,13 @@
     "engineLabel": "当前查重方式",
     "engineTitle": "按标题查重（旧版）",
     "engineContent": "按页面内容查重（新版）",
+    "fallbackNotice": "设置里保存的是按页面内容查重，但因{reasons}，当前仍按旧版标题方式运行；待下方数据与核对就绪后，重启后端或在上方重新保存「查重方式」为新版即可恢复。",
+    "fallbackNoticeGeneric": "设置里保存的是按页面内容查重，但当前仍按旧版标题方式运行；待下方数据与核对就绪后，重启后端或在上方重新保存「查重方式」为新版即可恢复。",
+    "fallbackReasonSeparator": "、",
+    "fallbackReason": {
+      "relations_missing": "还没有算过页面重复关系",
+      "never_verified": "还没有通过过切换前核对"
+    },
     "workerLabel": "后台页面比对",
     "workerRunning": "已开启 · 正在处理",
     "workerIdle": "已开启 · 空闲待命",

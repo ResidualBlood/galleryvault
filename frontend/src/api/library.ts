@@ -1,4 +1,4 @@
-import { ep, request } from "./client";
+import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
 import {
   deleteGalleriesBulkEp,
   deleteGalleriesFilteredEp,
@@ -369,6 +369,7 @@ export function deleteGalleriesBulk(
 ): Promise<BulkDeleteResult> {
   return request<BulkDeleteResult>(deleteGalleriesBulkEp, {
     body: { ids, delete_files: deleteFiles },
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
 }
@@ -379,6 +380,7 @@ export function deleteGalleriesFiltered(
 ): Promise<BulkDeleteResult> {
   return request<BulkDeleteResult>(deleteGalleriesFilteredEp, {
     body: payload,
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
 }

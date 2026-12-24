@@ -15,7 +15,7 @@ import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
-import { formatDeleteError } from "@/api/errors";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   deleteGalleriesFiltered,
   type FilteredDeletePayload,
@@ -146,6 +146,12 @@ async function run(payload: FilteredDeletePayload): Promise<void> {
       matchCount.value = Number.isFinite(matched) ? matched : 0;
       phase.value = "typed";
       confirmValue.value = "";
+      return;
+    }
+    if (isDeleteUncertainError(cause)) {
+      open.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("removed");
       return;
     }
     error.value = formatDeleteError(cause, t);

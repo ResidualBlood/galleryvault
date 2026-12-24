@@ -27,6 +27,10 @@ export function isDeleteBusyError(cause: unknown): boolean {
   return cause instanceof ApiError && cause.status === 409 && apiErrorCode(cause) === "delete_busy";
 }
 
+export function isDeleteUncertainError(cause: unknown): boolean {
+  return cause instanceof ApiError && (cause.code === "timeout" || cause.code === "network");
+}
+
 export function formatDeleteError(
   cause: unknown,
   t: (key: string) => string,
