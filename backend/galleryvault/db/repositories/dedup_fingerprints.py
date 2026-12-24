@@ -260,6 +260,12 @@ class DedupFingerprintRepository:
         total, stale = (await self.session.execute(query)).one()
         return total, stale
 
+    async def links_ever_computed(self) -> bool:
+        found = select(GalleryFingerprint.gallery_id).where(
+            GalleryFingerprint.links_revision.is_not(None)
+        )
+        return bool(await self.session.scalar(select(found.exists())))
+
     async def skipped_summary(self) -> tuple[int, list[tuple[str, int]]]:
         """``(galleries with a skipped author, [(author, galleries)])``, largest first."""
         galleries = await self.session.scalar(

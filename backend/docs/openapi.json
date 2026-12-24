@@ -6866,6 +6866,17 @@
             "type": "string",
             "title": "Engine"
           },
+          "saved_engine": {
+            "type": "string",
+            "title": "Saved Engine"
+          },
+          "fallback_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fallback Reasons"
+          },
           "worker_enabled": {
             "type": "boolean",
             "title": "Worker Enabled"
@@ -6901,6 +6912,8 @@
         "type": "object",
         "required": [
           "engine",
+          "saved_engine",
+          "fallback_reasons",
           "worker_enabled",
           "ready",
           "blockers",

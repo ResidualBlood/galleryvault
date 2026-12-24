@@ -108,6 +108,7 @@ async def _create_referenced_tables(conn) -> None:
             "gid BIGINT NOT NULL, PRIMARY KEY (series_id, gid))"
         )
     )
+    await conn.execute(text("CREATE TABLE app_config (key TEXT PRIMARY KEY, value JSONB)"))
 
 
 async def _cloud_item_columns(conn, schema_name) -> list[str]:

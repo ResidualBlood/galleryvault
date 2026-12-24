@@ -92,7 +92,7 @@ async def scan_library_cross_gid_groups(
     """
     from ..app.dependencies import get_current_settings
 
-    if get_current_settings().dedup_engine == "content":
+    if get_current_settings().active_dedup_engine == "content":
         return []
     if session_factory is None:
         from ..app.state import app_state

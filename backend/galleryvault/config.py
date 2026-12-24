@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     # secret on first request so every worker signs sessions identically.
     auth_secret_ephemeral: bool = False
     _generated_auth_secret: str | None = PrivateAttr(default=None)
+    _dedup_fallback: tuple[str, ...] = PrivateAttr(default=())
     auth_password_hash: str | None = None
     auth_password: str | None = None
     auth_required: bool = True
@@ -264,6 +265,19 @@ class Settings(BaseSettings):
             for part in line.split(",")
             if part.strip()
         ]
+
+    @property
+    def dedup_fallback(self) -> tuple[str, ...]:
+        return self._dedup_fallback
+
+    @property
+    def active_dedup_engine(self) -> str:
+        return "title" if self._dedup_fallback else self.dedup_engine
+
+    def with_dedup_fallback(self, reasons: tuple[str, ...]) -> "Settings":
+        copy = self.model_copy()
+        copy._dedup_fallback = reasons
+        return copy
 
     def model_post_init(self, __context: object, /) -> None:
         self.library_roots = self.parse_library_roots(self.library_roots)

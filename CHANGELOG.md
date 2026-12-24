@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### 升级须知
+
+- 本版包含查重的数据库迁移，后端启动时自动执行。升级前请备份数据库。
+- 回退到上一版不能直接换旧镜像：旧代码不认识新的迁移，后端起不来。在 compose 目录按下面的步骤做；有自动更新工具（如 watchtower）的先停掉。
+  1. 停后端：`docker compose stop backend`
+  2. 仍用新镜像，导出四项人工数据（查重决定、系列移除记录、已删系列记录、手动加入的云端成员），成功后降级到上一版迁移。降级会删掉这些数据和查重指纹、关系，并去掉两项查重设置。
+
+     ```bash
+     docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data export > dedup-manual-data.json.new \
+       && mv dedup-manual-data.json.new dedup-manual-data.json \
+       && docker compose run --rm --entrypoint alembic backend downgrade 0046_task_runs
+     ```
+
+  3. 把 compose 里的镜像标签改回上一版，`docker compose pull backend frontend && docker compose up -d backend frontend`。保留 `dedup-manual-data.json`。
+- 回退后重新升级，把人工数据导回：
+  1. `docker compose stop backend`，把镜像标签改回新版，`docker compose pull backend frontend`
+  2. 先升级数据库，再导回，之后才启动：
+
+     ```bash
+     docker compose run --rm --entrypoint alembic backend upgrade head \
+       && docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import < dedup-manual-data.json
+     ```
+
+     输出里 `restored` 是各项导回的条数，`skipped` 列出没导回的行和原因：回退期间在旧版做过更晚的选择（`dismissed_later`、`removed_later`、`decided_later`），或系列已不存在（`series_gone`）。`skipped` 为空即一条不少。
+  3. `docker compose up -d backend frontend`。查重引擎回到 `title`、工作进程关闭；要用内容引擎需重新打开工作进程、核对后再切换。
+
 ## [1.14.0] - 2026-12-23
 
 ### 升级须知
