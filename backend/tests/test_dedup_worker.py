@@ -362,10 +362,13 @@ async def test_reading_the_groups_computes_nothing(library) -> None:
     assert (await link_rows(library), await fingerprint_rows(library)) == before
 
 
-async def test_half_of_the_time_is_slept(library, monkeypatch) -> None:
+async def test_only_reading_folder_originals_is_followed_by_as_long_a_sleep(
+    library, monkeypatch
+) -> None:
     await two_books(library)
+    await library.add(1003, PAGES[10:14], storage_type="folder", title="Invented Gamma Story")
     slept: list[float] = []
-    took: list[float] = []
+    took: dict[str, list[float]] = {}
     real_done = fp.gallery_done
     real_sleep = asyncio.sleep
 
@@ -373,24 +376,24 @@ async def test_half_of_the_time_is_slept(library, monkeypatch) -> None:
         slept.append(seconds)
         await real_sleep(0)
 
-    async def hook(seconds):
-        took.append(seconds)
-
     subject = make_worker(library, duty=0.5)
     monkeypatch.setattr(worker.asyncio, "sleep", sleep)
     real_after = subject._after_gallery
 
     async def after(seconds):
-        await hook(seconds)
+        took.setdefault(subject._stage, []).append(seconds)
         await real_after(seconds)
 
     monkeypatch.setattr(subject, "_after_gallery", after)
     await subject.run_round()
 
     assert real_done is fp.gallery_done
-    # One per fingerprint and one per relation computed.
-    assert len(took) == 4
-    assert [s for s in slept if s] == pytest.approx(took)
+    assert {stage: len(times) for stage, times in took.items()} == {
+        "fingerprints": 3,
+        "links": 3,
+        "folders": 1,
+    }
+    assert [s for s in slept if s] == pytest.approx(took["folders"])
 
 
 async def test_the_worker_stops_between_galleries_when_told(library) -> None:

@@ -8,6 +8,7 @@ import asyncio
 import io
 import logging
 import os
+import threading
 import time
 import uuid
 import zipfile
@@ -675,6 +676,68 @@ async def test_one_gallery_that_blows_up_does_not_stop_the_others(
         assert await library.refresh(limit=1) == 1
 
     assert set(await library.rows()) == {second}
+    assert caplog.records
+
+
+def cut_short_jpeg() -> bytes:
+    out = io.BytesIO()
+    Image.frombytes("L", (240, 352), bytes(range(256)) * 330).save(out, format="JPEG")
+    return out.getvalue()[: out.tell() * 3 // 5]
+
+
+async def test_a_long_gallery_hashed_by_several_threads_keeps_every_look_in_its_place(
+    library, monkeypatch
+) -> None:
+    labels = [f"long-{index}" for index in range(240)]
+    gallery = await library.add(530, labels, thumbs=False)
+    expected = []
+    for index, label in enumerate(labels):
+        kind = index % 8
+        if kind == 3:
+            expected.append(0)
+        elif kind == 5:
+            library.thumb_path(gallery, index).write_bytes(cut_short_jpeg())
+            expected.append(0)
+        elif kind == 6:
+            library.thumb(gallery, index, 0)
+            expected.append(1)
+        else:
+            library.thumb(gallery, index, label)
+            expected.append(seeded(label))
+    threads: set[str] = set()
+    real = fp._hash_thumbnail
+
+    def hash_finishing_out_of_order(path):
+        threads.add(threading.current_thread().name)
+        time.sleep(0.001 * (3 - int(path.stem) % 4))
+        return real(path)
+
+    monkeypatch.setattr(fp, "_hash_thumbnail", hash_finishing_out_of_order)
+
+    assert await library.refresh() == 1
+
+    assert looks_of(await library.row(gallery)) == expected
+    assert len(threads) == fp.DEDUP_LOOK_THREADS > 1
+
+
+async def test_a_look_that_runs_out_of_memory_fails_its_own_gallery_only(
+    library, monkeypatch, caplog
+) -> None:
+    first = await library.add(531, PAGES[:3])
+    second = await library.add(532, PAGES[3:6])
+    real = fp._hash_thumbnail
+
+    def hash_or_fail(path):
+        if path == library.thumb_path(first, 1):
+            raise MemoryError("too big")
+        return real(path)
+
+    monkeypatch.setattr(fp, "_hash_thumbnail", hash_or_fail)
+    with caplog.at_level(logging.ERROR, logger=fp.__name__):
+        assert await library.refresh() == 1
+
+    assert set(await library.rows()) == {second}
+    assert looks_of(await library.row(second)) == [seeded(label) for label in PAGES[3:6]]
     assert caplog.records
 
 

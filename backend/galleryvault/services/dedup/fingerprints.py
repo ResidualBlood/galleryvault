@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -18,6 +19,7 @@ import zipfile
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -65,6 +67,7 @@ _CHUNK = 1 << 20
 DEDUP_ERROR_RETRY_SECONDS = 3600
 #: ``error`` values that are tried again; ``no_pages`` only changes with a scan.
 _RETRIED_ERRORS = ("missing", "unreadable", "unscanned")
+DEDUP_LOOK_THREADS = 4
 
 _AfterGallery = Callable[[float], Awaitable[None]]
 _after_gallery: ContextVar[_AfterGallery | None] = ContextVar("dedup_after_gallery", default=None)
@@ -340,6 +343,16 @@ def _hash_thumbnail(path: Path) -> int | None:
     return look_hash(grey.tobytes())
 
 
+@functools.cache
+def _look_pool() -> ThreadPoolExecutor:
+    Image.init()
+    return ThreadPoolExecutor(max_workers=DEDUP_LOOK_THREADS, thread_name_prefix="dedup-look")
+
+
+def _hash_thumbnails(paths: list[Path]) -> list[int | None]:
+    return list(_look_pool().map(_hash_thumbnail, paths))
+
+
 def _page_size(folder: Path, page: _Page) -> int:
     """The recorded size; cold restores record 0, so ask the file."""
     if page.size:
@@ -483,8 +496,8 @@ def _read_looks(
         and previous.source_sig == source.signature
         and previous.page_count == len(source.pages)
     )
-    looks = bytearray(_LOOK_BYTES * len(source.pages))
-    count = 0
+    values: dict[int, int] = {}
+    cached: dict[int, Path] = {}
     for position, page in enumerate(source.pages):
         stored = 0 if previous is None else previous.look(position)
         known = 0 if previous is None else previous.known_key(position)
@@ -492,31 +505,32 @@ def _read_looks(
         disproven = bool(exact and known) and not same
         carried = previous is not None and (same or (same_file and bool(stored) and not disproven))
         if carried and stored and previous.algo == ALGO_VERSION:
-            value = stored
-        else:
-            thumb = available.get(page.index)
-            if thumb is None:
+            values[position] = stored
+            continue
+        thumb = available.get(page.index)
+        if thumb is None:
+            continue
+        if previous is not None and not carried:
+            checked = previous.looks_checked_ns
+            if disproven:
+                since = max(_replaced_at(source, page), checked or 0)
+            else:
+                since = checked if same_file else None
+                if since is None:
+                    since = _replaced_at(source, page)
+            if thumb[1] < since:
                 continue
-            # The first look takes whatever is cached.
-            if previous is not None and not carried:
-                checked = previous.looks_checked_ns
-                if disproven:
-                    since = max(_replaced_at(source, page), checked or 0)
-                else:
-                    since = checked if same_file else None
-                    if since is None:
-                        since = _replaced_at(source, page)
-                if thumb[1] < since:
-                    continue
-            value = _hash_thumbnail(thumb[0])
-            if value is None:
-                continue
-            value = value or _PLAIN
+        cached[position] = thumb[0]
+    hashed = _hash_thumbnails(list(cached.values()))
+    for position, value in zip(cached, hashed, strict=True):
+        if value is not None:
+            values[position] = value or _PLAIN
+    looks = bytearray(_LOOK_BYTES * len(source.pages))
+    for position, value in values.items():
         looks[position * _LOOK_BYTES : (position + 1) * _LOOK_BYTES] = value.to_bytes(
             _LOOK_BYTES, "big"
         )
-        count += 1
-    return bytes(looks), count, unlisted
+    return bytes(looks), len(values), unlisted
 
 
 def _collect(

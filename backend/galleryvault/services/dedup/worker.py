@@ -66,7 +66,6 @@ DEDUP_FOLDER_BATCH = 20
 #: Without a change in the database everything is still compared this often, for
 #: what the database does not show: new thumbnails, files that came back.
 DEDUP_WORKER_FULL_CHECK_SECONDS = 3600
-#: Share of the time spent computing; the rest is slept after each gallery.
 DEDUP_WORKER_DUTY = 0.5
 DEDUP_WORKER_NICE = 19
 DEDUP_WORKER_MEMORY_LIMIT_MB = 2048
@@ -163,6 +162,7 @@ class Worker:
             self._stage = "links"
             linked = await recompute_pending(self._factory)
         if full or linked or (ready and probe.cloud_unsettled):
+            self._stage = "links"
             await recompute_cloud(self._factory)
         if ready:
             self._stage = "folders"
@@ -280,7 +280,8 @@ class Worker:
                 await TaskRunRepository(session).heartbeat(
                     TASK_NAME, done, total, stage=self._stage, run_id=self._run_id
                 )
-        await asyncio.sleep(seconds * (1 - self._duty) / self._duty)
+        if self._stage == "folders":
+            await asyncio.sleep(seconds * (1 - self._duty) / self._duty)
 
 
 class LockLost(BaseException):
