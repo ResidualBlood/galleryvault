@@ -251,7 +251,7 @@
 以 gid 为键，不设画廊外键：版本更新、删除后重新下载都会换一行画廊，记录不能跟着丢。
 
 `series_tombstones`（`id`；`match_key`；`member_gids bigint[]`；`deleted_at`）：手动删除的自动系列，
-记删除时全部成员的 gid（本地的和只在云端的），不设外键。行数很少，重建时整表读入，不建索引。
+记删除时全部成员（本地的和只在云端的）与手动移除过的成员的 gid，不设外键。行数很少，重建时整表读入，不建索引。
 
 `series_cloud_items.source`（varchar(16)，默认 `auto`）：对现有表的唯一改动。`manual` = 手动加入的云端成员，重建不清（6.2）。
 迁移时已有的行一律记为 `manual`（4.2）。
@@ -474,7 +474,8 @@
 - 用户动过的自动系列——改过名（`name_manual`）、有手动成员、或有移除记录——重建不删它，也不清它的 `match_key`。
   它对应的聚类这一轮没有出现时，它的成员除了被别的聚类归走的以外照旧；聚类再出现时按自动成员的重叠找回它，
   名字和移除记录都还在。没被动过的自动系列，聚类不再出现就删，与现在一样。
-- 手动删除的自动系列记入 `series_tombstones`：`match_key` 加当时全部成员的 gid。重建时，一个聚类
+- 手动删除的自动系列记入 `series_tombstones`：`match_key` 加当时全部成员与从它手动移除过的成员的 gid
+  （`add_tombstone`；删系列会级联删掉移除记录，不并进来就会两个决定一起丢）。重建时，一个聚类
   （成员 gid 的集合 C，含云端成员）对上某个墓碑（成员集合 T）就不再生成：
   - C 与 T 有交集，且键相同（两边都去掉末尾的 `::<数字>` 再比：重建撞键时会加这种后缀，实测 801 个系列里有 9 个）；或者
   - C 里超过一半的成员在 T 里。
@@ -812,8 +813,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 **现有** `POST /api/series/{id}/items`：不变；加入时删掉该 gid 在这个系列上的移除记录，加入的云端成员写 `source='manual'`。
 
-**现有** `DELETE /api/series/{id}`：响应新增 `tombstoned`（bool）；删的是自动系列、且至少一个成员有 gid 时写墓碑，
-否则 `tombstoned=false`（6.2）。
+**现有** `DELETE /api/series/{id}`：响应新增 `tombstoned`（bool）；删的是自动系列、且现有成员或两张移除表里至少有一个 gid
+时写墓碑，否则 `tombstoned=false`（6.2）。
 
 **现有** `POST /api/series/rebuild`：响应新增 `kept_manual`、`skipped_tombstoned`、`blocked_by_author` 三个计数。
 

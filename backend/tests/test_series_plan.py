@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete, event, select, text
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -1271,3 +1271,80 @@ async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
         # The one still favourited stays with a series the user touched.
         expected = {(series_id, 2002, "auto")} if renamed else set()
         assert await cloud_rows(factory) == expected
+
+
+async def removed_one_by_one(factory, *gallery_ids: int) -> int:
+    await rebuild_series_groups(factory)
+    series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+    for gallery_id in gallery_ids:
+        body = SeriesItemsRequest(gallery_ids=[gallery_id])
+        await call(factory, remove_series_items, series_id, body)
+        await rebuild_series_groups(factory)
+    return series_id
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_series_emptied_by_hand_does_not_come_back() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
+        )
+        series_id = await removed_one_by_one(factory, *g.values())
+
+        answer = await call(factory, delete_series, series_id)
+        await rebuild_series_groups(factory)
+
+        assert await snapshot(factory) == {}
+        assert answer["tombstoned"] is True
+
+
+@pytest.mark.asyncio
+async def test_removed_members_of_a_deleted_series_stay_apart() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
+        )
+        series_id = await removed_one_by_one(factory, g[1], g[2])
+
+        await call(factory, delete_series, series_id)
+        await set_trashed(factory, g[3], True)
+        await rebuild_series_groups(factory)
+
+        assert await snapshot(factory) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_series_emptied_of_cloud_members_does_not_come_back() -> None:
+    async with throwaway_database() as (_, factory):
+        await favourite(factory, 2001, 2002)
+        await rebuild_series_groups(factory)
+        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        body = SeriesCloudItemsRequest(gids=[2001, 2002])
+        await call(factory, remove_series_cloud_items, series_id, body)
+
+        answer = await call(factory, delete_series, series_id)
+        await rebuild_series_groups(factory)
+
+        assert await snapshot(factory) == {}
+        assert answer["tombstoned"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_hand_added_member_locked_elsewhere_keeps_its_series() -> None:
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory, {1: "[Alpha] Quiet Harbor 1", 2: "Hand Added Extra"}
+        )
+        by_hand = {g[1]: "auto", g[2]: "manual"}
+        series_id = await add_series(factory, "Shelf", "s::alpha::quietharbor", by_hand)
+
+        async with factory() as other, other.begin():
+            await other.execute(
+                update(Gallery).where(Gallery.id == g[2]).values(path_hash="moved")
+            )
+            await asyncio.wait_for(rebuild_series_groups(factory), 30)
+        await rebuild_series_groups(factory)
+
+        state = await snapshot(factory)
+        assert state["Shelf"][0] == series_id
+        assert state["Shelf"][2] == by_hand
