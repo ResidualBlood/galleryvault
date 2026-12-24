@@ -27,14 +27,14 @@ _HISTORY = 200
 async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> list[str]:
     """What still forbids ``dedup_engine=content``; empty when it may be switched."""
     counts = await gallery_counts(session)
+    other_rules = await DedupLinkRepository(session).common_looks_state() is None
     _, links_stale = await DedupFingerprintRepository(session).links_progress()
     verify = await verify_blocker(session)
     found = {
         "worker_disabled": not worker_enabled,
         "fingerprints_missing": counts.fingerprints < counts.galleries,
         "fingerprints_stale": counts.fingerprints_stale > 0,
-        "links_stale": links_stale > 0
-        or await DedupLinkRepository(session).common_looks_state() is None,
+        "links_stale": other_rules or links_stale > 0,
         "errors_high": errors_high(counts),
         "look_coverage_low": counts.look_dense_complete
         < counts.look_dense * DEDUP_SWITCH_MIN_LOOK_COVERAGE,

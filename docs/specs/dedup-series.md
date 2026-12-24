@@ -570,7 +570,7 @@
 | `worker_disabled` | `dedup_worker_enabled=true` |
 | `fingerprints_missing` | 每个有效本地画廊都有指纹行 |
 | `fingerprints_stale` | 每行的 `algo`、`source_sig` 都是当前值 |
-| `links_stale` | 没有 `links_revision IS DISTINCT FROM revision` 的行，且 `app_config['dedup_common_looks']` 的 `rules` 等于包的 `RELATION_RULES`（关系不是按旧规则或没数过样板页时算的）；发起核对也要求这一条 |
+| `links_stale` | 没有 `links_revision IS DISTINCT FROM revision` 的行，且 `app_config['dedup_common_looks']` 的 `rules` 等于包的 `RELATION_RULES`（关系不是按旧规则或没数过样板页时算的；先读 `rules` 再数过期行，工作进程在两次读之间提交全量过期时不会漏报）；发起核对也要求这一条 |
 | `errors_high` | `error` 是 `missing` 或 `unreadable` 的画廊不超过有效本地画廊的 `DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01` |
 | `look_coverage_low` | 页数不超过 `DENSE_MAX_PAGES` 且没有 `error` 的画廊里，外观齐全的占比不低于 `DEDUP_SWITCH_MIN_LOOK_COVERAGE = 0.95` |
 | `import_pending` | 没有缺 `distinct` 对的 `dismissed` 旧组（7.3；现场查，不靠标志） |

@@ -76,8 +76,9 @@ async def start_verify(
                 return "task_running"
             if not worker_enabled:
                 return "worker_disabled"
+            other_rules = await DedupLinkRepository(session).common_looks_state() is None
             _, stale = await DedupFingerprintRepository(session).links_progress()
-            if stale or await DedupLinkRepository(session).common_looks_state() is None:
+            if other_rules or stale:
                 return "links_stale"
             run_id = await runs.start(TASK_NAME)
         spawn(run_verify(session_factory, run_id=run_id))
