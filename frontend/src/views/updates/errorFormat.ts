@@ -40,6 +40,14 @@ export function formatUpdateError(rawMessage: string, t: Translator): LocalizedU
       raw,
     };
   }
+  if (/^stale:/i.test(raw)) {
+    return {
+      tone: "info",
+      summary: t("maintenance.updates.errors.staleSummary"),
+      guidance: t("maintenance.updates.errors.staleGuidance"),
+      raw,
+    };
+  }
   if (/ehparseerror|parse\s+error|failed\s+to\s+parse/i.test(raw)) {
     return {
       tone: "error",

@@ -120,4 +120,4 @@ Every extracted page is checked. Empty, non-image, truncated or undecodable page
 
 ### Completion & Ingestion
 
-When an archive zip completes downloading, it executes the standard finalization pipeline: writes `.ehviewer` and `.galleryvault.json` metadata, sends notifications, ingests immediately into the database, and deletes superseded version files if the task was started from the Updates page or the two galleries have an official replacement link.
+When an archive zip completes downloading, it executes the standard finalization pipeline: writes `.ehviewer` and `.galleryvault.json` metadata, sends notifications, ingests immediately into the database, and deletes superseded version files if you clicked update on that row in the Updates page or the official API names the old gallery as the parent of the new one.

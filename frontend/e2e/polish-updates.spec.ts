@@ -453,3 +453,45 @@ test("@polish-updates four-variant screenshots for updates and ignored", async (
 
   expect(csp).toEqual([]);
 });
+
+test("retrying a failed row reports what really started @polish-updates", async ({ page }) => {
+  await installMaintenanceMock(page);
+  await page.route(
+    (url) => url.pathname === updatesEp.path,
+    (route) =>
+      route.fulfill({
+        json: {
+          total: 1,
+          page: 1,
+          page_size: 24,
+          state: "active",
+          items: [
+            {
+              id: 7,
+              gallery_id: 7,
+              old_gid: 100,
+              new_gid: 200,
+              title: "Retry row",
+              favcat: 0,
+              status: "failed",
+              error_message: "stale: local gallery changed, old copy kept",
+              match_source: "title",
+              ambiguous: true,
+              ambiguous_count: 2,
+            },
+          ],
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === updatesUpdateEp.path,
+    (route) => route.fulfill({ json: { started: 0, skipped: 1, skipped_ambiguous: 1 } }),
+  );
+  await page.goto(harnessUrl());
+
+  await expect(page.getByTestId("updates-row-error")).toContainText("本地画廊已变化");
+  await expect(page.getByTestId("updates-force-update")).toBeVisible();
+  await page.getByTestId("updates-retry").click();
+
+  await expect(page.getByText("已开始更新 0 项 · 跳过 1 项")).toBeVisible();
+});

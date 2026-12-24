@@ -59,7 +59,7 @@ GalleryVault **不采用 RFC 9457（`application/problem+json`）**，而是用�
 | `series` / `series_items` / `series_exclusions` | `Series` / `SeriesItem` / `SeriesExclusion` | 系列聚合 |
 | `series_cloud_items` / `series_cloud_exclusions` | `SeriesCloudItem` / `SeriesCloudExclusion` | 系列云端补全条目 |
 
-迁移由 Alembic 管理（`backend/alembic/versions/`，共 46 个脚本，最大编号 `0046_task_runs`），启动时自动迁移。
+迁移由 Alembic 管理（`backend/alembic/versions/`，共 47 个脚本，最大编号 `0047_update_confirmed_at`），启动时自动迁移。
 
 ## Pydantic 请求/响应模型
 

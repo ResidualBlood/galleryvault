@@ -84,7 +84,7 @@ backend/
       cold/ download/ eh/ favorites/ library/ maintain/ reading/ tgbot/
       (e.g. downloader.py, download/, favorites/, eh_client.py, ingest.py,
        library/, tag_sync.py, tag_translation.py, telegram.py, thumbnails.py)
-  alembic/             # database migrations (0001..0046)
+  alembic/             # database migrations (0001..0047)
   tests/               # pytest suite
   docs/                # this guide, API.md, openapi.json
   Dockerfile
@@ -168,7 +168,7 @@ alembic upgrade head
 
 Migrations are applied automatically on container boot (`CMD` runs
 `alembic upgrade head` before uvicorn), so `docker compose pull && up -d` is a
-complete upgrade. The tree currently ends at `0046_task_runs`. Notable
+complete upgrade. The tree currently ends at `0047_update_confirmed_at`. Notable
 migrations: `0009` added `category_refreshed_at` (one-time category backfill),
 `0010` merged `other` into `misc`, `0011` added `download_tasks.max_pages` for
 partial/sample downloads, `0012` added `favorite_items.file_size`, `0015` added
@@ -178,7 +178,8 @@ pg_trgm title indexes, `0018` added `favorite_items.thumb`, `0021` added the
 added series tables, `0036` added the `idx_download_tasks_status_id` composite
 index, `0039` added audit constraints, `0042` added online reading progress,
 `0043` added download ingest state, `0044` added the gallery storage tier,
-`0045` added `duplicate_groups`, and `0046` added `task_runs`.
+`0045` added `duplicate_groups`, `0046` added `task_runs`, and `0047` added
+`gallery_updates.confirmed_at`.
 
 ## Background job queues
 

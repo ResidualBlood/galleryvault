@@ -111,6 +111,8 @@
       "ambiguousGuidance": "请核对新旧 GID 与标题后点击「仍要更新此条」或忽略。",
       "unconfirmedSummary": "仅标题匹配，旧画廊已保留",
       "unconfirmedGuidance": "标题相同不一定是同一作品。请核对新旧 GID 与标题，确认后勾选此条点「更新选中」（新版已入库时会立即删除旧本），或忽略。",
+      "staleSummary": "本地画廊已变化，旧画廊已保留",
+      "staleGuidance": "检测之后本地画廊的内容或位置变了，这条记录不再可靠。请忽略或删除它，再重新检测。",
       "parseSummary": "站点页面解析失败",
       "parseGuidance": "请检查 E-Hentai Cookie 状态或稍后重试。",
       "finalizeSummary": "新版入库收尾失败（将自动重试）",

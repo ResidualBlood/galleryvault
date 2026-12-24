@@ -32,6 +32,10 @@ _WAIT_PREFIX = "waiting for ingest"
 
 UNCONFIRMED_MESSAGE = "unconfirmed: title match only, old copy kept"
 
+STALE_MESSAGE = "stale: local gallery changed, old copy kept"
+
+WITHDRAWN_REASON = "update withdrawn"
+
 #: Storage types whose copies live in the (possibly offline) cold archive.
 _COLD_STORAGE_TYPES = {"cold", "cold_archive"}
 
@@ -118,80 +122,85 @@ def _page_count_pending_reason(new_gallery: Gallery | None) -> str | None:
     return None
 
 
-async def _replacement_allowed(
+def _shares_storage(old_gallery: Gallery, new_gallery: Gallery) -> bool:
+    if old_gallery.id == new_gallery.id:
+        return True
+    old_path = getattr(old_gallery, "storage_path", None)
+    new_path = getattr(new_gallery, "storage_path", None)
+    if not old_path or not new_path:
+        return False
+    return Path(new_path).resolve().is_relative_to(Path(old_path).resolve())
+
+
+async def _refusal(
     repo: GalleryUpdatesRepository,
-    old_gid: int | None,
-    new_gid: int | None,
-    update_row: GalleryUpdate | None,
-) -> bool:
-    if new_gid is None:
-        return False
-    if old_gid is not None:
-        pair = (int(old_gid), int(new_gid))
-        if pair in await repo.replacement_chain_pairs([pair]):
-            return True
-    if update_row is None or int(update_row.new_gid) != int(new_gid):
-        return False
-    return bool(await repo.user_confirmed_ids([int(update_row.id)]))
+    update_row: GalleryUpdate,
+    old_gallery: Gallery,
+    new_gallery: Gallery | None,
+) -> str | None:
+    if old_gallery.gid != update_row.old_gid or (
+        new_gallery is not None and _shares_storage(old_gallery, new_gallery)
+    ):
+        return STALE_MESSAGE
+    if update_row.confirmed_at is not None:
+        return None
+    pair = (int(update_row.old_gid), int(update_row.new_gid))
+    if pair in await repo.replacement_chain_pairs([pair]):
+        return None
+    return UNCONFIRMED_MESSAGE
 
 
-async def finalize_gallery_update(row: Any, *, confirmed_by_user: bool = False) -> str | None:
+async def finalize_gallery_update(row: Any) -> str | None:
     session_cm = app_state.session_factory
     if session_cm is None:
-        return None
-    gallery_id = getattr(row, "gallery_id", None)
-    if gallery_id is None:
-        return None
+        return WITHDRAWN_REASON
 
-    update_id = getattr(row, "id", None)
-    repo_cls = GalleryUpdatesRepository
+    update_id = row.id
+    gallery_id: int | None = None
     old_storage_path: str | None = None
     old_gid: int | None = None
 
     try:
         async with session_cm() as session, session.begin():
             uow = UnitOfWork(session)
-            old_gallery = await uow.session.get(Gallery, gallery_id)
+            update_row = await uow.updates.get_for_update(update_id)
+            if update_row is None or update_row.status == "ignored":
+                return WITHDRAWN_REASON
+            gallery_id = update_row.gallery_id
+            old_gallery = await uow.session.get(Gallery, gallery_id, with_for_update=True)
             if old_gallery is None:
-                return None
+                return WITHDRAWN_REASON
 
             old_storage_path = old_gallery.storage_path
             old_gid = old_gallery.gid
-
-            update_row: GalleryUpdate | None = None
-            if update_id is not None:
-                update_row = await uow.updates.get(update_id)
-            if update_row is None and old_gallery.id is not None:
-                update_row = await uow.session.scalar(
-                    select(GalleryUpdate).where(GalleryUpdate.gallery_id == old_gallery.id)
+            new_gid = update_row.new_gid
+            new_gallery: Gallery | None = await uow.session.scalar(
+                select(Gallery)
+                .where(
+                    Gallery.gid == int(new_gid),
+                    Gallery.expunged.is_(False),
+                    Gallery.trashed.is_(False),
                 )
+                .with_for_update()
+            )
 
-            new_gid = getattr(row, "new_gid", None)
-            if new_gid is None and update_row is not None:
-                new_gid = update_row.new_gid
-
-            new_gallery: Gallery | None = None
-            if new_gid is not None:
-                new_gallery = await uow.session.scalar(
-                    select(Gallery).where(
-                        Gallery.gid == int(new_gid),
-                        Gallery.expunged.is_(False),
-                        Gallery.trashed.is_(False),
-                    )
-                )
-
-            if not confirmed_by_user and not await _replacement_allowed(
-                uow.updates, old_gid, new_gid, update_row
-            ):
-                if update_row is not None:
-                    update_row.status = "pending"
-                    update_row.error_message = UNCONFIRMED_MESSAGE
-                    update_row.updated_at = datetime.now(UTC)
+            refusal = await _refusal(uow.updates, update_row, old_gallery, new_gallery)
+            if refusal is not None:
+                update_row.status = "pending"
+                update_row.error_message = refusal
+                update_row.updated_at = datetime.now(UTC)
+                if refusal == STALE_MESSAGE:
+                    update_row.confirmed_at = None
                 logger.info(
                     "gallery update left for the user",
-                    extra=log_extra(update_id=update_id, gallery_id=gallery_id, new_gid=new_gid),
+                    extra=log_extra(
+                        update_id=update_id,
+                        gallery_id=gallery_id,
+                        new_gid=new_gid,
+                        reason=refusal,
+                    ),
                 )
-                return UNCONFIRMED_MESSAGE
+                return refusal
 
             pending_reason = _ingest_pending_reason(new_gid, new_gallery)
             if pending_reason is None:
@@ -199,10 +208,9 @@ async def finalize_gallery_update(row: Any, *, confirmed_by_user: bool = False) 
             if pending_reason is not None:
                 # The replacement is not stored yet: keep the old gallery (and
                 # its files) until a later finalize pass sees a complete copy.
-                if update_row is not None:
-                    update_row.status = "downloading"
-                    update_row.error_message = pending_reason
-                    update_row.updated_at = datetime.now(UTC)
+                update_row.status = "downloading"
+                update_row.error_message = pending_reason
+                update_row.updated_at = datetime.now(UTC)
                 logger.info(
                     "gallery update finalize postponed",
                     extra=log_extra(
@@ -235,10 +243,9 @@ async def finalize_gallery_update(row: Any, *, confirmed_by_user: bool = False) 
                 new_gallery.updated_at = datetime.now(UTC)
 
             # 标记状态完结并在级联下删除旧版本画廊
-            if update_row is not None:
-                update_row.status = "completed"
-                update_row.error_message = None
-                update_row.updated_at = datetime.now(UTC)
+            update_row.status = "completed"
+            update_row.error_message = None
+            update_row.updated_at = datetime.now(UTC)
 
             await uow.session.delete(old_gallery)
             if old_gid is not None:
@@ -254,8 +261,10 @@ async def finalize_gallery_update(row: Any, *, confirmed_by_user: bool = False) 
         if update_id is not None:
             try:
                 async with session_cm() as retry_session, retry_session.begin():
-                    update_row = await repo_cls(retry_session).get(update_id)
-                    if update_row is not None:
+                    update_row = await GalleryUpdatesRepository(retry_session).get_for_update(
+                        update_id
+                    )
+                    if update_row is not None and update_row.status != "ignored":
                         update_row.status = "downloading"
                         update_row.error_message = f"Finalize error, will retry: {exc}"
                         update_row.updated_at = datetime.now(UTC)
@@ -314,12 +323,11 @@ async def finalize_updates_for_new_gid(new_gid: int) -> int:
             chained = await repo.replacement_chain_pairs(
                 [(old_gid, int(new_gid)) for old_gid in old_gids.values()]
             )
-            confirmed = await repo.user_confirmed_ids([int(r.id) for r in rows])
             total = len(rows)
             blocked = [
                 int(r.id)
                 for r in rows
-                if int(r.id) not in confirmed
+                if r.confirmed_at is None
                 and (old_gids.get(int(r.gallery_id)), int(new_gid)) not in chained
             ]
             if blocked:
@@ -338,8 +346,8 @@ async def finalize_updates_for_new_gid(new_gid: int) -> int:
     done = 0
     for ref in refs:
         try:
-            await finalize_gallery_update(ref)
-            done += 1
+            if await finalize_gallery_update(ref) is None:
+                done += 1
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "finalize_updates_for_new_gid failed for row, leaving actionable for retry",
@@ -372,7 +380,7 @@ async def gallery_updates_finalize_loop() -> None:
                     continue
                 if task.status == "success":
                     pending_reason = await finalize_gallery_update(row)
-                    if pending_reason in (None, UNCONFIRMED_MESSAGE):
+                    if not (pending_reason or "").startswith(_WAIT_PREFIX):
                         _finalize_wait_counts.pop(row.id, None)
                         continue
                     waits = _finalize_wait_counts.get(row.id, 0) + 1

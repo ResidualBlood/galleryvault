@@ -44,7 +44,7 @@ from .eh.session import (  # noqa: F401
 from .eh_parsers import (  # noqa: F401 - re-exported for backwards compatibility
     _FAVORITES_AUTH_FAILURE_MARKERS,
     _FAVORITES_PAGE_FAVCAT_RE,
-    _NEWER_HINT,
+    _NEWER_BLOCK,
     _NEXT_CURSOR_RE,
     _TOPLIST_CURSOR_RE,
     _UCONFIG_LOGIN_FAILURE_MARKERS,

@@ -228,6 +228,7 @@ async def enrich_html_newer(
                 gid=int(gid),
                 token=str(token),
                 expunged=True,
+                newer_gid=None,
                 is_replaced=False,
                 updated_at=now,
             )
@@ -235,6 +236,7 @@ async def enrich_html_newer(
                 index_elements=["gid"],
                 set_={
                     "expunged": True,
+                    "newer_gid": None,
                     "is_replaced": False,
                 },
             )

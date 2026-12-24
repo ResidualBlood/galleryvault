@@ -17,7 +17,7 @@ __all__ = [
     '_AVERAGE_RATING_RE',
     '_COVER_RE',
     '_LENGTH_RE',
-    '_NEWER_HINT',
+    '_NEWER_BLOCK',
     '_PARENT_RE',
     '_POSTED_RE',
     '_PREVIEW_ANCHOR_RE',
@@ -180,29 +180,16 @@ def _text(value: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", value))).strip()
 
 
-_NEWER_HINT = re.compile(
-    r"replaced with a newer version|newer version of (?:this |the )?gallery|"
-    r"a newer version is available|listing is no longer available|"
-    r"新しいバージョン",
-    re.IGNORECASE,
+_NEWER_BLOCK = re.compile(
+    r"<div\b[^>]*\bid=[\"']gnd[\"'][^>]*>(.*?)</div>", re.IGNORECASE | re.DOTALL
 )
 
 
 def parse_newer_gallery(body: str, current_gid: int) -> tuple[int, str] | None:
-    """Return ``(gid, token)`` of a replacement gallery advertised on the page.
-
-    ExHentai shows a banner plus a ``/g/<gid>/<token>/`` link when a listing has
-    been replaced. Parent (older) links are ignored by requiring the hint text
-    and skipping ``current_gid``. Only the hint block and the nearest gallery
-    URL after the hint are considered.
-    """
-    if not body:
+    block = _NEWER_BLOCK.search(body or "")
+    if not block:
         return None
-    hint = _NEWER_HINT.search(body)
-    if not hint:
-        return None
-    rest = body[hint.start() :]
-    for match in GALLERY_RE.finditer(rest):
+    for match in GALLERY_RE.finditer(block[1]):
         gid = int(match["gid"])
         if gid != int(current_gid):
             return gid, match["token"]

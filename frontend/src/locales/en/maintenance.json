@@ -111,6 +111,8 @@
       "ambiguousGuidance": "Verify the old/new GID and title, then click \"Update this row anyway\" or ignore.",
       "unconfirmedSummary": "Title match only; the old copy was kept",
       "unconfirmedGuidance": "The same title may be a different work. Check the old/new GID and title, then select this row and click \"Update selected\" (if the new version is already stored, the old copy is removed at once) or ignore it.",
+      "staleSummary": "The local gallery changed; the old copy was kept",
+      "staleGuidance": "The local gallery was modified or moved after detection, so this row is no longer reliable. Ignore or delete it, then scan again.",
       "parseSummary": "Site page parse failed",
       "parseGuidance": "Check your E-Hentai cookie status and try again.",
       "finalizeSummary": "Finalize step failed (will retry automatically)",

@@ -5,12 +5,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from galleryvault.app.state import app_state
 from galleryvault.config import get_settings
 from galleryvault.db.models import (
+    Base,
     DownloadTask,
     FavoriteItem,
     Gallery,
@@ -18,48 +20,53 @@ from galleryvault.db.models import (
     GalleryUpdate,
 )
 from galleryvault.db.repositories.base import path_hash
+from galleryvault.db.repositories.downloads import DownloadRepository
 from galleryvault.db.repositories.updates import GalleryUpdatesRepository
+from galleryvault.scanners.base import GalleryMeta, PageInfo
 from galleryvault.services import deletion
 from galleryvault.services.download import ingest_pump
+from galleryvault.services.eh_client import GalleryGoneError
+from galleryvault.services.eh_metadata import enrich_html_newer
 from galleryvault.services.favorites_worker import FavoriteDownloadQueue
-from galleryvault.services.maintain import updates_finalize
+from galleryvault.services.ingest import GalleryIngestService
+from galleryvault.services.maintain import updates_detect, updates_finalize
 from galleryvault.services.updates_worker import (
     detect_gallery_updates,
+    finalize_updates_for_new_gid,
     run_gallery_updates,
 )
+
+NEW_GID = 1000
+OTHER_GID = 3000
+TITLE = "guard title"
+
+
+def _old_gid(n: int) -> int:
+    return NEW_GID + 1 + n
 
 
 @dataclass
 class _Lib:
     factory: async_sessionmaker
     root: Path
-    title: str
-    base_gid: int
 
-    def old_gid(self, n: int = 0) -> int:
-        return self.base_gid + 1 + n
-
-    @property
-    def new_gid(self) -> int:
-        return self.base_gid
-
-    def make_dir(self, gid: int) -> Path:
-        path = self.root / f"{gid}-copy"
+    def make_dir(self, name: str) -> Path:
+        path = self.root / name
         path.mkdir()
         (path / "0001.jpg").write_bytes(b"page")
         return path
 
-    async def add_gallery(self, gid: int) -> Path:
-        path = self.make_dir(gid)
+    async def add_gallery(self, gid: int, path: Path | None = None) -> Path:
+        path = path or self.make_dir(f"{gid}-copy")
         async with self.factory() as session, session.begin():
             session.add(
                 Gallery(
                     gid=gid,
                     token="tok",
-                    title=self.title,
+                    title=TITLE,
                     storage_path=str(path),
                     storage_type="folder",
-                    path_hash=path_hash(path),
+                    path_hash=path_hash(path) if gid != NEW_GID else path_hash(path / str(gid)),
                     storage_signature="sig",
                     page_count=1,
                 )
@@ -67,42 +74,50 @@ class _Lib:
         return path
 
     async def add_old(self, n: int = 0) -> Path:
-        return await self.add_gallery(self.old_gid(n))
+        return await self.add_gallery(_old_gid(n))
 
     async def favorite_new(self) -> None:
         async with self.factory() as session, session.begin():
             session.add(
-                FavoriteItem(
-                    favcat=0, gid=self.new_gid, token="tok", title=self.title, url="https://x/g"
-                )
+                FavoriteItem(favcat=0, gid=NEW_GID, token="tok", title=TITLE, url="https://x/g")
             )
 
-    async def official_link(self, n: int = 0) -> None:
+    async def link(self, *, parent_of_new: int | None = None, newer_of_old: int | None = None):
         async with self.factory() as session, session.begin():
-            session.add(
-                GalleryMetadata(
-                    gid=self.new_gid,
-                    token="tok",
-                    title=self.title,
-                    parent_gid=self.old_gid(n),
+            if parent_of_new is not None:
+                session.add(
+                    GalleryMetadata(gid=NEW_GID, token="tok", title=TITLE, parent_gid=parent_of_new)
                 )
-            )
+            if newer_of_old is not None:
+                session.add(
+                    GalleryMetadata(gid=newer_of_old, token="tok", title=TITLE, newer_gid=NEW_GID)
+                )
+
+    async def detected(self, *olds: int) -> list[Path]:
+        paths = [await self.add_old(n) for n in olds or (0,)]
+        await self.favorite_new()
+        await detect_gallery_updates()
+        return paths
 
     async def favorites_monitor_download(self) -> None:
-        item = SimpleNamespace(gid=self.new_gid, token="tok", title=self.title)
+        item = SimpleNamespace(gid=NEW_GID, token="tok", title=TITLE)
         async with self.factory() as session, session.begin():
             assert await FavoriteDownloadQueue(session).enqueue(item) is True
 
+    async def manual_download(self) -> None:
+        async with self.factory() as session, session.begin():
+            assert await DownloadRepository(session).create(NEW_GID, "tok", TITLE, "favorite")
+
     async def ingest_new(self) -> Path:
-        path = self.make_dir(self.new_gid)
+        path = self.make_dir(f"{NEW_GID}-download")
         payload = {
             "path": str(path),
             "quality": "resample",
             "new_files": [],
             "tags": [],
             "file_size": 4,
-            "title": self.title,
-            "gid": self.new_gid,
+            "title": TITLE,
+            "gid": NEW_GID,
             "token": "tok",
             "title_jpn": None,
             "category": "manga",
@@ -115,61 +130,97 @@ class _Lib:
         )
         return path
 
+    async def rescan(self, path: Path, gid: int) -> None:
+        meta = GalleryMeta(
+            title="another work",
+            path=path,
+            storage_type="folder",
+            pages=[PageInfo(0, "0001.jpg", "jpg", 4, 1)],
+            gid=gid,
+            token="tok",
+            storage_signature=f"sig-{gid}",
+        )
+        async with self.factory() as session, session.begin():
+            await GalleryIngestService(session).ingest([meta])
+
     async def set_task_status(self, status: str) -> None:
         async with self.factory() as session, session.begin():
             await session.execute(
-                update(DownloadTask)
-                .where(DownloadTask.gid == self.new_gid)
-                .values(status=status)
+                update(DownloadTask).where(DownloadTask.gid == NEW_GID).values(status=status)
+            )
+
+    async def set_row(self, n: int = 0, **values) -> None:
+        async with self.factory() as session, session.begin():
+            await session.execute(
+                update(GalleryUpdate).where(GalleryUpdate.old_gid == _old_gid(n)).values(**values)
             )
 
     async def row(self, n: int = 0) -> GalleryUpdate | None:
         async with self.factory() as session:
             return await session.scalar(
-                select(GalleryUpdate).where(GalleryUpdate.old_gid == self.old_gid(n))
+                select(GalleryUpdate).where(GalleryUpdate.old_gid == _old_gid(n))
             )
+
+    async def click(self, *olds: int, **options) -> dict[str, int]:
+        ids = [(await self.row(n)).id for n in olds or (0,)]
+        return await run_gallery_updates(ids, **options)
+
+    async def ignore(self, n: int = 0) -> None:
+        update_id = (await self.row(n)).id
+        async with self.factory() as session, session.begin():
+            assert await GalleryUpdatesRepository(session).mark_ignored([update_id]) == 1
 
     async def has_gallery(self, gid: int) -> bool:
         async with self.factory() as session:
             return await session.scalar(select(Gallery.id).where(Gallery.gid == gid)) is not None
 
-    async def assert_kept(self, path: Path, n: int = 0, reason: str = "unconfirmed") -> None:
-        assert await self.has_gallery(self.old_gid(n)), "old gallery row was deleted"
+    async def assert_kept(
+        self, path: Path, n: int = 0, *, status: str = "pending", reason: str = "unconfirmed"
+    ) -> None:
+        assert await self.has_gallery(_old_gid(n)), "old gallery row was deleted"
         assert (path / "0001.jpg").is_file(), "old files were deleted"
         row = await self.row(n)
-        assert row is not None and row.status == "pending"
+        assert row is not None and row.status == status, row and row.status
         assert (row.error_message or "").startswith(reason), row.error_message
 
     async def assert_replaced(self, path: Path, n: int = 0) -> None:
-        assert not await self.has_gallery(self.old_gid(n))
+        assert not await self.has_gallery(_old_gid(n))
         assert not path.exists()
         assert await self.row(n) is None
 
 
 @pytest.fixture
 async def lib(tmp_path: Path, monkeypatch):
+    server = make_url(get_settings().database_url)
+    admin = create_async_engine(server, isolation_level="AUTOCOMMIT")
     try:
-        engine = create_async_engine(get_settings().database_url)
-        async with engine.connect() as conn:
+        async with admin.connect() as conn:
             await conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001
+        await admin.dispose()
         pytest.skip(f"Database connection unavailable: {exc}")
 
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    base_gid = 6_000_000 + uuid.uuid4().int % 900_000 * 10
-    library = _Lib(factory, tmp_path, f"guard {uuid.uuid4().hex}", base_gid)
-
-    monkeypatch.setattr(app_state, "session_factory", factory)
-    monkeypatch.setattr(app_state, "settings", SimpleNamespace(auto_archive_downloads=False))
-    monkeypatch.setattr(deletion, "_scan_roots_default", lambda: [str(tmp_path)])
+    database = f"gv_update_guard_{uuid.uuid4().hex[:12]}"
+    async with admin.connect() as conn:
+        await conn.execute(text(f"CREATE DATABASE {database}"))
+    engine = create_async_engine(server.set(database=database))
     try:
-        yield library
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(app_state, "session_factory", factory)
+        monkeypatch.setattr(app_state, "worker_engine", None)
+        monkeypatch.setattr(app_state, "worker_session_factory", None)
+        monkeypatch.setattr(app_state.task_manager, "session_factory", factory)
+        monkeypatch.setattr(app_state, "settings", SimpleNamespace(auto_archive_downloads=False))
+        monkeypatch.setattr(deletion, "_scan_roots_default", lambda: [str(tmp_path)])
+        yield _Lib(factory, tmp_path)
     finally:
-        gids = list(range(base_gid, base_gid + 10))
-        async with factory() as session, session.begin():
-            for model in (Gallery, FavoriteItem, GalleryMetadata, DownloadTask):
-                await session.execute(delete(model).where(model.gid.in_(gids)))
         await engine.dispose()
+        async with admin.connect() as conn:
+            await conn.execute(text(f"DROP DATABASE {database} WITH (FORCE)"))
+        await admin.dispose()
 
 
 async def _run_finalize_loop_once(monkeypatch) -> None:
@@ -187,11 +238,19 @@ async def _run_finalize_loop_once(monkeypatch) -> None:
     monkeypatch.setattr(updates_finalize, "asyncio", asyncio)
 
 
+def _ignore_right_before_finalize(monkeypatch, lib: _Lib, module) -> None:
+    finalize = updates_finalize.finalize_gallery_update
+
+    async def _finalize(row, **kwargs):
+        await lib.ignore()
+        return await finalize(row, **kwargs)
+
+    monkeypatch.setattr(module, "finalize_gallery_update", _finalize)
+
+
 @pytest.mark.parametrize("auto", [True, False], ids=["favorites-auto", "manual"])
 async def test_title_match_download_keeps_old_copy(lib: _Lib, auto: bool):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
+    (old,) = await lib.detected()
     if auto:
         await lib.favorites_monitor_download()
 
@@ -201,11 +260,9 @@ async def test_title_match_download_keeps_old_copy(lib: _Lib, auto: bool):
 
 
 async def test_title_match_auto_download_keeps_old_copy_in_finalize_loop(lib: _Lib, monkeypatch):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
+    (old,) = await lib.detected()
     await lib.favorites_monitor_download()
-    await lib.add_gallery(lib.new_gid)
+    await lib.add_gallery(NEW_GID)
     await lib.set_task_status("success")
 
     await _run_finalize_loop_once(monkeypatch)
@@ -213,11 +270,9 @@ async def test_title_match_auto_download_keeps_old_copy_in_finalize_loop(lib: _L
     await lib.assert_kept(old)
 
 
-async def test_official_link_still_replaces(lib: _Lib):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    await lib.official_link()
+async def test_official_parent_link_still_replaces(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.link(parent_of_new=_old_gid(0))
     await lib.favorites_monitor_download()
 
     new = await lib.ingest_new()
@@ -226,13 +281,46 @@ async def test_official_link_still_replaces(lib: _Lib):
     assert new.is_dir()
 
 
+async def test_official_link_replaces_at_once_when_new_copy_is_local(lib: _Lib):
+    old = await lib.add_old()
+    await lib.add_gallery(NEW_GID)
+    await lib.favorite_new()
+    await lib.link(parent_of_new=_old_gid(0))
+
+    await detect_gallery_updates()
+
+    await lib.assert_replaced(old)
+
+
+async def test_page_parsed_newer_gid_alone_does_not_replace(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.link(newer_of_old=_old_gid(0))
+
+    await lib.ingest_new()
+
+    await lib.assert_kept(old)
+
+
+async def test_gone_gallery_forgets_page_parsed_newer_gid(lib: _Lib):
+    await lib.link(newer_of_old=_old_gid(0))
+
+    class _Gone:
+        async def fetch_gallery_metadata(self, gid, token):
+            raise GalleryGoneError("gone")
+
+    async with lib.factory() as session:
+        await enrich_html_newer(session, _old_gid(0), "tok", client=_Gone())
+    async with lib.factory() as session:
+        metadata = await session.get(GalleryMetadata, _old_gid(0))
+
+    assert metadata.expunged is True
+    assert metadata.newer_gid is None
+
+
 @pytest.mark.parametrize("archive", [False, True], ids=["download", "archive"])
 async def test_user_update_replaces_after_ingest(lib: _Lib, archive: bool):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    result = await run_gallery_updates([(await lib.row()).id], archive=archive)
-    assert result["started"] == 1
+    (old,) = await lib.detected()
+    assert (await lib.click(archive=archive))["started"] == 1
 
     await lib.ingest_new()
 
@@ -240,11 +328,9 @@ async def test_user_update_replaces_after_ingest(lib: _Lib, archive: bool):
 
 
 async def test_user_update_replaces_in_finalize_loop(lib: _Lib, monkeypatch):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    await run_gallery_updates([(await lib.row()).id])
-    await lib.add_gallery(lib.new_gid)
+    (old,) = await lib.detected()
+    await lib.click()
+    await lib.add_gallery(NEW_GID)
     await lib.set_task_status("success")
 
     await _run_finalize_loop_once(monkeypatch)
@@ -253,24 +339,18 @@ async def test_user_update_replaces_in_finalize_loop(lib: _Lib, monkeypatch):
 
 
 async def test_user_update_replaces_when_new_copy_already_local(lib: _Lib):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
+    (old,) = await lib.detected()
     await lib.ingest_new()
     await lib.assert_kept(old)
 
-    result = await run_gallery_updates([(await lib.row()).id])
+    assert (await lib.click())["started"] == 1
 
-    assert result["started"] == 1
     await lib.assert_replaced(old)
 
 
 async def test_many_to_one_replaces_only_the_officially_linked(lib: _Lib):
-    linked = await lib.add_old(0)
-    other = await lib.add_old(1)
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    await lib.official_link(0)
+    linked, other = await lib.detected(0, 1)
+    await lib.link(parent_of_new=_old_gid(0))
 
     await lib.ingest_new()
 
@@ -279,12 +359,8 @@ async def test_many_to_one_replaces_only_the_officially_linked(lib: _Lib):
 
 
 async def test_many_to_one_replaces_only_the_row_the_user_forced(lib: _Lib):
-    chosen = await lib.add_old(0)
-    other = await lib.add_old(1)
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    result = await run_gallery_updates([(await lib.row(0)).id], force=True)
-    assert result["started"] == 1
+    chosen, other = await lib.detected(0, 1)
+    assert (await lib.click(0, force=True))["started"] == 1
     await detect_gallery_updates()
 
     await lib.ingest_new()
@@ -293,34 +369,164 @@ async def test_many_to_one_replaces_only_the_row_the_user_forced(lib: _Lib):
     await lib.assert_kept(other, 1, reason="ambiguous")
 
 
-async def test_rescan_after_chosen_is_trashed_does_not_enrol_new_match_into_user_download(lib: _Lib):
-    await lib.add_old(0)
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    await run_gallery_updates([(await lib.row(0)).id])
-    async with lib.factory() as session, session.begin():
-        await session.execute(
-            update(Gallery).where(Gallery.gid == lib.old_gid(0)).values(trashed=True)
-        )
-    late = await lib.add_old(1)
-    await detect_gallery_updates()
+@pytest.mark.parametrize("auto", [True, False], ids=["auto-attached", "manual-task"])
+async def test_click_during_an_existing_download_confirms_only_that_row(lib: _Lib, auto: bool):
+    chosen, other = await lib.detected(0, 1)
+    if auto:
+        await lib.favorites_monitor_download()
+    else:
+        await lib.manual_download()
+
+    assert (await lib.click(0, force=True))["started"] == 1
+    await lib.ingest_new()
+
+    await lib.assert_replaced(chosen, 0)
+    await lib.assert_kept(other, 1, reason="ambiguous")
+
+
+async def test_second_click_on_a_running_update_is_skipped(lib: _Lib):
+    await lib.detected()
+    await lib.click()
+
+    assert await lib.click() == {"started": 0, "skipped": 1, "skipped_ambiguous": 0}
+
+
+async def test_old_directory_replaced_by_another_work_during_download(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.click()
+    await lib.rescan(old, OTHER_GID)
 
     await lib.ingest_new()
 
-    await lib.assert_kept(late, 1, reason="ambiguous")
+    assert await lib.has_gallery(OTHER_GID), "the other work was deleted"
+    assert (old / "0001.jpg").is_file()
 
 
-async def test_ignore_withdraws_the_user_update(lib: _Lib):
-    old = await lib.add_old()
-    await lib.favorite_new()
-    await detect_gallery_updates()
-    update_id = (await lib.row()).id
-    await run_gallery_updates([update_id])
-    async with lib.factory() as session, session.begin():
-        repo = GalleryUpdatesRepository(session)
-        assert await repo.mark_ignored([update_id]) == 1
-        assert await repo.unignore([update_id]) == 1
+async def test_identity_change_withdraws_the_click_even_if_it_changes_back(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.click()
+    await lib.rescan(old, OTHER_GID)
+    await lib.rescan(old, _old_gid(0))
 
     await lib.ingest_new()
 
     await lib.assert_kept(old)
+
+
+async def test_click_on_a_stale_row_never_deletes_the_other_work(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.add_gallery(NEW_GID)
+    await lib.rescan(old, OTHER_GID)
+
+    await lib.click()
+
+    assert await lib.has_gallery(OTHER_GID), "the other work was deleted"
+    assert (old / "0001.jpg").is_file()
+
+
+async def test_new_copy_inside_the_old_directory_is_not_deleted(lib: _Lib):
+    (old,) = await lib.detected()
+    nested = old / "nested"
+    nested.mkdir()
+    (nested / "0001.jpg").write_bytes(b"new")
+    await lib.add_gallery(NEW_GID, nested)
+    await lib.link(parent_of_new=_old_gid(0))
+
+    await finalize_updates_for_new_gid(NEW_GID)
+
+    assert (nested / "0001.jpg").is_file()
+    assert await lib.has_gallery(_old_gid(0))
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["official-link", "title-only"])
+async def test_ignore_between_read_and_finalize_is_respected(
+    lib: _Lib, monkeypatch, linked: bool
+):
+    (old,) = await lib.detected()
+    if linked:
+        await lib.link(parent_of_new=_old_gid(0))
+    await lib.add_gallery(NEW_GID)
+    _ignore_right_before_finalize(monkeypatch, lib, updates_finalize)
+
+    await finalize_updates_for_new_gid(NEW_GID)
+
+    assert await lib.has_gallery(_old_gid(0))
+    assert (old / "0001.jpg").is_file()
+    assert (await lib.row()).status == "ignored"
+
+
+async def test_ignore_between_click_and_finalize_is_respected(lib: _Lib, monkeypatch):
+    (old,) = await lib.detected()
+    await lib.add_gallery(NEW_GID)
+    _ignore_right_before_finalize(monkeypatch, lib, updates_detect)
+
+    await lib.click()
+
+    assert await lib.has_gallery(_old_gid(0))
+    assert (old / "0001.jpg").is_file()
+    assert (await lib.row()).status == "ignored"
+
+
+async def test_late_failure_report_does_not_revive_an_ignored_row(lib: _Lib):
+    await lib.detected()
+    await lib.ignore()
+
+    async with lib.factory() as session, session.begin():
+        await GalleryUpdatesRepository(session).mark_failed((await lib.row()).id, "late")
+
+    assert (await lib.row()).status == "ignored"
+
+
+async def test_ignore_and_restore_withdraw_the_click(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.click()
+    await lib.ignore()
+    update_id = (await lib.row()).id
+    async with lib.factory() as session, session.begin():
+        assert await GalleryUpdatesRepository(session).unignore([update_id]) == 1
+
+    await lib.ingest_new()
+
+    await lib.assert_kept(old)
+
+
+async def test_deleting_the_update_download_withdraws_the_click(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.click()
+    async with lib.factory() as session, session.begin():
+        task_id = await session.scalar(select(DownloadTask.id))
+        await GalleryUpdatesRepository(session).mark_failed_by_task(task_id, "removed")
+        await DownloadRepository(session).delete(task_id)
+    await lib.favorites_monitor_download()
+
+    await lib.ingest_new()
+
+    await lib.assert_kept(old)
+
+
+async def test_failed_row_can_be_retried(lib: _Lib):
+    (old,) = await lib.detected()
+    await lib.set_row(status="failed", error_message="boom")
+
+    assert await lib.click() == {"started": 1, "skipped": 0, "skipped_ambiguous": 0}
+    assert (await lib.row()).status == "downloading"
+    await lib.ingest_new()
+
+    await lib.assert_replaced(old)
+
+
+async def test_failed_ambiguous_row_still_needs_the_per_row_confirmation(lib: _Lib):
+    await lib.detected(0, 1)
+    await lib.set_row(status="failed")
+
+    assert await lib.click() == {"started": 0, "skipped": 1, "skipped_ambiguous": 1}
+
+
+async def test_only_real_deletions_are_counted(lib: _Lib):
+    await lib.detected()
+    await lib.add_gallery(NEW_GID)
+
+    assert await finalize_updates_for_new_gid(NEW_GID) == 0
+
+    await lib.link(parent_of_new=_old_gid(0))
+    assert await finalize_updates_for_new_gid(NEW_GID) == 1
