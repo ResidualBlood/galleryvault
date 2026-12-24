@@ -8,42 +8,24 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from gallery_dedup import (
-    ALGO_VERSION,
-    AUTHOR_BLOCK_LIMIT,
-    DENSE_COMPLETE,
-    DENSE_MAX_PAGES,
-)
+from gallery_dedup import AUTHOR_BLOCK_LIMIT
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.repositories.dedup_decisions import count_missing_dismissed_pairs
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repositories.task_runs import TaskRunRepository
-from .fingerprints import FOLDER_TYPES
 from .verify import TASK_NAME as VERIFY_TASK_NAME
-from .verify import verify_blocker, verify_summary
+from .verify import errors_high, gallery_counts, verify_blocker, verify_summary
 from .worker import TASK_NAME, state_snapshot
 
-#: More missing or unreadable galleries than this share points at the storage,
-#: not at a few broken files.
-DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01
 DEDUP_SWITCH_MIN_LOOK_COVERAGE = 0.95
 _HISTORY = 200
 
 
-async def _counts(session: AsyncSession) -> Any:
-    return await DedupFingerprintRepository(session).progress(
-        algo=ALGO_VERSION,
-        dense_max_pages=DENSE_MAX_PAGES,
-        dense_complete=DENSE_COMPLETE,
-        folder_types=FOLDER_TYPES,
-    )
-
-
 async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> list[str]:
     """What still forbids ``dedup_engine=content``; empty when it may be switched."""
-    counts = await _counts(session)
+    counts = await gallery_counts(session)
     _, links_stale = await DedupFingerprintRepository(session).links_progress()
     verify = await verify_blocker(session)
     found = {
@@ -51,7 +33,7 @@ async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> lis
         "fingerprints_missing": counts.fingerprints < counts.galleries,
         "fingerprints_stale": counts.fingerprints_stale > 0,
         "links_stale": links_stale > 0,
-        "errors_high": counts.errors_retrying > counts.galleries * DEDUP_SWITCH_MAX_ERROR_RATIO,
+        "errors_high": errors_high(counts),
         "look_coverage_low": counts.look_dense_complete
         < counts.look_dense * DEDUP_SWITCH_MIN_LOOK_COVERAGE,
         "import_pending": await count_missing_dismissed_pairs(session) > 0,
@@ -71,7 +53,7 @@ async def relations_ready(session: AsyncSession) -> bool:
 
 
 async def startup_fallback(session: AsyncSession) -> tuple[str, ...]:
-    counts = await _counts(session)
+    counts = await gallery_counts(session)
     computed = await relations_computed(session)
     runs = await TaskRunRepository(session).history(_HISTORY, name=VERIFY_TASK_NAME)
     found = {
@@ -95,7 +77,7 @@ async def engine_status(
     in a row it has crashed.
     """
     repo = DedupFingerprintRepository(session)
-    counts = await _counts(session)
+    counts = await gallery_counts(session)
     _, links_stale = await repo.links_progress()
     skipped, authors = await repo.skipped_summary()
     runs = await TaskRunRepository(session).history(_HISTORY, name=TASK_NAME)
