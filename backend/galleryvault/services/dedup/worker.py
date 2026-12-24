@@ -46,7 +46,8 @@ from .fingerprints import (
 )
 from .links import recompute_cloud, recompute_pending
 
-logger = logging.getLogger(__name__)
+# Not ``__name__``: the subprocess runs this module as ``__main__``.
+logger = logging.getLogger(f"{__package__}.worker")
 
 TASK_NAME = "dedup-compute"
 _TASK_HISTORY = 200

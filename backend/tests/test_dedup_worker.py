@@ -684,7 +684,7 @@ async def test_the_process_logs_are_logged_by_the_backend(library, state, caplog
     assert state.last_error == "Made-up failure: ValueError: broken (exit code 1)"
 
 
-async def test_the_real_command_runs_the_worker(library, state, monkeypatch) -> None:
+async def test_the_real_command_runs_the_worker(library, state, monkeypatch, caplog) -> None:
     await two_books(library)
     monkeypatch.setenv("DATABASE_URL", library.url)
     monkeypatch.setenv("THUMBNAIL_CACHE_DIR", str(library.thumbs))
@@ -695,6 +695,9 @@ async def test_the_real_command_runs_the_worker(library, state, monkeypatch) -> 
         latest = await runs(library)
         return bool(latest) and latest[-1].status == "success"
 
-    await until(finished)
+    with caplog.at_level(logging.INFO):
+        await until(finished)
     assert state.alive and state.failures == 0
     await stop(task)
+    started = [r for r in caplog.records if r.getMessage() == "Dedup worker started"]
+    assert [r.name for r in started] == ["galleryvault.services.dedup.worker"]
