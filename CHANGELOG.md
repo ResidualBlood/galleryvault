@@ -24,12 +24,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   3. 把 compose 里的镜像标签改回上一版，`docker compose pull backend frontend && docker compose up -d backend frontend`。保留 `dedup-manual-data.json`。
 - 回退后重新升级，把人工数据导回：
   1. `docker compose stop backend`，把镜像标签改回新版，`docker compose pull backend frontend`
-  2. 先升级数据库，再导回，之后才启动：
+  2. 先升级数据库，再预演，看清会改什么，然后导回，之后才启动。预演不改任何数据：
 
      ```bash
      docker compose run --rm --entrypoint alembic backend upgrade head \
-       && docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import < dedup-manual-data.json
+       && docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import --dry-run < dedup-manual-data.json
      ```
+
+     预演没有问题再导回：
+
+     ```bash
+     docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import < dedup-manual-data.json
+     ```
+
+     旧版重建系列时会把删过的自动系列重新建出来。导回会把其中没有动过的删掉（只删系列归组，不动画廊和文件），列在 `removed_series`；
+     有人工痕迹的保留，连同原因列在 `kept_series`：改过名（`renamed`）、手动加过成员（`hand_added`）、移除过成员（`members_removed`）、
+     导出时就存在（`existed_at_export`）。要删的话在系列页删一次。`counts` 是各类条数。
 
      输出里 `restored` 是各项导回的条数，`skipped` 列出没导回的行和原因：回退期间在旧版做过更晚的选择（`dismissed_later`、`removed_later`、`decided_later`），或系列已不存在（`series_gone`）。`skipped` 为空即一条不少。
   3. `docker compose up -d backend frontend`。查重引擎回到 `title`、工作进程关闭；要用内容引擎需重新打开工作进程、核对后再切换。

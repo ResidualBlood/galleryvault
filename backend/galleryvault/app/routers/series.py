@@ -44,6 +44,10 @@ class SeriesItemsRequest(BaseModel):
     gids: list[int] = Field(default_factory=list)
 
 
+class SeriesAddItemsRequest(BaseModel):
+    gallery_ids: list[int]
+
+
 class SeriesCloudItemsRequest(BaseModel):
     gids: list[int] = Field(default_factory=list)
 
@@ -357,7 +361,7 @@ async def delete_series(
 @router.post("/api/series/{series_id}/items")
 async def add_series_items(
     series_id: int,
-    body: SeriesItemsRequest,
+    body: SeriesAddItemsRequest,
     session: AsyncSession = Depends(get_session),  # noqa: B008
     uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
 ) -> dict[str, object]:

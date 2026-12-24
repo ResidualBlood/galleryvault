@@ -6483,7 +6483,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SeriesItemsRequest"
+                "$ref": "#/components/schemas/SeriesAddItemsRequest"
               }
             }
           }
@@ -9559,6 +9559,22 @@
           "name"
         ],
         "title": "SavedSearchRequest"
+      },
+      "SeriesAddItemsRequest": {
+        "properties": {
+          "gallery_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Gallery Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gallery_ids"
+        ],
+        "title": "SeriesAddItemsRequest"
       },
       "SeriesCloudItemsRequest": {
         "properties": {

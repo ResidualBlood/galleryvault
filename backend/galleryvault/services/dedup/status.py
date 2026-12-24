@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.repositories.dedup_decisions import count_missing_dismissed_pairs
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
+from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from .fingerprints import FOLDER_TYPES
 from .verify import TASK_NAME as VERIFY_TASK_NAME
@@ -60,9 +61,18 @@ async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> lis
     return [name for name, blocks in found.items() if blocks]
 
 
+async def relations_computed(session: AsyncSession) -> bool:
+    return await DedupFingerprintRepository(session).links_ever_computed()
+
+
+async def relations_ready(session: AsyncSession) -> bool:
+    computed = await relations_computed(session)
+    return computed and await DuplicateGroupRepository(session).task_succeeded(TASK_NAME)
+
+
 async def startup_fallback(session: AsyncSession) -> tuple[str, ...]:
     counts = await _counts(session)
-    computed = await DedupFingerprintRepository(session).links_ever_computed()
+    computed = await relations_computed(session)
     runs = await TaskRunRepository(session).history(_HISTORY, name=VERIFY_TASK_NAME)
     found = {
         "relations_missing": counts.galleries > 0 and not computed,
@@ -94,7 +104,7 @@ async def engine_status(
         "saved_engine": saved_engine or engine,
         "fallback_reasons": list(fallback_reasons),
         "worker_enabled": worker_enabled,
-        "ready": any(run.status == "success" for run in runs),
+        "ready": await relations_ready(session),
         "blockers": await switch_blockers(session, worker_enabled=worker_enabled),
         "progress": {
             "galleries": counts.galleries,

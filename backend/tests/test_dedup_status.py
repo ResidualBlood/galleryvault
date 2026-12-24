@@ -189,6 +189,39 @@ async def test_a_gallery_is_look_complete_at_the_package_share_of_its_pages(read
     assert await blockers(ready) == ["look_coverage_low"]
 
 
+async def computed_before(library) -> None:
+    async with library.factory() as session, session.begin():
+        session.add(
+            TaskRun(
+                name=worker.TASK_NAME,
+                run_id="made-up-compute",
+                status="success",
+                started_at=datetime.now(UTC),
+                completed_at=datetime.now(UTC),
+            )
+        )
+
+
+async def test_an_old_run_record_over_no_fingerprints_is_not_ready(library) -> None:
+    await computed_before(library)
+
+    assert (await report(library))["ready"] is False
+
+
+async def test_an_old_run_record_over_unrelated_fingerprints_is_not_ready(library) -> None:
+    await seed(library, 2, links_revision=None)
+    await computed_before(library)
+
+    assert (await report(library))["ready"] is False
+
+
+async def test_ready_once_computed_on_what_is_stored(library) -> None:
+    await seed(library, 2)
+    await computed_before(library)
+
+    assert (await report(library))["ready"] is True
+
+
 async def test_the_report_counts_looks_by_the_same_share_as_the_switch(library) -> None:
     await seed(library, 3)
     await change_row(library, 7001, page_count=20, looks_count=19)

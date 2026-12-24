@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import delete, update
@@ -9,7 +10,7 @@ from galleryvault.app import lifespan
 from galleryvault.app.routers import settings as settings_router
 from galleryvault.app.schemas import SettingsRequest
 from galleryvault.app.state import app_state
-from galleryvault.db.models import DuplicateLink, GalleryFingerprint
+from galleryvault.db.models import DuplicateLink, GalleryFingerprint, TaskRun
 from galleryvault.db.repositories.settings import SettingsRepository, patch_settings
 from galleryvault.services import duplicates as title_engine
 
@@ -212,3 +213,21 @@ async def test_choosing_title_ends_the_fallback(api, quiet_save) -> None:
     assert app_state.settings.dedup_fallback == ()
     assert (await persisted(api))["dedup_engine"] == "title"
     assert (await api.get(CROSS))["groups"]
+
+
+async def test_the_list_is_not_ready_on_an_old_run_record(api) -> None:
+    await title_library(api)
+    async with api.factory() as session, session.begin():
+        session.add(
+            TaskRun(
+                name="dedup-compute",
+                run_id="made-up-compute",
+                status="success",
+                started_at=datetime.now(UTC),
+                completed_at=datetime.now(UTC),
+            )
+        )
+    await empty_the_dedup_tables(api)
+    api.use("content")
+
+    assert (await api.get(CROSS))["ready"] is False

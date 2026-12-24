@@ -33,7 +33,7 @@ from ...services.dedup.copies import (
     unsupported,
 )
 from ...services.dedup.links import mark_all_stale
-from ...services.dedup.status import engine_status
+from ...services.dedup.status import engine_status, relations_ready
 from ...services.dedup.verify import start_verify
 from ...services.deletion import (
     DeleteLock,
@@ -43,7 +43,6 @@ from ...services.deletion import (
     local_delete_lock,
 )
 from ...services.duplicate_groups import (
-    COMPUTE_TASK,
     content_groups,
     content_page,
     decide_pairs,
@@ -595,7 +594,7 @@ async def list_cross_gid_groups(
             page=page,
             page_size=page_size,
         )
-        ready = await DuplicateGroupRepository(session).task_succeeded(COMPUTE_TASK)
+        ready = await relations_ready(session)
         return {
             "ready": ready,
             "count": len(view["groups"]),
