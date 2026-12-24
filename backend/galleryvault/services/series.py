@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
@@ -35,35 +35,30 @@ CORE_MIN_EFFECTIVE_LEN = 6
 PARODY_STOP_WORDS = frozenset({"original", "オリジナル", "western", "misc"})
 
 _LEADING_EVENT_RE = re.compile(r"^\s*[\(（][^\)）]+[\)）]\s*")
-_NOISE_BRACKETS_RE = re.compile(
-    r"[\(\[\{（【［][^\)\]\}）】］]*(?:"
-    r"动态压缩版|动态版|无修|無修正|AI\s*Generated|DL\s*版"
-    r")[^\)\]\}）】］]*[\)\]\}）】］]",
-    re.IGNORECASE,
+_NOISE_WORD_RE = re.compile(
+    r"动态压缩版|动态版|无修|無修正|AI\s*Generated|DL\s*版", re.IGNORECASE
 )
 _VOL_SUFFIX_RE = re.compile(
-    r"(?:\s*(?:vol\.?|volume|v|ch\.?|chapter|ep\.?|第)\s*\d+(?:\s*[巻卷话話期])?|\s*\d+(?:[巻卷话話期])?|\s*\d+)\s*$",
+    r"(?<!\s)(?:\s*(?:vol\.?|volume|v|ch\.?|chapter|ep\.?|第)\s*\d+(?:\s*[巻卷话話期])?"
+    r"|\s*(?<!\d)\d+[巻卷话話期]?)\s*$",
     re.IGNORECASE,
 )
 _SUBTITLE_SUFFIX_RE = re.compile(
-    r"\s*(?:催眠[編编]|前[編编]|[後后][編编]|中[編编]|完[結结][編编]|上[巻卷]|下[巻卷])\s*$"
+    r"(?<!\s)\s*(?:催眠[編编]|前[編编]|[後后][編编]|中[編编]|完[結结][編编]|上[巻卷]|下[巻卷])\s*$"
 )
-# 单个成对括号段（含全角/方头括号），用于按段判断是否是版本/翻译噪声。
-_BRACKET_SEGMENT_RE = re.compile(r"[\(\[\{（【［][^\)\]\}）】］]*[\)\]\}）】］]")
+_BRACKET_SEGMENT_OR_TAIL_RE = re.compile(r"[\(\[\{（【［][^\)\]\}）】］]*([\)\]\}）】］])?")
 # 引导作者段：[] 或 【】。
 _ARTIST_LEAD_RE = re.compile(r"^\s*(?:\[([^\]]+)\]|【([^】]+)】)\s*")
 # A - B 拆分的左段最大长度（与 gallery-dedup 0.2.0 护栏一致）。
 _DASH_ARTIST_MAX_LEN = 24
 
 
-def _strip_noise_brackets(text: str) -> str:
-    """Replace version/translation noise bracket segments with a space."""
-
+def _blank_bracket_segments(text: str, is_noise: Callable[[str], object]) -> str:
     def repl(match: re.Match[str]) -> str:
-        segment = match.group(0)
-        return " " if is_noise_bracket(segment[1:-1]) else segment
+        segment = match.group()
+        return " " if match.group(1) and is_noise(segment[1:-1]) else segment
 
-    return _BRACKET_SEGMENT_RE.sub(repl, text)
+    return _BRACKET_SEGMENT_OR_TAIL_RE.sub(repl, text)
 
 
 def _core_effective_length(core: str) -> int:
@@ -107,7 +102,7 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
         cleaned = rem
 
     # 2. 先删噪声括号再取作者，否则 [DL版]/[English] 会被吃成作者
-    cleaned = _strip_noise_brackets(cleaned).strip()
+    cleaned = _blank_bracket_segments(cleaned, is_noise_bracket).strip()
 
     # 3. 作者
     artist = ""
@@ -120,14 +115,14 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
         # 内层若是 C\d+ 或噪声 token 则跳过再找
         if re.fullmatch(r"[cC]\d+", inner) or is_noise_bracket(inner):
             continue
-        sub = re.search(r"\(([^)]+)\)", inner)
+        sub = re.search(r"\(([^)]+)\)", inner[: inner.rfind(")") + 1])
         cand = sub.group(1).strip() if sub else inner
         if cand:
             artist = cand.lower()
             break
 
     if not artist:
-        m_dash = re.match(r"^\s*([^-–—]+?)\s*[-–—]\s*(.+)$", cleaned)
+        m_dash = re.match(r"([^-–—]+)[-–—](.+)", cleaned, re.DOTALL)
         if m_dash:
             left = m_dash.group(1).strip()
             right = m_dash.group(2).strip()
@@ -140,6 +135,7 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
             if (
                 left
                 and right
+                and "\n" not in right
                 and (left_is_short or len(left) <= _DASH_ARTIST_MAX_LEN)
                 and right_is_long
             ):
@@ -147,7 +143,7 @@ def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
                 cleaned = right
 
     # 4. 噪声括号整段删（宁少勿滥）
-    cleaned = _NOISE_BRACKETS_RE.sub(" ", cleaned).strip()
+    cleaned = _blank_bracket_segments(cleaned, _NOISE_WORD_RE.search).strip()
 
     # 5. 卷号：删末尾及紧贴书名末字的卷号
     cleaned = _VOL_SUFFIX_RE.sub("", cleaned).strip()
@@ -574,7 +570,7 @@ class SeriesPlan:
 
 
 # The suffix a rebuild adds when two series would get the same key.
-_KEY_SUFFIX_RE = re.compile(r"^(s::.*::.*)::\d+$")
+_KEY_SUFFIX_RE = re.compile(r"^(s::(?:[^:\n]|:(?!:))*::.*)::\d+$")
 
 
 def blocked_by_tombstone(
@@ -747,7 +743,7 @@ def determine_group_name(galleries: list[Any]) -> str:
     if not candidates:
         return "Series"
     shortest = min(candidates, key=len)
-    cleaned = re.sub(r"\s*\d+\s*$", "", shortest).strip()
+    cleaned = re.sub(r"(?<!\s)\s*(?<!\d)\d+\s*$", "", shortest).strip()
     return cleaned or shortest
 
 

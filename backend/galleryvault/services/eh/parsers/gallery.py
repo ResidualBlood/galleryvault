@@ -165,7 +165,7 @@ def parse_gallery_url(value: str, base_url: str = "https://exhentai.org") -> tup
             raise ValueError("gallery URL must be on exhentai.org / e-hentai.org")
     match = GALLERY_RE.search(value)
     if not match:
-        compact = re.fullmatch(r"\s*/*\s*(\d+)\s*/\s*([0-9a-fA-F]+)\s*/*\s*", value)
+        compact = re.fullmatch(r"\s*(?:/+\s*)?(\d+)\s*/\s*([0-9a-fA-F]+)\s*(?:/+\s*)?", value)
         if compact:
             return int(compact.group(1)), compact.group(2)
     if not match:

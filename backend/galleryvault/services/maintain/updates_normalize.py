@@ -34,7 +34,12 @@ _BONUS_MARKERS = ("特典", "リーフレット", "小冊子", "おまけ付")
 #: tells one image pack from another. Two digits at least: "[3p]" is a content tag.
 _COUNT_RE = re.compile(r"\d{2,} ?(?:p|pics|pcs)|第?\d+(?:[-~]\d+)?[話话]")
 _LIST_SEPARATOR_RE = re.compile(r"[,、/&+|]")
-_BRACKET_RE = re.compile(r"\s*(?:\[([^\[\]]*)\]|\(([^()]*)\))\s*")
+_BRACKET_RE = re.compile(r"(?:(?<!\s)\s+)?(?:\[([^\[\]]*)\]|\(([^()]*)\))\s*")
+_PLUS_SEGMENT_RE = re.compile(r"\+[^\[\]()]*")
+_BONUS_ADDITION_RE = re.compile(r"リーフレット|特典|おまけ|小冊子|設定資料")
+_CHAPTER_CHAIN_RE = re.compile(
+    r"(?:第\s*|(?<!\s)\s+)?\d+(?:[-~～/、,]\s*(?:第\s*)?\d+)*(\s*(?:話|话|巻|卷|章|回|篇))?"
+)
 
 
 _FULL_WIDTH_BRACKETS = str.maketrans("【［〖〔（】］〗〕）", "[[[[(]]]])")
@@ -73,6 +78,14 @@ def _drop_release_note(match: re.Match[str]) -> str:
     return " " if _is_release_note(inner, square) else match.group()
 
 
+def _drop_bonus_addition(match: re.Match[str]) -> str:
+    return "" if _BONUS_ADDITION_RE.search(match.group()) else match.group()
+
+
+def _drop_chapter_chain(match: re.Match[str]) -> str:
+    return "" if match.group(1) else match.group()
+
+
 def normalize_update_title(title: str) -> str:
     """Normalize a gallery title for re-upload matching, supporting multi-chapter series and bilingual variants."""
     text = title.strip().lower()
@@ -94,27 +107,27 @@ def normalize_update_title(title: str) -> str:
     text = _BRACKET_RE.sub(_drop_release_note, text).strip()
 
     # Strip bonus / leaflet additions
-    text = re.sub(r"\+\s*[^\[\]()]*?(?:リーフレット|特典|おまけ|小冊子|設定資料)[^\[\]()]*", "", text, flags=re.IGNORECASE)
+    text = _PLUS_SEGMENT_RE.sub(_drop_bonus_addition, text)
 
     # Strip date ranges and timestamps before general number regexes
-    text = re.sub(r"\(\s*[\d./\-]+\s*[-~～至到]\s*[\d./\-]+\s*\)", "", text)
-    text = re.sub(r"\[\s*[\d./\-]+\s*[-~～至到]\s*[\d./\-]+\s*\]", "", text)
+    text = re.sub(r"\(\s*[\d./\-]{1,32}\s*[-~～至到]\s*[\d./\-]{1,32}\s*\)", "", text)
+    text = re.sub(r"\[\s*[\d./\-]{1,32}\s*[-~～至到]\s*[\d./\-]{1,32}\s*\]", "", text)
     text = re.sub(r"\b\d{2,4}[./\-]\d{1,2}(?:[./\-]\d{1,2})?\s*[-~～至到]\s*\d{2,4}[./\-]\d{1,2}(?:[./\-]\d{1,2})?\b", "", text)
     text = re.sub(r"\b20\d{2}[./\-]\d{1,2}(?:[./\-]\d{1,2})?\b", "", text)
     text = re.sub(r"\b20\d{6}\b", "", text)
 
     # Strip chapter / volume / episode markers:
     # "第1-12話+2体目-第1-4話", "第22-38話", "第1-8話", "第8話", "第3話", "最後話"
-    text = re.sub(r"第?\s*\d+(?:[-~～/、,]\s*(?:第?\s*)?\d+)*\s*(?:話|话|巻|卷|章|回|篇)", "", text, flags=re.IGNORECASE)
+    text = _CHAPTER_CHAIN_RE.sub(_drop_chapter_chain, text)
     text = re.sub(r"(?:最後話|最终话|最終話|前編|後編|前篇|後篇|番外編|番外篇|総集編|総集篇|全話)", "", text, flags=re.IGNORECASE)
 
     # Numbers with symbols / chapter ranges: "①〜⑨", "(01-06)", "1-4", "1-5", "t1-t21", "m1-m50", "#1-4"
     text = re.sub(r"[①-⑳㈠-㈩]\s*[-~～至到]\s*[①-⑳㈠-㈩]", "", text)
     text = re.sub(r"[①-⑳㈠-㈩]", "", text)
     text = re.sub(r"(?:[#t]|vol\.?|part\.?|set\.?|pt\.?)\s*\d+(?:\s*[-~～/]\s*(?:[#t]|vol\.?|part\.?|set\.?|pt\.?)?\s*\d+)?", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\(\s*0*\d+\s*[-~～/]\s*0*\d+\s*\)", "", text)
-    text = re.sub(r"\[\s*0*\d+\s*[-~～/]\s*0*\d+\s*\]", "", text)
-    text = re.sub(r"\b0*\d+\s*[-~～]\s*0*\d+\b", "", text)
+    text = re.sub(r"\(\s*\d+\s*[-~～/]\s*\d+\s*\)", "", text)
+    text = re.sub(r"\[\s*\d+\s*[-~～/]\s*\d+\s*\]", "", text)
+    text = re.sub(r"\b\d+\s*[-~～]\s*\d+\b", "", text)
 
     # Subtitle separation with multi-spaces
     sub_parts = re.split(r"\s{2,}", text)
