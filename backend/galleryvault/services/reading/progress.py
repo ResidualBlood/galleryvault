@@ -1,22 +1,3 @@
-"""Reading progress/history use-cases.
-
-Two domains share this module because they answer the same reader question:
-
-* the local-library endpoints (``GET/PUT /api/galleries/{identifier}/progress``,
-  ``GET/DELETE /api/history`` and the progress clear endpoints) which key on
-  ``galleries.id``;
-* the online endpoints (``/api/eh/galleries/{gid}/{token}/progress`` and
-  ``/api/eh/history``) which key on the ExHentai ``gid`` and never touch the
-  local library.
-
-Behaviour is unchanged from the pre-split router bodies: the same repository
-methods are called in the same order, the local write and its history mirror
-share one transaction, and ``advance_progress`` still decides whether history
-is written.  Collaborators arrive through :class:`ReadingDeps` /
-:class:`OnlineReadingDeps` so ``monkeypatch.setattr(galleries, ...)`` keeps
-working and this layer stays independent of ``app.state``/``app.dependencies``.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -71,11 +52,6 @@ def _online_payload(row: Any) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# local library
-# ---------------------------------------------------------------------------
-
-
 async def get_gallery_progress(
     identifier: int,
     *,
@@ -110,8 +86,6 @@ async def update_gallery_progress(
         repo = deps.gallery_repo(session)
         progress, advanced = await repo.advance_progress(row.id, current, total_pages)
         if advanced:
-            # History mirrors the persisted progress (same transaction), not the
-            # possibly stale page from this request.
             await repo.record_history(
                 row.id, progress.current_page, progress.total_pages
             )
@@ -199,11 +173,6 @@ async def delete_gallery_progress(
         await deps.gallery_repo(session).delete_progress(row.id)
 
 
-# ---------------------------------------------------------------------------
-# online (ExHentai-only) galleries
-# ---------------------------------------------------------------------------
-
-
 async def get_online_progress(
     gid: int,
     token: str,
@@ -211,7 +180,6 @@ async def get_online_progress(
     session: Any,
     deps: OnlineReadingDeps,
 ) -> dict[str, Any] | None:
-    """Return the payload, or ``None`` when absent or owned by another token."""
     try:
         row = await deps.online_repo(session).get(gid)
     except SQLAlchemyError as exc:
@@ -254,7 +222,6 @@ async def list_online_history(
     session: Any,
     deps: OnlineReadingDeps,
 ) -> dict[str, Any]:
-    """Recently read online galleries, newest ``updated_at`` first."""
     try:
         rows, total = await deps.online_repo(session).history(
             (page - 1) * page_size, page_size

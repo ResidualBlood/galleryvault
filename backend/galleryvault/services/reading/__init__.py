@@ -1,14 +1,3 @@
-"""Reading progress and history domain package.
-
-``progress`` owns the local-library and online (ExHentai-only) reading
-use-cases.  Routers inject repositories and lookups through the dataclasses
-defined there, so the package never imports ``galleryvault.app.state`` or
-``galleryvault.app.dependencies``.
-"""
-
-# Public surface for the router layer (T11.3): the reading use-cases live in
-# ``reading.progress``, but callers import them from the package so that
-# ``galleryvault.services.reading.*`` internals stay private.
 from .progress import OnlineReadingDeps as OnlineReadingDeps
 from .progress import ReadingDeps as ReadingDeps
 from .progress import clear_all_progress as clear_all_progress

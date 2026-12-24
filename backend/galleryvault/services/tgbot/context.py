@@ -1,5 +1,3 @@
-"""Bot context encapsulating update payloads, session, and messaging conveniences."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -39,7 +37,6 @@ class BotContext:
         settings: Settings,
         queue: Any,
     ) -> BotContext:
-        """Construct a BotContext from a raw Telegram Update dict."""
         callback_query = update.get("callback_query")
         if callback_query:
             cb_id = str(callback_query.get("id") or "")
@@ -100,7 +97,6 @@ class BotContext:
 
     @property
     def lang(self) -> str:
-        """Telegram notification language normalized to zh/en."""
         raw = None
         if self.settings and getattr(self.settings, "telegram_notify_lang", None):
             raw = str(self.settings.telegram_notify_lang)
@@ -110,7 +106,6 @@ class BotContext:
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
-        """Context manager yielding a SQLAlchemy async session from app_state."""
         from ...app.state import app_state
 
         if not app_state.session_factory:
@@ -123,7 +118,6 @@ class BotContext:
         text: str,
         reply_markup: dict[str, Any] | None = None,
     ) -> bool:
-        """Send a text reply to the current chat."""
         if self.chat_id is None:
             return False
         kwargs: dict[str, Any] = {"force": True}
@@ -132,7 +126,6 @@ class BotContext:
         try:
             return await self.notifier.send_message(text, self.chat_id, **kwargs)
         except TypeError:
-            # Fallback for mock notifiers in tests with varying signatures
             kwargs.pop("reply_markup", None)
             try:
                 return await self.notifier.send_message(text, self.chat_id, **kwargs)
@@ -145,7 +138,6 @@ class BotContext:
         caption: str | None = None,
         reply_markup: dict[str, Any] | None = None,
     ) -> bool:
-        """Send a photo reply to the current chat."""
         if self.chat_id is None or not hasattr(self.notifier, "send_photo"):
             return False
         return await self.notifier.send_photo(
@@ -161,7 +153,6 @@ class BotContext:
         text: str,
         reply_markup: dict[str, Any] | None = None,
     ) -> bool:
-        """Edit the current message text and reply markup."""
         if (
             self.chat_id is None
             or self.message_id is None
@@ -181,7 +172,6 @@ class BotContext:
         text: str | None = None,
         show_alert: bool = False,
     ) -> bool:
-        """Answer the incoming callback query if present."""
         if not self.callback_query_id or not hasattr(self.notifier, "answer_callback_query"):
             return False
         return await self.notifier.answer_callback_query(

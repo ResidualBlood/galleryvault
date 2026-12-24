@@ -1,11 +1,3 @@
-"""Browse listing use-case: filter normalization and response assembly.
-
-Extracted from ``app/routers/galleries/listing.py`` (T9.2c).  The router keeps
-FastAPI parameter validation and injects the repository factory plus the
-serialisers through :class:`~.deps.LibraryDeps`, so the existing
-``monkeypatch.setattr(galleries, ...)`` patch points stay effective.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -54,7 +46,6 @@ async def list_galleries_page(
     list_id: int | None,
     tags_limit: int | None,
 ) -> dict[str, object]:
-    """Normalize the browse filters, page the repository and build the payload."""
     if category == "":
         category = None
     exclude_favorited = False

@@ -1,5 +1,3 @@
-"""A single download attempt, retry policy, cancellation and challenge pause."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +23,7 @@ from ..downloader import (
     DownloadCancelledError,
     DownloadTask,
 )
-from ..eh_client import (  # noqa: F401  # kept for backoff classification docs
+from ..eh_client import (  # noqa: F401
     EhBannedError,
     EhChallengeError,
     EhClientError,
@@ -52,7 +50,6 @@ _PROGRESS_FLUSH_INTERVAL = 5.0
 
 
 def retry_backoff(retry_count: int) -> int:
-    """Return the backoff delay (seconds) for the given failed attempt count."""
     return _RETRY_BACKOFFS[min(max(1, retry_count) - 1, len(_RETRY_BACKOFFS) - 1)]
 
 
@@ -160,11 +157,6 @@ async def _apply_replacement(task: DownloadTask, exc: GalleryReplacedError) -> D
 
 
 async def _finalize_replacement_skip(task: DownloadTask, exc: GalleryReplacedError) -> None:
-    """Write a terminal state when a replaced gallery could not be retargeted.
-
-    Without this the row stays ``downloading`` forever and keeps occupying the
-    unique active-gid index, blocking any later enqueue for the same gid.
-    """
     session_cm = wake._get_background_session_factory()
     if session_cm is None or task.id is None:
         return
@@ -183,8 +175,6 @@ async def _finalize_replacement_skip(task: DownloadTask, exc: GalleryReplacedErr
                 row.retry_at = None
                 row.finished_at = now
                 row.updated_at = now
-                # The source gid no longer exists on ExHentai, so requeueing it
-                # is pointless: consume the budget so it stays terminal.
                 row.retry_count = max(row.retry_count or 0, row.max_retries)
             await DownloadRepository(session).record_attempt(
                 task.id, max(1, row.retry_count or 1), "failed", "GalleryReplacedError"
@@ -222,13 +212,7 @@ def _extract_http_meta(exc: BaseException) -> dict[str, Any]:
 
 _CHALLENGE_PROBE_INTERVAL = float(os.getenv("GV_CHALLENGE_PROBE_INTERVAL", "600"))
 _MAX_CHALLENGE_PAUSES = max(1, int(os.getenv("GV_MAX_CHALLENGE_PAUSES", "5")))
-# 302 challenges have their own per-task budget: pausing must not burn the
-# retry budget, but an endless pause/resume/challenge loop must still
-# terminate.
 _challenge_counts: dict[int, int] = {}
-# Created lazily on first use instead of at import time: asyncio primitives
-# bind to the loop of their first waiter, and module import happens before any
-# loop exists (report 01 P3-10).
 _challenge_lock: asyncio.Lock | None = None
 _challenge_lock_loop: asyncio.AbstractEventLoop | None = None
 _last_resume_time = 0.0
@@ -236,7 +220,6 @@ _RESUME_DEBOUNCE_SECONDS = float(os.getenv("GV_RESUME_DEBOUNCE_SECONDS", "1.0"))
 
 
 def _get_challenge_lock() -> asyncio.Lock:
-    """Return a challenge lock bound to the current event loop."""
     global _challenge_lock, _challenge_lock_loop
     loop = asyncio.get_running_loop()
     if _challenge_lock is None or _challenge_lock_loop is not loop:
@@ -272,7 +255,6 @@ async def _trigger_challenge_pause(
     gid: int | None = None,
     response_meta: dict[str, Any] | None = None,
 ) -> None:
-    """Trigger global pause due to ExHentai 302 anti-abuse challenge."""
     async with _get_challenge_lock():
         if app_state.extra.get("auto_resume_challenge") and getattr(
             app_state.settings or get_settings(), "global_paused", False
@@ -325,7 +307,6 @@ async def _trigger_challenge_pause(
 
 
 async def _resume_challenge_pause() -> None:
-    """Resume global pause after ExHentai 302 anti-abuse challenge clears."""
     global _last_resume_time
     async with _get_challenge_lock():
         if not app_state.extra.get("auto_resume_challenge") and not getattr(
@@ -370,7 +351,6 @@ async def _resume_challenge_pause() -> None:
 
 
 async def challenge_probe_loop() -> None:
-    """Periodically probe ExHentai if paused due to anti-abuse challenge."""
     while True:
         try:
             await asyncio.sleep(_CHALLENGE_PROBE_INTERVAL)
@@ -420,7 +400,6 @@ def _on_cooldown(kind: str, until: float, fresh: bool) -> None:
 
 
 async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
-    """Persist the deadline (it must outlive restarts) and tell the owner once."""
     try:
         session_factory = wake._get_background_session_factory()
         if session_factory:
@@ -428,16 +407,13 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
             from ...db.repository import SettingsRepository
 
             lock = _persist_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
-            # One write at a time, each of the deadline now in force, so that a
-            # slow earlier write cannot replace a later, longer one.
             async with lock, session_factory() as session, session.begin():
                 await patch_settings(
                     SettingsRepository(session),
                     {eh_cooldown.setting_key(kind): eh_cooldown.until(kind)},
                 )
-                if not until:  # lifted by hand: held work need not wait it out
+                if not until:
                     await DownloadRepository(session).release_parked(_PARKED_PREFIX)
-                    # Tag jobs need the site, which a remaining ban still closes.
                     if not eh_cooldown.remaining(eh_cooldown.BANNED):
                         held = dict(eh_cooldown.held_jobs)
                         eh_cooldown.held_jobs.clear()
@@ -453,7 +429,7 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
             push_notification(f"eh_{kind}", title, resume)
             if app_state.telegram is not None:
                 await app_state.telegram.send_message(f"🚨 {title}（{resume}）")
-    except Exception as exc:  # noqa: BLE001 - the in-memory pause already applies
+    except Exception as exc:  # noqa: BLE001
         logger.warning("cooldown publish failed", extra=log_extra(error=type(exc).__name__))
 
 
@@ -461,20 +437,17 @@ eh_cooldown.set_listener(_on_cooldown)
 
 
 async def flush_cooldown(timeout: float = 5.0) -> None:
-    """Let pending deadline writes commit before the database engines go away."""
     if _cooldown_publishers:
         await asyncio.wait(set(_cooldown_publishers), timeout=timeout)
 
 
-# Marks tasks held by a pause, so that lifting it can release exactly those.
 _PARKED_PREFIX = "自动暂停：ExHentai"
 
 
 async def _park_for_cooldown(
     session_cm: Any, task: DownloadTask, exc: BaseException, exec_task: DownloadTask | None
 ) -> None:
-    """Re-queue for after the ban/quota window without spending a retry."""
-    delay = eh_cooldown.remaining() or 60  # already over: retry soon
+    delay = eh_cooldown.remaining() or 60
     kind = "IP 封禁" if isinstance(exc, EhBannedError) else "图片配额用尽"
     try:
         async with session_cm() as session, session.begin():
@@ -497,7 +470,6 @@ async def _park_for_cooldown(
 
 
 def _classify_error(exc: BaseException) -> dict[str, Any]:
-    """Classify a failed attempt for handler ordering and retry decisions."""
     gone = isinstance(exc, GalleryGoneError) or "does not exist on ExHentai" in str(exc)
     if isinstance(exc, GalleryReplacedError):
         kind = "replaced"
@@ -521,7 +493,6 @@ def _classify_error(exc: BaseException) -> dict[str, Any]:
 
 
 def _handle_archive_fallback(target: Any | None, exec_task: DownloadTask | None) -> bool:
-    """Propagate the archive-fallback flag onto a row or update-values mapping."""
     if exec_task is None or not getattr(exec_task, "archive_fallback", False):
         return False
     if target is not None:
@@ -539,7 +510,6 @@ async def _record_progress(
     current: int,
     total: int,
 ) -> None:
-    """Throttle progress persistence and forward the archive-fallback marker."""
     if is_download_cancelled(task.id):
         raise DownloadCancelledError("download was cancelled")
     now = _time.monotonic()
@@ -569,7 +539,6 @@ async def _apply_retry_policy(
     *,
     exec_task: DownloadTask | None = None,
 ) -> None:
-    """Persist the retry/pause decision for a failed or challenged attempt."""
     if isinstance(exc, (EhBannedError, EhQuotaExceededError)):
         await _park_for_cooldown(session_cm, task, exc, exec_task)
         return
@@ -594,9 +563,6 @@ async def _apply_retry_policy(
                 row = await session.get(DownloadTaskModel, task.id)
                 if row and row.status != "cancelled":
                     if over_budget:
-                        # Stop the pause/resume/challenge loop, but keep the
-                        # remaining retry budget so a manual retry can still
-                        # pick the task up later.
                         row.status = "failed"
                         row.retry_at = None
                         row.finished_at = now
@@ -679,10 +645,6 @@ async def _apply_retry_policy(
                     row.retry_count = max(row.retry_count, row.max_retries)
                 else:
                     row.status = "pending"
-                    # Always apply exponential backoff for transient errors so a
-                    # just-failed task in not re-claimed immediately. The old
-                    # `challenge ? backoff : now` caused non-challenge
-                    # EhClientError to be retried in <1s, burning the retry budget.
                     row.retry_at = now + timedelta(seconds=retry_backoff(row.retry_count))
                 _handle_archive_fallback(row, exec_task)
                 row.error_message = info["message"]
@@ -696,7 +658,7 @@ async def _apply_retry_policy(
                 task.title or str(task.gid),
                 GONE_DETAIL
                 if info["gone"]
-                else str(exc)  # names the pages
+                else str(exc)
                 if isinstance(exc, ArchiveBadPagesError)
                 else type(exc).__name__,
             )
@@ -736,8 +698,6 @@ async def _run_download_inner(
                 clear_download_cancelled(task.id)
                 return
             row.status = "downloading"
-            # ``started_at`` is the first start of the task, not of the latest
-            # retry: overwriting it on every attempt loses that (report 01 P3-3).
             if getattr(row, "started_at", None) is None:
                 row.started_at = datetime.now(UTC)
             attempt_no = (getattr(row, "retry_count", 0) or 0) + 1
@@ -778,9 +738,6 @@ async def _run_download_inner(
                     p.unlink(missing_ok=True)
             raise DownloadCancelledError("download was cancelled")
         now = datetime.now(UTC)
-        # Files are on disk: the task stays ``downloading`` until the ingest
-        # pump has actually inserted the gallery (INV-DL-1). ``success`` is
-        # written by the pump only after a successful import.
         update_values: dict[str, Any] = {
             "target_path": str(result.path),
             "category": result.category,
@@ -805,8 +762,6 @@ async def _run_download_inner(
             )
 
         async with session_cm() as session, session.begin():
-            # Resolve the notification wording *before* the library insert: the
-            # gallery does not exist yet, so a fresh download stays ``ok``.
             ingest_payload = update_values["ingest_payload"]
             ingest_payload["notify_old_gid"] = await _resolve_notify_old_gid(
                 session, task.gid, replaced_from_gid

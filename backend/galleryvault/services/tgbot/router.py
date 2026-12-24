@@ -1,5 +1,3 @@
-"""Command and Callback Query router for Telegram Bot."""
-
 from __future__ import annotations
 
 import logging
@@ -19,8 +17,6 @@ HandlerFunc = Callable[["BotContext"], Awaitable[Any]]
 
 
 class CommandRouter:
-    """Dispatches Telegram updates to registered command or callback handlers."""
-
     def __init__(self) -> None:
         self._commands: dict[str, tuple[HandlerFunc, str]] = {}
         self._callbacks: list[tuple[Pattern[str] | str, HandlerFunc]] = []
@@ -33,7 +29,6 @@ class CommandRouter:
         name_or_names: str | list[str],
         description: str = "",
     ) -> Callable[[HandlerFunc], HandlerFunc]:
-        """Decorator to register a command handler."""
         names = [name_or_names] if isinstance(name_or_names, str) else name_or_names
 
         def decorator(func: HandlerFunc) -> HandlerFunc:
@@ -51,8 +46,6 @@ class CommandRouter:
         self,
         pattern: str | Pattern[str],
     ) -> Callable[[HandlerFunc], HandlerFunc]:
-        """Decorator to register an inline keyboard callback_query handler."""
-
         def decorator(func: HandlerFunc) -> HandlerFunc:
             self._callbacks.append((pattern, func))
             return func
@@ -60,17 +53,14 @@ class CommandRouter:
         return decorator
 
     def default_message(self, func: HandlerFunc) -> HandlerFunc:
-        """Decorator for messages that are not commands (e.g. gallery URLs)."""
         self._default_message_handler = func
         return func
 
     def default_command(self, func: HandlerFunc) -> HandlerFunc:
-        """Decorator for unhandled /commands."""
         self._default_command_handler = func
         return func
 
     def include_router(self, other: CommandRouter) -> None:
-        """Merge another router's registered commands and callbacks into this one."""
         self._commands.update(other._commands)
         self._callbacks.extend(other._callbacks)
         if other._default_message_handler is not None:
@@ -81,7 +71,6 @@ class CommandRouter:
             self._default_callback_handler = other._default_callback_handler
 
     async def dispatch(self, ctx: BotContext) -> bool:
-        """Dispatch the BotContext to the matching handler."""
         try:
             if ctx.is_callback_query:
                 return await self._dispatch_callback(ctx)
@@ -111,7 +100,6 @@ class CommandRouter:
             if isinstance(pattern, str):
                 if cb_data == pattern or cb_data.startswith(f"{pattern}:"):
                     matched = True
-                    # If it has a prefix colon, populate match-like group
                     if ":" in cb_data:
                         ctx.extra["prefix_arg"] = cb_data.split(":", 1)[1]
                 else:
@@ -136,7 +124,6 @@ class CommandRouter:
             await self._default_callback_handler(ctx)
             return True
 
-        # Always acknowledge callback query so client stops spinner
         await ctx.answer_callback()
         return True
 

@@ -1,5 +1,3 @@
-"""Detect new gallery versions and queue their downloads/finalize."""
-
 from __future__ import annotations
 
 import logging
@@ -20,7 +18,6 @@ from ..download_worker import notify_new_task
 from .updates_finalize import finalize_gallery_update
 from .updates_normalize import normalize_update_title, split_title_parts
 
-# Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.updates_worker")
 
 
@@ -143,10 +140,6 @@ async def detect_gallery_updates() -> None:
                     pair = (int(entry["old_gid"]), new_gid)
                     ambiguous_count = matches_per_new_gid[new_gid]
                     if pair not in chained and ambiguous_count > 1:
-                        # Title matching only: one re-upload matched several
-                        # local galleries and no official replace link tells
-                        # which ones it supersedes.  Never auto-delete; the
-                        # user picks in the updates page.
                         message = f"ambiguous: {ambiguous_count} local galleries match"
                         if status in {"pending", "failed"} and entry.get("existing_id") is not None:
                             to_park.append((int(entry["existing_id"]), message))

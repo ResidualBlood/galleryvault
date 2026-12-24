@@ -1,5 +1,3 @@
-"""Background long-running tasks inspection and control (/tasks, /kill)."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -22,7 +20,6 @@ router = CommandRouter()
 
 
 def _build_tasks_keyboard(tasks: list[dict[str, Any]], lang: str) -> dict[str, Any] | None:
-    """Build inline buttons to allow quick cancellation of running tasks."""
     buttons = [
         inline_button(bot_text(lang, "bot_btn_refresh_tasks"), callback_data="tasks:refresh")
     ]

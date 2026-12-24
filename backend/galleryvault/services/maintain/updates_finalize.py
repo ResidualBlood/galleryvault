@@ -1,5 +1,3 @@
-"""Finalize gallery updates: replace the old copy once the new one is stored."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,15 +18,10 @@ from ...logging import log_extra
 from ..deletion import DeleteLock, LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ..duplicate_groups import delete_group_by_key
 
-# Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.updates_worker")
 
-#: Consecutive finalize checks a ``downloading`` update may wait for its new
-#: version to be ingested before it is marked ``failed``.  The finalize loop
-#: ticks every 30s, so 48 checks is roughly 24 minutes of tolerance.
 FINALIZE_WAIT_LIMIT = 48
 
-#: Prefix of the ``error_message`` written while a finalize is postponed.
 _WAIT_PREFIX = "waiting for ingest"
 
 UNCONFIRMED_MESSAGE = "unconfirmed: title match only, old copy kept"
@@ -37,10 +30,8 @@ STALE_MESSAGE = "stale: local gallery changed, old copy kept"
 
 WITHDRAWN_REASON = "update withdrawn"
 
-#: Storage types whose copies live in the (possibly offline) cold archive.
 _COLD_STORAGE_TYPES = {"cold", "cold_archive"}
 
-#: In-process counter of consecutive ingest waits, keyed by gallery-update id.
 _finalize_wait_counts: dict[int, int] = {}
 
 
@@ -67,7 +58,6 @@ def record_gallery_update_log(results: list[dict[str, Any]]) -> None:
 
 
 def _is_cold_storage(gallery: Gallery) -> bool:
-    """True when the gallery copy lives in the (possibly offline) cold archive."""
     if (getattr(gallery, "storage_type", None) or "") in _COLD_STORAGE_TYPES:
         return True
     storage_path = getattr(gallery, "storage_path", None)
@@ -78,18 +68,10 @@ def _is_cold_storage(gallery: Gallery) -> bool:
 
         return is_under_cold(Path(storage_path))
     except (ImportError, OSError, TypeError, ValueError):
-        # Cold-archive roots unavailable: treat the copy as local.
         return False
 
 
 def _ingest_pending_reason(new_gid: int | None, new_gallery: Gallery | None) -> str | None:
-    """Why the new version is not ingested yet, or ``None`` when finalize is safe.
-
-    Finalizing deletes the old gallery row and its files, so it may only run
-    once the replacement is actually stored.  The download task reaching
-    ``success`` is not evidence of that: ``download_worker`` commits it before
-    ingest runs, and ingest may still fail afterwards.
-    """
     if new_gid is None:
         return f"{_WAIT_PREFIX}: new gid unknown"
     if new_gallery is None:
@@ -98,7 +80,6 @@ def _ingest_pending_reason(new_gid: int | None, new_gallery: Gallery | None) -> 
         return None
     storage_path = getattr(new_gallery, "storage_path", None)
     if not storage_path:
-        # No managed local copy to verify (legacy row); nothing to check here.
         return None
     if not Path(storage_path).exists():
         return f"{_WAIT_PREFIX}: new gallery files missing"
@@ -106,13 +87,6 @@ def _ingest_pending_reason(new_gid: int | None, new_gallery: Gallery | None) -> 
 
 
 def _page_count_pending_reason(new_gallery: Gallery | None) -> str | None:
-    """Why the replacement cannot take over reading state yet.
-
-    The transfer clamps the old reading position to the new page count; without a
-    positive page count the progress would be meaningless (and the new version is
-    probably a broken/partial ingest).  ``None`` (unknown, legacy rows) still
-    passes: only a known non-positive count blocks the finalize.
-    """
     if new_gallery is None:
         return None
     page_count = getattr(new_gallery, "page_count", None)
@@ -156,11 +130,6 @@ _BUSY_RETRY_HINT = "Another deletion is running; this update will be retried"
 
 
 async def finalize_gallery_update(row: Any) -> str | None:
-    """Run :func:`_finalize` under the delete lock (spec §13.4).
-
-    A busy lock leaves the status alone.  Only a ``downloading`` row is revisited by the
-    finalize loop, so for any other the reason is returned and it can be run again.
-    """
     try:
         async with local_delete_lock() as lock:
             return await _finalize(lock, row)
@@ -239,8 +208,6 @@ async def _finalize(lock: DeleteLock, row: Any) -> str | None:
             if pending_reason is None:
                 pending_reason = _page_count_pending_reason(new_gallery)
             if pending_reason is not None:
-                # The replacement is not stored yet: keep the old gallery (and
-                # its files) until a later finalize pass sees a complete copy.
                 update_row.status = "downloading"
                 update_row.error_message = pending_reason
                 update_row.updated_at = datetime.now(UTC)
@@ -255,7 +222,6 @@ async def _finalize(lock: DeleteLock, row: Any) -> str | None:
                 )
                 return pending_reason
 
-            # 迁移旧版本的用户数据（进度/历史/列表/系列归属/在线进度），必须在删旧行之前
             if (
                 new_gallery is not None
                 and old_gallery.id is not None
@@ -265,7 +231,6 @@ async def _finalize(lock: DeleteLock, row: Any) -> str | None:
                     old_gallery.id, new_gallery.id, old_gid, new_gid
                 )
 
-            # 转移旧画廊用户数据（本地评分与备注、分类）
             if new_gallery is not None:
                 if old_gallery.local_rating is not None and new_gallery.local_rating is None:
                     new_gallery.local_rating = old_gallery.local_rating
@@ -275,18 +240,13 @@ async def _finalize(lock: DeleteLock, row: Any) -> str | None:
                     new_gallery.category = old_gallery.category
                 new_gallery.updated_at = datetime.now(UTC)
 
-            # 标记状态完结并在级联下删除旧版本画廊
             update_row.status = "completed"
             update_row.error_message = None
             update_row.updated_at = datetime.now(UTC)
 
-            # Losing the lock here still rolls everything back.
             await lock.ensure_held()
             await uow.session.delete(old_gallery)
             if old_gid is not None:
-                # T5.3: the duplicate group follows the GID into
-                # ``duplicate_groups``; the stale row is dropped here and the
-                # next scan re-registers the new GID.
                 await delete_group_by_key(uow.session, "same_gid", str(old_gid))
     except Exception as exc:
         logger.warning(
@@ -310,7 +270,6 @@ async def _finalize(lock: DeleteLock, row: Any) -> str | None:
                 )
         raise
 
-    # 事务成功提交后，执行物理文件删除与日志记录
     kept_paths: list[str] = []
     if old_storage_path:
         p = Path(old_storage_path)

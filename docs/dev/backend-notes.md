@@ -87,6 +87,19 @@
 - 7z 的页表按完整成员表生成（`SevenZipScanner`），量不出大小或超过单页上限的成员也占一个位置，否则页数和页序会和压缩包对不上。
 - `_get_cached_zip` 的版本号除了修改时间还带 inode、大小和 ctime：保留原修改时间的替换只看 mtime 发现不了。
 
+## 收藏、下载、入库与冷归档（`services/`）
+
+- 有些提示文字被前端按原文识别，改了要两边一起改：`ADOPT_REFUSED`（`cold/orchestrate.py`）对应 `frontend/src/views/downloads/format.ts` 的 `ARCHIVE_PACK_DIFFERS`；更新记录的 `error_message` 里 `_WAIT_PREFIX` 和 `ambiguous: N local galleries match`（`maintain/updates_detect.py`、`updates_finalize.py`）对应 `frontend/src/views/updates/errorFormat.ts`。
+- `_PARKED_PREFIX`（`download/attempt.py`）写进任务的 `error_message`，解除暂停时 `release_parked` 按这个前缀找回被压住的任务。改文字后，已经压着的旧任务只能等到期。
+- `ingest_downloaded_gallery` 新读一个下载结果里的字段，就要同时加进 `_INGEST_PAYLOAD_FIELDS`，否则入库循环从数据库恢复出来的结果里没有它。
+- `_resolve_notify_old_gid` 要在入库之前算：入库后库里已经有这个 gid，每次新下载都会被通知成「更新」。
+- 画廊被新版本替换、任务又改不到新 gid 时，`_finalize_replacement_skip` 必须写成终态；一直停在 `downloading` 会占着 `idx_download_tasks_active_gid`，这个 gid 以后再也排不进队。
+- `_KNOWN_BAD_FILES` 只记普通文件。文件夹画廊可能只是一时读盘出错，它的签名不变，记进去就不再重试了。
+- 封面是唯一按画廊逐个向站点发的请求，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存。
+- `_fav_counts_cache` 里的 `None` 表示没能确认，不是收藏夹为空；确认为空是 `{favcat: 0}`。
+- `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。
+- 标题归一化（`updates_normalize.py`）里 `_BONUS_MARKERS` 和 `_COUNT_RE` 只认方括号：圆括号里的「特典」可能就是作品本身，圆括号里的页数用来区分不同图包。`_COUNT_RE` 至少要两位数，因为 `[3p]` 是内容标签。`_drop_release_note` 只能留一个空格，两个空格在后面会被当成副标题分隔。
+
 ## 日志与指标
 
 - `configure_logging` 把访问日志过滤器直接加到 `uvicorn.access` 记录器上：uvicorn 给它单独配了 handler 且不向上传播，只加在根 handler 上过滤不到健康检查的日志。

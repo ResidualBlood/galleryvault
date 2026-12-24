@@ -1,5 +1,3 @@
-"""Download queue control commands and callbacks (/queue, /pause, /resume, /cancel, /retry, /clear)."""
-
 from __future__ import annotations
 
 import logging
@@ -39,7 +37,6 @@ _MANUAL_RETRY_MAX = 10
 
 
 async def _set_global_paused(ctx: BotContext, value: bool) -> None:
-    """Set and persist global download paused setting."""
     update_runtime_settings({"global_paused": value})
     try:
         if app_state.session_factory:
@@ -55,7 +52,6 @@ async def _set_global_paused(ctx: BotContext, value: bool) -> None:
 
 
 def _build_queue_keyboard(counts: dict[str, int], lang: str) -> dict[str, Any]:
-    """Build inline action buttons for queue inspection."""
     buttons = [
         inline_button(bot_text(lang, "bot_btn_refresh"), callback_data="queue:refresh"),
         inline_button(bot_text(lang, "bot_btn_clear_done"), callback_data="queue:clear"),

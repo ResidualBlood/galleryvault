@@ -1,9 +1,3 @@
-"""Shared helpers and constants for the cold archive package.
-
-The split keeps the historical logger name so existing log filters and tests
-that watch ``galleryvault.services.cold_archive`` keep working.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -45,7 +39,6 @@ _IGNORED_NAMES = {
 
 
 def _is_page_name(name: str) -> bool:
-    """Return True when a file or zip member name is a gallery page."""
     path = Path(name)
     return (
         not path.name.startswith(".")
@@ -55,7 +48,6 @@ def _is_page_name(name: str) -> bool:
 
 
 def _file_sig(path: Path) -> tuple[int, int]:
-    """(size, CRC32) of a file, comparable with a zip central directory entry."""
     size = crc = 0
     with open(path, "rb") as fh:
         while chunk := fh.read(1 << 20):
@@ -65,8 +57,6 @@ def _file_sig(path: Path) -> tuple[int, int]:
 
 
 def _read_copy(path: Path) -> dict[str, tuple[int, int]] | None:
-    """File name -> (size, CRC32); ``None`` if unreadable, broken or ambiguous."""
-
     def _raise(exc: OSError) -> None:
         raise exc
 
@@ -84,13 +74,12 @@ def _read_copy(path: Path) -> dict[str, tuple[int, int]] | None:
             if len(sigs) != len(members) or zf.testzip() is not None:
                 return None
             return sigs
-    except Exception as exc:  # noqa: BLE001 - any read failure means "not proven"
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Cannot read gallery copy %s: %s", path, exc)
         return None
 
 
 def _clear_gallery_thumbs(gallery_id: int) -> None:
-    """Clear thumbnail cache directory for a gallery if pages changed."""
     if app_state.thumbnail_service is not None:
         thumb_dir = app_state.thumbnail_service.root / str(gallery_id)
     else:

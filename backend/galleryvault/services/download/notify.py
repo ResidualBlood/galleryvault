@@ -1,5 +1,3 @@
-"""Download and archive outcome notifications plus the Telegram flush loop."""
-
 from __future__ import annotations
 
 import asyncio

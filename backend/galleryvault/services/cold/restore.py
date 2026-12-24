@@ -1,5 +1,3 @@
-"""Cold archive restore: extract cold packs back into the download root."""
-
 from __future__ import annotations
 
 import asyncio
@@ -39,12 +37,6 @@ logger = logging.getLogger("galleryvault.services.cold_archive")
 
 
 def _extract_cold_pack(cold_path: Path, partial_dir: Path) -> list[str]:
-    """Extract a cold CBZ/directory into ``partial_dir`` using canonical page names.
-
-    Cold packs are self-contained (``0001.ext`` pages plus ``ComicInfo.xml`` and
-    ``.galleryvault.json``), so restoring re-normalises the page names instead of
-    trying to recover the original hot filenames. Returns the sorted page names.
-    """
     if partial_dir.exists():
         shutil.rmtree(partial_dir, ignore_errors=True)
     partial_dir.mkdir(parents=True, exist_ok=True)
@@ -98,7 +90,6 @@ def _extract_cold_pack(cold_path: Path, partial_dir: Path) -> list[str]:
 def _remove_cold_pack(
     cold_path: Path, keep: Path, confirm_held: Callable[[], None] | None = None
 ) -> bool:
-    """Drop the cold pack only when the restored ``keep`` copy provably covers it."""
     if not may_delete_copy(keep, cold_path):
         logger.warning(
             "Refusing to remove cold pack %s: restored copy %s cannot be verified to cover it",
@@ -311,7 +302,6 @@ async def _do_unarchive_locked(
             shutil.rmtree(target, ignore_errors=True)
             raise
 
-    # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
         async with local_delete_lock() as lock:
             await asyncio.to_thread(
@@ -348,15 +338,6 @@ async def unarchive_one(
     cold_root: Path | str | None = None,
     session_factory: Callable[[], AsyncSession] | None = None,
 ) -> Path | None:
-    """Move a cold gallery back to the download root (Q8: move, not copy).
-
-    Preconditions (tier cold, cold root online, no active download/archive for
-    the same gid, writable download root, free space, target free) are checked
-    before any disk write. Extraction happens in ``<target>.partial``; the DB
-    pointer is switched in one short transaction and only then is the cold pack
-    removed. Any failure before the commit leaves both the cold pack and the DB
-    row untouched.
-    """
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
     if not roots:
         logger.warning("Cold storage root not configured, cannot unarchive gallery %s", gallery_id)
@@ -428,7 +409,6 @@ async def run_unarchive(
     session_factory: Callable[[], AsyncSession] | None = None,
     task_manager: Any = None,
 ) -> None:
-    """Batch cold→hot restore, cancellable between galleries."""
     ids = list(dict.fromkeys(int(gid) for gid in gallery_ids))
     if task_manager is None:
         from ...app.dependencies import get_task_manager

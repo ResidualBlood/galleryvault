@@ -1,16 +1,3 @@
-"""Filter-driven gallery deletion use-case.
-
-Extracted from ``app/routers/galleries/delete.py`` (T9.2c).  The router keeps
-FastAPI request parsing (including the ``confirm``/``match_count`` guard body)
-and injects ``delete_galleries_local`` / ``_record_gallery_delete_log`` through
-:class:`~.deps.LibraryDeps`, so ``monkeypatch.setattr(galleries, ...)`` keeps
-working.
-
-This module only owns the *filtered* delete flow; the local copy deletion
-(`${services.deletion}`'s ``delete_galleries_local``) stays where it is until
-the B11 library split.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -37,8 +24,6 @@ ConfirmationReader = Callable[[], Awaitable[tuple[bool, int | None]]]
 
 
 class FilteredDeleteRefused(Exception):
-    """A filtered delete the use-case refuses; the router maps it to HTTP."""
-
     def __init__(self, status_code: int, detail: Any) -> None:
         self.status_code = status_code
         self.detail = detail
@@ -56,7 +41,6 @@ async def run_filtered_delete(
     *,
     confirmation: ConfirmationReader | None = None,
 ) -> dict[str, object]:
-    """Resolve the filter, page every match and delete it in chunks."""
     if body.tag_mode not in {"and", "or"} or body.tag_match not in {"exact", "fuzzy"}:
         _refuse(422, "invalid tag_mode or tag_match")
     category = body.category or None

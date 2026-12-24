@@ -1,5 +1,3 @@
-"""Favorites automation commands (/fav_sync, /fav_download, /fav_check)."""
-
 from __future__ import annotations
 
 import logging
@@ -21,7 +19,6 @@ router = CommandRouter()
 
 
 def _get_target_favcats(raw: str) -> tuple[list[int] | None, str | None]:
-    """Parse optional favcat argument (0-9). Returns (list_of_cats, error_key)."""
     clean = raw.strip()
     if not clean:
         return list(range(10)), None

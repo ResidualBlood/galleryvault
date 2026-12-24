@@ -1,5 +1,3 @@
-"""Favorites duplicates scan: group favorites and persist the result."""
-
 from __future__ import annotations
 
 import logging
@@ -20,7 +18,6 @@ from ..favorites import (
 )
 from ..tag_translation import translated_tag
 
-# Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.favorites_worker")
 
 
@@ -52,7 +49,6 @@ async def run_duplicates_scan() -> None:
             tracker.update(stage="enriching")
             gmeta = await favorites_metadata(cloud_pairs) if cloud_pairs else {}
             for it in group_items:
-                # The groups are stored as JSON.
                 if isinstance(it.get("first_seen_at"), datetime):
                     it["first_seen_at"] = it["first_seen_at"].isoformat()
                 if it["gallery_id"] is not None:
@@ -103,8 +99,6 @@ async def run_duplicates_scan() -> None:
             if missing_posted and app_state.eh_client is not None:
                 try:
                     if session_factory:
-                        # No explicit transaction: refresh_gdata releases the
-                        # connection before this gdata call and writes after.
                         async with session_factory() as session:
                             posted_meta = await refresh_gdata(
                                 session, missing_posted, client=app_state.eh_client
@@ -135,12 +129,6 @@ async def run_duplicates_scan() -> None:
                 g.pop("legacy_keys", None)
             groups.sort(key=lambda g: -len(g["items"]))
 
-            # Single write path (T5.2/T5.3): persist every group into
-            # ``duplicate_groups`` (``kind='favorites'``).  Ignored groups are not
-            # filtered out here: their dismissal lives on this kind's row, so
-            # ``sync`` keeps it and a rescan cannot resurrect them.  The page
-            # reads the open rows and ``tm.duplicates_state`` keeps progress
-            # only, so a restart cannot lose the scan result.
             async with session_factory() as session, safe_transaction(session):
                 await DuplicateGroupRepository(session).sync("favorites", groups)
 

@@ -1,5 +1,3 @@
-"""Cold archive copy verification helpers."""
-
 from __future__ import annotations
 
 import os
@@ -18,7 +16,6 @@ from .paths import build_comic_info_xml, cold_partition
 
 
 def _validate_cold_destination(dest_path: Path) -> bool:
-    """Validate that an existing cold archive destination is healthy and non-empty."""
     try:
         if not dest_path.exists():
             return False
@@ -51,7 +48,6 @@ def _validate_cold_destination(dest_path: Path) -> bool:
 
 
 def _count_zip_image_pages(path: Path) -> int | None:
-    """Count image pages in a zip; ``None`` when unreadable or CRC-broken."""
     try:
         if not path.is_file() or path.stat().st_size <= 0:
             return None
@@ -66,7 +62,6 @@ def _count_zip_image_pages(path: Path) -> int | None:
 
 
 def _count_dir_image_pages(path: Path) -> int | None:
-    """Count image pages in a directory tree; ``None`` when unreadable."""
     try:
         if not path.is_dir():
             return None
@@ -83,7 +78,6 @@ def _count_dir_image_pages(path: Path) -> int | None:
 
 
 def _count_source_image_pages(source: Path) -> int | None:
-    """Count image pages in a source directory or cbz; ``None`` when unknown."""
     try:
         if source.is_dir():
             return len(_collect_pages_from_dir(source))
@@ -94,13 +88,10 @@ def _count_source_image_pages(source: Path) -> int | None:
     return None
 
 
-# Files this project writes into gallery folders and can produce again, plus OS
-# leftovers. Anything else that did not make it into the cold copy is user content.
 _REGENERABLE_NAMES = {
     ".ehviewer", ".galleryvault.json", ".archive.json", ".archive_fallback",
     ".download-manifest.json", ".nomedia", ".thumb", "thumbs.db", ".ds_store",
 }
-# Leftover of an interrupted atomic page write (downloader._write_page_atomic).
 _PAGE_PARTIAL = re.compile(r"^\d{8}\.\w+\..+\.partial$")
 
 
@@ -114,14 +105,11 @@ def _is_regenerable(name: str) -> bool:
     )
 
 
-# Leftover of a repaired page (downloader._set_aside_damaged).
 _DAMAGED_PAGE = re.compile(r"^(\d{8})\.\w+\.damaged\d*$")
-# ComicInfo fields this project joins from tags: their order carries no meaning.
 _LISTS = {"Genre", "Writer"}
 
 
 def _comic_fields(data: bytes) -> set[tuple[str, str, str]] | None:
-    """What a ComicInfo.xml says, PageCount aside; ``None`` when unparsable."""
     try:
         root = ElementTree.fromstring(data)
     except ElementTree.ParseError:
@@ -143,13 +131,6 @@ def _comic_of(copy: Path, name: str) -> bytes | None:
 
 
 def _comic_preserved(source: Path, name: str, dest: Path) -> bool:
-    """True when the cold copy, or the source's own sidecar, can give it back.
-
-    A restored gallery carries the ComicInfo.xml this project wrote next to its
-    .galleryvault.json. Tags may have changed in the database since, so bytes
-    identical to what that sidecar regenerates also count. Nothing looser: a scan
-    copies a user's own title and genre into the sidecar.
-    """
     data = _comic_of(source, name) or b""
     ours = _comic_fields(data)
     if ours is None:
@@ -168,11 +149,6 @@ def _comic_preserved(source: Path, name: str, dest: Path) -> bool:
 
 
 def _unpreserved(source: Path, dest: Path) -> str | None:
-    """Why deleting ``source`` would lose something ``dest`` does not hold.
-
-    ``None`` means every page of ``source`` is in ``dest`` with the same size and
-    CRC, and every other file is either in there too or can be produced again.
-    """
     try:
         if dest.resolve().is_relative_to(source.resolve()):
             return f"cold copy {dest} is inside it"
@@ -209,12 +185,10 @@ def _unpreserved(source: Path, dest: Path) -> str | None:
 
 
 def cold_copy_covers_source(source: Path, dest: Path) -> bool:
-    """Return True only when nothing is lost by keeping ``dest`` instead of ``source``."""
     return _unpreserved(source, dest) is None
 
 
 def _is_online_cold_root(root: Path) -> bool:
-    """Return True when a cold-storage root exists, is a directory and is readable."""
     try:
         return root.is_dir() and os.access(root, os.R_OK)
     except OSError:
@@ -227,11 +201,6 @@ def _check_physically_archived(
     *,
     source: Path | None = None,
 ) -> bool:
-    """Check if a gallery GID physically exists in cold storage (cbz or dir).
-
-    When ``source`` is given, a candidate only counts when
-    :func:`cold_copy_covers_source` proves it covers the source pages.
-    """
     try:
         hh, ii = cold_partition(gid=gid)
     except Exception:  # noqa: BLE001
@@ -249,7 +218,6 @@ def _check_physically_archived(
         return zipfile.is_zipfile(path)
 
     def _is_matching_dir(path: Path) -> bool:
-        # A directory with only metadata (e.g. ComicInfo.xml) is not a cold copy.
         pages = _count_dir_image_pages(path)
         return pages is not None and pages > 0
 
@@ -259,7 +227,6 @@ def _check_physically_archived(
         return cold_copy_covers_source(source, path)
 
     for c_root in cold_roots:
-        # 1. Standard partition path: cbz/hh/ii/{gid}-*.cbz or {gid}.cbz
         cbz_part_dir = c_root / "cbz" / hh / ii
         if cbz_part_dir.is_dir():
             try:
@@ -269,12 +236,10 @@ def _check_physically_archived(
             except OSError:
                 pass
 
-        # 2. Standard partition path: dir/hh/ii/{gid}
         dir_part_target = c_root / "dir" / hh / ii / str(gid)
         if _is_matching_dir(dir_part_target) and _covers(dir_part_target):
             return True
 
-        # 3. Direct fallback path: cbz/{gid}-*.cbz or cbz/{gid}.cbz
         cbz_direct_dir = c_root / "cbz"
         if cbz_direct_dir.is_dir():
             try:
@@ -284,7 +249,6 @@ def _check_physically_archived(
             except OSError:
                 pass
 
-        # 4. Direct fallback path: dir/{gid}
         dir_direct_target = c_root / "dir" / str(gid)
         if _is_matching_dir(dir_direct_target) and _covers(dir_direct_target):
             return True
@@ -293,7 +257,6 @@ def _check_physically_archived(
 
 
 def _same_path(left: Path, right: Path) -> bool:
-    """Return True when both paths resolve to the same location (fail-open on errors)."""
     try:
         return left.resolve() == right.resolve()
     except (OSError, RuntimeError, ValueError):
@@ -307,18 +270,6 @@ def may_delete_copy(
     gid: int | None = None,
     cold_roots: Sequence[Path] | None = None,
 ) -> bool:
-    """Return True only when ``drop`` is provably duplicated by a retained copy.
-
-    Single gate for every destructive cold-storage decision: adopting an existing
-    cold pack, deleting the hot source after a successful archive, purging
-    leftovers of archived galleries and dropping a cold pack after a restore.
-    ``keep`` is the copy that stays behind, so a deletion is allowed only when
-    :func:`cold_copy_covers_source` proves that nothing in ``drop`` would be lost
-    and both point at different locations.  When the retained location
-    is not known but ``gid``/``cold_roots`` are supplied, any physically archived
-    copy of that gallery covering ``drop`` counts instead.
-    Unreadable copies or a missing argument never authorize a deletion.
-    """
     if drop is None:
         return False
     drop_path = Path(drop)

@@ -1,5 +1,3 @@
-"""Admin and operational maintenance commands (/ping, /status, /cookie, /quota, /storage, /scan)."""
-
 from __future__ import annotations
 
 import time

@@ -1,5 +1,3 @@
-"""Download worker pool: claim loop, concurrency adjustment and shutdown."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,11 +23,9 @@ _WORKER_POLL_MAX_SECONDS = 60.0
 
 
 def _idle_poll_timeout(next_retry_at: datetime | None) -> float:
-    """Bounded idle wait: wake for the earliest scheduled retry, else poll."""
     if next_retry_at is None:
         return _WORKER_POLL_MAX_SECONDS
     if next_retry_at.tzinfo is None:
-        # SQLite drops the timezone; retry_at is always stored as UTC.
         next_retry_at = next_retry_at.replace(tzinfo=UTC)
     remaining = (next_retry_at - datetime.now(UTC)).total_seconds()
     return min(max(remaining, _WORKER_POLL_MIN_SECONDS), _WORKER_POLL_MAX_SECONDS)
@@ -56,7 +52,6 @@ async def _download_worker() -> None:
         while True:
             my_event.clear()
             try:
-                # Cooperative drain: if target concurrency decreased, exit after completing current gallery
                 current_task = asyncio.current_task()
                 pool.tasks[:] = [t for t in pool.tasks if not t.done()]
                 if current_task is not None and current_task not in pool.tasks:
@@ -70,7 +65,6 @@ async def _download_worker() -> None:
                     )
                     return
 
-                # Global pause: stop claiming new galleries (current page finishes)
                 try:
                     _settings = app_state.settings or get_settings()
                     if getattr(_settings, "global_paused", False) or not proxy_usable(_settings):
@@ -78,7 +72,6 @@ async def _download_worker() -> None:
                         continue
                 except Exception:  # noqa: BLE001, S110
                     pass
-                # IP ban / image quota: claim nothing until the window ends.
                 if eh_cooldown.remaining():
                     await asyncio.sleep(5)
                     continue
@@ -134,10 +127,6 @@ async def _download_worker() -> None:
                             except Exception:  # noqa: BLE001, S110
                                 pass
                 else:
-                    # Bounded wait: the event only short-circuits the timeout, so
-                    # a retry whose retry_at becomes due is re-claimed without any
-                    # external wakeup (and with no retry scheduled we still poll
-                    # at least once per _WORKER_POLL_MAX_SECONDS).
                     try:
                         await asyncio.wait_for(my_event.wait(), timeout=poll_timeout)
                     except TimeoutError:
@@ -157,9 +146,6 @@ async def _download_worker() -> None:
 def adjust_download_concurrency(new_concurrency: int | None = None) -> None:
     target = _effective_download_concurrency(new_concurrency)
     pool.target = target
-    # Keep the downloader's in-flight limit in sync too: it was fixed when the
-    # instance was built, so extra workers used to claim a row and then block
-    # on the old limit (report 01 P3-5).
     downloader = app_state.downloader
     if downloader is not None and hasattr(downloader, "set_concurrency"):
         downloader.set_concurrency(target)
@@ -181,11 +167,6 @@ def adjust_download_concurrency(new_concurrency: int | None = None) -> None:
 
 
 async def stop_download_workers() -> None:
-    """Cancel supervisor-owned download workers and wait for them to stop.
-
-    Called on shutdown (before engines are disposed) and whenever the
-    supervisor exits, so child workers never outlive their owner.
-    """
     pending = [t for t in pool.tasks if not t.done()]
     pool.tasks[:] = [t for t in pool.tasks if not t.done()]
     for t in pending:
@@ -197,7 +178,6 @@ async def stop_download_workers() -> None:
 
 
 async def download_worker_loop() -> None:
-    """Recover and claim persisted jobs continuously."""
     session_factory = wake._get_background_session_factory()
     if not session_factory:
         return
@@ -228,8 +208,6 @@ async def download_worker_loop() -> None:
                 for _ in range(target - len(pool.tasks)):
                     pool.tasks.append(asyncio.create_task(_download_worker()))
     finally:
-        # Runs on cancellation *and* on an unexpected crash of the supervisor:
-        # without this, orphaned page writers keep running after engine dispose.
         probe_task.cancel()
         await asyncio.gather(probe_task, return_exceptions=True)
         await stop_download_workers()
