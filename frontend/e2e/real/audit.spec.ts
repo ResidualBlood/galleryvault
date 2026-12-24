@@ -1,28 +1,13 @@
-/* eslint-disable no-restricted-syntax -- the audit route allowlist names the read-only endpoint directly */
+/* eslint-disable no-restricted-syntax */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { ensureSession } from "./support";
 
-/**
- * Read-only visual audit capture (`@audit`). Writers do not run this; the
- * tester runs it against the shared test stack after integration:
- *
- *   GV_E2E_BASE=http://127.0.0.1:8200 GV_E2E_PASSWORD=... \
- *     GV_SHOTS=/tmp/opencode/gv-frontend-rewrite/shots/audit npm run e2e:real -- --grep @audit
- *
- * It mirrors `audit/capture.mjs`: one login per run (global setup), every
- * non-GET /api request blocked in the browser (only the read-only
- * `POST /api/tags/search` is allowed through), per-page screenshots and a
- * metrics JSON. No password, cookie or token is printed or persisted outside
- * Playwright's ignored `test-results/` state file.
- */
-
 const BASE = (process.env.GV_E2E_BASE || "http://127.0.0.1:8200").replace(/\/+$/, "");
 const SHOT_DIR =
   process.env.GV_SHOTS || "/tmp/opencode/gv-frontend-rewrite/shots/audit";
 const METRIC_DIR = join(SHOT_DIR, "metrics");
-/** Online (EH) captures cost upstream requests and can trip a CAPTCHA. */
 const AUDIT_ONLINE = process.env.GV_AUDIT_ONLINE === "1";
 
 const VARIANTS = [
@@ -38,7 +23,6 @@ interface Ids {
   fav: string | null;
 }
 
-/** DOM metrics kept intentionally small: enough to reproduce the audit counts. */
 function collectMetrics() {
   const visible = (el: Element): boolean => {
     const rect = el.getBoundingClientRect();
@@ -172,8 +156,6 @@ test.describe("@audit read-only visual audit", () => {
         variant.theme,
       );
 
-      // Read-only guard: GET passes, POST /api/tags/search (read-only) passes,
-      // every other method is fulfilled locally and recorded.
       const blocked: string[] = [];
       await page.route("**/api/**", async (route) => {
         const request = route.request();
@@ -280,8 +262,6 @@ test.describe("@audit read-only visual audit", () => {
         await capture("favorites-list", { full: true });
       }
 
-      // Settings index + one capture per group (groups are deep-linked by route,
-      // so the 390px run reaches every group instead of only the first one).
       await go("/settings", 1500);
       await capture("settings-00-index", { full: true });
       const groups = await page.evaluate(() =>

@@ -1,13 +1,4 @@
-/**
- * Unit tests for the GalleryVault companion userscript.
- *
- * Run: `npm --prefix frontend run test:unit -- userscript`
- *
- * The pure helpers are imported straight from `companion.mjs` (the source of
- * truth of the built file), and the generated userscript is checked for drift,
- * so the tests exercise the shipped code rather than a copy.
- */
-/* eslint-disable no-restricted-syntax -- the userscript and its fixtures talk to the standalone API surface, not the SPA client */
+/* eslint-disable no-restricted-syntax */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -42,8 +33,6 @@ const GID = 1526342;
 const EH_TOKEN = "0123abcd45";
 const API_TOKEN = "tok-secret-9f8e7d6c";
 
-/* ------------------------------------------------------------------ metadata */
-
 describe("built userscript", () => {
   it("is the current build of companion.mjs", () => {
     expect(renderUserScript(COMPANION_SOURCE)).toBe(BUILT_SCRIPT);
@@ -71,8 +60,6 @@ describe("built userscript", () => {
     expect(BUILT_SCRIPT).not.toMatch(/document\.cookie|ipb_|igneous/i);
   });
 });
-
-/* ----------------------------------------------------------------- pure logic */
 
 describe("parseGalleryLocation", () => {
   it("reads gid and token from a gallery path", () => {
@@ -283,8 +270,6 @@ describe("response helpers", () => {
   });
 });
 
-/* ------------------------------------------------------------------- the panel */
-
 interface FakeCall {
   method: string;
   url: string;
@@ -392,7 +377,6 @@ describe("companion panel", () => {
     expect(panel.textContent).toContain("收藏到 GalleryVault");
     const link = panel.querySelector('[data-action="open"]') as HTMLAnchorElement;
     expect(link.href).toBe(`http://127.0.0.1:8201/#/online/g/${GID}/${EH_TOKEN}`);
-    // The favcat picker starts on the gallery's current category.
     expect((panel.querySelector('[data-role="favcat"]') as HTMLSelectElement).value).toBe("0");
   });
 

@@ -70,8 +70,6 @@ test.describe("maintenance @maintenance", () => {
     const csp = watchCsp(page);
     const state = await installMaintenanceMock(page);
 
-    // Routed app (not the harness): AppShell + router guard + route table must
-    // all resolve `#/updates` to the migrated view.
     await page.goto("/#/updates");
     await expect(page.getByTestId("content")).toBeVisible();
     await expect(page.getByTestId("updates-view")).toBeVisible();
@@ -119,8 +117,6 @@ test.describe("maintenance @maintenance", () => {
       )
       .toMatchObject({ ids: [3] });
 
-    // UI-03: `/updates/ignored` is a child route, so the drawer keeps the
-    // "更新" item active on the secondary view.
     await page.goto("/#/updates/ignored");
     await expect(page.getByTestId("updates-ignored-view")).toBeVisible();
     await expect(
@@ -133,9 +129,6 @@ test.describe("maintenance @maintenance", () => {
   test("updates ignored: restore selected and single rows", async ({ page }) => {
     const state = await installMaintenanceMock(page);
 
-    // The first harness navigation in this file makes Vite transform every
-    // maintenance view. Wait for the ignored-list response the view needs
-    // instead of racing the transpile with a longer visibility timeout.
     const ignoredList = page.waitForResponse(
       (response) =>
         response.request().method() === "GET" &&

@@ -116,7 +116,6 @@ const BASE_SETTINGS: Record<string, unknown> = {
 
 const SECURITY_KEYS = ["auth_required", "trusted_proxies", "download_root", "library_roots"];
 
-/** `path.startsWith` needs a prefix the eslint bare-/api literal guard ignores. */
 const API_ROOT = "/api";
 
 function escapeRegExp(value: string): string {
@@ -220,7 +219,6 @@ export async function mockSettingsBackend(
     const request = route.request();
     const method = request.method().toUpperCase();
     const path = new URL(request.url()).pathname;
-    // Vite serves source modules from /src/api/*.ts; only intercept the real API.
     if (!path.startsWith(`${API_ROOT}/`)) {
       await route.continue();
       return;

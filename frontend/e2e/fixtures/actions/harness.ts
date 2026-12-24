@@ -1,10 +1,3 @@
-/**
- * Standalone harness for the quick-action components.
- *
- * The application card / detail / reader wrappers are owned by other batches,
- * so this harness mounts the real GalleryActions (card / detail / toolbar)
- * with the real Pinia stores, API client, i18n and design tokens.
- */
 import { createApp, h } from "vue";
 import { createPinia } from "pinia";
 import GalleryActions from "@/components/actions/GalleryActions.vue";

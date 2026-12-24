@@ -53,14 +53,7 @@ function harnessUrl(options: {
   return `${HARNESS}?${params.toString()}`;
 }
 
-/**
- * Minimal shell backend for the real-route test. The shared e2e fixture glob
- * also matches the Vite dev-server path `/src/api/*.ts` and breaks the harness,
- * so this matcher only accepts real API paths (second path segment = "api").
- */
 async function installShellMock(page: Page): Promise<void> {
-  // Registered first so it is the lowest-priority API route; the fav-dl mock
-  // (registered later) can `fallback()` into it for unrelated endpoints.
   await page.route(
     (url) => url.pathname.split("/")[1] === "api",
     async (route) => {
@@ -227,8 +220,6 @@ test.describe("favourites / downloads / history @fav-dl", () => {
       await expect
         .poll(() => state.favoriteItemRequests.at(-1)?.get("order_by"))
         .toBe("posted_at_desc");
-      // The grid keeps appending pages while the sentinel is in range, so the
-      // submitted search is the first request carrying the typed query.
       const params = state.favoriteItemRequests.find(
         (entry) => entry.get("q") === "dragon" && entry.get("read_status") === "unread",
       );

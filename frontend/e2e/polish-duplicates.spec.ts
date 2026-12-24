@@ -11,26 +11,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-duplicates polish gate (batch 23, audit rows FM-01 … FM-06, FI-01 … FI-04,
- * DP-01 … DP-09, DX-01 … DX-09).
- *
- * The four duplicate views share one skeleton: PageHeader → maintenance tabs →
- * a 40px action toolbar → a separate 32px filter toolbar (so no row mixes the
- * two ladder steps) → SelectionBar (favourites / cross-gid / ignored) →
- * DuplicateGroupCard + DuplicateCopyRow → Pager, with EmptyState actions.
- *
- * Assertions are DOM-measured:
- *   - one control-ladder step per toolbar, one row per toolbar at 1280;
- *   - no character icons; no horizontal overflow at 390;
- *   - a group title keeps ≥160px at 390 and the copy row stays horizontal;
- *   - batch / destructive actions only exist in the SelectionBar, danger last;
- *   - the ignored page is a secondary view with a back button, no wrong tab;
- *   - empty states always carry one primary exit;
- *   - cross-gid external links still go through safeHref and the shell marks
- *     the duplicate navigation entry active.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 test.beforeAll(() => {
@@ -79,8 +59,6 @@ test("@polish-duplicates library duplicates: two uniform toolbars, shared group 
   await expect(page.getByTestId("duplicates-group-9001")).toContainText("Alpha Copy");
   await expectNoGlyphIcons(page, { selector: "[data-testid='duplicates-view']" });
 
-  // FM-01 / DP-02 / DX-02: actions are all lg, filters use the 32px frame (28px segments), and
-  // the two toolbar rows never mix steps.
   await expectControlHeights(page.getByTestId("duplicates-toolbar").locator("button"), 40);
   await expectRowsAligned(page, {
     rowSelector: "[data-testid='duplicates-toolbar']",
@@ -97,9 +75,6 @@ test("@polish-duplicates library duplicates: two uniform toolbars, shared group 
   });
   expect(await buttonCount(page)).toBeLessThanOrEqual(5);
 
-  // DP-01 / DP-03 / DP-09: one header row for gid/title, one for chips/action;
-  // chips share the 32px control step with the group action, and the gid is
-  // set in the smaller label step.
   const header = page.getByTestId("duplicates-group-9001").locator("header").first();
   const headerHeights = await header.evaluate((node) =>
     [...node.querySelectorAll(".dup-badge, button")].map((el) =>
@@ -113,8 +88,6 @@ test("@polish-duplicates library duplicates: two uniform toolbars, shared group 
   await expect(header).toContainText("保留首个");
   await expect(header).not.toContainText("keep first");
 
-  // DP-04 / DP-05 / DP-07: localized policy, tonal keep vs danger delete, tags
-  // rendered by the shared 24px TagList with a +N overflow.
   const copy = page.getByTestId("duplicates-copy-copy-a");
   await expect(copy).toContainText("当前保留");
   await expect(copy).toContainText("巨乳");
@@ -150,8 +123,6 @@ test("@polish-duplicates favourite duplicates: filters split, danger only in the
   );
   await expectRowsAligned(page, { rowSelector: "[data-testid='dupfav-filters']", requireRows: true });
 
-  // FM-02 / FM-06: the ignored page entry lives in the header, not as a naked
-  // link at the end of the toolbar; batch actions appear only with a selection.
   await expect(page.getByTestId("dupfav-ignored-link")).toBeVisible();
   await expect(page.getByTestId("dupfav-selection")).toHaveCount(0);
   await expect(page.getByTestId("dupfav-unfav")).toHaveCount(0);
@@ -178,7 +149,6 @@ test("@polish-duplicates cross-gid duplicates: safe links, icon disclosure and a
   await expect(page.getByTestId("dupxgid-item-5001")).toBeVisible();
   await expectNoGlyphIcons(page, { selector: "[data-testid='dupxgid-view']" });
 
-  // DX-01 / DX-02: one action row and one filter row, all controls uniform.
   await expectControlHeights(page.getByTestId("dupxgid-toolbar").locator("button"), 40);
   await expectRowsAligned(page, { rowSelector: "[data-testid='dupxgid-toolbar']", requireRows: true });
   await expectControlHeights(
@@ -187,8 +157,6 @@ test("@polish-duplicates cross-gid duplicates: safe links, icon disclosure and a
   );
   await expectRowsAligned(page, { rowSelector: "[data-testid='dupxgid-filters']", requireRows: true });
 
-  // DX-04 / DX-07: disclosure and group collapse are icon buttons, not glyphs
-  // or a native <details> triangle.
   await expect(page.locator("details")).toHaveCount(0);
   const collapse = page.getByTestId("dupxgid-collapse").first();
   await expect(collapse.locator("svg.gv-icon")).toHaveCount(1);
@@ -200,7 +168,6 @@ test("@polish-duplicates cross-gid duplicates: safe links, icon disclosure and a
   await page.getByTestId("dupxgid-info-toggle").click();
   await expect(page.getByTestId("dupxgid-info-toggle")).toHaveAttribute("aria-expanded", "true");
 
-  // DX-08: "22 页" and translated storage/category, never "22 P" or raw keys.
   const local = page.getByTestId("dupxgid-item-5001");
   await expect(local).toContainText("22 页");
   await expect(local).toContainText("文件夹");
@@ -208,11 +175,9 @@ test("@polish-duplicates cross-gid duplicates: safe links, icon disclosure and a
   await expect(cloud).toContainText("同人志");
   await expect(page.getByText("22 P")).toHaveCount(0);
 
-  // Existing safeHref contract: the javascript: URL becomes a harmless hash.
   await expect(page.getByTestId("dupxgid-link-5002")).toHaveAttribute("href", "#");
   expect(await page.locator('a[href^="javascript:"]').count()).toBe(0);
 
-  // DX-05: the shell keeps "duplicates" active on the cross-gid child route.
   await expect(page.locator('[data-nav="app.nav.duplicates"]').first()).toHaveClass(/router-link-active/);
 
   await page.getByTestId("dupxgid-select-5002").locator("input").check();
@@ -232,8 +197,6 @@ test("@polish-duplicates ignored duplicates: secondary view with back, no wrong 
   await expect(page.getByTestId("favignored-item-4001")).toBeVisible();
   await expectNoGlyphIcons(page, { selector: "[data-testid='favignored-view']" });
 
-  // FI-01 / FI-02 / FI-04: no maintenance tab bar (so nothing can be
-  // highlighted wrongly) and an explicit back affordance in the header.
   await expect(page.getByTestId("maintenance-tabs")).toHaveCount(0);
   const header = page.getByTestId("favignored-header");
   await expect(header).toContainText("已忽略的收藏重复");
@@ -261,8 +224,6 @@ test("@polish-duplicates tabs stay on one scrollable line at 390 and group title
   await page.reload();
   await expect(page.getByTestId("duplicates-group-9001")).toBeVisible({ timeout: 20_000 });
 
-  // FM-04 / DP-08 / DX-09: all six tabs share one top edge; the bar scrolls
-  // instead of wrapping into two ragged rows.
   const tabTops = await page
     .getByTestId("maintenance-tabs")
     .locator("[role='tab']")
@@ -272,11 +233,9 @@ test("@polish-duplicates tabs stay on one scrollable line at 390 and group title
   expect(tabTops.length).toBe(6);
   expect(new Set(tabTops).size).toBe(1);
 
-  // DP-01: the group title keeps a readable visible width.
   const title = await box(page, "[data-testid='duplicates-group-9001'] .dup-group__title");
   expect(title.width).toBeGreaterThanOrEqual(160);
 
-  // DP-06: the copy row stays horizontal and clamps the title to two lines.
   const row = page.getByTestId("duplicates-copy-copy-b");
   const direction = await row.evaluate((node) => getComputedStyle(node).flexDirection);
   expect(direction).toBe("row");
@@ -285,7 +244,6 @@ test("@polish-duplicates tabs stay on one scrollable line at 390 and group title
     .evaluate((node) => getComputedStyle(node).webkitLineClamp);
   expect(clamp).toBe("2");
 
-  // No mixed-height row survives the breakpoint either.
   await expectRowsAligned(page, {
     rowSelector: "[data-testid='duplicates-toolbar']",
     requireRows: true,

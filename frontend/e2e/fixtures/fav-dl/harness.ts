@@ -1,11 +1,3 @@
-/**
- * Standalone harness for the favourites / downloads / history views.
- *
- * The application route table is owned by another batch, so the e2e run mounts
- * the real views with the real Pinia stores, i18n, API client and design tokens
- * on a hash router (so route pushes are observable, like the real app).
- * Screenshots therefore exercise the production components, not a mock layout.
- */
 import { createApp, h } from "vue";
 import { createPinia } from "pinia";
 import { RouterView, createRouter, createWebHashHistory } from "vue-router";
@@ -20,8 +12,6 @@ import "@/styles/base.css";
 
 const params = new URLSearchParams(location.search);
 const view = params.get("view") ?? "favorites";
-// `shotMatrix` drives the theme through `localStorage.gv_theme`; the query
-// parameter remains the fallback for the explicit @fav-dl screenshot loop.
 const storedTheme = (() => {
   try {
     return localStorage.getItem("gv_theme");

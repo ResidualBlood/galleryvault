@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-/**
- * Production bundle guard (CSP: script-src 'self').
- *
- *   node scripts/check-dist.mjs
- *
- * Fails when dist/:
- *   - is missing or has no index.html;
- *   - contains an inline <script> (or a script/link pointing at another origin);
- *   - contains `eval(` / `new Function(`;
- *   - contains a connection target (fetch/WebSocket/EventSource/XHR/import)
- *     pointing at an absolute external URL.
- *
- * Exit 0 = clean, 1 = violation.
- */
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -47,8 +33,6 @@ function rel(file) {
   return relative(DIST, file).split("\\").join("/");
 }
 
-/* ------------------------------------------------------------------- html */
-
 for (const file of htmlFiles) {
   const html = readFileSync(file, "utf8");
   const where = rel(file);
@@ -72,21 +56,12 @@ for (const file of htmlFiles) {
   }
 }
 
-/* -------------------------------------------------------------- js bundles */
-
 const EVAL_RE = /\beval\s*\(/;
 const NEW_FUNCTION_RE = /\bnew\s+Function\s*\(/;
 const EXTERNAL_CONNECTION_RE =
   /(?:fetch|WebSocket|EventSource|import)\s*\(\s*["'`](?:https?:)?\/\//;
 const XHR_EXTERNAL_RE = /\.open\s*\(\s*["'][A-Z]+["']\s*,\s*["'`](?:https?:)?\/\//;
 
-/**
- * The companion userscript is not part of the SPA bundle: it is installed by
- * the user in Tampermonkey/Violentmonkey and talks to a *user-configured*
- * GalleryVault origin through GM_xmlhttpRequest (no page fetch/XHR, no fixed
- * host). The external-connection heuristics therefore do not apply; it is
- * still scanned for eval/new Function. Keep this list at exactly one entry.
- */
 const USERSCRIPT_EXEMPT = new Set(["galleryvault-companion.user.js"]);
 
 let scanned = 0;
@@ -108,8 +83,6 @@ for (const file of [...scriptFiles, ...files.filter((f) => f.endsWith(".mjs"))])
     errors.push(`${where}: XMLHttpRequest to an external origin detected`);
   }
 }
-
-/* ---------------------------------------------------------------- summary */
 
 notes.push(`html: ${htmlFiles.length} file(s), js: ${scanned} bundle(s), total files: ${files.length}`);
 for (const note of notes) console.log(`[dist] ${note}`);

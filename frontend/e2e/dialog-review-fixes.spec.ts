@@ -6,15 +6,6 @@ import { installMockBackend } from "./fixtures/mock";
 import { installLibraryMock } from "./fixtures/library/seed";
 import { freePort } from "./support/polish";
 
-/**
- * Regressions for the native-dialog migration review.
- *
- *  1. The favorite picker is one native dialog whose layout adapts; crossing
- *     599px while it is open must keep the dialog modal and focus inside it.
- *  2. A TagMenu teleported into an open Sheet is part of that modal: using it
- *     must not count as a backdrop press and close the parent sheet.
- */
-
 const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 let vite: ViteDevServer;
@@ -93,8 +84,6 @@ test("fav picker keeps a visible h2 heading and dialog name on the narrow layout
 test("tag menu action inside the card tag sheet keeps the parent modal open", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  // Explicit mocks: the shared fixture's `**/api/**` route would also swallow
-  // Vite module URLs (/src/api/*.ts) in the action harness above.
   await installMockBackend(page, { expired: false, authenticated: true });
   await installLibraryMock(page, { total: 24 });
   await page.goto("/#/browse");
@@ -119,8 +108,6 @@ test("tag menu action inside the card tag sheet keeps the parent modal open", as
   await menu.getByTestId("tag-menu-copy").click();
   await expect(menu).toHaveCount(0);
 
-  // The copy button sits outside the sheet panel rect; its press must not be
-  // mistaken for a backdrop press, and the parent dialog must still be modal.
   expect(await dialog.evaluate((el) => (el as HTMLDialogElement).matches(":modal"))).toBe(true);
   await expect(sheet).toBeVisible();
 

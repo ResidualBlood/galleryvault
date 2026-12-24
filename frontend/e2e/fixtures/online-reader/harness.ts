@@ -1,13 +1,3 @@
-/**
- * Standalone harness for the online reader E2E suite.
- *
- * The route table is owned by the scaffold/controller (this batch must not edit
- * it), so `OnlineReaderShell` is mounted directly. The component itself is the
- * real one: real PageSource, real progress writer, real design tokens. Only the
- * route wrapper is skipped.
- *
- * `?view=continue` mounts the "continue reading online" section instead.
- */
 import { createApp, h } from "vue";
 import { createRouter, createWebHashHistory } from "vue-router";
 import { createPinia } from "pinia";

@@ -58,11 +58,6 @@ function harnessUrl(options: HarnessOptions = {}): string {
 }
 
 async function allowViteModules(page: Page): Promise<void> {
-  /*
-   * The shared mock fixture routes `**\/api/**` to JSON. The Vite dev server
-   * serves TypeScript modules from `/src/api/...`, which would also match that
-   * glob, so let all `/src/**` requests reach Vite untouched.
-   */
   await page.route("**/src/**", (route) => route.continue());
 }
 
@@ -99,7 +94,6 @@ test("direct mode reads ten pages with zero server image requests @online-reader
   await expect(shell).toHaveAttribute("data-page", "9");
 
   expect(metrics.proxyImages).toEqual([]);
-  // Online reading must never touch the local progress endpoint.
   expect(metrics.localProgressRequests).toBe(0);
   await expect.poll(() => metrics.progressSaves.length).toBeGreaterThan(0);
   expect(metrics.resolves.length).toBeGreaterThanOrEqual(10);
@@ -156,7 +150,6 @@ test("exhausted retries offer the proxy and the official page @online-reader", a
   await expect(official).toHaveAttribute("target", "_blank");
   await expect(official).toHaveAttribute("rel", "noopener noreferrer");
 
-  // Blocked page tried retry 0, 1 and 2 before giving up.
   const attempts = metrics.resolves.filter((item) => item.page === 3).map((item) => item.retry);
   expect(attempts).toEqual([0, 1, 2]);
 
@@ -295,7 +288,6 @@ test("screenshots cover dark/light x desktop/mobile @online-reader", async ({ pa
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto(harnessUrl({ theme }));
       await expect(page.getByTestId("reader-shell")).toBeVisible();
-      // The action strip rides with the bottom bar, so call the bars up first.
       await page.getByTestId("reader-zone-center").click();
       await expect(page.getByTestId("online-reader-actions")).toBeVisible();
       await expect(page.locator('[data-testid="reader-page"] img').first()).toBeVisible();

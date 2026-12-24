@@ -3,7 +3,6 @@ import { sessionEp } from "../../src/api/auth";
 import { notificationsEp } from "../../src/api/system";
 
 export interface MockState {
-  /** When true every authenticated endpoint (and the session probe) returns 401. */
   expired: boolean;
   authenticated: boolean;
 }
@@ -79,7 +78,7 @@ export async function installMockBackend(page: Page, state: MockState): Promise<
 }
 
 export const test = base.extend<MockFixtures>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires destructuring here
+  // eslint-disable-next-line no-empty-pattern
   mock: async ({}, use) => {
     await use({ expired: false, authenticated: true });
   },

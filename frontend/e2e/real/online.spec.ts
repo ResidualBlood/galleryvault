@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import type { OnlineSearchItem, OnlineSearchResponse } from "../../src/api/eh";
 import {
   annotateUnverified,
@@ -8,14 +8,6 @@ import {
   test,
 } from "./support";
 
-/**
- * Online browse / detail / reader parity (V-05, N-01 … N-04).
- *
- * EH budget for this file: 1 sample search in `beforeAll`, 2 UI searches in
- * V-05, at most 2 detail fetches (N-01 + N-03), at most 2 direct resolves
- * (N-02) and at most 2 proxy images (N-04). A banned/challenge answer skips the
- * EH-dependent cases rather than retrying and burning the shared quota.
- */
 let sample: OnlineSearchItem | null = null;
 let sampleState = "error";
 let sampleError = "";
@@ -66,7 +58,6 @@ test("V-05 在线浏览：搜索 / 分类 / 评分 / 列表类型 / 徽标 / 快
     annotateUnverified("online search rendered no cards; badges/quick actions were not visible");
   }
 
-  // Search form and list-type transition (two real EH searches).
   await page.locator('[data-testid="online-search"] input').fill("a");
   await page.getByTestId("online-submit").click();
   await expect(page).toHaveURL(/[?&]q=a/);
@@ -158,7 +149,6 @@ test("N-02 在线阅读直连：后端图片请求 0 / 五模式 / 进度与继�
     expect(imageRequests).toBe(0);
     expect(resolveRequests).toBeLessThanOrEqual(6);
 
-    // Modes are shared with the local reader; exercise them through the same sheet.
     if ((await page.getByTestId("reader-shell").getAttribute("data-bars")) !== "visible") {
       await page.getByTestId("reader-zone-center").click();
     }
@@ -171,7 +161,6 @@ test("N-02 在线阅读直连：后端图片请求 0 / 五模式 / 进度与继�
     }
     await page.keyboard.press("Escape");
 
-    // Page turn persists online progress (local DB only; no server image fetch).
     if ((await page.getByTestId("reader-shell").getAttribute("data-bars")) !== "visible") {
       await page.getByTestId("reader-zone-center").click();
     }
@@ -282,11 +271,6 @@ test("N-04 在线阅读回退：按设备切服务器代理 / 官方页入口 @p
   const item = sample;
   if (!item) return;
 
-  // The `app` fixture has already loaded "/" once, so `page.addInitScript` would
-  // only apply to the next *document* load. The reader URL is a same-document
-  // hash navigation, so the script never ran and the device stayed on "direct".
-  // Register it on the context and open a fresh page: its first navigation is a
-  // full document load, and the stored mode is in place before the app boots.
   await app.context.addInitScript(() => {
     localStorage.setItem("gv_online_image_mode", "proxy");
   });
@@ -308,8 +292,6 @@ test("N-04 在线阅读回退：按设备切服务器代理 / 官方页入口 @p
     await expect(page.getByTestId("online-reader")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("online-reader-mode")).toHaveAttribute("data-mode", "proxy");
     await expect.poll(() => proxyPages.length, { timeout: 30_000 }).toBeGreaterThan(0);
-    // Proxy mode renders the page through /pages/{n}/image and never touches a
-    // H@H node directly (the point of the fallback).
     expect(hathDirect).toBe(0);
 
     if (await page.getByTestId("online-reader-blocked").isVisible().catch(() => false)) {

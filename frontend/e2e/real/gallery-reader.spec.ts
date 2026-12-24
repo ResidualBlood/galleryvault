@@ -1,14 +1,7 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import { galleryPageEp, galleryPageMetaEp } from "../../src/api/galleries";
 import { annotateUnverified, expect, firstGallery, test } from "./support";
 
-/**
- * Local gallery detail + reader parity (V-03, V-04).
- *
- * Local notes/progress are mutated only briefly and restored from the values
- * captured before the test, so the shared test library ends in its original
- * state even when a later assertion fails.
- */
 test("V-03 画廊详情：元数据 / 标签 / 缩略图 / 收藏 / 本地字段 @parity", async ({ app }) => {
   const { page } = app;
   const gallery = await firstGallery(app.api);
@@ -53,11 +46,7 @@ test("V-03 画廊详情：元数据 / 标签 / 缩略图 / 收藏 / 本地字段
       annotateUnverified("gallery has no EH gid/token; cloud quick actions were not rendered");
     }
 
-    // Local field editing: write a unique note, verify persistence, then restore
-    // the captured tri-state in `finally`.
     const note = `parity-note-${Date.now().toString(36)}`;
-    // `local-note` is the shared TextArea wrapper (GalleryManageSection); the
-    // editable control is the textarea inside it.
     const noteField = page.getByTestId("local-note");
     await expect(noteField.locator("textarea")).toHaveCount(1);
     await noteField.locator("textarea").fill(note);
@@ -114,7 +103,6 @@ test("V-04 阅读器：五种模式 / 键盘 / 预载 / 进度写回 / 轮播 @p
     await expect(page.getByTestId("reader-page-label")).toContainText("1");
     await expect.poll(() => imageRequests).toBeGreaterThan(0);
 
-    // Five modes through the real settings sheet. Bars start hidden.
     if ((await page.getByTestId("reader-shell").getAttribute("data-bars")) !== "visible") {
       await page.getByTestId("reader-zone-center").click();
     }
@@ -138,7 +126,6 @@ test("V-04 阅读器：五种模式 / 键盘 / 预载 / 进度写回 / 轮播 @p
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("reader-settings-panel")).toHaveCount(0);
 
-    // Keyboard page turn + durable progress write-back.
     if (gallery.page_count > 1) {
       const before = await page.getByTestId("reader-shell").getAttribute("data-page");
       const saved = page.waitForResponse(
@@ -156,7 +143,6 @@ test("V-04 阅读器：五种模式 / 键盘 / 预载 / 进度写回 / 轮播 @p
       annotateUnverified("single-page gallery: keyboard page turn and progress PUT not exercised");
     }
 
-    // Slideshow controls (duration-aware animated timing is a known gap; see receipt).
     if ((await page.getByTestId("reader-shell").getAttribute("data-bars")) !== "visible") {
       await page.getByTestId("reader-zone-center").click();
     }
@@ -169,9 +155,6 @@ test("V-04 阅读器：五种模式 / 键盘 / 预载 / 进度写回 / 轮播 @p
       "animated-image duration and bad-page placeholder were not forced; next-gallery depends on library order",
     );
 
-    // Legacy page image + metadata contracts are exercised directly so the C3
-    // endpoint coverage check is not limited to the URL string built by
-    // LocalPageSource.
     const pagePath = galleryPageEp.path
       .replace("{id}", String(gallery.id))
       .replace("{id}", "0");

@@ -11,18 +11,10 @@ import { ehStatusEp } from "@/api/eh";
 export type MockStatusPhase = "none" | "pending" | "downloading" | "success" | "failed";
 
 export interface ActionsMockOptions {
-  /** HTTP status for POST /api/favorites/add (default 200). */
   addStatus?: number;
-  /** Return 200 with cloud_failed / successful_gids empty. */
   addCloudFail?: boolean;
-  /** Per-call /api/eh/status phases; the last entry repeats. */
   statusSequence?: MockStatusPhase[];
   progress?: { current: number; total: number };
-  /**
-   * Hand unmatched `/api/**` calls to the next (earlier registered) handler
-   * instead of answering `{}`. Required when composing with another backend
-   * mock (online list / reader / gallery fixtures).
-   */
   fallbackUnknown?: boolean;
 }
 
@@ -68,10 +60,6 @@ function statusItem(gid: number, phase: MockStatusPhase) {
   };
 }
 
-/**
- * Mock the favorites / downloads / eh status endpoints used by the quick
- * actions. Every write is recorded so the spec can assert CSRF and bodies.
- */
 export async function mockActionsBackend(
   page: Page,
   options: ActionsMockOptions = {},
@@ -90,7 +78,6 @@ export async function mockActionsBackend(
     const url = new URL(request.url());
     const method = request.method();
 
-    // `**/api/**` also matches Vite module URLs such as `/src/api/eh.ts`.
     if (!url.pathname.startsWith("/api")) {
       await route.fallback();
       return;

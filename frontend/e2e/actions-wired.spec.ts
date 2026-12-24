@@ -13,17 +13,6 @@ import { addFavoritesEp } from "@/api/favorites";
 import { createDownloadEp } from "@/api/downloads";
 import { watchCsp } from "./support/polish";
 
-/**
- * Routed-app coverage for the quick actions batch: the same GalleryActions /
- * favourites / downloads stores are mounted on the online list card, online
- * detail, local detail and the online reader toolbar + end panel.
- *
- * Every backend is mocked; nothing leaves the preview server. The shared
- * `fixtures/mock` session handler is the base layer, and the more specific
- * fixtures registered inside each test take precedence (Playwright matches
- * routes in reverse registration order).
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 
@@ -31,9 +20,6 @@ async function onlineWithActions(
   page: Page,
   options: ActionsMockOptions = {},
 ) {
-  // Registered in this order so the action fixture (added last) is matched
-  // first for its endpoints/status, then falls back to the online fixture and
-  // finally to the shared session mock.
   await mockOnlineBackend(page);
   const mock = await mockActionsBackend(page, { ...options, fallbackUnknown: true });
   return mock;
@@ -93,8 +79,6 @@ test.describe("quick actions wired into the real routes @actions-wired", () => {
     await expect(badge).toHaveAttribute("data-status", "queued");
     await expect(badge).toContainText("排队");
 
-    // Force one visibility tick so the poller reads the second (downloading)
-    // status phase instead of waiting for the idle interval.
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(badge).toHaveAttribute("data-status", "downloading");
     await expect(badge).toContainText("下载中");
@@ -112,8 +96,6 @@ test.describe("quick actions wired into the real routes @actions-wired", () => {
     await mockOnlineReaderBackend(page);
 
     await page.goto(`/#/online/g/${READER_GID}/${READER_TOKEN}/read/0`);
-    // The action strip rides with the bottom bar (OR-05), so call the bars up
-    // before touching favourite / download.
     await expect(page.getByTestId("reader-shell")).toBeVisible();
     await expect(page.getByTestId("reader-loading")).toHaveCount(0);
     if ((await page.getByTestId("reader-shell").getAttribute("data-bars")) !== "visible") {
@@ -130,9 +112,6 @@ test.describe("quick actions wired into the real routes @actions-wired", () => {
       ),
     ).toBe(true);
 
-    // Jump to the last page (keyboard, so the auto-hidden bottom bar is not in
-    // the way); the end panel hosts the same wired actions (no event stub /
-    // legacy download button).
     await page.keyboard.press("End");
     const end = page.getByTestId("online-reader-end");
     await expect(end).toBeVisible();

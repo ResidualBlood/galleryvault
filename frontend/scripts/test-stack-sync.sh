@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Copy the freshly built SPA (dist/) and the new nginx.conf into the shared
-# test frontend container.
-#
-# Run by the tester only, after building on the host:
-#   npm --prefix frontend ci && npm --prefix frontend run build
-#   bash frontend/scripts/test-stack-sync.sh
-#
-# Writers must not touch the test containers; acquire the `device:gv-test`
-# lease before running this. Never pass credentials: the script takes no
-# password/cookie arguments.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,13 +16,11 @@ die() {
 [[ -f "$ROOT_DIR/nginx.conf" ]] || die "未找到 $ROOT_DIR/nginx.conf"
 command -v docker >/dev/null 2>&1 || die "找不到 docker"
 
-# Guard rail: this script is only for the disposable test stack.
 [[ "$CONTAINER" == *test* ]] || die "拒绝操作非测试容器：$CONTAINER"
 
 running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)"
 [[ "$running" == "true" ]] || die "测试前端容器 $CONTAINER 未运行；先在 /mnt/Exhentai 启动测试栈并确认已持有 device:gv-test 租约"
 
-# Drop the previous build first: stale hashed bundles must not survive a swap.
 docker exec "$CONTAINER" find "$HTML_DIR" -mindepth 1 -delete
 docker cp "$ROOT_DIR/dist/." "$CONTAINER:$HTML_DIR/"
 docker cp "$ROOT_DIR/nginx.conf" "$CONTAINER:$NGINX_CONF"

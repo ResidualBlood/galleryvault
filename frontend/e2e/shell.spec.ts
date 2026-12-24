@@ -124,8 +124,6 @@ test("console has zero CSP violations @shell", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("nav-drawer")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  // Below 840px theme / language / logout live in the navigation sheet
-  // (audit SH-06: the topbar only keeps notifications + global controls).
   await page.getByTestId("bottom-more").click();
   const sheet = page.getByTestId("nav-sheet");
   await expect(sheet).toBeVisible();

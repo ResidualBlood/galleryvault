@@ -7,13 +7,6 @@ import {
 } from "./support/polish";
 import type { Page } from "@playwright/test";
 
-/**
- * `#/_kit` control specimen: the shared ladder is 40 / 36 / 32 (mouse) and
- * 44 / 40 / 36 (coarse pointer). Every row must be equal-height with centres
- * inside 1px, the icon sits on the text centre line, the Select chevron is
- * vertically centred, disabled filled keeps >=3:1, and every control shows a
- * keyboard focus ring.
- */
 const STEPS = [
   { size: "lg", height: 40, touchHeight: 44 },
   { size: "md", height: 36, touchHeight: 40 },
@@ -124,7 +117,6 @@ test("control ladder, icon alignment and chevron centring @kit-controls", async 
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
   }
 
-  // Icon and label share a centre line inside the icon button.
   const buttonLine = await page.getByTestId("kit-button-with-icon").evaluate((button) => {
     const icon = button.querySelector("svg");
     const text = [...button.childNodes].find(
@@ -143,7 +135,6 @@ test("control ladder, icon alignment and chevron centring @kit-controls", async 
   expect(buttonLine, "icon + label must both be in the button").not.toBeNull();
   expect(Math.abs(buttonLine!.icon - buttonLine!.text)).toBeLessThanOrEqual(1);
 
-  // The Select chevron is a centred Icon, not a text glyph.
   const chevron = await page.getByTestId("kit-row-lg").evaluate((row) => {
     const select = row.querySelector("select");
     const icon = row.querySelector(".select-field__chevron");

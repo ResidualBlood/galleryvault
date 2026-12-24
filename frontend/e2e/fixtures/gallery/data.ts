@@ -2,13 +2,9 @@ import type { GalleryDetail, GalleryPage } from "../../../src/api/gallery";
 
 export const SMALL_GALLERY_ID = 2;
 export const LARGE_GALLERY_ID = 1;
-/** Only uploader-independent facts: no uploader, no post date, no rating. */
 export const SPARSE_GALLERY_ID = 3;
-/** Archived gallery used by the T4.4 cold UI cases. */
 export const COLD_GALLERY_ID = 4;
 
-/* `display` is what the backend tag translation service returns; the zh UI
-   shows it, every other locale falls back to `name` (DESIGN C07). */
 const TAGS = [
   { namespace: "artist", name: "zeta", display: "泽塔" },
   { namespace: "uploader", name: "fixture-uploader", display: null },

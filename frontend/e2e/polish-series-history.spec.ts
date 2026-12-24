@@ -13,19 +13,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-series-history polish gate.
- *
- * Series (SR-01 … SR-09) is a grouped collection: PageHeader → toolbar with
- * grid / list only → selection bar → grouped GalleryCards → footer Pager.
- * History (HS-01 … HS-07) is a list / table / grid collection whose default is
- * the list view; rows carry progress, last-read time and the continue-reading
- * action, while the destructive clear actions keep the danger semantics.
- *
- * Covers the audit's P1s: SR-01 badge never wraps vertically at 390, HS-01 no
- * horizontal overflow at 390 and HS-02 title ellipsis on long titles.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 test.beforeAll(() => {
@@ -33,7 +20,6 @@ test.beforeAll(() => {
 });
 
 
-/** 1x1 PNG so fixture cover URLs never render a broken image in screenshots. */
 const PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64",
@@ -118,22 +104,18 @@ test("@polish-series-history series toolbar and group header stay aligned", asyn
     tolerance: 1,
   });
 
-  // SR-02 / SR-03: the pager is a footer Pager with SVG chevrons, not text.
   const pager = page.getByTestId("series-pager");
   await expect(pager).toBeVisible();
   await expect(pager.locator('[data-pager="prev"] svg.gv-icon')).toHaveCount(1);
   await expect(pager.locator('[data-pager="next"] svg.gv-icon')).toHaveCount(1);
 
-  // Series has no table view: the toggle offers grid + list only.
   const toggle = page.getByTestId("series-view-toggle");
   await expect(toggle.locator("[data-view-mode]")).toHaveCount(2);
   await expect(toggle.locator('[data-view-mode="table"]')).toHaveCount(0);
 
-  // SR-07: delete is the danger action, separated from the tonal add button.
   await expect(page.getByTestId("series-add-item").first()).toHaveClass(/btn--tonal/);
   await expect(page.getByTestId("series-delete").first()).toHaveClass(/btn--danger/);
 
-  // SR-06: member cards never print raw category keys; they use the label.
   const member = page.getByTestId("series-member").first();
   await expect(member).toContainText("同人志");
   await expect(member).not.toContainText("doujinshi");
@@ -167,14 +149,12 @@ test("@polish-series-history series badge keeps its width at 390 without overflo
   await expect(page.getByTestId("series-group").first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
-  // SR-01: the auto badge must not collapse into a vertical two-character box.
   const badge = page.getByTestId("series-group-badge").first();
   const box = await badge.boundingBox();
   expect(box).toBeTruthy();
   expect(box!.height).toBeLessThanOrEqual(24);
   expect(box!.width).toBeGreaterThan(box!.height);
 
-  // The group title truncates instead of widening the page.
   const title = page.locator(".group__title").first();
   const titleBox = await title.boundingBox();
   const headBox = await page.locator(".group__head").first().boundingBox();
@@ -202,7 +182,6 @@ test("@polish-series-history history list / table / grid switch and long title e
     tolerance: 1,
   });
 
-  // HS-02: long titles clamp inside the row, never overflow the card.
   const title = page.locator(".history-row .history-row-card__title").first();
   await expect(title).toContainText("This history title");
   const titleMetrics = await title.evaluate((node) => ({
@@ -213,7 +192,6 @@ test("@polish-series-history history list / table / grid switch and long title e
   expect(titleMetrics.overflow).toBe("hidden");
   expect(titleMetrics.scrollWidth).toBeGreaterThan(titleMetrics.clientWidth + 1);
 
-  // HS-07: destructive actions keep the error semantics.
   await expect(page.getByTestId("history-clear")).toHaveClass(/btn--danger/);
   await expect(page.getByTestId("history-clear-progress")).toHaveClass(/btn--danger/);
 
@@ -241,7 +219,6 @@ test("@polish-series-history history has no horizontal overflow at 390", async (
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(390);
 
-  // HS-06: the row actions collapse to icons so the title keeps its width.
   const actions = page.locator(".history-row .history-actions").first();
   await expect(actions).toBeVisible();
   const label = actions.locator(".history-actions__label").first();

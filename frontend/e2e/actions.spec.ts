@@ -134,8 +134,6 @@ test.describe("quick actions @actions", () => {
     await expect(badge).toHaveAttribute("data-status", "queued");
     await expect(badge).toHaveText("排队");
 
-    // The store polls `/api/eh/status`; drive its own visibility tick and wait
-    // for the observed state instead of racing a long fixed timeout.
     await expect
       .poll(
         async () => {

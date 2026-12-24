@@ -1200,8 +1200,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("dupxgid-recompute")).toHaveCount(0);
     await expectNoGlyphIcons(page, { selector: "[data-testid='dupxgid-view']" });
 
-    // Deletable tier: keeper marked, no delete on keeper, delete only on redundant, no "当前保留"
-    // Both keeper and redundant items expose inspect & preview links for side-by-side verification
     await expect(page.getByTestId("dedup-role-keeper-50001")).toBeVisible();
     await expect(page.getByTestId("dedup-delete-50001")).toHaveCount(0);
     await expect(page.getByTestId("dedup-inspect-50001")).toBeVisible();
@@ -1213,10 +1211,8 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("dupxgid-content-list")).not.toContainText("当前保留");
     await expect(page.getByTestId("dedup-group-count-keep:50001")).toHaveText("3 本");
 
-    // Capture CLEAN screenshots of all three tiers BEFORE any mutating toasts
     await captureFour(page, "dedup-deletable");
 
-    // Version tier clean capture + assertions (no delete buttons, containment heading, inspect/preview links)
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="version"]').click();
     await expect(page.getByTestId("dedup-contains-heading")).toContainText(
       "Fabricated Tankobon Omnibus #01",
@@ -1231,7 +1227,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("dedup-preview-60002")).toBeVisible();
     await captureFour(page, "dedup-version");
 
-    // Review tier clean capture + assertions (1,012 pairs, size_match copy, inspect/preview links)
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="review"]').click();
     await expect(page.getByTestId("dupxgid-summary")).toContainText("1012");
     await expect(page.locator('[data-testid^="dedup-delete-"]')).toHaveCount(0);
@@ -1245,7 +1240,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(sizeMatchBadge).not.toContainText("共有");
     await captureFour(page, "dedup-review");
 
-    // Return to deletable tier for confirm dialog screenshots + delete/rejection/timeout flows
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="deletable"]').click();
     await page.getByTestId("dedup-delete-50002").click();
     const confirmDialog = page.getByTestId("dupxgid-content-delete-dialog");
@@ -1255,10 +1249,8 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(confirmDialog).toContainText("36 页");
     await expect(confirmDialog.getByTestId("dedup-delete-basis-50002")).toContainText("与保留本逐页相同");
 
-    // Capture confirm dialog screenshots (4 variants)
     await captureFour(page, "dedup-confirm");
 
-    // 1. Rejected delete: not_contained with missing_pages
     state.deleteMode = "reject_not_contained";
     await confirmDialog.getByTestId("confirm-accept").click();
     const resultDialog = page.getByTestId("dupxgid-content-delete-result");
@@ -1266,7 +1258,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("缺少 4 页");
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1b. Rejected delete: same_file (symlink/hardlink/nested dir)
     state.deleteMode = "reject_same_file";
     await page.getByTestId("dedup-delete-50002").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
@@ -1274,7 +1265,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("软链、硬链接或目录嵌套");
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1c. Rejected delete: extra_files (detail.files: ComicInfo.xml) + contained basis check on 50003
     state.deleteMode = "reject_extra_files";
     await page.getByTestId("dedup-delete-50003").click();
     await expect(confirmDialog.getByTestId("dedup-delete-basis-50003")).toContainText("全部页面都在保留本里");
@@ -1285,7 +1275,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog).toContainText("先把这些文件另存");
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1d. Partial deletion: lists remaining files + recycle bin note, no retry button
     state.deleteMode = "fail_partial";
     await page.getByTestId("dedup-delete-50003").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
@@ -1298,7 +1287,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog.getByTestId("dedup-result-retry-50003")).toHaveCount(0);
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1e. favorite_sync_failed: step-accurate cloud_removed / favorite_synced copy + retry enabled
     state.deleteMode = "fail_favorite_sync";
     await page.getByTestId("dedup-delete-50002").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
@@ -1308,7 +1296,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(resultDialog.getByTestId("dedup-result-retry-50002")).toBeEnabled();
     await resultDialog.getByTestId("dedup-result-close").click();
 
-    // 1f. Intact-file failure (files: "kept"): direct retry succeeds and removes the redundant copy
     state.deleteMode = "fail_kept_then_ok";
     await page.getByTestId("dedup-delete-50002").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
@@ -1320,11 +1307,9 @@ test.describe("content dedup & series flows @dedup-content", () => {
     const callsBeforeRetry = state.deleteCalls.length;
     await retryBtn.click();
     await expect.poll(() => state.deleteCalls.length).toBeGreaterThan(callsBeforeRetry);
-    // Cloud was already removed, so retry sends remove_favorite: false and succeeds
     expect(state.deleteCalls.at(-1)?.remove_favorite).toBe(false);
     await expect(resultDialog).toBeHidden();
 
-    // 2. Delete timeout -> does NOT report error, reloads list
     state.deleteMode = "timeout";
     const loadsBeforeTimeout = state.crossGidLoads;
     await page.getByTestId("dedup-delete-50003").click();
@@ -1332,7 +1317,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect.poll(() => state.crossGidLoads).toBeGreaterThan(loadsBeforeTimeout);
     await expect(page.getByText("超时")).toBeVisible();
 
-    // 3. Rejected with has_copies -> guides user to /duplicates
     state.deleteMode = "reject_has_copies";
     await page.getByTestId("dedup-delete-50003").click();
     await page.getByTestId("dupxgid-content-delete-dialog").getByTestId("confirm-accept").click();
@@ -1341,7 +1325,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page).toHaveURL(/#\/duplicates$/);
     await expect(page.getByTestId("duplicates-view")).toBeVisible();
 
-    // Same-GID page: suggestion shown + 409 same_file (no force delete, list intact) + 409 not_contained
     await expect(page.getByTestId("duplicates-suggestion-77001")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-keep-copy-full")).toBeVisible();
     await expect(page.getByTestId("duplicates-suggest-redundant-copy-part")).toBeVisible();
@@ -1377,19 +1360,16 @@ test.describe("content dedup & series flows @dedup-content", () => {
       .poll(() => state.resolveCalls.at(-1)?.confirm_not_contained)
       .toBe(true);
 
-    // Return to Cross-GID for Version 409 group_changed & Review actions + pagination
     await page.goto("/#/duplicates/cross-gid");
     await expect(page.getByTestId("dupxgid-tiers")).toBeVisible();
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="version"]').click();
 
-    // 409 group_changed reloads list
     state.dismissShouldConflict = true;
     const loadsBeforeConflict = state.crossGidLoads;
     await page.getByTestId("dedup-dismiss-whole:60001").click();
     await expect.poll(() => state.crossGidLoads).toBeGreaterThan(loadsBeforeConflict);
     await expect(page.getByText("刚刚发生变化")).toBeVisible();
 
-    // Review actions: distinct, same, and server pagination to page 2
     await page.getByTestId("dupxgid-tiers").locator('[data-tab-value="review"]').click();
     await page.getByTestId("dedup-review-distinct-80000-80001").click();
     await expect
@@ -1405,7 +1385,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page).toHaveURL(/page=2/);
     await expect(page.getByTestId("dupxgid-item-80104")).toBeVisible();
 
-    // Favorite duplicates page in content engine (including delete_failed with cloud_removed/favorite_synced)
     await page.goto("/#/duplicates/favorites");
     await expect(page.getByTestId("dupfav-tiers")).toBeVisible();
     await expect(page.getByTestId("dedup-stale-banner")).toBeVisible();
@@ -1423,7 +1402,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
 
     expect(csp).toEqual([]);
     expect(errors.pageErrors).toEqual([]);
-    // Ignore expected browser network logs from intentionally mocked 409 conflicts and aborted timeout
     const unexpectedConsole = errors.consoleErrors.filter(
       (msg) => !/ERR_TIMED_OUT|Failed to fetch|status of 409/i.test(msg),
     );
@@ -1441,12 +1419,10 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("series-view")).toBeVisible();
     await expectNoGlyphIcons(page, { selector: "[data-testid='series-view']" });
 
-    // Manual member badge shown on manual members
     const manualMembers = page.locator('[data-testid="series-member"][data-source="manual"]');
     await expect(manualMembers).toHaveCount(2);
     await expect(manualMembers.first()).toContainText("手动加入");
 
-    // Verify 3-badge manual card never overlaps top-left selection/status corner at 1280 or 390
     const assertNoBadgeOverlap = async () => {
       const overlaps = await page.evaluate(() => {
         const hits: string[] = [];
@@ -1468,17 +1444,14 @@ test.describe("content dedup & series flows @dedup-content", () => {
       expect(overlaps).toEqual([]);
     };
 
-    // Capture series page screenshots (4 variants) and assert zero badge/dot overlap on each viewport
     await captureFour(page, "series-page", { prepare: assertNoBadgeOverlap });
 
-    // Deleting auto series shows "不会再自动重建" explanation
     await page.locator('[data-series-id="301"]').getByTestId("series-delete").click();
     await expect(page.getByTestId("series-delete-auto-notice")).toBeVisible();
     await expect(page.getByTestId("series-delete-auto-notice")).toContainText("不会再自动重新生成");
     await page.getByTestId("series-delete-confirm").click();
     await expect.poll(() => state.seriesDeleteCalls).toEqual([301]);
 
-    // Open tombstones dialog & revoke
     await page.getByTestId("series-tombstones").click();
     const tombDialog = page.getByTestId("series-tombstones-dialog");
     await expect(tombDialog).toBeVisible();
@@ -1518,7 +1491,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
       "synthetic_anthology_group",
     );
 
-    // Capture settings library group screenshots showing BOTH the engine switch & readiness panel (4 variants)
     await captureFour(page, "settings-dedup", {
       prepare: async (width) => {
         if (width >= 1280) {
@@ -1536,7 +1508,6 @@ test.describe("content dedup & series flows @dedup-content", () => {
       fullPageDesktop: true,
     });
 
-    // Trying to switch to content engine when not ready shows plain-language error
     await page
       .locator('[data-setting-key="dedup_engine"] select')
       .selectOption("content");
@@ -1544,12 +1515,10 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await expect(page.getByTestId("settings-error")).toContainText("不能切换到按页面内容查重");
     await expect(page.getByTestId("settings-error")).toContainText("页面比对数据");
 
-    // Run pre-switch verification
     await page.getByTestId("dedup-engine-verify").click();
     await expect.poll(() => state.verifyCalls).toBe(1);
     await expect(page.getByTestId("dedup-verify-status")).toContainText("核对通过");
 
-    // Worker crash one-sentence notice + clean screenshot
     await page.getByRole("button", { name: "放弃改动" }).click();
     state.workerCrashed = true;
     await page.getByTestId("dedup-engine-refresh").click();

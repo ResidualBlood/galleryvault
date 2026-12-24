@@ -1,12 +1,4 @@
-/**
- * Minimal GalleryVault backend for the companion userscript E2E.
- *
- * The userscript talks to a user-configured origin through GM_xmlhttpRequest.
- * The Playwright shim forwards those calls from Node (like the extension does),
- * so this server is the only network peer besides the EH fixture page.
- */
-
-/* eslint-disable no-restricted-syntax -- standalone userscript E2E asserts raw API paths outside the SPA client */
+/* eslint-disable no-restricted-syntax */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -32,7 +24,6 @@ export interface StatusItem {
 }
 
 export interface MockOptions {
-  /** Every `/api/**` call answers 401, like a revoked token. */
   unauthorized?: boolean;
   status?: StatusItem;
 }
@@ -40,7 +31,6 @@ export interface MockOptions {
 export interface MockBackend {
   baseUrl: string;
   requests: RecordedRequest[];
-  /** Requests that reached an unexpected path. */
   notFound: string[];
   close: () => Promise<void>;
 }
@@ -164,7 +154,6 @@ export async function startMockBackend(options: MockOptions = {}): Promise<MockB
   };
 }
 
-/** Requests recorded on the panel's API surface. */
 export function apiRequests(backend: MockBackend, path: string): RecordedRequest[] {
   return backend.requests.filter((request) => request.path.split("?")[0] === path);
 }

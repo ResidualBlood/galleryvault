@@ -1,13 +1,6 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import { annotateUnverified, expect, test, uniqueName } from "./support";
 
-/**
- * Local browse / library / series / tags parity (V-01, V-02, V-06, V-07).
- *
- * Saved searches and lists are created through the UI and removed afterwards;
- * deleting existing galleries is intentionally not automated because the test
- * library is shared and not owned by this suite.
- */
 test("V-01 最近入库 / 继续阅读 / 标签概览 / 随机 @parity", async ({ app }) => {
   const { page } = app;
   await page.goto("/#/browse");
@@ -46,8 +39,6 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
     await page.goto("/#/library");
     await expect(page.getByTestId("library-view")).toBeVisible();
 
-    // Infinite-scroll grid / page-size / sort controls. Page size lives in the
-    // collapsible filter panel, so open it first.
     const advancedToggle = page.getByTestId("advanced-toggle");
     if ((await advancedToggle.getAttribute("aria-expanded")) !== "true") {
       await advancedToggle.click();
@@ -64,7 +55,6 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
       await expect(page.getByTestId("grid-sentinel")).toBeVisible();
     }
 
-    // Saved search: create through the dialog, then delete through the toolbar.
     await page.getByTestId("save-search-open").click();
     await page.locator('[data-testid="save-search-name"] input').fill(name);
     await page.getByTestId("save-search-submit").click();
@@ -76,8 +66,6 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
     await expect(savedSelect.locator("option", { hasText: name })).toHaveCount(0);
     savedSearchCreated = false;
 
-    // List: create through the dialog, add a selected gallery, remove the list
-    // via the API in `finally` (the legacy UI has no list-delete button).
     await page.getByTestId("new-list").click();
     await page.locator('[data-testid="new-list-name"] input').fill(listName);
     await page.getByTestId("new-list-submit").click();
@@ -100,7 +88,6 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
       annotateUnverified("library is empty; add-to-list was not exercised");
     }
 
-    // Destructive dialogs: confirm they exist and close without confirming.
     if (cardCount > 0) {
       await cards.first().locator('input[type="checkbox"]').check({ force: true });
       await page.getByTestId("batch-delete").click();
@@ -119,8 +106,6 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
 
     await page.goto("/#/library?q=a");
     await expect(page.getByTestId("library-view")).toBeVisible();
-    // The filter panel is view state that survives the hash navigation, so
-    // read `aria-expanded` before deciding to click (V-02).
     const filterToggle = page.getByTestId("advanced-toggle");
     if ((await filterToggle.getAttribute("aria-expanded")) !== "true") {
       await filterToggle.click();
@@ -159,8 +144,6 @@ test("V-06 系列：列表 / 新建 / 改名 / 删除 / 云端候选入口 @pari
     seriesId = created.id;
     expect(seriesId).toBeGreaterThan(0);
 
-    // Empty series are hidden unless show_all is on; the newly created group
-    // has no members yet, so start from the show-all list.
     await page.goto("/#/series?show_all=1");
     await expect(page.getByTestId("series-view")).toBeVisible();
     const group = page.getByTestId("series-group").filter({ hasText: name }).first();

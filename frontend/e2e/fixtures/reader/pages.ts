@@ -1,12 +1,6 @@
 import type { Page } from "@playwright/test";
 import { readerPagePath } from "../../../src/api/reader";
 
-/**
- * Reader page image mock shared by the reader E2E suites.
- *
- * Serves an SVG per page index so the reader never touches the network, and
- * counts requests per page so "requested twice" regressions are measurable.
- */
 export function svgPage(page: number, width = 800, height = 1200): string {
   const label = `Page ${page + 1}`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">

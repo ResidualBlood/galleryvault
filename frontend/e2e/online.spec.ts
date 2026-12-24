@@ -63,8 +63,6 @@ test.describe("online browse @online", () => {
 
     await page.evaluate(() => window.scrollTo(0, 700));
     await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(700);
-    // The row's tag line sits on the vertical centre; click the title area so
-    // the card link opens the detail page (tags intentionally search instead).
     await page.getByTestId("gallery-card").nth(4).click({ position: { x: 200, y: 20 } });
 
     await expect(page).toHaveURL(new RegExp(`#/online/g/\\d+/tok\\d+$`));
@@ -72,8 +70,6 @@ test.describe("online browse @online", () => {
 
     await page.goBack();
     await expect(page.getByTestId("online-grid")).toHaveAttribute("data-loaded", "18");
-    // Wait for the cached list to finish its nextTick + rAF scroll restore,
-    // rather than racing the render with a fixed sleep.
     await page.waitForFunction(
       () => {
         const y = Math.round(window.scrollY);

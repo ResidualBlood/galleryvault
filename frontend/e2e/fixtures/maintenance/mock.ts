@@ -40,15 +40,12 @@ import {
   updatesEp,
 } from "@/api/updates";
 
-/** Prefix shared by every mocked backend route (the `/api` literal itself is allowed). */
 const API_ROOT = "/api";
 
-/** Mock cover URLs must point at the real thumbnail endpoint. */
 function thumb(gid: number, page = 0): string {
   return galleryThumbEp.path.replace("{id}", String(gid)).replace("{id}", String(page));
 }
 
-/** Turn an endpoint pattern like `/api/x/{id}/y` into a matcher for numeric ids. */
 function pathMatcher(pattern: string): RegExp {
   const parts = pattern.split(/\{[^}]+\}/g);
   const escaped = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -74,7 +71,6 @@ export interface MaintenanceMockState {
   favoriteScans: number;
   libraryScans: number;
   removals: Array<{ gids: number[]; deleteLocal: boolean }>;
-  /** Cross-GID groups dismissed during this test (restored ones leave the set). */
   crossGidDismissed: Set<number>;
 }
 
@@ -377,7 +373,6 @@ const CROSS_GID_DISMISSED = [
   },
 ];
 
-/** Tags used to exercise chips / `+N` / namespace tooltips on both pages. */
 const RICH_TAGS = [
   { namespace: "female", name: "sole female", display: "单女" },
   { namespace: "male", name: "sole male", display: "单男" },
@@ -500,24 +495,13 @@ function updateList(state: string) {
   return { total: items.length, page: 1, page_size: 24, state, items };
 }
 
-/**
- * Hermetic backend for the maintenance views. Handles every endpoint the four
- * views call, including the image endpoints used by thumbnails.
- */
 export interface MaintenanceMockOptions {
-  /** Serve an empty integrity list (with the scan summary still present). */
   integrityEmpty?: boolean;
-  /** Serve empty recycle lists (both trash and expunged). */
   recycleEmpty?: boolean;
-  /** Serve no library duplicate groups. */
   duplicatesEmpty?: boolean;
-  /** Serve a favourite duplicate scan with no groups. */
   favoritesEmpty?: boolean;
-  /** Serve an empty ignored-duplicates list. */
   ignoredEmpty?: boolean;
-  /** Serve a ready cross-GID response without groups. */
   crossGidEmpty?: boolean;
-  /** Serve a cross-GID response that has not been computed yet. */
   crossGidNotReady?: boolean;
 }
 
@@ -548,8 +532,6 @@ export async function installMaintenanceMock(
     }
     state.requests.push({ method, path, query: url.searchParams, body });
 
-    // Real-app routes run behind AppShell, so the auth probe and the topbar
-    // notification probe must work here as well (the harness never asks).
     if (path === sessionEp.path && method === "GET") {
       await json(route, {
         authenticated: true,

@@ -44,8 +44,6 @@ function announceUpdate(page: Page): Promise<void> {
 }
 
 test("SW activates at /sw.js and deletes legacy gv-shell-* caches @pwa", async ({ page }) => {
-  // Seed the old worker's cache from a non-app document so it exists before
-  // the new worker registers and activates.
   await page.goto("/sw.js");
   await page.evaluate(async () => {
     const cache = await caches.open("gv-shell-v14");
@@ -154,8 +152,6 @@ test("console has zero CSP violations @pwa", async ({ page }) => {
   await expect(page.getByTestId("nav-drawer")).toBeVisible();
   await waitForServiceWorker(page);
   await announceUpdate(page);
-  // Below 840px the theme control lives in the navigation sheet (audit SH-06);
-  // the CSP check only needs one theme cycle after the shell has booted.
   await page.getByTestId("theme-toggle").click();
   await page.setViewportSize({ width: 390, height: 844 });
 

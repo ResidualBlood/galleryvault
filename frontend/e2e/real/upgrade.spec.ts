@@ -2,24 +2,6 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { chromium, expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
-/**
- * C3 upgrade / rollback drill.
- *
- * The tester switches the shared test environment between builds; all three
- * stages must reuse the SAME Chromium profile so the service worker state
- * survives the swap:
- *
- *   1. deploy the legacy frontend   -> run @upgrade-a
- *   2. deploy the new frontend      -> run @upgrade-b
- *   3. deploy the legacy frontend   -> run @upgrade-c
- *
- *   GV_E2E_BASE=http://127.0.0.1:8200 \
- *   GV_E2E_PROFILE=/tmp/opencode/gv-upgrade-profile \
- *   GV_E2E_PASSWORD=... npm run e2e:real -- --grep @upgrade
- *
- * Writers only list these cases; real execution belongs to the tester.
- */
-
 const PROFILE = process.env.GV_E2E_PROFILE;
 const BASE = process.env.GV_E2E_BASE || "http://127.0.0.1:8200";
 const PASSWORD = process.env.GV_E2E_PASSWORD;
@@ -46,12 +28,6 @@ test.describe("service worker upgrade @upgrade", () => {
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto("/");
 
-    // The legacy shell (frontend/assets) has no data-testid at all, so the
-    // login/shell readiness probes cover both shells: testids for the new
-    // build, the plain login form plus #topbar for the legacy build. Each probe
-    // may match several nodes in the legacy DOM (e.g. #topbar and the login
-    // form), so visibility is checked per element instead of with `.or()`,
-    // which raises a strict-mode violation as soon as two nodes match.
     const loginCard = page.getByTestId("login-card");
     const legacyLogin = page.locator('form[data-action="login"]');
     const newShell = page.getByTestId("content");
@@ -134,10 +110,6 @@ test.describe("service worker upgrade @upgrade", () => {
       { timeout: 30_000 },
     );
 
-    // The legacy worker may answer the first document from `gv-shell-v14`.
-    // The new worker must detect that legacy state, take over without a
-    // prompt, and reload the window onto the new shell by itself: a waiting
-    // worker here is the reported white screen (stale document, assets 404).
     await expect(page.getByTestId("content")).toBeVisible({ timeout: 45_000 });
     await expect(page.getByTestId("pwa-update")).toBeHidden();
 
@@ -164,8 +136,6 @@ test.describe("service worker upgrade @upgrade", () => {
       { timeout: 30_000 },
     );
 
-    // The legacy worker calls skipWaiting on install and its activate step
-    // removes every cache except gv-shell-v14.
     const keys = await waitForCaches(
       page,
       (list) => list.some((key) => LEGACY_CACHE.test(key)) && !list.some((key) => PRECACHE.test(key)),

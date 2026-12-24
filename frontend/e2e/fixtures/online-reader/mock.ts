@@ -10,19 +10,10 @@ import {
   progressPayload,
 } from "./data";
 
-/**
- * Mock backend + H@H for the online reader E2E suite.
- *
- * Nothing reaches the network: `/api/eh/*` is answered locally, every H@H
- * image host is intercepted, and any other external request is aborted (and
- * recorded) so a misconfigured URL fails the test instead of touching the real
- * ExHentai / H@H infrastructure.
- */
 export type ReaderScenario = "basic" | "retry" | "blocked" | "quota" | "expiry";
 
 export interface ReaderMockOptions {
   scenario?: ReaderScenario;
-  /** Stored progress returned by GET (null → 404, like a never-read gallery). */
   progress?: { page: number; total_pages: number } | null;
   historyCount?: number;
 }
@@ -32,10 +23,8 @@ export interface ReaderMockMetrics {
   images: Array<{ url: string; referer: string | null; cookie: string | null }>;
   proxyImages: string[];
   maxInflightResolves: number;
-  /** Resolve attempts observed after the 429 response (must stay 0). */
   resolvesAfterQuota: number;
   quotaRequests: number;
-  /** Requests to the local reader progress endpoint (must stay 0 online). */
   localProgressRequests: number;
   progressSaves: Array<{
     page: number;
@@ -52,7 +41,6 @@ const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g,
 const DEAD_IMAGE = /\/h\/\d+-\d+-dead\.jpg/;
 
 function isDead(scenario: ReaderScenario, page: number, retry: number): boolean {
-  // 1-based server page numbers.
   if (scenario === "retry") return page === 2 && retry === 0;
   if (scenario === "blocked") return page === 3;
   return false;
@@ -83,8 +71,6 @@ export async function mockOnlineReaderBackend(
   let inflight = 0;
   let quotaHit = false;
 
-  // Registered first so every later, more specific route wins (Playwright
-  // matches routes in reverse registration order).
   await page.route(/^https?:\/\/(?!127\.0\.0\.1(?:[:/]|$))/, async (route) => {
     metrics.blockedExternal.push(route.request().url());
     await route.abort();
@@ -98,8 +84,6 @@ export async function mockOnlineReaderBackend(
     });
   });
 
-  // The reader toolbar mounts the quick actions; keep their status poll
-  // entirely local instead of proxying to the dev backend.
   await page.route("**/api/eh/status*", async (route) => {
     await route.fulfill({
       status: 200,
@@ -122,9 +106,6 @@ export async function mockOnlineReaderBackend(
     });
   });
 
-  // Local reader progress: the shell always owns one writer keyed by
-  // galleryId. It is out of this batch's scope; answer quickly so retries do
-  // not stall the reader.
   await page.route("**/api/galleries/**", async (route) => {
     if (/\/progress$/.test(new URL(route.request().url()).pathname)) {
       metrics.localProgressRequests += 1;

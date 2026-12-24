@@ -1,14 +1,6 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import { annotateUnverified, expect, firstGallery, test } from "./support";
 
-/**
- * History / downloads / favourites parity (V-08, V-09, V-12, V-13).
- *
- * The only mutation performed here is history progress that the suite creates
- * itself and then removes; cloud sync, download queueing and favourite
- * removal stay behind confirmation dialogs because they operate on shared
- * ExHentai data.
- */
 test("V-08 历史：列表 / 清空 / 清空进度 / 删除单本进度 @parity", async ({ app }) => {
   const { page } = app;
   const gallery = await firstGallery(app.api);
@@ -68,7 +60,6 @@ test("V-09 下载：列表 / 过滤 / 新建 / 配额 / 暂停 / 批量对话框
     await expect(segmented.locator(`[data-segmented-value="${filter}"]`)).toBeVisible();
   }
 
-  // Pause toggle is global but reversible; restore the initial value.
   const initial = await app.api.get<{ paused: boolean }>("/api/pause");
   await page.getByTestId("downloads-pause").click();
   await expect
@@ -88,9 +79,6 @@ test("V-09 下载：列表 / 过滤 / 新建 / 配额 / 暂停 / 批量对话框
   await expect(page.getByTestId("downloads-clear-confirm")).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Empty input is rejected in place; only a parsed link opens the archive
-  // dialog. The dialog is confirmed only after the test types a valid link, and
-  // even then it is dismissed without queueing anything.
   await page.getByTestId("downloads-add-archive").click();
   await expect(
     page
@@ -105,8 +93,6 @@ test("V-09 下载：列表 / 过滤 / 新建 / 配额 / 暂停 / 批量对话框
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("downloads-archive-dialog")).toHaveCount(0);
 
-  // Cancel only exists for live tasks; retry only for failed / cancelled tasks.
-  // A finished task shows the success state and delete, never retry (DL-04).
   const list = page.getByTestId("downloads-list");
   if (await list.isVisible().catch(() => false)) {
     const rows = list.locator("li[data-task-id]");

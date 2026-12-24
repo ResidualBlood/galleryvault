@@ -11,25 +11,8 @@ import {
   shotMatrix,
 } from "./support/polish";
 
-/**
- * po-shell polish gate.
- *
- * Covers the ten audit defects owned by this task (SH-01 … SH-08, RD-08,
- * LG2-02) with DOM-measured assertions so they cannot silently regress:
- *
- *   - icons are inline SVG from the registry (24px nav / 20px topbar), never
- *     Unicode characters;
- *   - every topbar / toolbar control sits on one control-ladder step;
- *   - all 15 destinations are reachable below 840px through the sheet;
- *   - the drawer / rail are sticky and keep settings + logs in view on a
- *     12 000px page;
- *   - reader routes are immersive and the document does not scroll;
- *   - no horizontal overflow at 390, and the cookie banner does not cover it.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
-/** All 12 navigation destinations, in render order. */
 const DESTINATIONS: Array<{ path: string; nav: string }> = [
   { path: "/browse", nav: "app.nav.browse" },
   { path: "/online", nav: "app.nav.online" },
@@ -62,13 +45,11 @@ test("@polish-shell topbar and navigation use registry SVG icons", async ({ page
   await expect(topbar).toBeVisible();
   await expect(drawer).toBeVisible();
 
-  // SH-01 / SH-02: zero character icons anywhere in the chrome.
   await expectNoGlyphIcons(page, { selector: "[data-testid='topbar']" });
   await expectNoGlyphIcons(page, { selector: "[data-testid='nav-drawer']" });
   await expectNoGlyphIcons(page, { selector: "[data-testid='nav-rail']" });
   await expectNoGlyphIcons(page, { selector: "[data-testid='nav-bottom']" });
 
-  // 12 navigation destinations + brand icon + utility buttons.
   const drawerNavIcons = drawer.locator("[data-nav] svg.gv-icon");
   await expect(drawerNavIcons).toHaveCount(12);
   expect(await iconSize(drawerNavIcons)).toEqual(Array(12).fill(24));
@@ -81,15 +62,9 @@ test("@polish-shell topbar and navigation use registry SVG icons", async ({ page
   );
   expect(await shellIcons.count()).toBeGreaterThanOrEqual(20);
 
-  // Topbar icon buttons keep the Material 3 icon-button visual: 40px on the
-  // `lg` ladder step (DESIGN.md C12/C16), all on one height.
   const topbarIconButtons = topbar.locator("button:not([data-testid='random-button'])");
   await expectControlHeights(topbarIconButtons, 40);
-  // The touch target still reaches >=44: IconButton expands the hit area with a
-  // pseudo-element instead of growing the box, and the expansion must not be
-  // covered by the neighbouring button.
   await expectHitTargets(topbarIconButtons, 44);
-  // Desktop topbar random action button sits on the 36px `md` step alongside search.
   await expectControlHeights(topbar.getByTestId("random-button"), 36);
 });
 
@@ -126,7 +101,6 @@ test("@polish-shell all destinations are reachable at 390 via more", async ({ pa
   await expect(sheet).toBeVisible();
   await expect(sheet.locator("[data-nav]")).toHaveCount(12);
 
-  // Current page is highlighted in the sheet.
   const current = sheet.locator('[data-nav="app.nav.browse"]');
   await expect(current).toHaveClass(/router-link-active/);
   await expect(current).toHaveAttribute("aria-current", "page");
@@ -176,14 +150,12 @@ test("@polish-shell drawer stays in view on a 12000px page", async ({ page }) =>
   const viewportHeight = await page.evaluate(() => window.innerHeight);
   const box = await drawer.boundingBox();
   expect(box).not.toBeNull();
-  // Sticky full-height drawer stays pinned at y = 0.
   expect(box!.y).toBeLessThanOrEqual(1);
   expect(Math.round(box!.height)).toBe(viewportHeight);
 
   await expect(drawer.locator('[data-nav="app.nav.settings"]')).toBeInViewport();
   await expect(drawer.locator('[data-nav="app.nav.logs"]')).toBeInViewport();
 
-  // Rail is sticky at the compact breakpoint too.
   await page.setViewportSize({ width: 700, height: 900 });
   await page.evaluate(() => window.scrollTo(0, document.scrollingElement?.scrollHeight ?? 0));
   const rail = page.getByTestId("nav-rail");
@@ -191,7 +163,6 @@ test("@polish-shell drawer stays in view on a 12000px page", async ({ page }) =>
   const railBox = await rail.boundingBox();
   expect(railBox!.y).toBeLessThanOrEqual(57);
 
-  // Evidence: a 12 000px page scrolled to the end still shows settings / logs.
   await page.setViewportSize({ width: 1280, height: 900 });
   for (const theme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: theme });
@@ -244,7 +215,6 @@ test("@polish-shell reader routes are immersive and do not scroll", async ({ pag
   for (const path of ["#/reader/7/0", "#/online/g/1/abcdef/read/0"]) {
     await page.goto(`/${path}`);
     await expect(page.getByTestId("content")).toBeVisible();
-    // RD-08: no shell bars on immersive routes.
     await expect(page.getByTestId("topbar")).toHaveCount(0);
     await expect(page.getByTestId("nav-drawer")).toHaveCount(0);
     await expect(page.getByTestId("nav-bottom")).toHaveCount(0);
@@ -256,7 +226,6 @@ test("@polish-shell reader routes are immersive and do not scroll", async ({ pag
     expect(dims.scrollHeight).toBe(dims.innerHeight);
   }
 
-  // Evidence: RD-08 after state at 1280 / 390, both themes.
   for (const variant of [
     { theme: "dark", width: 1280, height: 900 },
     { theme: "light", width: 1280, height: 900 },
@@ -308,14 +277,12 @@ test("@polish-shell cookie banner uses one control step and never covers content
   const banner = page.getByTestId("cookie-health-banner");
   await expect(banner).toBeVisible();
 
-  // SH-05: both actions are Buttons on the same 40px ladder step.
   await expectControlHeights(banner.locator("button"), 40);
   await expectRowsAligned(page, {
     rowSelector: "[data-testid='cookie-health-banner'] [data-gv-toolbar]",
     requireRows: true,
   });
 
-  // SH-07: single row on 390 and in normal flow (no overlap with content).
   await page.setViewportSize({ width: 390, height: 844 });
   const bannerBox = await banner.boundingBox();
   const contentBox = await page.getByTestId("content").boundingBox();
@@ -355,9 +322,6 @@ test("@polish-shell notification and global panels use icons on one step", async
 test("@polish-shell 390 topbar keeps two actions and the sheet owns global controls", async ({
   page,
 }) => {
-  // SH-06: below 600 the topbar keeps menu + notifications only; the global
-  // pause / scan / purge controls move into the navigation sheet next to the
-  // theme / language / logout group. >= 600 keeps the old topbar row.
   let paused = false;
   await page.route("**/api/pause", async (route) => {
     if (route.request().method() === "POST") {
@@ -376,15 +340,12 @@ test("@polish-shell 390 topbar keeps two actions and the sheet owns global contr
   const topbar = page.getByTestId("topbar");
   await expect(topbar).toBeVisible();
 
-  // Exactly two actions: the menu button and the notification button.
   await expect(topbar.locator("button")).toHaveCount(2);
   await expect(topbar.getByTestId("drawer-toggle")).toBeVisible();
   await expect(topbar.getByTestId("notifications")).toBeVisible();
   await expect(topbar.getByTestId("global-controls-toggle")).toHaveCount(0);
   await expectNoGlyphIcons(page, { selector: "[data-testid='topbar']" });
 
-  // The menu action opens the sheet; global controls live there, grouped with
-  // theme / language / logout, and they are operable.
   await topbar.getByTestId("drawer-toggle").click();
   const sheet = page.getByTestId("nav-sheet");
   await expect(sheet).toBeVisible();
@@ -413,8 +374,6 @@ test("@polish-shell 390 topbar keeps two actions and the sheet owns global contr
     await page.screenshot({ path: join(SHOTS, `shell-sheet-global-390-${theme}.png`) });
   }
 
-  // >= 600 is unchanged: the global-controls popover stays in the topbar and the
-  // sheet does not gain a second copy.
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await page.setViewportSize({ width: 700, height: 900 });
@@ -443,7 +402,6 @@ test("@polish-shell screenshot matrix", async ({ page }) => {
   await page.goto("/#/logs");
   await shotMatrix(page, "shell-logs");
 
-  // Sheet state: open it after each variant reload (shotMatrix has no hook).
   const variants = [
     { theme: "dark", width: 1280, height: 900 },
     { theme: "light", width: 1280, height: 900 },
@@ -470,7 +428,6 @@ test("@polish-shell screenshot matrix", async ({ page }) => {
   }
   expect(files).toHaveLength(4);
 
-  // Cookie-banner state (SH-05 / SH-07) in the same four variants.
   await page.route("**/api/auth/session", (route) =>
     route.fulfill({
       status: 200,

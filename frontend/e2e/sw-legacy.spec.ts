@@ -3,20 +3,6 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, installMockBackend, test } from "./fixtures/mock";
 
-/**
- * C3 white-screen regression (@upgrade-b).
- *
- * A browser that was on the legacy shell (`frontend/sw.js`, cache
- * `gv-shell-v14`) keeps reading the cached document after the new build is
- * deployed. Its assets are gone, so the page stays blank while the new worker
- * sits in `waiting`; only the *second* start renders the new shell.
- *
- * The harness reproduces the legacy side with `/legacy-sw.js`
- * (e2e/fixtures/legacy-sw.js) and a `gv-shell-v14` cache that holds the old
- * index plus an asset the new deploy no longer has. Registering `/sw.js` then
- * stands for the browser's update check after the deploy.
- */
-
 const DIST = join(process.cwd(), "dist");
 
 const LEGACY_INDEX = `<!doctype html>
@@ -29,11 +15,9 @@ const LEGACY_INDEX = `<!doctype html>
 </html>`;
 
 test.beforeAll(() => {
-  // Vite preview serves `dist/`: the harness-only worker must live there too.
   copyFileSync(join(process.cwd(), "e2e/fixtures/legacy-sw.js"), join(DIST, "legacy-sw.js"));
 });
 
-/** Same-origin document that does not require the app bundle. */
 async function openProbe(page: Page): Promise<void> {
   await page.route("**/__legacy-probe", (route) =>
     route.fulfill({
@@ -56,7 +40,6 @@ test("the first start after the swap replaces the stale legacy shell @sw-legacy"
       "/index.html",
       new Response(html, { headers: { "content-type": "text/html" } }),
     );
-    // Legacy asset entry: it exists in the old cache but not in the new build.
     await cache.put(
       "/assets/legacy-v8.css",
       new Response("body{}", { headers: { "content-type": "text/css" } }),
@@ -65,10 +48,6 @@ test("the first start after the swap replaces the stale legacy shell @sw-legacy"
     await navigator.serviceWorker.ready;
   }, LEGACY_INDEX);
 
-  // The pre-swap cold start: the legacy worker answers with the cached shell,
-  // whose entry script is not served as JavaScript by the new deploy (nginx
-  // returns 404; the preview server falls back to index.html, also unusable),
-  // so the app never mounts - the reported white screen.
   const staleAsset = await page.request.get("/assets/legacy-v8.js");
   expect(staleAsset.headers()["content-type"] ?? "").not.toContain("javascript");
 
@@ -77,8 +56,6 @@ test("the first start after the swap replaces the stale legacy shell @sw-legacy"
   expect(await page.getByTestId("content").count()).toBe(0);
   expect(await page.getByTestId("nav-drawer").count()).toBe(0);
 
-  // Count real document loads only: hash-route changes also fire
-  // `framenavigated`. One document request == one forced reload.
   let documents = 0;
   page.on("request", (request) => {
     if (!request.isNavigationRequest()) return;
@@ -86,11 +63,8 @@ test("the first start after the swap replaces the stale legacy shell @sw-legacy"
     documents += 1;
   });
 
-  // Deploy: the browser's update check picks up the new worker for /sw.js.
   await page.evaluate(() => navigator.serviceWorker.register("/sw.js", { scope: "/" }));
 
-  // No prompt and no waiting worker: the new build must replace the stale
-  // document during this start.
   await expect(page.getByTestId("nav-drawer")).toBeVisible({ timeout: 30_000 });
 
   const state = await page.evaluate(async () => {
@@ -108,12 +82,9 @@ test("the first start after the swap replaces the stale legacy shell @sw-legacy"
   expect(state.cacheKeys.some((key) => key.startsWith("gv-shell-"))).toBe(false);
   expect(state.cacheKeys.some((key) => key.startsWith("gv-precache-"))).toBe(true);
 
-  // Exactly one forced navigation: the migration marker must not loop.
   await page.waitForTimeout(1_500);
   expect(documents).toBe(1);
 
-  // The next cold start (new page in the same profile) must already be the new
-  // shell, not another stale document.
   const cold = await context.newPage();
   try {
     await installMockBackend(cold, { expired: false, authenticated: true });
@@ -131,8 +102,6 @@ test("an update over a live gv-precache-* build still waits for the prompt @sw-l
 }) => {
   await openProbe(page);
   await page.evaluate(async () => {
-    // An earlier new-version build is live: its precache cache is the signal
-    // that this is a normal new→new update, not the legacy swap.
     const previous = await caches.open("gv-precache-previous");
     await previous.put("/previous-build-probe", new Response("previous build"));
     await navigator.serviceWorker.register("/legacy-sw.js", { scope: "/" });
@@ -157,7 +126,6 @@ test("an update over a live gv-precache-* build still waits for the prompt @sw-l
     )
     .toBe(true);
 
-  // A waiting worker means the prompt flow: the open page is not reloaded.
   expect(new URL(page.url()).pathname).toBe("/__legacy-probe");
   await expect(page.locator("body")).toHaveText("probe");
 });

@@ -13,16 +13,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-online-list polish gate (audit OL-01 … OL-13).
- *
- * The list is the default view: every row carries category, pages, rating,
- * uploader, posted time and the inferred language, plus at most four tag chips
- * and `+N`. Tag clicks append an exact `ns:"name$"` query to the search box and
- * never issue a second EH request; grid / table reuse the shared collection
- * components through the same append contract.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 
@@ -59,7 +49,6 @@ test("@polish-online toolbar and filter row use one control step", async ({ page
   const csp = watchCsp(page);
   await openOnline(page);
 
-  // The legacy hidden ♥ marker is gone; only rendered icons remain.
   await expectNoGlyphIcons(page, { selector: "[data-testid='online-view']" });
 
   const toolbar = page.getByTestId("online-toolbar");
@@ -70,8 +59,6 @@ test("@polish-online toolbar and filter row use one control step", async ({ page
     tolerance: 1,
   });
 
-  // Filter row: the segmented frame, rating/toplist selects and category chips
-  // all use the 32px sm step; the segments inside the frame are 4px shorter.
   const filters = page.getByTestId("online-filters-row");
   await expectControlHeights(filters.locator("select, button:not([data-segmented-value])"), 32);
   const listTypes = filters.getByTestId("online-list-types");
@@ -85,12 +72,10 @@ test("@polish-online toolbar and filter row use one control step", async ({ page
   await expect(filters.getByTestId("online-min-rating")).toBeVisible();
   await expect(filters.getByTestId("online-cat-all")).toBeVisible();
 
-  // OL-06: exactly one filled primary action on the page, and it is search.
   const filled = page.getByTestId("online-view").locator("button.btn--filled:visible");
   await expect(filled).toHaveCount(1);
   await expect(filled.first()).toHaveText("搜索");
 
-  // OL-11: every icon is a registry SVG, never a Unicode glyph.
   await expect(toolbar.locator("button svg.gv-icon").first()).toBeVisible();
   expect(await page.locator("iframe").count()).toBe(0);
   expect(csp).toEqual([]);
@@ -105,7 +90,6 @@ test("@polish-online list rows expose category, meta, language and 4+N tags", as
   const row = first.locator(".online-row");
   await expect(row).toBeVisible();
 
-  // OL-01 / OL-13: all six C03 fields are present in one row.
   await expect(row.getByTestId("online-row-category")).toContainText("漫画");
   await expect(row.getByTestId("online-row-pages")).toContainText("11P");
   await expect(row.getByTestId("online-row-rating")).toContainText("3.5");
@@ -114,12 +98,10 @@ test("@polish-online list rows expose category, meta, language and 4+N tags", as
   await expect(meta).toContainText("2025-11-01");
   await expect(meta).toContainText("中文");
 
-  // OL-01: 4 visible chips + N (language has its own meta slot and is excluded).
   const chips = row.locator(".tag-list .tag-chip");
   expect(await chips.count()).toBeLessThanOrEqual(4);
   await expect(row.getByTestId("tag-more")).toHaveText("+1");
 
-  // OL-02: no internal blank block taller than 40px.
   const maxGap = await row.evaluate((element) => {
     const blocks = [
       ...element.querySelectorAll<HTMLElement>(
@@ -137,16 +119,13 @@ test("@polish-online list rows expose category, meta, language and 4+N tags", as
   });
   expect(maxGap, "the list row must not contain a blank block over 40px").toBeLessThan(40);
 
-  // OL-03: category appears once (bottom line), never on the cover.
   expect(await row.locator("[data-testid='online-row-category']").count()).toBe(1);
   expect(await row.locator(".badge-strip").count()).toBe(1);
 
-  // OL-12: the favourite heart is visible without hovering and is clickable.
   const fav = row.getByTestId("fav-button");
   await expect(fav).toBeVisible();
   expect(await row.getByTestId("download-button").count()).toBeGreaterThan(0);
 
-  // A row without tags keeps the same height and renders an em dash.
   const emptyRow = cards.nth(1).locator(".online-row");
   await expect(emptyRow.getByTestId("online-row-tags-empty")).toBeVisible();
   const heights = await cards.evaluateAll((nodes) =>
@@ -186,14 +165,12 @@ test("@polish-online tag clicks append an exact query and reload no extra EH req
   );
   await expect(page).toHaveURL(/q=female/);
 
-  // A second tag is appended with a space (AND) instead of replacing the first.
   const second = page.getByTestId("online-card").first().locator(".tag-list .tag-chip").nth(3);
   await second.click();
   await expect(page.getByTestId("online-search").locator("input")).toHaveValue(
     'female:"big breasts$" artist:fixture-artist$',
   );
 
-  // Switching language only re-renders labels; no new search request is made.
   const before = searches.length;
   await expect(page.getByTestId("online-card").first().locator(".tag-list .tag-chip").first()).toContainText(
     "巨乳",
@@ -227,7 +204,6 @@ test("@polish-online view toggle is per page and 390 keeps the toolbar on two fu
   expect(stored.online).toBe("table");
   expect(stored.library, "online preference must not leak into the library").toBe("grid");
 
-  // 390: table preference stays stored but the page falls back to list.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(grid).toBeVisible({ timeout: 20_000 });

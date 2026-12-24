@@ -53,11 +53,6 @@ function makeGallery(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * P0-1 geometry hit-test: every interactive button/link inside the card's
- * quickbar must sit completely inside the cover bounds and be the top hit
- * target at its center point via `document.elementFromPoint`.
- */
 async function expectQuickbarButtonsHittable(page: Page, cardIndex = 0): Promise<void> {
   const card = page.getByTestId("gallery-card").nth(cardIndex);
   await expect(card).toBeVisible();
@@ -212,7 +207,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
     await expect(page.getByTestId("online-view")).toBeVisible();
     await expectQuickbarButtonsHittable(page, 0);
 
-    // History grid mode also keeps page-1 progress visible (P2 regression check).
     await page.goto("/#/history");
     await expect(page.getByTestId("history-view")).toBeVisible();
     const histCard = page.getByTestId("gallery-card").first();
@@ -354,7 +348,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
       "page",
     );
 
-    // Click "收藏夹重复" tab inside MaintenanceTabs — must go to /duplicates/favorites and stay in Maintenance Center.
     const favDupTab = page.getByTestId("maintenance-tabs").locator('a[href*="/duplicates/favorites"]');
     await expect(favDupTab).toBeVisible();
     await favDupTab.click();
@@ -368,7 +361,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
       "page",
     );
 
-    // Direct /favorites/manage route still highlights Favorites.
     await page.goto("/#/favorites/manage");
     await expect(drawer.locator('[data-nav="app.nav.favorites"]')).toHaveAttribute(
       "aria-current",
@@ -548,7 +540,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
         };
         const bar = document.querySelector<HTMLElement>('[data-testid="card-quickbar"]');
         const barBg = bar ? parseRgb(getComputedStyle(bar).backgroundColor) : [0, 0, 0, 0.78];
-        // Worst-case light backdrop (white cover) under the semi-transparent dark scrim:
         const bgR = barBg[0] * barBg[3] + 255 * (1 - barBg[3]);
         const bgG = barBg[1] * barBg[3] + 255 * (1 - barBg[3]);
         const bgB = barBg[2] * barBg[3] + 255 * (1 - barBg[3]);
@@ -565,7 +556,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
         });
       }, selectors);
 
-    // 1. LibraryView grid card in light theme: fav heart + download icon + tags trigger
     await page.goto("/#/library");
     await expect(page.getByTestId("library-grid")).toBeVisible();
     const libCard = page.getByTestId("gallery-card").first();
@@ -583,7 +573,6 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
       );
     }
 
-    // 2. HistoryView grid card in light theme: open + reset icons
     await page.goto("/#/history");
     await expect(page.getByTestId("history-view")).toBeVisible();
     const histCard = page.getByTestId("gallery-card").first();

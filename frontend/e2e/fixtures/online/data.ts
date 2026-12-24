@@ -18,7 +18,6 @@ export const PREV_CURSOR = "0-1";
 
 const CATEGORIES = ["doujinshi", "manga", "artistcg", "image_set"] as const;
 
-/** Tags the list-page HTML exposes (no extra EH request). */
 const LIST_TAGS: OnlineTag[] = [
   { namespace: "female", name: "big breasts", display: "巨乳" },
   { namespace: "artist", name: "fixture-artist", display: "夹具画师" },
@@ -28,7 +27,6 @@ const LIST_TAGS: OnlineTag[] = [
   { namespace: "language", name: "chinese", display: "中文" },
 ];
 
-/** One row deliberately has no tag node (minimal list mode). */
 const EMPTY_TAGS: OnlineTag[] = [];
 
 export function searchItem(index: number): OnlineSearchItem {
@@ -123,8 +121,6 @@ const SPRITE_HEIGHT = 280;
 const PER_PAGE = 20;
 
 function thumbFor(index: number): OnlineThumb | null {
-  // Two thumbs intentionally omit the sprite so the page-number placeholder
-  // path is exercised by both the mock and the real component.
   if (index === 1 || index === 18 || index === 25) return null;
   return {
     url: SPRITE_URL,
@@ -178,8 +174,6 @@ export function detailResponse(gid: number, token: string): OnlineDetailResponse
       },
     };
   }
-  // Every list card opens the same fixture detail (the row gid/token are kept)
-  // so the list → detail → back flow can be exercised from any card.
   return {
     state: "ok",
     gallery: {

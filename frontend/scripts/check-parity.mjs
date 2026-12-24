@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * Legacy parity guard for the frontend rewrite (fe-scaffold).
- *
- *   node scripts/check-parity.mjs --report   # totals, coverage, self-check (exit 0)
- *   node scripts/check-parity.mjs --views    # per-view coverage table
- *   node scripts/check-parity.mjs --strict   # exit 1 when any endpoint is uncovered
- *
- * The snapshot (`parity/legacy-endpoints.json`) is the source of truth for what
- * the old frontend called. To stop the snapshot from silently missing calls,
- * this script re-greps `frontend/assets` on every run and fails when a literal
- * endpoint found in source is absent from the snapshot
- * ("grep 命中但未收录 = 0").
- */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -26,7 +13,6 @@ const WAIVERS = join(PROJECT_ROOT, "parity/waivers.json");
 const NEW_API_ROOT = join(PROJECT_ROOT, "src/api");
 const E2E_REAL_ROOT = join(PROJECT_ROOT, "e2e/real");
 
-/** The only route waiver approved by PLAN §旧版功能对齐清单. */
 const PLAN_WAIVER_PATHS = new Set(["/series/{id}"]);
 
 const argv = process.argv.slice(2);
@@ -87,7 +73,6 @@ function loadWaivers() {
   return Array.isArray(doc.routes) ? doc.routes : [];
 }
 
-/** `test("ID … @parity", …)` titles are the executable checklist. */
 function extractParityTitles() {
   const titles = [];
   for (const file of walkTs(E2E_REAL_ROOT)) {
@@ -104,14 +89,12 @@ function startsWithId(title, id) {
 }
 
 function extractLegacy() {
-  const known = new Map(); // "METHOD path" -> Set(files)
-  const paths = new Map(); // path -> Set(methods)
+  const known = new Map();
+  const paths = new Map();
   const addPath = (path, method) => {
     if (!paths.has(path)) paths.set(path, new Set());
     if (method) paths.get(path).add(method);
   };
-  // The legacy frontend (frontend/assets) is deleted by the cutover batch, so
-  // there is nothing left to re-grep; the snapshot stays authoritative.
   if (!existsSync(LEGACY_ROOT)) return { known, paths };
   for (const file of walk(LEGACY_ROOT)) {
     const source = readFileSync(file, "utf8");
@@ -145,8 +128,8 @@ function loadSnapshot() {
 
 function extractNew() {
   const signatures = new Set();
-  const constants = new Map(); // exported constant name -> signature
-  const wrappers = new Map(); // exported function name -> Set(signature)
+  const constants = new Map();
+  const wrappers = new Map();
   let files = [];
   try {
     files = readdirSync(NEW_API_ROOT)
@@ -181,9 +164,6 @@ function extractNew() {
   return { signatures, constants, wrappers };
 }
 
-/** Endpoints count as covered only when a non-API source file imports the
- * endpoint constant or an API wrapper that uses it. Merely declaring the
- * catalogue ahead of implementation must not make `--strict` vacuous. */
 function extractConsumed(constants, wrappers) {
   const consumed = new Set();
   const root = join(PROJECT_ROOT, "src");
@@ -221,11 +201,9 @@ function extractConsumed(constants, wrappers) {
   return consumed;
 }
 
-/* --------------------------------------------------------------- run checks */
-
 const snapshot = loadSnapshot();
 const snapshotSignatures = new Set();
-const snapshotPaths = new Map(); // path -> Set(views)
+const snapshotPaths = new Map();
 
 for (const entry of snapshot) {
   if (!entry || typeof entry.method !== "string" || typeof entry.path !== "string") {
@@ -258,12 +236,6 @@ for (const [path, methods] of legacy.paths) {
 const { signatures: newSignatures, constants, wrappers } = extractNew();
 const consumed = extractConsumed(constants, wrappers);
 
-/**
- * Legacy endpoints that the product UI no longer calls (for example the old
- * slideshow `/meta` probe) may still be covered by an explicit real parity
- * test. Only `@parity` files count, and the endpoint must be imported from the
- * API catalogue, so this cannot be satisfied by a comment or a bare string.
- */
 function extractE2EConsumed() {
   const covered = new Set();
   let files = [];

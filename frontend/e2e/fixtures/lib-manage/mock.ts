@@ -254,13 +254,6 @@ function int(value: string | null, fallback = 0): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/**
- * Mock backend for the library-management batch (saved searches, lists,
- * batch/filtered delete, series, tags, gallery manage actions).
- *
- * Registered *after* the shared shell/library fixtures; unknown paths fall
- * through so those keep serving browse/library data.
- */
 export async function installLibManageMock(page: Page): Promise<LibManageState> {
   const state: LibManageState = {
     savedSearches: [
@@ -319,7 +312,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       }
     })() as Record<string, unknown> | null;
 
-    /* saved searches */
     if (path === api("/saved-searches") && method === "GET") {
       await json(route, { items: state.savedSearches });
       return;
@@ -341,7 +333,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* lists */
     if (path === api("/lists") && method === "GET") {
       await json(route, { items: state.lists });
       return;
@@ -398,7 +389,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* bulk + filtered delete */
     if (path === api("/galleries/delete-bulk") && method === "POST") {
       const ids = (body?.ids as number[]) ?? [];
       state.deletedBulk.push({
@@ -439,7 +429,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* favourite categories + batch add */
     if (path === api("/favorites/categories") && method === "GET") {
       state.favoritesCategoriesRequests += 1;
       await json(
@@ -488,7 +477,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* tags */
     if (path === api("/tags/search") && method === "GET") {
       state.tagQueries.push(url.searchParams);
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -534,8 +522,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     }
     if (path === api("/tag-sync/status") && method === "GET") {
       state.categoryRefreshPolls += 1;
-      // First poll reports "running", the next one completes so the UI can
-      // render the in-progress label and then the completion toast.
       const running = state.categoryRefreshRunning && state.categoryRefreshPolls < 2;
       if (!running) state.categoryRefreshRunning = false;
       await json(route, {
@@ -547,7 +533,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* series */
     if (path === api("/series") && method === "GET") {
       const page = Math.max(1, int(url.searchParams.get("page"), 1));
       const pageSize = Math.max(1, int(url.searchParams.get("page_size"), 25));
@@ -636,7 +621,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* gallery detail + manage actions */
     const galleryMatch = path.match(new RegExp(`^${API_ROOT}/galleries/(\\d+)(/.*)?$`));
     if (galleryMatch) {
       const id = Number(galleryMatch[1]);

@@ -104,7 +104,6 @@ async function measureLayout(page: Page): Promise<LayoutMetrics> {
       const controlRect = first.getBoundingClientRect();
       const key = row.getAttribute("data-setting-key") ?? "";
       if (kind === "textarea") {
-        // Multi-line controls align on the top edge, not the centre line.
         const delta = Math.abs(titleRect.top - controlRect.top);
         if (delta > 2) multilineViolations.push(`${key}: top delta ${round(delta)}px`);
         continue;
@@ -116,7 +115,6 @@ async function measureLayout(page: Page): Promise<LayoutMetrics> {
       if (delta > 2) centreViolations.push(`${key}: centre delta ${round(delta)}px`);
     }
 
-    // Switch and read-only slots share the same right edge as inputs/selects.
     for (const el of document.querySelectorAll(
       "[data-settings-group] .switch, [data-settings-group] .row__value",
     )) {
@@ -281,12 +279,10 @@ test.describe("settings polish @polish-settings", () => {
     await expect(page.getByTestId("settings-nav")).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#/settings");
 
-    // Direct deep link (no click) opens the same sub-page.
     await page.goto(`${harnessUrl()}#/settings/archive`);
     await expect(page.locator('[data-settings-group="archive"]')).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#/settings/archive");
 
-    // Unknown groups fall back to the index instead of rendering nothing.
     await page.goto(`${harnessUrl()}#/settings/not-a-group`);
     await expect(page.getByTestId("settings-nav")).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#/settings");

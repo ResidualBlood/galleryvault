@@ -1,24 +1,5 @@
-/**
- * GalleryVault companion userscript — source of truth.
- *
- * `userscript/build.mjs` inlines this module into
- * `public/galleryvault-companion.user.js` (a userscript cannot import modules).
- * Everything here is either a pure helper (unit-tested directly) or DOM code
- * that only runs through `createCompanion()` / `init()`.
- *
- * Design constraints (PLAN-frontend-rewrite §3.0 C, §3.3):
- *  - only the two EH gallery hosts are matched, never `*://*`;
- *  - requests go to the user-configured GalleryVault origin with a Bearer
- *    token, using `GM_xmlhttpRequest` (no CORS, no EH cookies touched);
- *  - reading enhancement is out of scope (recommend Comic Looms instead);
- *  - the API token never reaches the page DOM, `console` or thrown messages.
- */
-
 /* global document, window, URL */
 
-/* ------------------------------------------------------------------ constants */
-
-/** `#gd5` is the "Download" row of the gallery details block on EH pages. */
 export const SELECTORS = {
   panelId: "gv-companion-panel",
   anchors: ["#gd5", "#gd4", "#gd3", "#gd1"],
@@ -49,8 +30,6 @@ export const EMPTY_STATUS = Object.freeze({
   downloadStatus: null,
 });
 
-/* --------------------------------------------------------------- pure helpers */
-
 function safePath(input) {
   if (typeof input === "string") {
     try {
@@ -62,10 +41,6 @@ function safePath(input) {
   return "";
 }
 
-/**
- * Gallery coordinates from a location-like object or href string.
- * Accepts `/g/<gid>/<token>/` and deeper page paths, rejects list pages.
- */
 export function parseGalleryLocation(input) {
   const pathname =
     typeof input === "string"
@@ -80,7 +55,6 @@ export function parseGalleryLocation(input) {
   return { gid, token: match[2] };
 }
 
-/** Normalise a user-entered GalleryVault address; "" means "not configured". */
 export function normalizeBaseUrl(raw) {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
@@ -105,10 +79,6 @@ export function statusPath(gids) {
   return `${API.status}?gids=${list.join(",")}`;
 }
 
-/**
- * Request envelope handed to `GM_xmlhttpRequest`. Throws without echoing the
- * token so callers can surface a generic "请重新配置" message.
- */
 export function buildApiRequest(base, token, spec) {
   const origin = normalizeBaseUrl(base);
   if (!origin) throw new Error("invalid_base_url");
@@ -151,11 +121,6 @@ export function normalizeDownloadStatus(value) {
   return status ? status : null;
 }
 
-/**
- * Merge a `/api/eh/status` item into a previous view model. Backend payloads
- * use snake_case; the view model is camelCase. Missing fields keep the old
- * value so a partial response never flips a badge off.
- */
 export function mergeStatus(previous, item) {
   const base = { ...EMPTY_STATUS, ...(previous || {}) };
   if (!item || typeof item !== "object") return base;
@@ -194,7 +159,6 @@ const DOWNLOAD_LABELS = {
   cancelled: "已取消",
 };
 
-/** Badge list for the panel. Pure so the copy stays testable. */
 export function statusChips(status) {
   const view = mergeStatus(EMPTY_STATUS, status || {});
   const chips = [];
@@ -230,7 +194,6 @@ export function safeJsonParse(text) {
   }
 }
 
-/** Cloud-first: only a confirmed `successful_gids` entry flips local state. */
 export function favoriteSucceeded(result, gid) {
   if (!result || typeof result !== "object") return false;
   const successful = Array.isArray(result.successful_gids)
@@ -245,9 +208,6 @@ export function downloadAccepted(result) {
   return Number.isFinite(Number(result.id));
 }
 
-/* ------------------------------------------------------------------- storage */
-
-/** GM_getValue / GM_setValue with a localStorage fallback (keeps tests simple). */
 export function createGmStore(scope) {
   const host = scope || (typeof globalThis !== "undefined" ? globalThis : {});
   const getValue = host.GM_getValue;
@@ -298,8 +258,6 @@ export function readSettings(store) {
   };
 }
 
-/* ---------------------------------------------------------------- GM request */
-
 export function createGmRequest(scope) {
   const host = scope || (typeof globalThis !== "undefined" ? globalThis : {});
   const gm =
@@ -333,8 +291,6 @@ export function createGmRequest(scope) {
       });
     });
 }
-
-/* ---------------------------------------------------------------------- DOM */
 
 const STYLE_ID = "gv-companion-style";
 
@@ -427,8 +383,6 @@ function findAnchor(doc) {
   return doc.querySelector(SELECTORS.fallback);
 }
 
-/* ---------------------------------------------------------------- companion */
-
 const ERROR_MESSAGES = {
   invalid_base_url: "GalleryVault 地址无效，请检查后重新配置。",
   missing_token: "请填写 GalleryVault API Token。",
@@ -444,8 +398,6 @@ function errorMessage(error) {
 }
 
 /**
- * Mount the companion panel on the current gallery page.
- *
  * @param {object} [options]
  * @param {Document} [options.doc]
  * @param {Location|{pathname:string}} [options.location]
@@ -467,7 +419,7 @@ export function createCompanion(options = {}) {
   const request = options.request || createGmRequest();
 
   const state = {
-    mode: "loading", // loading | ready | unconfigured | unauthorized | error
+    mode: "loading",
     status: { ...EMPTY_STATUS },
     categories: [],
     message: "",
@@ -884,7 +836,6 @@ export function createCompanion(options = {}) {
   };
 }
 
-/** Entry point appended by `userscript/build.mjs`. */
 export function init() {
   if (typeof document === "undefined") return null;
   const start = () => {

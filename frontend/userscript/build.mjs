@@ -1,16 +1,5 @@
 #!/usr/bin/env node
 /* global Buffer, console, process */
-/**
- * Build `public/galleryvault-companion.user.js` from `userscript/companion.mjs`.
- *
- *   node userscript/build.mjs           # write the userscript
- *   node userscript/build.mjs --check   # exit 1 when the committed file drifted
- *
- * A userscript cannot import modules, so the build strips the `export` keywords
- * and wraps the source in an IIFE after the `==UserScript==` metadata block.
- * Pure helpers are unit-tested directly from `companion.mjs`; the generated
- * file is what the E2E suite and the browser actually run.
- */
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +8,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SOURCE = join(HERE, "companion.mjs");
 const TARGET = resolve(HERE, "../public/galleryvault-companion.user.js");
 
-/** Keep in sync with META in companion.mjs (plain text: the header is not JS). */
 export const HEADER_LINES = [
   "// ==UserScript==",
   "// @name         GalleryVault Companion",
@@ -45,7 +33,6 @@ const BANNER = [
   " */",
 ];
 
-/** Strip ESM syntax so the source can run as a classic userscript. */
 export function stripModuleSyntax(source) {
   return source
     .replace(/^export\s+(?=(?:async\s+)?function\b|const\b|let\b|class\b)/gm, "")
@@ -53,7 +40,6 @@ export function stripModuleSyntax(source) {
     .replace(/^import\s.+$/gm, "");
 }
 
-/** Render the complete userscript text from the module source. */
 export function renderUserScript(source) {
   const body = stripModuleSyntax(source).trimEnd();
   return `${HEADER_LINES.join("\n")}\n${BANNER.join("\n")}\n(function () {\n  "use strict";\n\n${body}\n\n  init();\n})();\n`;

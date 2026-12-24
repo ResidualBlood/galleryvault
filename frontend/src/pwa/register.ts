@@ -1,14 +1,5 @@
-/**
- * Service worker registration and update lifecycle.
- *
- * Registration is deliberately not automatic in the SW itself: a new worker
- * installs but waits (`registerType: prompt`), and the page announces it so
- * the user can finish reading before applying the update.
- */
-
 export const PWA_UPDATE_EVENT = "gv-pwa-update-available";
 
-/** Query marker the worker adds to force a fresh document during a takeover. */
 const MIGRATION_PARAM = "gv_sw_migrate";
 
 const RELOAD_MARKER = "gv_sw_forced_reload_at";
@@ -18,11 +9,6 @@ let registration: ServiceWorkerRegistration | null = null;
 let applyRequested = false;
 let reloading = false;
 
-/**
- * Reload at most once per takeover burst. The marker survives the reload (it
- * is in sessionStorage), so a controller that keeps firing controllerchange
- * cannot turn the migration into a reload loop.
- */
 function reloadOnce(): void {
   if (reloading) return;
   try {
@@ -36,7 +22,6 @@ function reloadOnce(): void {
   window.location.reload();
 }
 
-/** Ask a waiting worker to take over; the controllerchange handler reloads. */
 export function applyUpdate(): void {
   const waiting = registration?.waiting;
   if (!waiting) return;
@@ -44,7 +29,6 @@ export function applyUpdate(): void {
   waiting.postMessage({ type: "SKIP_WAITING" });
 }
 
-/** Drop the migration marker so the address bar keeps the plain route. */
 function clearMigrationMarker(): void {
   const url = new URL(window.location.href);
   if (!url.searchParams.has(MIGRATION_PARAM)) return;
@@ -74,14 +58,11 @@ function watch(reg: ServiceWorkerRegistration): void {
   });
 }
 
-/** Register `/sw.js` (same URL as the legacy worker) once per page load. */
 export function registerPwa(): void {
   clearMigrationMarker();
   if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
 
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    // `clients.claim()` also fires on the very first install; only reload when
-    // the user explicitly accepted an update.
     if (applyRequested) reloadOnce();
   });
 
@@ -91,7 +72,6 @@ export function registerPwa(): void {
       .then((reg) => {
         registration = reg;
         watch(reg);
-        // Check for a new build on focus, at most once every 30 minutes.
         let checked = Date.now();
         document.addEventListener("visibilitychange", () => {
           if (document.visibilityState !== "visible") return;
