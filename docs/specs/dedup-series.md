@@ -2,7 +2,7 @@
 
 > 状态：规格已定，表已建（迁移 `0048_dedup_content`），其余未实现。
 > 覆盖四项功能：重复副本（同 GID）、跨 GID 重复、收藏夹重复、系列作品。
-> 判定规则和全部阈值归 `gallery-dedup` 包（0.3.0 起，第 12 节）；主仓只调用包，不复制规则，本文按常量名引用。
+> 判定规则和全部阈值归 `gallery-dedup` 包（0.3.0 起；样板页与成段要求自 0.4.0，第 12 节）；主仓只调用包，不复制规则，本文按常量名引用。
 > 文中的测量数字来自一份 17,938 个画廊、359 万页的库（2026-12），评测脚本不随主仓发布。
 
 ## 1. 为什么要改
@@ -39,6 +39,20 @@
 被提名的一对再用全部页面按阅读顺序比对（最长递增匹配），得到两个覆盖率：占较小画廊的比例和占较大画廊的比例。
 全页比对要求双方都「外观齐全」：已取到外观的页数（`looks_count`）不低于页数的 `DENSE_COMPLETE`，且页数不超过 `DENSE_MAX_PAGES`。
 
+样板页不算外观证据。很多互不相关的画廊末尾附着同一批广告页、版权页、出版方声明，逐页比对时它们会被当成部分重合：
+全页外观算完后，生产库按不去样板页的规则得到 12,778 对 `partial_look`，其中约九成只共有这类页。
+一个外观值出现在多于 `COMMON_LOOK_GROUPS` 组互不相关的画廊里就是样板页（`common_looks`）。「一组」由 `page_groups` 数：
+有共同作者键、标题核相同、在同一条版本链上，或较大一本的可用页有至少 `COMMON_LOOK_SHARE` 也在另一本里的画廊算同一组
+（同一作品的重传常常作者写法不同、标题太短出不了标题键；样板页是其余内容不同的画廊才共有的页；
+按较大一本算，是为了一本只有广告页的小册子不会把所有带这些广告的画廊连成一组）；
+组里没有任何一本标了作者的不计数，因为证明不了它和别的组无关。宁可少认：通用标题相同的画廊之间、自身一半是广告的画廊之间
+共有的广告页不会被认成样板页。恰好等于 `COMMON_LOOK_GROUPS` 组的外观值保持上一次的结论，不随一本画廊的进出来回翻。
+生产库的样板页是 406 个外观值、6,193 个画廊页，八成以上在画廊的最后 4 页。
+`relate(..., common_looks=...)` 在判定前把两边的样板页去掉（`_without`，抽样页也去）：
+剩下的可用页不到原来的 `COMMON_LOOK_SHARE` 的画廊整本不按外观判；任一边去掉过页时，`visual_dense` 和 `part_look`
+还要求按序命中的页不少于 `DENSE_MIN_USABLE`，几页的小册子不会因为分母变小而成为版本。
+字节证据不读外观：`identical`、`contained`、`near`、`near_part` 和删除前复核（第 13 节）与样板页无关。
+
 ## 3. 规则
 
 ### 3.1 一对画廊的关系
@@ -57,7 +71,7 @@
 | 不能做全页比对时，抽样页相像达 `VISUAL_STRONG` | 版本 / 单向 | `visual` / `visual_part` | 较大一方的页数超过较小一方的两倍时按单向处理；恰好两倍记双向 |
 | 页面大小重合达 `NEAR_RATIO`（至少一方没有 CRC），外观没有证实 | 待确认 | `size_match` | 双方都有 CRC 时不看大小 |
 | CRC 部分重合（至少 `PARTIAL_MIN_SHARED` 页且达 `PARTIAL_RATIO`），或页面键不齐全而重合达 `NEAR_RATIO` | 待确认 | `partial` | 见下文「页面键齐全」 |
-| 全页比对介于 `DENSE_DIFFERENT` 与上面两条之间 | 待确认 | `partial_look` | |
+| 全页比对介于 `DENSE_DIFFERENT` 与上面两条之间，且有标题提名或成段：较小一方连续 `PARTIAL_LOOK_RUN` 个可用页的最近匹配是较大一方连续的可用页 | 待确认 | `partial_look` | 零散几页相像不算部分重合 |
 | 标题提名，内容无法比较 | 待确认 | `title` | 例如只在云端收藏夹里的条目 |
 | 其余，包括标题或作者提名但比过内容、确认不同 | 不提示 | | |
 
@@ -285,7 +299,7 @@
 
 0. 补导旧的忽略组（7.3）。
 1. 刷新指纹（5.2），含删掉不再有效的画廊的指纹行。
-2. 重算关系（5.3）：`links_revision IS DISTINCT FROM revision` 的指纹行。
+2. 数样板页（`refresh_common_looks`），再重算关系（5.3）：`links_revision IS DISTINCT FROM revision` 的指纹行。
 3. 云端收藏：「只在云端的收藏」指在收藏夹里、没有有效本地画廊、也没有指纹行的 gid。
    刚进回收站、指纹行还没被 5.2 删掉的画廊还不算：它的关系在那之前归第 2 步管，并随指纹行一起删掉，
    之后才由这一步接管。本步开始时算出它们的摘要
@@ -302,6 +316,16 @@
 （本地关系变了，云端条目要跟着重算；进程在第 2、3 步之间被杀也不会漏掉，因为清空和写关系在同一个事务里）；
 收藏夹页面的扫描按钮由主进程清空它（8.6）。摘要里带版本链分量，是因为云端条目的 `parent_gid` 晚到时，
 它的 gid 和标题都没变，库内已有的链的分量标识也没变，只有它自己的分量从无变成有。
+
+样板页集合存在 `app_config['dedup_common_looks']`：`rules`（包的 `RELATION_RULES`）、`sig`、`looks`（十六进制外观值）。
+`sig` 是集合所依赖的全部输入的摘要：每个有指纹的画廊的 gid、标题、作者键、整份外观的 md5、版本链分量。
+每个要计算的轮次在重算关系之前算一次 `sig`（一条读 `md5(looks)` 的语句，生产规模约 1 秒），与存的相同就不动；
+不同才重数（`look_holders`，生产规模十几秒，只在工作进程里跑，页面请求不碰它），所以补 CRC、空转的轮次都不会重数。
+重数时把新集合、新 `sig` 和「受影响的画廊关系过期」写在同一个事务里：进出集合的外观值的持有画廊里，
+关系已经算过的 `revision` 加 1（`mark_stale`；还没算过的本来就在队列里，不动它的 `revision`），别的画廊不动；中途被杀则什么都没写，下一轮从头再数，不会留下一半按新集合、一半按旧集合算的关系。
+`rules` 与包的 `RELATION_RULES` 不同或没有这个键（升级后的第一轮）时全部画廊过期，关系全量重算；指纹不重算。
+`look_holders` 先把整份 `looks` 取进内存（`looks || ''` 的子查询）再按页切：直接对 TOAST 里的值逐页 `substring`
+是每页一次索引查找，全库要一分钟；另外只取持有画廊多于 `COMMON_LOOK_GROUPS` 的外观值和上一次集合里的外观值（后者用连接，不用 `= any`）。
 
 没有事做时每 `DEDUP_WORKER_POLL_SECONDS` 秒查一次，这一次只跑一条探测语句，不逐个比画廊。探测给出四样东西：
 库内输入的摘要（有效画廊的 gid、存储形态、路径、签名、标题，作者标签，收藏条目的 gid、收藏夹和标题，版本链）、
@@ -546,7 +570,7 @@
 | `worker_disabled` | `dedup_worker_enabled=true` |
 | `fingerprints_missing` | 每个有效本地画廊都有指纹行 |
 | `fingerprints_stale` | 每行的 `algo`、`source_sig` 都是当前值 |
-| `links_stale` | 没有 `links_revision IS DISTINCT FROM revision` 的行 |
+| `links_stale` | 没有 `links_revision IS DISTINCT FROM revision` 的行，且 `app_config['dedup_common_looks']` 的 `rules` 等于包的 `RELATION_RULES`（关系不是按旧规则或没数过样板页时算的）；发起核对也要求这一条 |
 | `errors_high` | `error` 是 `missing` 或 `unreadable` 的画廊不超过有效本地画廊的 `DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01` |
 | `look_coverage_low` | 页数不超过 `DENSE_MAX_PAGES` 且没有 `error` 的画廊里，外观齐全的占比不低于 `DEDUP_SWITCH_MIN_LOOK_COVERAGE = 0.95` |
 | `import_pending` | 没有缺 `distinct` 对的 `dismissed` 旧组（7.3；现场查，不靠标志） |
@@ -960,6 +984,10 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 | 系列的内容证据 | 系列成员本来就是不同内容，页面证据帮不上；只加作者闸门 |
 | 作者闸门把不同文字写法的作者名当作「未知」放行，或做名字对应 | 被闸门挡下的 477 条边里，两边作者名文字种类不同的 56 条，能对应出同一个人的 0 条；放行后新增的归组抽样基本是误合并 |
 | 决定的列表、导出接口 | 已忽略视图够用（8.4） |
+| 用「字节完全相同」把样板页的持有画廊并组 | 挡不住部分重合和重编码的重传，文件夹画廊补完 CRC 之前也没有字节键；改用「较大一本一半的页也在另一本里」（第 2 节） |
+| 样板页增量计数 | 一次全量重数十几秒，只在输入摘要变了才做；增量要维护每个外观值的持有者表，体量与指纹表相当 |
+| 状态接口现算样板页输入摘要 | 每次请求多读一遍全部外观；集合过期的窗口里必有关系过期（`links_stale`）或紧接着的一轮会重数（5.1），核对的新鲜度由关系写入时间保证 |
+| 版本组内的连带（A–B、B–C 是版本而 A–C 不是） | 生产库 230 个版本组里有 17 对：14 对是同一连载的累积版本（页序不同，按序覆盖不到阈值），3 对两两无关系；记为已知限度 |
 | 跨 GID 删除的「强制删除」 | 保留者不包含被删者时，这不是重复；要删请去图库页 |
 | 事件队列驱动的重算 | 现有队列在任务执行中再次入队是空操作，会丢通知；改为按状态对账（5.1） |
 | 旧忽略组「已导入」标志 | 标志置位后才出现的无决定忽略组会永久丢失；改为每次对账补导（7.3） |
@@ -1065,6 +1093,13 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 26. 成员超过 100 个的组可以按组键整组忽略、恢复，写下的是每两个成员之间的决定；`member_count` 与此刻不符时 409、什么都不写。
     收藏夹状态接口的 `total` 仍是扫描进度的总数，组数在 `total_groups`。
 27. 前端：查重删除按保留者字节数分批；请求超时后不报失败，重新拉列表。
+28. 样板页：五个不相关作者的画廊末尾有同样四页时，它们之间没有关系，数据库里的结果等于包在内存里带同一集合算出的结果；
+    同一作品在四个作者写法下、或完全没标作者的多次重传，正文页不被认成样板页，彼此仍是版本；
+    整本就是样板页的小册子之间、小册子与包含它的画廊之间，可删级照字节判定，与不去样板页时逐条相同。
+29. 样板页集合变化：第四组出现时只有持有这些页的画廊被重算；回到三组不动、再到四组也不动（只算新来的那本）；
+    降到两组时持有者重算，结果等于全量计算。重数中途出错时集合和过期标记都没写，再跑一遍后不留旧关系。
+    `rules` 不是当前值或键不存在时：`links_stale` 挡住切换和核对，下一轮全部重算。
+    输入没变、只补了 CRC（外观没变）时不重数；改了标题才重数。
 
 ## 11. 实现拆分
 
@@ -1183,7 +1218,7 @@ def local_delete_lock(*, timeout: float = DEDUP_DELETE_LOCK_TIMEOUT_S) -> Abstra
     # 13.4；同一任务内可重入；等不到抛 LocalDeleteBusy；DeleteLock.ensure_held() 在连接已断时抛 LocalDeleteLockLost
 ```
 
-## 12. `gallery-dedup` 包接口（0.3.0）
+## 12. `gallery-dedup` 包接口（0.3.0、0.4.0）
 
 包保持零依赖、纯 Python。新模块 `gallery_dedup.content`，下列名字同时从 `gallery_dedup` 顶层导出；
 现有的标题函数原样保留。主仓不得定义同名常量或重写其中任何判断。
@@ -1192,6 +1227,7 @@ def local_delete_lock(*, timeout: float = DEDUP_DELETE_LOCK_TIMEOUT_S) -> Abstra
 
 ```python
 ALGO_VERSION = 1            # 指纹格式或规则有不兼容变化时加 1；主仓据此判指纹过期
+RELATION_RULES = 2          # 同样的指纹得出不同关系时加 1（0.4.0 起）；主仓据此全量重算关系，不重算指纹
 LOOK_GRID = (17, 16)        # 灰度图缩到的宽、高
 LOOK_BITS = 256
 LOOK_MATCH_BITS = 48        LOOK_MIN_POPCOUNT = 24
@@ -1202,6 +1238,7 @@ PARTIAL_RATIO = 0.2         PARTIAL_MIN_SHARED = 10    MIN_SHARED_PAGES = 3
 VISUAL_STRONG = 4           VISUAL_WEAK = 1            DECISIVE_LOOKS = 4
 DENSE_SAME = 0.5            DENSE_PART = 0.8           DENSE_DIFFERENT = 0.1
 DENSE_MIN_USABLE = 4        DENSE_COMPLETE = 0.95      DENSE_MAX_PAGES = 600
+PARTIAL_LOOK_RUN = 3        COMMON_LOOK_GROUPS = 3     COMMON_LOOK_SHARE = 0.5
 AUTHOR_BLOCK_LIMIT = 1000   AUTHOR_KEYS_LIMIT = 64
 DELETABLE, VERSION, REVIEW = "deletable", "version", "review"
 DISTINCT, SAME = "distinct", "same"
@@ -1279,9 +1316,14 @@ def make_item(*, gid: int, title: str = "", title_jpn: str | None = None,
               chain: int | None = None, favorited: bool = False) -> Item
     # looks 是每页 32 字节的拼接；按 DENSE_COMPLETE、DENSE_MAX_PAGES 决定 all_looks，按 sampled_pages 取抽样页
     # looks_count 由调用方给：已取到外观的页数，含哈希恰为 0 的纯色页；包不从 looks 里数非零项来判断齐全
-def relate(a: Item, b: Item, *, skipped_authors: Collection[str] = (),
+def page_groups(holders: Iterable[Item], seen: dict[int, frozenset[int]] | None = None) -> int
+    # 持有同一页的画廊里互不相关的组数（第 2 节）；seen 是各画廊可用外观集合的缓存，由 common_looks 在外观值之间共用
+def common_looks(holders: Mapping[int, Iterable[Item]], previous: Collection[int] = ()) -> frozenset[int]
+    # holders：外观值 → 持有它的画廊；组数多于 COMMON_LOOK_GROUPS 的是样板页，恰好等于时沿用 previous 里的结论
+def relate(a: Item, b: Item, *, skipped_authors: Collection[str] = (), common_looks: Collection[int] = (),
            cache: dict[int, Counter[int]] | None = None) -> Link | None
-    # 3.1 的全部规则，含标题提名、同作者提名及其粗筛；结果只取决于 a、b 和 skipped_authors
+    # 3.1 的全部规则，含标题提名、同作者提名及其粗筛；结果只取决于 a、b、skipped_authors 和 common_looks
+    # common_looks 里的外观值在判定前从两边去掉（第 2 节）；不传时没有样板页
     # 页面大小只在至少一方 exact_keys 为 False 时看，两边都经 page_sizes 取大小；双方都有 CRC 时不看
     # 可删、near、near_part 要求双方 page_keys 的个数等于 pages 且没有 0；不满足时字节证据最多给 REVIEW 的 partial
     # 全页比对要求双方可用的页都不少于 DENSE_MIN_USABLE（两边都查），否则按不能做全页比对处理
@@ -1295,7 +1337,8 @@ def apply_decisions(links: Iterable[Link], decisions: Mapping[tuple[int, int], s
     # 已有 REVIEW 关系时改成 VERSION、kind="manual"，shared、a_in_b、b_in_a、looks_matched、coverage 保留，
     # redundant、inside 为 None；已有 VERSION 或 DELETABLE 关系时原样返回
 def find_duplicates(items: Iterable[Item], decisions: Mapping[tuple[int, int], str] | None = None, *,
-                    skipped_authors: Collection[str] = ()) -> tuple[list[Link], list[Group]]
+                    skipped_authors: Collection[str] = (),
+                    common_looks: Collection[int] = ()) -> tuple[list[Link], list[Group]]
     # 内存里的全量版本：candidate_pairs → relate → apply_decisions → build_groups；供测试和评测对照
 def resolve_copies(copies: Sequence[Sequence[int]]) -> tuple[int | None, list[int]]
     # 同 GID：返回保留者下标和可删下标；没有包含全部副本的那一份时返回 (None, [])

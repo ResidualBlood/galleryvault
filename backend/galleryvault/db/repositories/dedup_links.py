@@ -9,8 +9,15 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
-from gallery_dedup import MIN_SHARED_BANDS, Link
-from sqlalchemy import Row, and_, delete, exists, func, or_, select, union, update
+from gallery_dedup import (
+    COMMON_LOOK_GROUPS,
+    LOOK_BITS,
+    LOOK_MIN_POPCOUNT,
+    MIN_SHARED_BANDS,
+    RELATION_RULES,
+    Link,
+)
+from sqlalchemy import Row, and_, delete, exists, func, or_, select, text, union, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -29,6 +36,23 @@ Scope = Literal["library", "favorites"]
 
 #: app_config key of the cloud step's digest (spec §5.1 step 3).
 CLOUD_SIG_KEY = "dedup_cloud_sig"
+
+COMMON_LOOKS_KEY = "dedup_common_looks"
+
+_LOOK_PAGES = (
+    "(select f.gallery_id, substring(f.looks from page * 32 + 1 for 32) as look"
+    " from (select gallery_id, page_count, looks || '\\x'::bytea as looks"
+    " from gallery_fingerprints offset 0) f, generate_series(0, f.page_count - 1) as page) pages"
+)
+_LOOKS_OFTEN = text(
+    f"select look, array_agg(distinct gallery_id) from {_LOOK_PAGES}"
+    f" where bit_count(look) between {LOOK_MIN_POPCOUNT} and {LOOK_BITS - LOOK_MIN_POPCOUNT}"
+    f" group by look having count(distinct gallery_id) > {COMMON_LOOK_GROUPS}"
+)
+_LOOKS_KEPT = text(
+    f"select look, array_agg(distinct gallery_id) from {_LOOK_PAGES}"
+    " join unnest(cast(:keep as bytea[])) as kept(look) using (look) group by look"
+)
 
 _F = GalleryFingerprint
 _L = DuplicateLink
@@ -137,6 +161,69 @@ class DedupLinkRepository:
             update(_F).values(revision=_F.revision + 1, updated_at=_F.updated_at)
         )
         return result.rowcount
+
+    async def mark_stale(self, gallery_ids: Collection[int] | None) -> int:
+        computed = _F.links_revision.is_not_distinct_from(_F.revision)
+        stmt = update(_F).where(computed).values(revision=_F.revision + 1, updated_at=_F.updated_at)
+        if gallery_ids is None:
+            return (await self.session.execute(stmt)).rowcount
+        marked = 0
+        for chunk in _chunked(sorted(gallery_ids)):
+            marked += (await self.session.execute(stmt.where(_F.gallery_id.in_(chunk)))).rowcount
+        return marked
+
+    async def look_sources(self) -> list[Row[Any]]:
+        stmt = (
+            select(
+                _F.gallery_id,
+                Gallery.gid,
+                Gallery.title,
+                Gallery.title_jpn,
+                _F.author_keys,
+                func.md5(_F.looks).label("looks_md5"),
+            )
+            .join(Gallery, Gallery.id == _F.gallery_id)
+            .where(Gallery.gid.is_not(None))
+            .order_by(_F.gallery_id)
+        )
+        return list((await self.session.execute(stmt)).all())
+
+    async def evidence_of(self, gallery_ids: Collection[int]) -> list[Row[Any]]:
+        rows: list[Row[Any]] = []
+        for chunk in _chunked(sorted(gallery_ids)):
+            stmt = _evidence_columns().where(_F.gallery_id.in_(chunk), Gallery.gid.is_not(None))
+            rows.extend((await self.session.execute(stmt)).all())
+        return rows
+
+    async def look_holders(self, keep: Collection[int]) -> dict[int, list[int]]:
+        found = list(await self.session.execute(_LOOKS_OFTEN))
+        kept = [look.to_bytes(LOOK_BITS // 8, "big") for look in keep]
+        if kept:
+            found += list(await self.session.execute(_LOOKS_KEPT, {"keep": kept}))
+        return {int.from_bytes(look, "big"): holders for look, holders in found}
+
+    async def common_looks_state(self) -> dict[str, Any] | None:
+        stmt = select(AppConfig.value).where(AppConfig.key == COMMON_LOOKS_KEY)
+        state = await self.session.scalar(stmt)
+        return state if state and state.get("rules") == RELATION_RULES else None
+
+    async def common_looks(self) -> frozenset[int]:
+        state = await self.common_looks_state()
+        return frozenset(int(look, 16) for look in state["looks"]) if state else frozenset()
+
+    async def store_common_looks(self, signature: str, looks: Collection[int]) -> None:
+        value = {
+            "rules": RELATION_RULES,
+            "sig": signature,
+            "looks": sorted(format(look, "x") for look in looks),
+        }
+        stmt = insert(AppConfig).values(key=COMMON_LOOKS_KEY, value=value)
+        await self.session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[AppConfig.key],
+                set_={"value": stmt.excluded.value, "updated_at": func.now()},
+            )
+        )
 
     # -- evidence and candidates -------------------------------------------
 

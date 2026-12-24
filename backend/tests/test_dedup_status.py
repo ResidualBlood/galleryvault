@@ -10,8 +10,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
-from gallery_dedup import ALGO_VERSION, DENSE_MAX_PAGES
-from sqlalchemy import select, text, update
+from gallery_dedup import ALGO_VERSION, DENSE_MAX_PAGES, RELATION_RULES
+from sqlalchemy import delete, select, text, update
 from test_dedup_fingerprints import PAGES, Library
 from test_series_plan import throwaway_database
 
@@ -20,6 +20,7 @@ from galleryvault.app.schemas import SettingsRequest
 from galleryvault.app.state import app_state
 from galleryvault.config import Settings
 from galleryvault.db.models import (
+    AppConfig,
     DuplicateDecision,
     DuplicateGroup,
     DuplicateLink,
@@ -27,6 +28,7 @@ from galleryvault.db.models import (
     GalleryFingerprint,
     TaskRun,
 )
+from galleryvault.db.repositories.dedup_links import COMMON_LOOKS_KEY, DedupLinkRepository
 from galleryvault.services.dedup import fingerprints as fp
 from galleryvault.services.dedup import status, verify, worker
 
@@ -67,6 +69,7 @@ async def seed(library, count: int = 1, *, start: int = 1, **columns) -> None:
                 **columns,
             }
             session.add(GalleryFingerprint(gallery_id=gallery.id, **values))
+        await DedupLinkRepository(session).store_common_looks("made-up", ())
 
 
 async def change_row(library, gid: int, **columns) -> None:
@@ -154,6 +157,17 @@ async def test_fingerprints_stale(ready, columns) -> None:
 async def test_links_stale(ready, columns) -> None:
     await change_row(ready, 7001, **columns)
     assert await blockers(ready) == ["links_stale"]
+
+
+@pytest.mark.parametrize("left", [None, {"rules": RELATION_RULES - 1, "sig": "", "looks": []}])
+async def test_relations_from_other_rules_are_stale(ready, left) -> None:
+    async with ready.factory() as session, session.begin():
+        await session.execute(delete(AppConfig).where(AppConfig.key == COMMON_LOOKS_KEY))
+        if left:
+            session.add(AppConfig(key=COMMON_LOOKS_KEY, value=left))
+
+    assert await blockers(ready) == ["links_stale"]
+    assert (await start(ready))[0] == "links_stale"
 
 
 async def test_errors_high_is_more_than_one_in_a_hundred(ready) -> None:
@@ -323,7 +337,8 @@ async def test_the_report_has_the_documented_shape(library) -> None:
         "by_kind": {},
     }
     assert body["worker"] == {"alive": False, "failures": 0, "last_error": None, "retry_at": None}
-    assert (body["ready"], body["imported"], body["blockers"]) == (False, True, ["verify_missing"])
+    never_counted = ["links_stale", "verify_missing"]
+    assert (body["ready"], body["imported"], body["blockers"]) == (False, True, never_counted)
 
 
 async def test_the_report_counts_what_is_wrong(library) -> None:

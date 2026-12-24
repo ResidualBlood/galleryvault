@@ -30,6 +30,7 @@ from ...db.repositories.dedup_decisions import (
     import_dismissed_groups,
 )
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
+from ...db.repositories.dedup_links import DedupLinkRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from ...logging import log_extra
 from ...redaction import mask_sensitive
@@ -76,7 +77,7 @@ async def start_verify(
             if not worker_enabled:
                 return "worker_disabled"
             _, stale = await DedupFingerprintRepository(session).links_progress()
-            if stale:
+            if stale or await DedupLinkRepository(session).common_looks_state() is None:
                 return "links_stale"
             run_id = await runs.start(TASK_NAME)
         spawn(run_verify(session_factory, run_id=run_id))

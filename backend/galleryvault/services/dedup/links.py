@@ -16,7 +16,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from typing import Any
 
-from gallery_dedup import Item, Link, make_item, relate, title_tokens
+from gallery_dedup import Item, Link, common_looks, make_item, relate, title_tokens
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
@@ -61,10 +61,50 @@ def _local_item(row: Any, chains: _Chains) -> Item:
     )
 
 
-def _relate_all(own: Item, others: Iterable[Item], skipped: Collection[str] = ()) -> list[Link]:
+def _relate_all(
+    own: Item,
+    others: Iterable[Item],
+    skipped: Collection[str] = (),
+    common: Collection[int] = (),
+) -> list[Link]:
     cache: dict = {}
-    found = (relate(own, other, skipped_authors=skipped, cache=cache) for other in others)
+    found = (
+        relate(own, other, skipped_authors=skipped, common_looks=common, cache=cache)
+        for other in others
+    )
     return [link for link in found if link is not None]
+
+
+async def refresh_common_looks(session_factory: async_sessionmaker[AsyncSession]) -> int:
+    started = time.monotonic()
+    async with session_factory() as session, session.begin():
+        repo = DedupLinkRepository(session)
+        chains = await _Chains.load(session)
+        rows = await repo.look_sources()
+        described = [
+            (row.gid, row.title, row.title_jpn, row.author_keys, row.looks_md5, chains.root.get(row.gid))
+            for row in rows
+        ]
+        signature = hashlib.sha256(json.dumps(described).encode()).hexdigest()
+        state = await repo.common_looks_state()
+        if state is not None and state["sig"] == signature:
+            return 0
+        previous = await repo.common_looks()
+        holders = await repo.look_holders(previous)
+        held = {i for ids in holders.values() for i in ids}
+        items = {row.gallery_id: _local_item(row, chains) for row in await repo.evidence_of(held)}
+        common = common_looks(
+            {look: [items[i] for i in ids if i in items] for look, ids in holders.items()},
+            previous,
+        )
+        await repo.store_common_looks(signature, common)
+        moved = {i for look in common ^ previous for i in holders.get(look, ())}
+        stale = await repo.mark_stale(moved if state else None)
+    logger.info(
+        "Boilerplate pages counted again",
+        extra=log_extra(looks=len(common), relations_stale=stale, seconds=round(time.monotonic() - started)),
+    )
+    return stale
 
 
 async def _log_failure(
@@ -79,7 +119,10 @@ async def _log_failure(
 
 
 async def _recompute_one(
-    session_factory: async_sessionmaker[AsyncSession], gallery_id: int, chains: _Chains
+    session_factory: async_sessionmaker[AsyncSession],
+    gallery_id: int,
+    chains: _Chains,
+    common: Collection[int],
 ) -> bool:
     async with session_factory() as session:
         repo = DedupLinkRepository(session)
@@ -96,6 +139,7 @@ async def _recompute_one(
         (_local_item(row, chains) for row in rows),
         # Every key this gallery shares with another is one of its own.
         own.author_skipped,
+        common,
     )
     async with session_factory() as session, session.begin():
         repo = DedupLinkRepository(session)
@@ -114,13 +158,14 @@ async def recompute_pending(
     async with session_factory() as session:
         chains = await _Chains.load(session)
         queue = await DedupLinkRepository(session).pending()
+        common = await DedupLinkRepository(session).common_looks()
     done = 0
     for gallery_id in queue:
         if limit is not None and done >= limit:
             break
         started = time.monotonic()
         try:
-            done += await _recompute_one(session_factory, gallery_id, chains)
+            done += await _recompute_one(session_factory, gallery_id, chains, common)
         except Exception as exc:  # noqa: BLE001 - left stale for the next round
             await _log_failure(session_factory, exc, "Relations failed", gallery_id=gallery_id)
         await gallery_done(started)

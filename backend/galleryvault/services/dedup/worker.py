@@ -53,7 +53,7 @@ from .fingerprints import (
     paced,
     refresh_fingerprints,
 )
-from .links import recompute_cloud, recompute_pending
+from .links import recompute_cloud, recompute_pending, refresh_common_looks
 
 # Not ``__name__``: the subprocess runs this module as ``__main__``.
 logger = logging.getLogger(f"{__package__}.worker")
@@ -154,6 +154,7 @@ class Worker:
             self._stage = "fingerprints"
             refreshed = await refresh_fingerprints(self._factory, thumbs_root=self._thumbs)
             self._inputs, self._full_at = probe.inputs, now
+        await refresh_common_looks(self._factory)
         _, _, links_stale = await self._counts()
         if ready and links_stale:
             self._stage = "links"

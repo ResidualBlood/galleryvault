@@ -8,13 +8,16 @@ import logging
 import random
 import uuid
 import zlib
+from collections import defaultdict
 from dataclasses import dataclass, replace
 
 import gallery_dedup.content
 import pytest
 from gallery_dedup import (
+    RELATION_RULES,
     Link,
     candidate_pairs,
+    common_looks,
     find_duplicates,
     make_item,
     page_key,
@@ -35,7 +38,11 @@ from galleryvault.db.models import (
     GalleryMetadata,
 )
 from galleryvault.db.repositories.dedup_decisions import write_decisions
-from galleryvault.db.repositories.dedup_links import CLOUD_SIG_KEY, DedupLinkRepository
+from galleryvault.db.repositories.dedup_links import (
+    CLOUD_SIG_KEY,
+    COMMON_LOOKS_KEY,
+    DedupLinkRepository,
+)
 from galleryvault.services.dedup import fingerprints, links, views
 
 # -- made-up galleries -------------------------------------------------------
@@ -271,6 +278,7 @@ class Library:
 
     async def settle(self) -> int:
         """One round of §5.1 steps 2 to 4."""
+        await links.refresh_common_looks(self.factory)
         done = await links.recompute_pending(self.factory)
         await links.recompute_cloud(self.factory)
         return done
@@ -299,6 +307,14 @@ class Library:
     async def signature(self) -> str | None:
         async with self.factory() as session:
             return await DedupLinkRepository(session).cloud_signature()
+
+    async def common(self) -> frozenset[int]:
+        async with self.factory() as session:
+            return await DedupLinkRepository(session).common_looks()
+
+    async def pending_gids(self) -> set[int]:
+        gid_of = {gallery_id: gid for gid, gallery_id in self.ids.items()}
+        return {gid_of[gallery_id] for gallery_id in await self.pending()}
 
 
 @pytest.fixture
@@ -714,6 +730,185 @@ async def test_recomputing_relations_leaves_the_evidence_timestamp(library) -> N
 
     async with library.factory() as session:
         assert (await session.scalars(stamps)).all() == before
+
+
+ADVERTS = pages("advert", 4)
+ADVERT_LOOKS = frozenset(pattern(name) for name in ADVERTS)
+SHELF_AUTHORS = ("wren", "lark", "crane", "stork", "ibis")
+
+
+def shelf(count: int) -> list[Book]:
+    return [
+        Book(300 + n, (*pages(f"shelf{n}-", 12), *ADVERTS), authors=(author,))
+        for n, author in enumerate(SHELF_AUTHORS[:count])
+    ]
+
+
+def boilerplate(books) -> frozenset[int]:
+    items = dict(zip((book.gid for book in books), items_of(books), strict=True))
+    holders = defaultdict(list)
+    for book in books:
+        for name in set(book.content if book.look is None else book.look):
+            holders[pattern(name)].append(items[book.gid])
+    return common_looks(holders)
+
+
+def in_memory(books) -> list[Link]:
+    return find_duplicates(items_of(books), common_looks=boilerplate(books))[0]
+
+
+async def test_pages_that_unrelated_galleries_end_with_relate_nobody(library) -> None:
+    books = [*shelf(5), *BOOKS[:4]]
+    await library.fill(books=books, clouds=())
+
+    await library.settle()
+
+    assert boilerplate(books) == await library.common() == ADVERT_LOOKS
+    assert await library.relations() == in_memory(books)
+    assert by_pair(expected(books))[300, 301] == "partial_look"
+    assert (300, 301) not in by_pair(await library.relations())
+    assert by_pair(await library.relations())[100, 101] == "identical"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("mika", "ミカ", "みか", "blue circle"), ("", "", "", "", "")],
+    ids=["under_four_names", "without_any_author"],
+)
+async def test_a_work_uploaded_again_and_again_keeps_its_pages(library, names) -> None:
+    books = [
+        Book(400 + n, pages(f"copy{n}-", 14), look=pages("work", 14), title="青空", authors=(name,) * bool(name))
+        for n, name in enumerate(names)
+    ]
+    await library.fill(books=books, clouds=())
+
+    await library.settle()
+
+    assert await library.common() == frozenset()
+    kinds = by_pair(await library.relations())
+    assert len(kinds) == len(books) * (len(books) - 1) // 2
+    assert set(kinds.values()) == {"visual_dense"}
+
+
+async def test_boilerplate_takes_nothing_from_what_bytes_prove(library) -> None:
+    booklets = [
+        Book(320, ADVERTS, authors=("finch",)),
+        Book(321, ADVERTS, authors=("swift",)),
+        Book(322, (*ADVERTS, *pages("more", 2)), authors=("heron",)),
+    ]
+    books = [*shelf(5), *booklets]
+    await library.fill(books=books, clouds=())
+
+    await library.settle()
+
+    assert await library.common() == ADVERT_LOOKS
+    found = {(x.a, x.b): (x.tier, x.kind, x.redundant) for x in await library.relations()}
+    assert found[320, 321] == ("deletable", "identical", 320)
+    assert found[320, 322] == ("deletable", "contained", 320)
+    assert found[300, 320] == ("deletable", "contained", 320)
+    assert await library.relations() == in_memory(books)
+    assert [x for x in in_memory(books) if x.tier == "deletable"] == [
+        x for x in expected(books) if x.tier == "deletable"
+    ]
+
+
+async def test_a_page_turning_boilerplate_recomputes_only_its_holders(library) -> None:
+    first, fourth = shelf(3), shelf(4)[3]
+    await library.fill(books=[*first, *BOOKS[:4]], clouds=())
+    await library.settle()
+    assert await library.common() == frozenset()
+
+    await library.put(fourth)
+    await links.refresh_common_looks(library.factory)
+    assert await library.pending_gids() == {300, 301, 302, 303}
+    await library.settle()
+    assert await library.common() == ADVERT_LOOKS
+
+    await library.drop(303)
+    assert await links.refresh_common_looks(library.factory) == 0
+    assert await library.common() == ADVERT_LOOKS
+    await library.put(fourth)
+    assert await links.refresh_common_looks(library.factory) == 0
+    assert await library.pending_gids() == {303}
+    await library.settle()
+
+    await library.drop(303)
+    await library.drop(302)
+    await links.refresh_common_looks(library.factory)
+    assert await library.pending_gids() == {300, 301}
+    await library.settle()
+    assert await library.common() == frozenset()
+    assert await library.relations() == in_memory(list(library.books.values()))
+    assert by_pair(await library.relations())[300, 301] == "partial_look"
+
+
+async def test_a_recount_that_dies_starts_over_and_leaves_no_old_relation(
+    library, monkeypatch
+) -> None:
+    await library.fill(books=shelf(3), clouds=())
+    await library.settle()
+    assert len(await library.relations()) == 3
+    await library.put(shelf(4)[3])
+
+    async def die(repo, gallery_ids):
+        raise RuntimeError("made up crash")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DedupLinkRepository, "mark_stale", die)
+        with pytest.raises(RuntimeError):
+            await links.refresh_common_looks(library.factory)
+    assert await library.common() == frozenset()
+
+    await links.refresh_common_looks(library.factory)
+    assert await library.common() == ADVERT_LOOKS
+    assert await links.recompute_pending(library.factory, limit=1) == 1
+    assert await library.settle() == 3
+
+    assert await library.relations() == in_memory(shelf(4)) == []
+
+
+async def test_relations_from_other_rules_are_all_computed_again(library) -> None:
+    await library.fill(books=BOOKS[:6], clouds=())
+    await library.settle()
+    stored = select(AppConfig.value).where(AppConfig.key == COMMON_LOOKS_KEY)
+    async with library.factory() as session, session.begin():
+        value = await session.scalar(stored)
+        assert value["rules"] == RELATION_RULES
+        await session.execute(
+            update(AppConfig)
+            .where(AppConfig.key == COMMON_LOOKS_KEY)
+            .values(value={**value, "rules": RELATION_RULES - 1})
+        )
+
+    assert await links.refresh_common_looks(library.factory) == 6
+
+    assert len(await library.pending()) == 6
+    async with library.factory() as session:
+        assert (await session.scalar(stored))["rules"] == RELATION_RULES
+
+
+async def test_pages_are_counted_again_only_when_what_they_are_counted_from_changed(
+    library, monkeypatch
+) -> None:
+    await library.fill(books=BOOKS[:6], clouds=())
+    await library.settle()
+    counted = []
+    original = DedupLinkRepository.look_holders
+
+    async def counting(repo, keep):
+        counted.append(len(keep))
+        return await original(repo, keep)
+
+    monkeypatch.setattr(DedupLinkRepository, "look_holders", counting)
+
+    await library.settle()
+    await library.put(replace(BOOKS[0], content=pages("a-other-bytes", 12), look=pages("a", 12)))
+    assert await library.settle() == 1
+    assert counted == []
+
+    await library.put(replace(BOOKS[2], title="A Title Nobody Had Before"))
+    await library.settle()
+    assert counted == [0]
 
 
 # -- recycled and restored, through all three steps --------------------------

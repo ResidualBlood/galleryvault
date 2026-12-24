@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.repositories.dedup_decisions import count_missing_dismissed_pairs
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
+from ...db.repositories.dedup_links import DedupLinkRepository
 from ...db.repositories.duplicates import DuplicateGroupRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from .verify import TASK_NAME as VERIFY_TASK_NAME
@@ -32,7 +33,8 @@ async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> lis
         "worker_disabled": not worker_enabled,
         "fingerprints_missing": counts.fingerprints < counts.galleries,
         "fingerprints_stale": counts.fingerprints_stale > 0,
-        "links_stale": links_stale > 0,
+        "links_stale": links_stale > 0
+        or await DedupLinkRepository(session).common_looks_state() is None,
         "errors_high": errors_high(counts),
         "look_coverage_low": counts.look_dense_complete
         < counts.look_dense * DEDUP_SWITCH_MIN_LOOK_COVERAGE,
