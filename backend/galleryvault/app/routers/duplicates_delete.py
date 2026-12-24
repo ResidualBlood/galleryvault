@@ -1,5 +1,3 @@
-"""``POST /api/library/duplicates/delete`` (docs/specs/dedup-series.md §8.5, §13)."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime

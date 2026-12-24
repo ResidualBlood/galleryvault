@@ -1,12 +1,3 @@
-"""Gallery collection endpoints: list, recycle views and bulk restore/purge.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim.
-The package re-exports them and includes :data:`router` / :data:`bulk_router` at
-the registration positions they occupied before the split.  Test-patched
-collaborators (``GalleryRepository``, ``delete_galleries_local``, ...) stay on the
-package and are resolved through :func:`_gal` at call time.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -32,7 +23,6 @@ bulk_router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)
@@ -203,8 +193,6 @@ async def redownload_expunged(
     queued = 0
     skipped_no_gid = 0
     skipped_no_token = 0
-    # Capture plain values now: releasing the session before the network phase
-    # expires ORM instances, so later access to ``row.title`` would fail.
     valid_targets: list[tuple[int, str, str | None]] = []
 
     for gid_id in unique_ids:
@@ -219,8 +207,6 @@ async def redownload_expunged(
         valid_targets.append((int(row.gid), str(token), row.title))
 
     if valid_targets:
-        # Read phase finished: return the pooled connection before prepare_galleries
-        # performs the EH network calls.
         await release_session(session)
         pairs = [(gid, token) for gid, token, _ in valid_targets]
         prepared_list = await _gal("prepare_galleries")(pairs)
@@ -259,7 +245,6 @@ async def redownload_expunged(
         "skipped_no_token": skipped_no_token,
     }
 
-# ``restore``/``purge``/``random`` were registered after the integrity endpoints.
 @bulk_router.post("/api/galleries/restore", status_code=200)
 async def restore_galleries(
     body: BulkDeleteRequest,

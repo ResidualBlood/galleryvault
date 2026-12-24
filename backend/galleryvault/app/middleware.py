@@ -1,5 +1,3 @@
-"""HTTP Middleware for authentication, CSRF validation, and security headers."""
-
 from __future__ import annotations
 
 import base64
@@ -25,9 +23,6 @@ BASIC_AUTH_REALM = 'Basic realm="GalleryVault OPDS"'
 _OPDS_PATH = "/api/opds"
 _EXPORT_CBZ_SUFFIX = "/export.cbz"
 
-# Companion-script Bearer tokens are limited to the read/write endpoints the
-# userscript needs.  Anything else (settings, password changes, token
-# management, arbitrary gallery mutation) must go through the cookie session.
 _BEARER_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/auth/session"),
     ("GET", "/api/eh/status"),
@@ -38,11 +33,6 @@ _BEARER_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/downloads"),
 })
 
-# Baseline response headers.  The SPA shell is served by nginx, which sets the
-# same values (frontend/nginx.conf); repeating them here covers direct API
-# access (dev, reverse-proxy bypass, OPDS readers).  The CSP mirrors the nginx
-# policy so it stays compatible with the existing inline <style> block, the
-# external-only script tags and the service worker.
 SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -59,7 +49,6 @@ SECURITY_HEADERS: dict[str, str] = {
 
 
 def apply_security_headers(response: Any) -> Any:
-    """Add the baseline security headers unless a handler already set them."""
     headers = getattr(response, "headers", None)
     if headers is None:
         return response
@@ -70,7 +59,6 @@ def apply_security_headers(response: Any) -> Any:
 
 
 def _is_export_cbz_path(path: str) -> bool:
-    """True for ``/api/galleries/{identifier}/export.cbz`` only."""
     if not path.endswith(_EXPORT_CBZ_SUFFIX):
         return False
     prefix = path[: -len(_EXPORT_CBZ_SUFFIX)].split("/")
@@ -86,8 +74,6 @@ def _is_basic_auth_route(request: Request) -> bool:
     path = request.url.path
     if request.method == "GET" and path == _OPDS_PATH:
         return True
-    # OPDS acquisition links (export.cbz) are opened by readers that only know
-    # HTTP Basic, so they must accept Basic auth as well.
     return request.method in {"GET", "HEAD"} and _is_export_cbz_path(path)
 
 
@@ -112,12 +98,6 @@ def _verify_basic_auth(request: Request, settings: Any) -> bool:
 
 
 def _bearer_credential(request: Request) -> tuple[bool, str]:
-    """Return ``(uses_bearer_scheme, token)`` for the Authorization header.
-
-    A bare ``Authorization: Bearer`` (no space or an empty credential) is still
-    the Bearer scheme with an empty token, so callers reject it as an invalid
-    Bearer credential instead of falling back to cookie authentication.
-    """
     auth_header = request.headers.get("authorization")
     if not auth_header:
         return False, ""
@@ -147,8 +127,6 @@ async def _verify_bearer_token(token: str) -> bool:
 
 
 async def auth_and_csrf_middleware(request: Request, call_next: Any) -> Any:
-    # Workers-disabled deployments never run the startup auth bootstrap; adopt
-    # the DB-persisted session secret before the first authentication check.
     try:
         await ensure_runtime_auth_secret()
     except Exception as exc:  # noqa: BLE001
@@ -165,11 +143,9 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
     settings = get_current_settings()
     if path in {"/healthz", "/login", "/logout"}:
         response = await call_next(request)
-        # Ensure CSRF cookie is set for subsequent POSTs when auth is required
         if settings.auth_required and not request.cookies.get(CSRF_COOKIE):
             try:
                 token = secrets.token_urlsafe(32)
-                # Use lax, not httponly so JS can read it for X-CSRF-Token header
                 secure = (
                     settings.auth_cookie_secure
                     or request.headers.get("x-forwarded-proto", "").lower() == "https"
@@ -190,9 +166,6 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
         return await call_next(request)
 
     session_cookie = request.cookies.get(settings.auth_cookie_name)
-    # OPDS/export.cbz keep their existing Basic-auth semantics: an
-    # ``Authorization: Bearer`` header there is still an invalid Basic attempt
-    # (401 + realm) rather than an API-token authentication.
     bearer_used, bearer_token = (
         (False, "") if _is_basic_auth_route(request) else _bearer_credential(request)
     )
@@ -205,9 +178,6 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
             ),
         )
         return JSONResponse({"detail": "Authentication required"}, status_code=401)
-    # Mixed credentials must never inherit the Bearer CSRF exemption.  When a
-    # session cookie is present the Bearer header is ignored and the request is
-    # processed through the normal cookie path (including full CSRF checks).
     is_bearer = bearer_used and session_cookie is None
     if is_bearer:
         if not await _verify_bearer_token(bearer_token):
@@ -261,12 +231,8 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
             )
         return RedirectResponse("/login", status_code=303)
 
-    # CSRF / Origin protection for state-changing requests.  Bearer API tokens
-    # are not cookies, so cross-site requests cannot carry them implicitly;
-    # the whitelist above is the boundary instead.
     if not is_bearer and request.method in {"POST", "PUT", "DELETE", "PATCH"}:
         session_cookie = request.cookies.get(settings.auth_cookie_name)
-        # API routes: Origin / Referer / Sec-Fetch-Site + optional X-CSRF-Token
         if request.url.path.startswith("/api/"):
             sec_fetch_site = request.headers.get("sec-fetch-site")
             if sec_fetch_site == "cross-site":
@@ -274,15 +240,9 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
                     {"detail": "Cross-origin request rejected"},
                     status_code=403,
                 )
-            # Prefer X-Forwarded-Host if behind trusted proxy, else Host
             host_header = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
-            # Compare hostname only, ignoring port: nginx $host strips the port
-            # (e.g. Host=192.168.1.123 vs Origin=http://192.168.1.123:8000). Using
-            # netloc would false-positive on every non-80 port. hostname still
-            # blocks genuine cross-site (evil.com vs gallery host).
             parsed_host = urlparse("//" + host_header)
             request_host = (parsed_host.hostname or "").lower()
-            # Origin check (primary)
             origin = request.headers.get("origin")
             referer = request.headers.get("referer")
             csrf_cookie = request.cookies.get(CSRF_COOKIE)
@@ -320,7 +280,6 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
                         status_code=403,
                     )
             else:
-                # No Origin and no Referer:
                 is_test_client = (
                     (request.client and request.client.host == "testclient")
                     or request_host == "testserver"
@@ -331,7 +290,6 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
                         return JSONResponse({"detail": "CSRF token required"}, status_code=403)
                 elif csrf_cookie and csrf_header and not has_valid_csrf:
                     return JSONResponse({"detail": "CSRF token required"}, status_code=403)
-        # Non-API POST (form) — strict CSRF
         elif request.url.path not in {"/login", "/logout"}:
             csrf = request.cookies.get(CSRF_COOKIE)
             supplied = request.headers.get("x-csrf-token")
@@ -347,7 +305,6 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
             if not csrf or not supplied or not hmac.compare_digest(csrf, supplied):
                 return HTMLResponse("CSRF token required", status_code=403)
     response = await call_next(request)
-    # Ensure CSRF cookie is present for future requests (30-day, lax)
     if not request.cookies.get(CSRF_COOKIE) and settings.auth_required:
         try:
             token = secrets.token_urlsafe(32)
@@ -366,5 +323,4 @@ async def _auth_and_csrf(request: Request, call_next: Any) -> Any:
             )
         except Exception:  # noqa: BLE001, S110
             pass
-    # End of authentication & security middleware
     return response

@@ -1,5 +1,3 @@
-"""Download task endpoints."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,8 +54,6 @@ class _DownloadTaskItemOut(DownloadTaskItem):
 class _DownloadListResponseOut(DownloadListResponse):
     items: list[_DownloadTaskItemOut]
 
-# How long the delete endpoint waits for a cancelled worker to stop writing
-# before giving up on removing `.gv-<gid>` itself.
 _CANCEL_IDLE_TIMEOUT = 30.0
 
 
@@ -433,13 +429,6 @@ async def _active_task_exists_for_gid(
     *,
     exclude_id: int,
 ) -> bool:
-    """Whether another pending/downloading task already holds ``gid``.
-
-    The partial unique index ``idx_download_tasks_active_gid`` enforces this;
-    checking first turns a raw IntegrityError into a clear 409. Focused unit
-    tests may pass a fake session without ``scalar``; a real AsyncSession
-    always provides it.
-    """
     scalar = getattr(session, "scalar", None)
     if scalar is None:
         return False
@@ -480,8 +469,6 @@ async def retry_download(
     except HTTPException:
         raise
     except IntegrityError as exc:
-        # Concurrent insert won the race after the pre-check; report the same
-        # conflict instead of a generic database outage.
         raise db_error(exc) from exc
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
@@ -538,10 +525,6 @@ async def delete_download_task(
                 raise HTTPException(status_code=404, detail="Download task not found")
             gid = row.gid
             was_downloading = row.status == "downloading"
-            # Fail linked update rows *before* deleting the task. The FK is
-            # ON DELETE SET NULL, so deleting first (with autoflush) would clear
-            # gallery_updates.download_task_id and the follow-up UPDATE would
-            # match zero rows, leaving the update stuck in "downloading".
             await GalleryUpdatesRepository(session).mark_failed_by_task(
                 task_id, "download task removed"
             )
@@ -561,12 +544,6 @@ async def delete_download_task(
 
 
 async def _cleanup_download_temp(gid: int) -> None:
-    """Remove a partial download directory (.gv-{gid}) if present.
-
-    Cancellation is cooperative, so a still-running worker may be mid-write.
-    Wait for the gid to become idle first; if it does not, leave the directory
-    to the worker's own cancel handler instead of deleting it under a writer.
-    """
     import shutil
 
     downloader = app_state.downloader

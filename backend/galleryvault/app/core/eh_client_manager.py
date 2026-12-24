@@ -1,5 +1,3 @@
-"""EhClient lease manager and fallback client adapter."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,14 +12,10 @@ from ..exceptions import EhClientUnavailableError
 
 logger = logging.getLogger(__name__)
 
-# Upper bound on how long a retired client may keep waiting for its in-flight
-# transfers to finish before it is closed anyway.
 _MAX_DRAIN_WAIT_SECONDS = 900.0
 
 
 class EhClientManager:
-    """Manages EhClient lifecycle, lease scopes, and temporary fallback client instances."""
-
     def __init__(
         self,
         client_getter: Callable[[], Any | None] | None = None,
@@ -34,22 +28,17 @@ class EhClientManager:
         self._active_client: Any | None = None
         self._active_generation: int = 0
         self._retiring_clients: set[Any] = set()
-        # asyncio only keeps weak references to tasks; hold the drain tasks here
-        # so a retirement cannot be garbage-collected before it closes the client.
         self._retire_tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def active_generation(self) -> int:
-        """Monotonically increasing counter incremented on every client update."""
         return self._active_generation
 
     @property
     def retiring_clients(self) -> set[Any]:
-        """Currently retiring client instances waiting for delayed drain."""
         return self._retiring_clients
 
     def update_client(self, new_client: Any) -> None:
-        """Replace the active client and dispatch the previous client to delayed retirement."""
         old_client = self._active_client
         if old_client is None:
             old_client = self._get_active_client()
@@ -61,12 +50,6 @@ class EhClientManager:
             self.retire_client(old_client)
 
     def retire_client(self, client: Any, delay: float | None = None) -> None:
-        """Schedule a retired client to be safely closed after delay.
-
-        The client is only closed once its in-flight image/archive transfers
-        have finished (bounded by ``_MAX_DRAIN_WAIT_SECONDS``), so rebuilding the
-        client from the settings page cannot kill a running download.
-        """
         if client is None:
             return
         self._retiring_clients.add(client)
@@ -125,14 +108,10 @@ class EhClientManager:
         task.add_done_callback(self._retire_tasks.discard)
 
     def _spawn_retire_task(self, coro_fn: Callable[[], Any]) -> None:
-        """Start a retirement task and keep a strong reference until it finishes."""
         coroutine = coro_fn()
         try:
             task = asyncio.create_task(coroutine)
         except Exception as exc:  # noqa: BLE001
-            # No running loop (or the loop is closing): the retired client will
-            # never be closed, so at least leave a trail instead of silently
-            # dropping it.
             close = getattr(coroutine, "close", None)
             if callable(close):
                 close()
@@ -173,12 +152,8 @@ class EhClientManager:
         return EhClient(settings)
 
     def is_configured(self) -> bool:
-        """Check if E-Hentai credentials/cookies are configured."""
         try:
             settings = self._get_settings()
-            # ``Settings`` exposes the cookie jar as ``exhentai_cookies``
-            # (a dict); the legacy *_cookie_file/*_cookie names never existed,
-            # so probing them made this always False.
             cookies = getattr(settings, "exhentai_cookies", None)
             return bool(cookies)
         except Exception:  # noqa: BLE001, S110
@@ -186,7 +161,6 @@ class EhClientManager:
         return False
 
     def get_client(self) -> Any:
-        """Return the active persistent client or raise EhClientUnavailableError."""
         client = self._get_active_client()
         if client is not None:
             return client
@@ -194,11 +168,6 @@ class EhClientManager:
 
     @asynccontextmanager
     async def client_context(self) -> AsyncIterator[Any]:
-        """Safely lease an EhClient.
-
-        Yields the persistent EhClient if active; otherwise instantiates a temporary
-        fallback client, ensuring proper lifecycle cleanup upon context exit.
-        """
         active = self._get_active_client()
         if active is not None:
             yield active

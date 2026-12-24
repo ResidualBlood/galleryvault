@@ -1,5 +1,3 @@
-"""GalleryVault API routers package."""
-
 from . import (
     auth,
     core,

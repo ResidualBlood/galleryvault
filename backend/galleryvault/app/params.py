@@ -1,11 +1,3 @@
-"""Shared query-parameter parsing helpers for list/filter endpoints.
-
-These helpers were previously private to ``app.routers.galleries`` and were
-imported from there by ``app.routers.favorites``.  They are pure (or take a
-repository argument), so they live here to keep router modules from reaching
-into each other's private names.
-"""
-
 from __future__ import annotations
 
 import re
@@ -22,13 +14,6 @@ _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _parse_posted(value: str | None, upper: bool = False) -> datetime | None:
-    """Parse a posted-at bound.
-
-    Date-only values keep midnight for ``posted_from``; for ``posted_to``
-    (``upper=True``) they advance to the next midnight so callers can use a
-    strict ``<`` comparison and still include the whole end day. Explicit
-    timestamps are always kept as-is.
-    """
     if not value or not str(value).strip():
         return None
     raw = str(value).strip()
@@ -43,11 +28,6 @@ def _parse_posted(value: str | None, upper: bool = False) -> datetime | None:
 async def _tags_for_galleries(
     repo: object, gallery_ids: list[int], tags_limit: int | None
 ) -> dict[int, list[tuple[str, str]]]:
-    """Fetch tag previews, passing a custom cap only when the client asked.
-
-    Keeping the one-argument call for the default keeps existing repository
-    doubles (which implement the historical signature) working.
-    """
     limit = tags_limit if isinstance(tags_limit, int) else None
     if limit is None:
         return await repo.tags_for_galleries(gallery_ids)
@@ -109,7 +89,6 @@ async def _resolve_search_tokens(
     explicit_exc: list[tuple[str | None, str]] = []
     keywords: list[str] = []
     for token in tokens:
-        # "-ns:name" or "-name" is an exclude tag, not a keyword
         if token.startswith("-") and len(token) > 1 and not token.startswith("--"):
             inner = token[1:]
             if ":" in inner:

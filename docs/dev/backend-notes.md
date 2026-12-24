@@ -52,3 +52,28 @@
 - 长传输要自己增减 `_stream_count`。`EhClientManager.retire_client` 等它归零（最多 `_MAX_DRAIN_WAIT_SECONDS`）才关旧客户端，漏计的传输会在保存设置后被切断。
 - Cookie `uh` 决定是否走 H@H，`oi` 决定是否总取原图，`nw=1` 跳过内容警告页（那一页没有画廊标题）。在线列表自己带 `Cookie` 请求头，会整个替换客户端的 Cookie，所以 `search.py` 里要再加一次 `nw`。
 - `cooldown.exit_bans` 记的是换掉的代理出口上的封禁：换代理前建的客户端仍从旧出口发请求，`switch_exit` 清掉全局暂停后要靠它拦住。
+
+## 接口层（`app/`）
+
+- `routers/galleries/__init__.py` 和 `routers/favorites.py` 里标了 `noqa: F401` 的导入不是没用：它们是再导出和测试打桩点，子模块在调用时经 `_gal()`、`_fav()`、`_settings()` 从包或原模块上取这些名字。删掉或改成在子模块里直接导入，测试的打桩就不生效。
+- `routers/galleries/__init__.py` 里 `include_router` 的先后有意义：`DELETE /api/galleries/progress` 必须先于 `DELETE /api/galleries/{identifier}` 注册，否则被后者接走。
+- 首次安装没有配置密码时，只有网页登录接受内置默认密码（`_matches_default_password`）。OPDS 和 CBZ 导出的 Basic 认证走 `verify_login_password`，没配置密码时一律拒绝，不要合成一个入口。
+- `ensure_runtime_auth_secret`（`auth.py`）在第一次认证前从数据库取会话密钥。`GALLERYVAULT_ENABLE_WORKERS=0` 的进程不跑启动时的 `bootstrap_auth`，不这样做的话每个进程各用自己随机生成的密钥，互不认对方签的 Cookie。
+- 删除下载任务时先调 `mark_failed_by_task` 再删任务行。`gallery_updates.download_task_id` 是 `ON DELETE SET NULL`，先删的话按任务号就找不到更新行，它会一直停在 `downloading`。
+- `set_pause` 恢复运行时只解除图片配额暂停，不解除 IP 封禁：封禁期间继续请求会延长封禁。
+- 保存设置时，运行中的设置用明文值（`runtime_values`），只有写进数据库的那份加密。把密文交给运行中的设置，Cookie 和 Bot token 在重启前都不能用。
+- `online_reading_progress` 只存 E 站域名的缩略图地址，不存解析出来的图片地址：后者很快过期。
+- CSRF 同源比较只比主机名不比端口（`_auth_and_csrf`）：nginx 的 `$host` 不带端口，比端口会误拒所有非默认端口的部署。
+- 安全响应头有两份：`SECURITY_HEADERS`（直接访问后端时用）和 `frontend/nginx.conf`，改 CSP 的图片来源一类规则时两边都要改。
+- `reconcile_storage_tier` 在每次启动时、任何 worker 之前补齐 `galleries.storage_tier`：迁移 0044 不知道运行时配置的冷存储根，填不了。
+- `AppState.background_session_factory` 发现事件循环换了会重建 worker 引擎，不能图省事一直退回接口的连接池，那样后台任务会占满接口的连接。
+
+## 数据库连接与模型（`db/`）
+
+- `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
+- `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式必须和 PostgreSQL 的 `pg_get_indexdef` 输出逐字一致，否则 `alembic check` 会报索引有变化。
+
+## 扫描与元数据（`scanners/`、`metadata/`）
+
+- 7z 的页表按完整成员表生成（`SevenZipScanner`），量不出大小或超过单页上限的成员也占一个位置，否则页数和页序会和压缩包对不上。
+- `_get_cached_zip` 的版本号除了修改时间还带 inode、大小和 ctime：保留原修改时间的替换只看 mtime 发现不了。

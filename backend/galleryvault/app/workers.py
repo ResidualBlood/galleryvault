@@ -1,11 +1,3 @@
-"""Supervised registry for background workers.
-
-Long-lived loops (downloads, ingest pump, favorites poll, cookie health, ...)
-must never stop silently.  ``WorkerRegistry`` owns their tasks, restarts them
-with exponential backoff whenever they crash *or* return unexpectedly, and
-bounds shutdown so a stuck worker cannot block engine disposal forever.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,18 +27,6 @@ async def supervise_worker(
     max_delay: float = DEFAULT_MAX_RESTART_DELAY,
     is_stopping: Callable[[], bool] | None = None,
 ) -> None:
-    """Run ``factory`` until cancelled, honouring ``restart_policy``.
-
-    ``always`` workers restart after an exception *and* after a normal return
-    (both with backoff); a normal return is logged as a warning because a
-    long-lived loop that exits means its precondition disappeared.  ``once``
-    workers run exactly once and only restart after a crash.
-
-    A worker may swallow ``CancelledError`` and return normally (several loops
-    do).  Before treating that as an unexpected exit we check whether this task
-    has a pending cancellation request or the registry is stopping, and raise
-    ``CancelledError`` instead of logging/restarting.
-    """
     loop = asyncio.get_running_loop()
     delay = max(0.0, initial_delay)
     while True:
@@ -84,7 +64,6 @@ async def supervise_worker(
 
 
 def _cancellation_requested(is_stopping: Callable[[], bool] | None) -> bool:
-    """True when this task was cancelled or the registry started shutting down."""
     task = asyncio.current_task()
     if task is not None and task.cancelling() > 0:
         return True
@@ -97,7 +76,6 @@ def _delay_after_run(
     initial_delay: float,
     max_delay: float,
 ) -> float:
-    """Reset backoff after a healthy run long enough to count as steady state."""
     if run_duration >= max_delay:
         return max(0.0, initial_delay)
     return delay
@@ -105,8 +83,6 @@ def _delay_after_run(
 
 @dataclass
 class WorkerSpec:
-    """Registration record for one supervised worker."""
-
     name: str
     factory: Callable[[], Awaitable[None]]
     restart_policy: RestartPolicy = "always"
@@ -117,8 +93,6 @@ class WorkerSpec:
 
 
 class WorkerRegistry:
-    """Owns the tasks of all long-lived background workers."""
-
     def __init__(self, *, default_shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT) -> None:
         self._workers: dict[str, WorkerSpec] = {}
         self._default_shutdown_timeout = default_shutdown_timeout
@@ -134,7 +108,6 @@ class WorkerRegistry:
         initial_delay: float = DEFAULT_INITIAL_RESTART_DELAY,
         max_delay: float = DEFAULT_MAX_RESTART_DELAY,
     ) -> WorkerSpec:
-        """Register (or replace) a worker without starting it."""
         spec = WorkerSpec(
             name=name,
             factory=factory,
@@ -149,7 +122,6 @@ class WorkerRegistry:
         return spec
 
     def start(self, name: str) -> asyncio.Task[None] | None:
-        """Start a registered worker; returns ``None`` outside an event loop."""
         spec = self._workers.get(name)
         if spec is None:
             raise KeyError(f"worker {name!r} is not registered")
@@ -174,7 +146,6 @@ class WorkerRegistry:
         return task
 
     def start_all(self) -> None:
-        """Start every registered worker that is not already running."""
         for name in list(self._workers):
             self.start(name)
 
@@ -188,11 +159,6 @@ class WorkerRegistry:
         initial_delay: float = DEFAULT_INITIAL_RESTART_DELAY,
         max_delay: float = DEFAULT_MAX_RESTART_DELAY,
     ) -> asyncio.Task[None] | None:
-        """Register ``name`` if needed and return its running task.
-
-        A finished ``once`` task or a crashed worker is started again; this
-        keeps runtime settings refreshes idempotent.
-        """
         spec = self._workers.get(name)
         if spec is None:
             self.register(
@@ -229,7 +195,6 @@ class WorkerRegistry:
             task.cancel()
 
     def clear(self) -> None:
-        """Drop all registrations, cancelling any tasks still running."""
         for spec in self._workers.values():
             task = spec.task
             if task is not None and not task.done():
@@ -244,11 +209,6 @@ class WorkerRegistry:
         timeout: float | None = None,
         extra_tasks: Iterable[asyncio.Task] = (),
     ) -> None:
-        """Cancel workers and wait at most ``timeout`` seconds for them.
-
-        Tasks that outlive the wait are logged as warnings and deliberately
-        left behind so the caller can continue disposing the engine.
-        """
         named: dict[asyncio.Task, str] = {
             spec.task: spec.name
             for spec in self._workers.values()

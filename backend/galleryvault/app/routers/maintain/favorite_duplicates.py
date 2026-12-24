@@ -1,17 +1,3 @@
-"""Favourite duplicate review endpoints.
-
-Under the content engine the groups are the stored relations between
-favourites (docs/specs/dedup-series.md §3.5, §8.6).
-
-The handlers were moved out of ``favorites`` verbatim; ``favorites`` re-exports
-them and includes this router at the position the handlers occupied, so URL
-paths, response codes, exceptions and authentication are unchanged.
-
-Test-patched collaborators (``FavoritesRepository``, ``list_groups``,
-``set_status_by_key``, ``favorites_metadata``) stay on the ``favorites``
-module and are resolved at call time through :func:`_fav`.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -41,13 +27,11 @@ from ...dependencies import db_error, get_current_settings, get_session
 from ...schemas import DuplicateIgnoreRequest
 from ..duplicates import content_engine, group_not_found, worker_disabled
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.favorites")
 router = APIRouter()
 
 
 def _fav() -> Any:
-    """Return the ``favorites`` module for runtime attribute lookup (no cycle)."""
     from .. import favorites
 
     return favorites
@@ -68,7 +52,6 @@ async def duplicates_scan(
 
 
 async def _request_cloud_step(session: AsyncSession) -> None:
-    """The worker is the only writer of relations: ask it for another round."""
     fav = _fav()
     if not get_current_settings().dedup_worker_enabled:
         raise worker_disabled()
@@ -130,7 +113,6 @@ async def duplicates_status(
         }
         for row in rows
     ]
-    # Keep the scan order the page used before the groups became persistent.
     groups.sort(key=lambda group: -len(group["items"]))
     total_groups = len(groups)
     if page_size:
@@ -257,7 +239,6 @@ async def _content_members(
 
 
 async def _ignore_in_content(session: AsyncSession, key: str, gids: list[int]) -> None:
-    """The named pairs, or every pair of the group listed under ``key``."""
     named = sorted({gid for gid in gids if gid > 0})
     async with safe_transaction(session):
         if len(named) < 2:

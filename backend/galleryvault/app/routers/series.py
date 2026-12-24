@@ -1,5 +1,3 @@
-"""Series endpoints for managing multi-work gallery groups."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -17,7 +15,6 @@ from ...db.repositories.series import SeriesRepository
 from ...db.session import safe_transaction
 from ...services.series import rebuild_series_groups, series_rebuild_state
 
-# Backward-compatible alias: same dict object shared with the scan worker.
 _series_rebuild_state = series_rebuild_state
 from ...services.tag_translation import translated_tag
 from ..core.task_dispatcher import TaskDispatcher
@@ -55,7 +52,6 @@ class SeriesCloudItemsRequest(BaseModel):
 async def _tags_for_galleries(
     repo: object, gallery_ids: list[int], tags_limit: int | None
 ) -> dict[int, list[tuple[str, str]]]:
-    """Fetch tag previews, only overriding the cap when the client asked."""
     limit = tags_limit if isinstance(tags_limit, int) else None
     if limit is None:
         return await repo.tags_for_galleries(gallery_ids)
@@ -473,10 +469,6 @@ async def remove_series_items(
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
     return {"id": series_id, "removed": removed}
-
-
-# Guard so repeated rebuild clicks cannot stack full-library scoring passes.
-# The state lives in the service layer so the scan tail honours it too.
 
 
 def _resolve_dispatcher(dispatcher: Any) -> TaskDispatcher:

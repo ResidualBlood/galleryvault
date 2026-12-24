@@ -1,5 +1,3 @@
-"""Response of the content engine's status (docs/specs/dedup-series.md §8.2)."""
-
 from __future__ import annotations
 
 from typing import Literal
@@ -50,10 +48,8 @@ class DedupWorker(BaseModel):
     """The worker subprocess as the backend sees it."""
 
     alive: bool
-    #: crashes in a row
     failures: int
     last_error: str | None
-    #: when it is started again after a crash
     retry_at: str | None
 
 

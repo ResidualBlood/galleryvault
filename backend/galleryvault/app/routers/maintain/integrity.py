@@ -1,15 +1,3 @@
-"""Gallery integrity endpoints.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim;
-``galleries`` re-exports them and includes this router at the exact position the
-handlers occupied, so URL paths, response codes and route resolution order are
-unchanged.
-
-Test-patched collaborators (``get_session``, ``get_current_settings``,
-``get_task_manager``, ``spawn_task``, ``GalleryRepository``) stay on the
-``galleries`` package and are resolved through :func:`_gal`.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -23,13 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ...dependencies import db_error, get_session
 from ...schemas.gallery import GalleryIntegrityResponse
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.galleries")
 router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)

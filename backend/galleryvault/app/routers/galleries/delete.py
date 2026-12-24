@@ -1,12 +1,3 @@
-"""Gallery deletion endpoints: single, bulk and filter-driven deletion.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim.
-The package re-exports them and includes :data:`router` after the progress
-routes, where the handlers were originally registered.  Test-patched
-collaborators (``GalleryRepository``, ``delete_galleries_local``, ...) stay on
-the package and are resolved through :func:`_gal` at call time.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -26,7 +17,6 @@ router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)
@@ -103,7 +93,6 @@ async def delete_galleries_bulk(
 
 
 async def _filtered_delete_confirmation(request: Request) -> tuple[bool, int | None]:
-    """Read the optional ``confirm`` / ``match_count`` guard fields from the raw body."""
     try:
         payload = await request.json()
     except (ValueError, TypeError):

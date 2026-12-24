@@ -1,5 +1,3 @@
-"""FastAPI dependency injection providers and common helpers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -59,7 +57,6 @@ def get_current_settings() -> Settings:
 
 
 def get_scan_roots() -> list[str]:
-    """Return normalized scan root paths derived from runtime settings."""
     s = get_current_settings()
     roots = list(s.library_roots)
     if s.download_root not in roots:
@@ -91,7 +88,6 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 
 
 async def release_session(session: Any) -> None:
-    """Deprecated import location; implementation lives in ``db.session``."""
     await _release_session(session)
 
 
@@ -129,7 +125,6 @@ def get_eh_client_manager() -> EhClientManager:
 async def get_leased_eh_client(
     manager: EhClientManager = Depends(get_eh_client_manager),  # noqa: B008
 ) -> AsyncIterator[Any]:
-    """Dependency yielding an EhClient from the managed lease scope."""
     async with manager.client_context() as client:
         yield client
 
@@ -189,7 +184,6 @@ def get_page_params(
     page: int = 1,
     page_size: int = 50,
 ) -> PageParams:
-    """Dependency extracting pagination query parameters."""
     return PageParams(page=page, page_size=page_size)
 
 
@@ -198,7 +192,6 @@ def get_favorite_service(
     task_dispatcher: TaskDispatcher = Depends(get_task_dispatcher),  # noqa: B008
     eh_client_manager: EhClientManager = Depends(get_eh_client_manager),  # noqa: B008
 ) -> FavoriteService:
-    """Dependency providing a configured FavoriteService."""
     from ..services.favorite_service import FavoriteService
 
     return FavoriteService(
@@ -213,7 +206,6 @@ def get_gallery_service(
     task_dispatcher: TaskDispatcher = Depends(get_task_dispatcher),  # noqa: B008
     eh_client_manager: EhClientManager = Depends(get_eh_client_manager),  # noqa: B008
 ) -> GalleryService:
-    """Dependency providing a configured GalleryService."""
     from ..services.gallery_service import GalleryService
 
     svc = GalleryService(uow=uow, task_dispatcher=task_dispatcher)
@@ -223,13 +215,9 @@ def get_gallery_service(
 
 def db_error(exc: Exception) -> HTTPException:
     if isinstance(exc, IntegrityError):
-        # A constraint conflict is a client-visible conflict, not an outage.
         logger.warning("database conflict", extra=log_extra(error=type(exc).__name__))
         return HTTPException(status_code=409, detail="Conflict")
     if isinstance(exc, PoolTimeoutError):
-        # ``sqlalchemy.exc.TimeoutError`` from a pool checkout: every connection
-        # is busy for longer than ``pool_timeout``.  That is a saturation signal,
-        # not a database outage, so it gets its own detail + counter + log.
         inc_counter("gv_db_pool_exhausted_total")
         logger.error(
             "database pool exhausted",
@@ -245,7 +233,6 @@ def resolve_display_title(
     title_jpn: str | None,
     directory: str = "",
 ) -> str:
-    """Resolve a display title according to title_display setting preference."""
     settings = get_current_settings()
     mode = (getattr(settings, "title_display", "japanese") or "japanese").lower()
     t = title or ""
@@ -270,7 +257,6 @@ def resolve_display_title(
 
 
 def display_title(gallery: Any) -> str:
-    """Resolve the gallery title shown in the UI from the configured preference."""
     storage_path = getattr(gallery, "storage_path", "") or ""
     directory = Path(storage_path).name if storage_path else ""
     return resolve_display_title(
@@ -281,7 +267,6 @@ def display_title(gallery: Any) -> str:
 
 
 def image_content_type(data: bytes) -> str:
-    """Infer HTTP image Content-Type header from raw magic bytes."""
     if data[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
     if data[:4] == b"\x89PNG":
@@ -294,7 +279,6 @@ def image_content_type(data: bytes) -> str:
 
 
 def spawn_task(coroutine: Any, operation: str) -> asyncio.Task | None:
-    """Safely spawn a fire-and-forget background coroutine with error logging."""
     async def guarded() -> None:
         try:
             await coroutine
@@ -323,10 +307,6 @@ from fastapi.params import Depends as DependsType
 
 
 class _ManagedSessionWrapper:
-    """Wraps an AsyncSession obtained from an async generator, ensuring aclose() on completion or GC."""
-
-    # Strong references to fire-and-forget aclose() tasks so the event loop does
-    # not garbage-collect them mid-flight (RUF006).
     _close_tasks: ClassVar[set[asyncio.Task[Any]]] = set()
 
     def __init__(self, session: Any, gen: AsyncIterator[Any] | None = None) -> None:
@@ -400,7 +380,6 @@ class _ManagedSessionWrapper:
 
 
 async def resolve_session(session: Any, fallback_dep: Any = None) -> AsyncSession:
-    """Resolve session parameter if endpoint was called directly in tests without FastAPI DI."""
     if not isinstance(session, DependsType) and session is not None:
         return session
     dep = fallback_dep or getattr(session, "dependency", None) or get_session

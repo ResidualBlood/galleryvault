@@ -1,12 +1,3 @@
-"""Online gallery detail, lazy preview pages and direct image-URL resolution.
-
-This module exposes gallery metadata, the per-preview-page index plus H@H
-sprite thumbnails, a local-library badge lookup that never talks to ExHentai,
-and the single-page resolve endpoint the online reader uses to fetch images
-straight from H@H.  Resolve is one ``showpage`` per page (never bytes and never
-the image semaphore); see :mod:`galleryvault.services.online_resolve`.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -93,8 +84,6 @@ def _validate_gid(gid: int) -> int:
 
 
 def _validate_token(token: str) -> str:
-    # Tokens are hex on ExHentai; anything else would be interpolated into an
-    # upstream path, so reject it before touching the client.
     if not _TOKEN_RE.fullmatch(token or ""):
         raise HTTPException(status_code=422, detail="invalid token")
     return str(token)
@@ -156,12 +145,6 @@ def _detail_payload(detail: OnlineGalleryDetail) -> dict[str, Any]:
 
 
 async def latest_downloads(session: Any, gids: list[int]) -> dict[int, dict[str, Any]]:
-    """Newest ``pending`` / ``downloading`` / ``failed`` task per gid.
-
-    A finished import is already visible through ``in_library``; only the
-    actionable states matter for the badge, so ``success``/``cancelled`` rows
-    are excluded.
-    """
     if not gids:
         return {}
     latest = (
@@ -191,8 +174,6 @@ async def latest_downloads(session: Any, gids: list[int]) -> dict[int, dict[str,
         except (TypeError, ValueError, IndexError):
             continue
         if not isinstance(status, str):
-            # Guard against test doubles / drifted row shapes instead of
-            # leaking a bogus badge into the response.
             continue
         total_pages = row[4] if len(row) > 4 else None
         result[gid] = {
@@ -207,7 +188,6 @@ async def latest_downloads(session: Any, gids: list[int]) -> dict[int, dict[str,
 async def local_gallery_status(
     session: Any, gids: list[int]
 ) -> dict[int, dict[str, Any]]:
-    """Local-only badges for ``gids`` (no ExHentai traffic)."""
     result: dict[int, dict[str, Any]] = {
         int(gid): {
             "in_library": False,

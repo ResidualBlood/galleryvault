@@ -1,5 +1,3 @@
-"""Lifespan, startup preparation, and background worker lifecycle management."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,7 +44,6 @@ logger = logging.getLogger(__name__)
 
 
 async def warmup_database_pool(session_factory: Any) -> None:
-    """Warm up the async engine connection pool."""
     if not session_factory:
         return
     try:
@@ -57,12 +54,6 @@ async def warmup_database_pool(session_factory: Any) -> None:
 
 
 async def cleanup_partial_downloads(download_root: str | Path, session_factory: Any) -> None:
-    """Sweep temporary partial download folders (.gv-*) that are no longer active.
-
-    Fail closed: when the set of active downloads cannot be determined (no
-    session factory, or the query raises), skip the sweep entirely. A transient
-    DB outage at startup must not delete resumable partial downloads.
-    """
     if not session_factory:
         logger.warning("partial download cleanup skipped; no database session factory")
         return
@@ -89,8 +80,6 @@ async def cleanup_partial_downloads(download_root: str | Path, session_factory: 
             gid_text = child.name[len(".gv-") :] if child.name.startswith(".gv-") else ""
             if gid_text.isdigit() and int(gid_text) in keep_gids:
                 continue
-            # A failed archive task may keep its paid link; deleting or
-            # cancelling the task removes it.
             if child.is_dir() and not holds_paid_archive(child):
                 from ..services.storage_usage import safe_stat_size, storage_tracker
 
@@ -103,7 +92,6 @@ async def cleanup_partial_downloads(download_root: str | Path, session_factory: 
 
 
 def hydrate_startup_logs(max_lines: int = 500) -> None:
-    """Hydrate memory ring buffer from historical log files during startup."""
     try:
         from ..logging import hydrate_recent_logs
 
@@ -117,8 +105,6 @@ async def bootstrap_auth() -> None:
         return
     settings = app_state.settings or get_settings()
     async with app_state.session_factory() as session, safe_transaction(session):
-        # Lock and re-read inside the transaction.  A snapshot captured before a
-        # concurrent token revoke/password change must never be written back.
         await lock_runtime_auth(session)
         repo = SettingsRepository(session)
         runtime = await repo.get_extra()
@@ -129,8 +115,6 @@ async def bootstrap_auth() -> None:
         if settings.auth_password_hash and not runtime.get("auth_password_hash"):
             updates["auth_password_hash"] = settings.auth_password_hash
 
-        # Only encrypt the values being added; existing (possibly already
-        # encrypted) fields stay untouched.
         if encryption_enabled():
             for key, value in updates.items():
                 if isinstance(value, str):
@@ -152,7 +136,6 @@ async def migrate_plaintext_secrets() -> None:
         return
     try:
         async with app_state.session_factory() as session, session.begin():
-            # Serialize with token/credential writers before re-reading.
             await lock_runtime_auth(session)
             runtime_row = await session.get(AppConfig, "runtime_auth")
             if runtime_row is not None and isinstance(runtime_row.value, dict):
@@ -173,8 +156,6 @@ async def migrate_plaintext_secrets() -> None:
             token = user.get("telegram_bot_token")
             if isinstance(token, str) and token and not is_encrypted(token):
                 changes["telegram_bot_token"] = encrypt(token)
-            # Re-encrypt only the keys that were still plaintext; other persisted
-            # keys keep their exact stored representation.
             if changes:
                 await patch_settings(SettingsRepository(session), changes)
         logger.info("at-rest secret encryption enabled; plaintext values migrated")
@@ -225,7 +206,6 @@ async def startup() -> None:
 
     enable_workers = app_state.extra.get("enable_workers", True)
 
-    # Ensure worker database pool is initialized for background tasks
     if app_state.worker_engine is None and app_state.settings is not None:
         app_state.worker_engine, app_state.worker_session_factory = create_worker_database(
             app_state.settings
@@ -233,7 +213,6 @@ async def startup() -> None:
     if app_state.background_session_factory is not None:
         app_state.task_manager.session_factory = app_state.background_session_factory
 
-    # Warm up database pool
     await warmup_database_pool(app_state.session_factory)
     if app_state.worker_session_factory is not None:
         await warmup_database_pool(app_state.worker_session_factory)
@@ -242,10 +221,6 @@ async def startup() -> None:
         sync_state()
         return
 
-    # T7.5: reconcile the durable task ledger before any worker starts. Leftover
-    # ``running`` rows mean the previous process died mid-task -> interrupted;
-    # the newest row per task name rehydrates the polling dicts with
-    # ``running=False`` so a restart does not show stale "in progress" state.
     try:
         await app_state.task_manager.restore_state()
     except Exception as exc:  # noqa: BLE001
@@ -254,11 +229,8 @@ async def startup() -> None:
             extra=log_extra(error=type(exc).__name__),
         )
 
-    # Full production startup
     await load_persisted_settings()
 
-    # Backfill galleries.storage_tier from the runtime cold roots before any
-    # worker starts; the 0044 migration cannot know them.  Idempotent.
     try:
         from ..services.cold_archive import reconcile_storage_tier
 
@@ -285,9 +257,6 @@ async def startup() -> None:
     start_telegram_bot()
     sync_state()
 
-    # Background tasks.  Long-lived loops run under the registry, which restarts
-    # them with backoff when they crash or return unexpectedly; one-shot startup
-    # work keeps using ``spawn_task`` so it is not restarted.
     from ..services.dedup.worker import supervise as dedup_supervise
     from ..services.download_worker import (
         download_worker_loop,
@@ -314,7 +283,6 @@ async def startup() -> None:
 
     workers = app_state.workers
     for name, factory in (
-        # Only watches the setting until it is switched on (spec §7.1).
         ("dedup_worker", lambda: dedup_supervise(dedup_enabled, app_state.background_session_factory)),
         ("favorites_poll", favorites_poll_loop),
         ("cookie_health", lambda: cookie_health_loop(1800)),
@@ -367,9 +335,6 @@ async def shutdown() -> None:
         spawned.add(telegram_task)
     await app_state.workers.shutdown(extra_tasks=spawned)
     app_state.workers.clear()
-    # The supervisor's own cleanup only runs if it was cancelled before it
-    # finished; cancel any orphaned download workers explicitly so no page writer
-    # keeps using the engines we are about to dispose.
     from ..services.download_worker import stop_download_workers
 
     with contextlib.suppress(Exception):

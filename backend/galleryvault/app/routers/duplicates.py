@@ -1,10 +1,3 @@
-"""Duplicate endpoints.
-
-Same-gid copies (list, resolve, dismiss, thumbnails), cross-gid groups under
-either engine, pair decisions, and the content engine's status and check
-(docs/specs/dedup-series.md §8).
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -69,12 +62,10 @@ router = APIRouter()
 
 DUP_JPEG = "image/jpeg"
 
-#: Most gids one decision request may name (§8.4); whole groups go by key.
 _MAX_DECISION_GIDS = 100
 
 
 def api_error(status: int, code: str, message: str, **extra: Any) -> HTTPException:
-    """An error in the shape of §8.1."""
     return HTTPException(
         status_code=status, detail={"code": code, "message": message, **extra}
     )
@@ -89,7 +80,6 @@ def group_not_found() -> HTTPException:
 
 
 def content_engine() -> bool:
-    # Settings stubbed with only the paths mean the default engine.
     return getattr(get_current_settings(), "active_dedup_engine", "title") == "content"
 
 
@@ -102,18 +92,10 @@ def _engine_mismatch() -> HTTPException:
 class DuplicateResolveRequest(BaseModel):
     path: str
     delete_others: bool = False
-    #: Delete copies holding pages the kept one lacks; the user has seen how many.
     confirm_not_contained: bool = False
 
 
 def _scan_roots() -> list[str]:
-    """Deletable roots: library/download plus archive/cold-storage roots.
-
-    Cold-storage copies live outside ``library_roots``; without the archive roots
-    the dedupe endpoint refuses every cold copy and the group can never be
-    resolved.  Delegating to the deletion service keeps this list identical to
-    the boundary used by the actual delete path.
-    """
     return _scan_roots_default()
 
 
@@ -141,7 +123,6 @@ async def _scan_copy(path: Path) -> Any:
 
 
 def _with_suggestions(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The stored deletion suggestion is only shown under the content engine (§3.4)."""
     content = content_engine()
     for group in groups:
         group["suggestion"] = group.get("suggestion") if content else None
@@ -185,10 +166,6 @@ def _delete_path(path: Path) -> None:
 def _split_copies(
     copies: list[dict[str, Any]], picked: Path, chosen: Path
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The record to keep and the records a deletion would reach.
-
-    Paths stay as stored: resolving them would hide the symlinks looked for.
-    """
     paths = [Path(str(copy.get("path"))) for copy in copies]
     index = next((i for i, path in enumerate(paths) if path == picked), None)
     if index is None:
@@ -202,12 +179,10 @@ def _split_copies(
 
 
 def _harms(keep: Path, doomed: Path) -> bool:
-    """Could deleting ``doomed`` harm ``keep``?  True when that cannot be told."""
     try:
         doomed.lstat()
         keep.lstat()
     except FileNotFoundError:
-        # Nothing left to delete, or no keeper, which reading it refuses.
         return False
     except OSError:
         return True
@@ -224,7 +199,6 @@ def _same_file(paths: list[str]) -> HTTPException:
 
 
 async def _require_separate(keep: dict[str, Any], doomed: list[dict[str, Any]]) -> None:
-    """Under either engine: no copy to delete may share files with the kept one (§13.4)."""
     kept = Path(str(keep["path"]))
 
     def shared() -> list[str]:
@@ -237,10 +211,6 @@ async def _require_separate(keep: dict[str, Any], doomed: list[dict[str, Any]]) 
 async def _require_contained(
     keep: dict[str, Any], doomed: list[dict[str, Any]], *, confirmed: bool
 ) -> None:
-    """Read every copy now and refuse what would lose something (§13.4).
-
-    Nothing overrides an unreadable keeper.
-    """
     records = {Path(str(copy["path"])): copy for copy in (keep, *doomed)}
 
     def typed(copy: dict[str, Any]) -> tuple[Path, str]:
@@ -256,7 +226,6 @@ async def _require_contained(
         reason = await run_in_threadpool(unsupported, *kept)
         raise api_error(409, "keeper_unreadable", reason or "The copy to keep cannot be read")
     if review.shares_keeper:
-        # Changed on disk since the check above.
         raise _same_file([named(path) for path in review.shares_keeper])
     if review.not_contained and not confirmed:
         raise api_error(
@@ -266,7 +235,6 @@ async def _require_contained(
             copies=[
                 {
                     "path": named(path),
-                    # An unreadable copy proves nothing, so all of it counts.
                     "missing_pages": missing
                     if missing is not None
                     else records[path].get("page_count") or 1,
@@ -332,7 +300,6 @@ async def _resolve_copy(
     lock: DeleteLock | None,
     confirmed: bool,
 ) -> dict[str, object]:
-    """Take ``chosen`` into the library; with ``lock`` also delete the other copies."""
     groups = await GalleryRepository(session).list_duplicates()
     group = next((g for g in groups if int(g["gid"]) == gid), None)
     if group is None:
@@ -349,7 +316,6 @@ async def _resolve_copy(
         )
         await _require_separate(keep, doomed)
         if content_engine():
-            # The review reads whole archives; no transaction stays open meanwhile.
             await release_session(session)
             await _require_contained(keep, doomed, confirmed=confirmed)
 
@@ -361,8 +327,6 @@ async def _resolve_copy(
     if lock is not None:
         failed_paths = await _delete_copies(chosen, kept, doomed, seen, lock)
         if failed_paths:
-            # Keep the duplicate record when a copy survived on disk: deleting it
-            # would leave that copy both untracked and invisible on the dedupe page.
             logger.warning(
                 "duplicate group kept because some copies could not be deleted",
                 extra={"gid": gid, "failed_paths": failed_paths},
@@ -394,7 +358,6 @@ async def resolve_duplicate(
         return await _resolve_copy(
             session, gid, picked, chosen, lock=None, confirmed=False
         )
-    # §13.4: held from before the group is read until the last copy is gone.
     async with local_delete_lock() as lock:
         return await _resolve_copy(
             session, gid, picked, chosen, lock=lock, confirmed=body.confirm_not_contained
@@ -502,8 +465,6 @@ async def duplicate_thumb(
     except (ValueError, TypeError):
         raise HTTPException(status_code=404, detail="copy not found")
 
-    # The file is served after this handler returns; do not hold the request
-    # connection for the whole transfer.
     await release_session(session)
     return FileResponse(
         resolved_cached,
@@ -676,9 +637,6 @@ async def refresh_cross_gid_groups(
     if cross_gid_scan_lock.locked():
         raise HTTPException(status_code=409, detail="Cross-GID scan already running")
 
-    # T5.2: the scan moved off the request path.  Spawn it, yield once so the
-    # task can take the lock, then answer 202 with the current (possibly stale)
-    # view; the next GET/reload shows the persisted result.
     spawn_task(run_cross_gid_scan(session_factory), "duplicates cross-gid scan")
     await asyncio.sleep(0)
     return await list_cross_gid_groups(session=session)
@@ -714,7 +672,6 @@ def _decision_request(body: dict[str, Any], *, deciding: bool) -> _DecisionReque
     else:
         valid = group == (None, None, None) and len(set(request.gids)) == len(request.gids)
     if deciding:
-        # A whole group can only be ignored: "same" is a statement about a pair.
         valid = valid and request.verdict is not None
         valid = valid and (request.gids is not None or request.verdict == DISTINCT)
     if not valid:
@@ -725,7 +682,6 @@ def _decision_request(body: dict[str, Any], *, deciding: bool) -> _DecisionReque
 async def _group_members(
     session: AsyncSession, request: _DecisionRequest, status: Literal["open", "dismissed"]
 ) -> list[int]:
-    """Members of the group the user acted on, if it is still what they saw."""
     if not content_engine():
         raise _engine_mismatch()
     groups = await content_groups(session, scope=request.scope, status=status)

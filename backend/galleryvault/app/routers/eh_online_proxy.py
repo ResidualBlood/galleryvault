@@ -1,13 +1,3 @@
-"""Optional server-side image proxy for the online reader.
-
-Direct H@H fetching is the primary path; this endpoint is the per-device manual
-fallback used when the browser cannot reach the image hosts.  It reuses the
-resolve service (one ``showpage`` per page, shared ``online_reader_concurrency``
-limit) and ``download_image_with_metadata`` (host allow-list, 509 detection and
-the existing image/page semaphore budget), then serves the bytes from a small
-on-disk cache with an ETag and ``Cache-Control: private``.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -63,8 +53,6 @@ async def eh_online_page_image(
         ) from exc
 
     if not path.is_file():
-        # The cache tree can be pruned by a concurrent request between the
-        # fetch and the stat; treat that as a transient upstream failure.
         raise HTTPException(status_code=502, detail={"code": "upstream"})
 
     etag = cache_etag(path)

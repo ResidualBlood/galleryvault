@@ -1,5 +1,3 @@
-"""Authentication and onboarding endpoints."""
-
 from __future__ import annotations
 
 import hmac
@@ -68,13 +66,10 @@ def _must_change_password() -> bool:
 
 
 def _cookie_secure(request: Request, settings) -> bool:
-    """Auto-enable Secure when the request is clearly HTTPS even if setting is false."""
     if getattr(settings, "auth_cookie_secure", False):
         return True
-    # X-Forwarded-Proto is set by nginx/traefik when TLS terminates at the proxy.
     if request.headers.get("x-forwarded-proto", "").lower() == "https":
         return True
-    # Direct HTTPS (when backend terminates TLS itself)
     try:
         if request.url.scheme == "https":
             return True
@@ -84,7 +79,6 @@ def _cookie_secure(request: Request, settings) -> bool:
 
 
 def _reject_bearer_management(request: Request) -> None:
-    """Token management is cookie-session only, never Bearer-authenticated."""
     scheme = request.headers.get("authorization", "").partition(" ")[0].lower()
     if scheme == "bearer":
         raise HTTPException(status_code=403, detail="Bearer token cannot manage API tokens")
@@ -126,16 +120,11 @@ async def login(request: Request):
     if settings.auth_required:
         effective = _password_effective()
         if not effective:
-            # Fresh install / reset: no password configured yet. Accept only the
-            # built-in default so onboarding can reach #/welcome and change it.
-            # Basic Auth intentionally does not: verify_login_password keeps
-            # rejecting the default when nothing is configured.
             valid = _matches_default_password(password)
             used_default = valid
         else:
             valid = verify_login_password(password, effective)
     if not valid:
-        # The single administrator account backs off across all source IPs.
         lockout = await login_failed(ip)
         logger.info(
             "authentication failed",

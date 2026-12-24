@@ -1,5 +1,3 @@
-"""FastAPI application factory and module-level app instance."""
-
 from __future__ import annotations
 
 import logging
@@ -79,7 +77,6 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
     app_state.extra["enable_workers"] = enable_workers
     app_state.extra["spawned_tasks"] = set()
 
-    # Initialize core infrastructure components
     dispatcher = TaskDispatcher(task_manager_getter=lambda: app_state.task_manager)
     eh_manager = EhClientManager(
         client_getter=lambda: app_state.eh_client,
@@ -93,7 +90,6 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
     application.state.task_dispatcher = dispatcher
     application.state.eh_client_manager = eh_manager
 
-    # Register global exception handlers
     @application.exception_handler(GalleryVaultError)
     async def galleryvault_error_handler(request: Request, exc: GalleryVaultError) -> JSONResponse:
         logger.warning(

@@ -1,5 +1,3 @@
-"""ExHentai discovery / search endpoints."""
-
 from __future__ import annotations
 
 import re
@@ -53,11 +51,6 @@ _SEARCH_CACHE_MAX = 64
 
 
 def parse_category_param(category: str | None) -> int | None:
-    """Map ``category`` query to ExHentai ``f_cats`` (disabled-bit mask).
-
-    An integer 0–1023 is passed through as the site bitmask. Comma-separated
-    names are treated as *enabled* categories and inverted.
-    """
     if category is None:
         return None
     raw = str(category).strip()
@@ -169,12 +162,9 @@ def _gallery_payload(item: SearchGallery) -> dict[str, Any]:
 async def attach_search_badges(
     session: Any, items: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """JOIN local library / favorites / download task state onto search rows."""
     gids = [int(it["gid"]) for it in items if it.get("gid") is not None]
     if not gids:
         return items
-    # ``local_gallery_status`` is the single source of truth shared with
-    # ``/api/eh/status`` and the online detail endpoint.
     from .eh_online import local_gallery_status
 
     status = await local_gallery_status(session, gids)

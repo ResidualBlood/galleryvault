@@ -1,5 +1,3 @@
-"""Settings endpoints."""
-
 from __future__ import annotations
 
 import logging
@@ -73,11 +71,6 @@ __all__ = [
     "spawn_task",
 ]
 
-# Settings that decide who may reach the app at all, where files are read from,
-# or which proxies are trusted to supply the client IP.  A single ordinary
-# settings POST must not be able to change them silently (e.g. an XSS/stolen
-# session moving the library boundary), so a change requires a fresh password or
-# an explicit confirmation flag.
 _SECURITY_SENSITIVE_KEYS = ("auth_required", "trusted_proxies", "download_root", "library_roots")
 
 
@@ -93,7 +86,6 @@ def _comparable_setting(key: str, value: object) -> object:
 
 
 def _changed_security_keys(values: dict[str, Any], current: Any) -> list[str]:
-    """Return the security-sensitive keys this request would actually change."""
     changed: list[str] = []
     for key in _SECURITY_SENSITIVE_KEYS:
         if key not in values:
@@ -105,7 +97,6 @@ def _changed_security_keys(values: dict[str, Any], current: Any) -> list[str]:
 
 
 def _confirmation_method(current_password: str, confirm_flag: bool, settings: Any) -> str | None:
-    """Return how the caller confirmed a sensitive change, or None."""
     if confirm_flag:
         return "confirm_flag"
     if current_password:
@@ -118,12 +109,6 @@ def _confirmation_method(current_password: str, confirm_flag: bool, settings: An
 
 
 async def _read_confirmation(request: Request | None) -> tuple[bool, str]:
-    """Read the confirmation flag / password sent with a settings save.
-
-    The flag can travel either as the ``X-Confirm-Security-Change`` header or as
-    ``confirm_security_change`` in the JSON body (unknown fields would be
-    dropped by the pydantic schema).
-    """
     if request is None:
         return False, ""
     header = request.headers.get("x-confirm-security-change", "")
@@ -164,8 +149,6 @@ async def settings_get(
         if not app_state.extra.get("persisted_settings_loaded"):
             update_runtime_settings(persisted)
     except SQLAlchemyError as exc:
-        # A failed re-read must not look like a successful load: the in-memory
-        # values may be stale, so fail loudly with a generic message.
         raise db_error(exc) from exc
     except Exception as exc:
         logger.error(
@@ -259,12 +242,6 @@ async def settings_test_exhentai() -> JSONResponse:
 
 
 def _validate_choice_values(values: dict[str, Any]) -> None:
-    """Reject enum/quality values the runtime Settings model would refuse.
-
-    The API schema lives in ``app/schemas.py``; validating here keeps a POST
-    from persisting values that ``config.Settings`` rejects (which would then
-    silently drive downstream ``!= "original"`` branches).
-    """
     quality_keys = ("download_quality", "archive_quality")
     for key in quality_keys:
         value = values.get(key)
@@ -296,10 +273,6 @@ def _dedup_refusal(code: str, message: str, **extra: object) -> HTTPException:
 
 
 async def _check_dedup_change(values: dict[str, object], session: AsyncSession) -> None:
-    """The content engine needs finished, checked evidence and a running worker.
-
-    docs/specs/dedup-series.md §7.1 and §7.2.  Switching back has no condition.
-    """
     if "dedup_engine" not in values and "dedup_worker_enabled" not in values:
         return
     current = get_current_settings()
@@ -402,9 +375,6 @@ async def _save_settings(
     if cookie_fields:
         values["exhentai_cookies"] = {**current_settings.exhentai_cookies, **cookie_fields}
 
-    # Security-sensitive keys need an explicit confirmation: either the current
-    # admin password or a deliberate ``confirm_security_change`` flag.  Nothing
-    # is written when confirmation is missing (fail closed).
     changed_security_keys = _changed_security_keys(values, current_settings)
     confirm_method = None
     if changed_security_keys:
@@ -429,10 +399,6 @@ async def _save_settings(
                 },
             )
 
-    # Read the persisted document for two reasons: a broken read must fail the
-    # request (never apply runtime state from an unsaved write), and the base
-    # URL comparison below needs the previous value.  The write itself is a
-    # partial merge, so keys absent from this request survive untouched.
     repo = SettingsRepository(session)
     try:
         db_settings = await repo.get()
@@ -443,13 +409,8 @@ async def _save_settings(
         )
         raise db_error(exc) from exc
 
-    # The running app needs the plaintext values; only the persisted copy is
-    # encrypted.  Feeding ciphertext to the runtime would wipe the cookies (and
-    # corrupt the bot token) until the next restart.
     runtime_values = dict(values)
 
-    # Encrypt only the values this request actually carries.  Persisted
-    # ciphertext is never decrypted/re-encrypted just because it exists.
     cookies = values.get("exhentai_cookies")
     if isinstance(cookies, (dict, list)) and cookies:
         if not encryption_enabled():
@@ -483,8 +444,6 @@ async def _save_settings(
         raise db_error(exc) from exc
 
     if changed_security_keys:
-        # Audit trail for account/security boundary changes.  Values are not
-        # logged (they may contain internal paths), only which keys moved.
         logger.warning(
             "security-sensitive settings changed",
             extra=log_extra(
@@ -494,8 +453,6 @@ async def _save_settings(
             ),
         )
 
-    # Runtime (in-memory) settings only change once the database write succeeded,
-    # so a failed save cannot make the running app diverge from disk state.
     recovering_proxy = not proxy_usable(get_current_settings())
     update_runtime_settings(runtime_values)
     if recovering_proxy:
@@ -530,13 +487,6 @@ async def _save_settings(
 
 
 def _sanitize_log_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Mask credentials in every field the logs API echoes back.
-
-    ``message``/``context`` are already masked when the record is buffered, but
-    ``exception`` (formatted traceback) is stored raw and can contain cookies,
-    proxy URLs or bot tokens.  Mask defensively here so the HTTP response never
-    leaks them.
-    """
     sanitized: list[dict[str, Any]] = []
     for entry in entries:
         item = dict(entry)
@@ -644,7 +594,6 @@ def system_logs_download() -> Response:
     )
 
 
-# Registered where the handlers used to live so the route table keeps its order.
 router.include_router(saved_searches.router)
 
 

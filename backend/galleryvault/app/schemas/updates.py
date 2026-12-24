@@ -1,5 +1,3 @@
-"""Response models for the gallery-updates endpoints."""
-
 from __future__ import annotations
 
 from pydantic import BaseModel, Field

@@ -1,12 +1,3 @@
-"""Gallery response models (list, recycle bin, integrity, detail).
-
-These models are the single declaration of the gallery payload shape.  The
-routers build the payloads with ``serialize_gallery_summary()`` /
-``serialize_gallery_detail()`` and FastAPI validates/filters them through these
-models, so a field can never be dropped or renamed by accident.  The key set is
-pinned by ``tests/contract/golden/*.json``.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime

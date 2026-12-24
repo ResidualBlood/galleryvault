@@ -1,5 +1,3 @@
-"""OPDS catalog of recently ingested galleries (cookie auth required)."""
-
 from __future__ import annotations
 
 import html

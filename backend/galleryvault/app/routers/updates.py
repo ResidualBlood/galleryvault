@@ -1,5 +1,3 @@
-"""Gallery-updates endpoints: local galleries superseded by re-uploaded (new-gid) ExHentai versions."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -30,7 +28,6 @@ class UpdateIdsRequest(BaseModel):
     ids: list[int] = Field(default_factory=list)
     archive: bool = False
     quality: str | None = None
-    #: Explicit single-row action: process even a title-only ambiguous match.
     force: bool = False
 
 
@@ -47,8 +44,6 @@ async def gallery_updates_list(
         raise HTTPException(status_code=422, detail="invalid state")
     session = await resolve_session(session)
     if state == "active":
-        # Everything except "ignored": filtered in SQL so ``total`` matches
-        # ``items`` instead of counting rows the page later drops.
         status_filter: str | None = UPDATES_ACTIVE_STATE
     elif state == "all":
         status_filter = None
@@ -59,7 +54,6 @@ async def gallery_updates_list(
         total, rows = await repo.list_page(page, page_size, status_filter)
         favcats = [r.favcat for r in rows]
         names = await FavoritesRepository(session).category_names(favcats)
-        # Older fakes / partial repositories may not expose the evidence query.
         evidence_fn = getattr(repo, "match_evidence", None)
         evidence = await evidence_fn(rows) if evidence_fn is not None else {}
     except SQLAlchemyError as exc:

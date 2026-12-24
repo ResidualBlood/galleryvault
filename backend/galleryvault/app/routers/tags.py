@@ -1,5 +1,3 @@
-"""Tag search and translation endpoints."""
-
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -121,5 +119,4 @@ async def tag_translation_reload() -> dict[str, object]:
     return {"accepted": True}
 
 
-# Registered where the handler used to live so the route table keeps its order.
 router.include_router(telegram_router)

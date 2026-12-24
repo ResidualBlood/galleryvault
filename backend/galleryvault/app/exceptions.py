@@ -1,13 +1,9 @@
-"""Core application exceptions and domain error hierarchy."""
-
 from __future__ import annotations
 
 from typing import Any
 
 
 class GalleryVaultError(Exception):
-    """Base exception class for all GalleryVault domain and application errors."""
-
     def __init__(
         self,
         message: str = "An internal error occurred",
@@ -23,7 +19,6 @@ class GalleryVaultError(Exception):
         self.details = details or {}
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize error details for API responses."""
         payload: dict[str, Any] = {
             "detail": self.message,
             "code": self.code,
@@ -37,8 +32,6 @@ class GalleryVaultError(Exception):
 
 
 class DomainError(GalleryVaultError):
-    """Domain model or business rule violation error."""
-
     def __init__(
         self,
         message: str = "Domain rule violation",
@@ -51,8 +44,6 @@ class DomainError(GalleryVaultError):
 
 
 class NotFoundError(GalleryVaultError):
-    """Resource not found error."""
-
     def __init__(
         self,
         message: str | None = None,
@@ -76,8 +67,6 @@ class NotFoundError(GalleryVaultError):
 
 
 class ValidationError(GalleryVaultError):
-    """Data validation or schema contract violation."""
-
     def __init__(
         self,
         message: str = "Validation failed",
@@ -90,8 +79,6 @@ class ValidationError(GalleryVaultError):
 
 
 class ConflictError(GalleryVaultError):
-    """Resource conflict or state collision."""
-
     def __init__(
         self,
         message: str = "Resource conflict occurred",
@@ -104,8 +91,6 @@ class ConflictError(GalleryVaultError):
 
 
 class EhClientError(GalleryVaultError):
-    """Generic E-Hentai / ExHentai remote client error."""
-
     def __init__(
         self,
         message: str = "E-Hentai service error",
@@ -118,8 +103,6 @@ class EhClientError(GalleryVaultError):
 
 
 class EhClientUnavailableError(EhClientError):
-    """E-Hentai client is not configured or uninitialized."""
-
     def __init__(
         self,
         message: str = "ExHentai client is unavailable or not configured",
@@ -132,8 +115,6 @@ class EhClientUnavailableError(EhClientError):
 
 
 class EhQuotaExceededError(EhClientError):
-    """E-Hentai image or API quota limit hit."""
-
     def __init__(
         self,
         message: str = "E-Hentai image limits exceeded",
@@ -146,8 +127,6 @@ class EhQuotaExceededError(EhClientError):
 
 
 class DatabaseError(GalleryVaultError):
-    """Database connectivity or query execution error."""
-
     def __init__(
         self,
         message: str = "Database operation failed",
