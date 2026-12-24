@@ -1,5 +1,3 @@
-"""Tests for Batch 2: library multi-criteria sorting, reading status filtering, exclude tags, favorite searching and cookie health."""
-
 from datetime import UTC, datetime
 
 import pytest
@@ -21,8 +19,6 @@ class _Rows:
 
 
 class _FakeSession:
-    """Fake async session that records compiled SQL for repo queries."""
-
     def __init__(self, total=1, rows=None):
         self.total = total
         self.rows = rows or []
@@ -73,47 +69,38 @@ async def test_gallery_sorting_and_filtering_sql() -> None:
     session = _FakeSession(total=2, rows=rows)
     repo = GalleryRepository(session)
 
-    # 1. Sort by page_count desc
     await repo.list_page(1, 10, order_by="page_count_desc")
     sql = session.sql[-1].lower()
     assert "order by galleries.page_count desc" in sql
 
-    # 2. Sort by rating desc
     await repo.list_page(1, 10, order_by="rating_desc")
     sql = session.sql[-1].lower()
     assert "order by galleries.rating desc" in sql
 
-    # 3. Sort by title asc (follows title_display; coalesce when japanese)
     await repo.list_page(1, 10, order_by="title_asc")
     sql = session.sql[-1].lower()
     assert "title" in sql and "asc" in sql
     assert ("coalesce" in sql or "galleries.title asc" in sql)
 
-    # 4. Filter reading status: unread
     await repo.list_page(1, 10, read_status="unread")
     sql = session.sql[-1].lower()
     assert "reading_progress" in sql and ("not exists" in sql or "not (exists" in sql)
 
-    # 5. Filter reading status: reading
     await repo.list_page(1, 10, read_status="reading")
     sql = session.sql[-1].lower()
     assert "reading_progress" in sql and "exists" in sql
 
-    # 6. Filter reading status: completed
     await repo.list_page(1, 10, read_status="completed")
     sql = session.sql[-1].lower()
     assert "reading_progress" in sql and "current_page >=" in sql
 
-    # 7. Exclude tag
     await repo.list_page(1, 10, exclude_tags=[("parody", "fate")])
     sql = session.sql[-1].lower()
     assert "gallery_tags" in sql and ("not exists" in sql or "not (exists" in sql)
 
-    # 8. Exclude tag with Chinese characters (regression for 2尾巴)
     await repo.list_page(1, 10, exclude_tags=[("female", "巨乳")])
     sql = session.sql[-1].lower()
     assert "gallery_tags" in sql and ("not exists" in sql or "not (exists" in sql)
-    # The Chinese name should appear in the compiled SQL as a literal
     assert "巨乳" in session.sql[-1]
 
     await repo.list_page(1, 10, size_min=1000, size_max=5000)
@@ -136,7 +123,6 @@ async def test_gallery_sorting_and_filtering_sql() -> None:
     sql = session.sql[-1].lower()
     assert "local_list_items" in sql
 
-    # 9. Exact tag filtering via resolved tag_id
     await repo.list_page(
         1, 10, tags=[("language", "chinese")], tag_id_map={("language", "chinese"): 42}
     )
@@ -151,23 +137,19 @@ async def test_favorite_repo_search_and_sort_sql() -> None:
     session = _FakeSession(total=1, rows=[])
     fav_repo = FavoritesRepository(session)
 
-    # In-folder keyword search
     await fav_repo.list_items(favcat=2, page=1, page_size=10, q="Archive")
     sql = session.sql[-1].lower()
     assert "%archive%" in sql
     assert "favorite_items.title ilike" in sql
 
-    # In-folder sort by title asc
     await fav_repo.list_items(favcat=2, page=1, page_size=10, order_by="title_asc")
     sql = session.sql[-1].lower()
     assert "order by favorite_items.title asc" in sql
 
-    # In-folder sort by file size desc
     await fav_repo.list_items(favcat=2, page=1, page_size=10, order_by="file_size_desc")
     sql = session.sql[-1].lower()
     assert "order by coalesce(galleries.file_size, favorite_items.file_size) desc" in sql
 
-    # In-folder category and advanced filters
     await fav_repo.list_items(
         favcat=2,
         page=1,
@@ -204,12 +186,10 @@ async def test_favorite_repo_search_and_sort_sql() -> None:
 async def test_probe_cookie_health() -> None:
     from galleryvault.app.state import app_state
 
-    # When cookies not configured
     app_state.settings = Settings(exhentai_cookies={})
     res = await probe_cookie_health()
     assert res["state"] == "not_configured"
 
-    # When client check_login succeeds
     class DummyEhClient:
         async def check_login(self):
             return "ok", "HTTP 200"

@@ -1,10 +1,3 @@
-"""Batch B1-A: deletion / duplicate-copy / updates-list boundary fixes.
-
-Covers review 03 #9 (scan root itself as deletion target), #10 (duplicate record
-dropped even when a copy survived), #16 (``state=active`` total vs. items) and
-#21 (purge without file deletion reporting orphaned on-disk copies).
-"""
-
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,9 +16,6 @@ from galleryvault.services.deletion import (
 )
 
 
-# --------------------------------------------------------------------------- #
-# #9 scan-root boundary
-# --------------------------------------------------------------------------- #
 def test_in_scan_roots_rejects_scan_root_itself(tmp_path):
     root = tmp_path / "lib"
     root.mkdir()
@@ -33,7 +23,6 @@ def test_in_scan_roots_rejects_scan_root_itself(tmp_path):
     child.mkdir()
 
     assert in_scan_roots(child, [str(root)]) is True
-    # ``is_relative_to`` is True for equal paths; the root itself must be refused.
     assert in_scan_roots(root, [str(root)]) is False
     assert in_scan_roots(Path("/"), [str(root)]) is False
     assert in_scan_roots(child, [str(tmp_path / "missing"), str(root)]) is True
@@ -49,9 +38,6 @@ def test_delete_local_copy_refuses_scan_root_itself(tmp_path):
     assert (root / "page.jpg").exists()
 
 
-# --------------------------------------------------------------------------- #
-# #21 purge (hard delete) without file deletion reports orphaned copies
-# --------------------------------------------------------------------------- #
 class _Result:
     def __init__(self, rows):
         self._rows = rows
@@ -112,7 +98,6 @@ async def test_hard_delete_without_files_reports_orphan_paths(tmp_path):
     assert results[0]["db_removed"] is True
     assert results[0]["trashed"] is False
     assert results[0]["orphan_paths"] == [str(copy)]
-    # the copy is intentionally kept, but is no longer tracked by any row
     assert copy.is_dir()
     assert session.deleted_galleries == [1]
 
@@ -138,9 +123,6 @@ async def test_soft_delete_does_not_report_orphans(tmp_path):
     assert copy.is_dir()
 
 
-# --------------------------------------------------------------------------- #
-# #10 duplicate resolve keeps the record when a copy survives
-# --------------------------------------------------------------------------- #
 class _ResolveSession:
     def in_transaction(self):
         return False
@@ -156,7 +138,6 @@ class _ResolveSession:
 
 
 def _prepare_resolve(monkeypatch, tmp_path, copies_meta, fail_names=()):
-    """Wire duplicate-resolve fakes; returns the recorder dict."""
     import shutil as real_shutil
 
     original_rmtree = real_shutil.rmtree
@@ -225,7 +206,6 @@ async def test_resolve_duplicate_partial_failure_keeps_duplicate_record(
         session=_ResolveSession(),
     )
 
-    # the surviving copy must stay tracked -> record is kept
     assert recorder["deleted_duplicate"] == []
     assert result["failed_paths"] == [str(keep_failing)]
     assert keep_failing.is_dir()
@@ -258,9 +238,6 @@ async def test_resolve_duplicate_full_success_deletes_duplicate_record(
     assert not ok_copy.exists()
 
 
-# --------------------------------------------------------------------------- #
-# #16 updates list: "active" excludes ignored in SQL
-# --------------------------------------------------------------------------- #
 def test_build_list_query_active_excludes_ignored():
     sql = str(
         _build_list_query(ACTIVE_STATE).compile(compile_kwargs={"literal_binds": True})

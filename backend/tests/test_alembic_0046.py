@@ -1,10 +1,3 @@
-"""T7.4: migration 0046 creates ``task_runs`` and imports task history.
-
-Uses a throwaway schema so the real test database is untouched.  Skipped
-automatically when no database is reachable (host runs); the container
-acceptance requires 0 skipped.
-"""
-
 import importlib.util
 import json
 import uuid
@@ -223,7 +216,6 @@ async def test_alembic_0046_task_runs_table_and_history_backfill():
             assert completed_index is not None
             assert "(name, completed_at DESC)" in completed_index
 
-            # One running row per name, enforced by the partial unique index.
             await conn.execute(
                 text(
                     "INSERT INTO task_runs (name, run_id) VALUES ('live', 'run-1')"
@@ -239,7 +231,6 @@ async def test_alembic_0046_task_runs_table_and_history_backfill():
             await conn.rollback()
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
 
-            # Finishing the live row releases the slot for a new run.
             await conn.execute(
                 text(
                     "UPDATE task_runs SET status = 'success', completed_at = now() "

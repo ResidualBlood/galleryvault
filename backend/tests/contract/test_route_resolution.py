@@ -1,17 +1,3 @@
-"""Route resolution order is part of the API contract.
-
-Endpoint functions may move between modules during the service splits, but the
-``(method, path template) -> first matching endpoint`` mapping must not change.
-A newly included router that shadows an older route (for example
-``DELETE /api/galleries/{identifier}`` registered before
-``DELETE /api/galleries/progress``) would silently route a request to the wrong
-handler while every endpoint still exists.
-
-The golden file records, for every route in ``app.routes``, the ``__name__`` of
-the endpoint that Starlette selects first.  It is intentionally keyed by
-template + method only, so pure file/module moves do not require regeneration.
-"""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +14,6 @@ GOLDEN = Path(__file__).resolve().parent / "golden" / "route_resolution.json"
 
 
 def _iter_effective_routes(routes: Iterable[Any]) -> Iterator[Any]:
-    """Flatten lazily included routers in registration order."""
     for route in routes:
         effective = getattr(route, "effective_route_contexts", None)
         if effective is not None:
@@ -63,7 +48,6 @@ def _first_matching_endpoint(route: Any, method: str, path: str) -> str | None:
 
 
 def collect_route_resolution() -> dict[str, str]:
-    """Return ``"METHOD /path/template" -> first endpoint name`` in match order."""
     routes = list(_iter_effective_routes(app.routes))
     resolution: dict[str, str] = {}
     for candidate in routes:

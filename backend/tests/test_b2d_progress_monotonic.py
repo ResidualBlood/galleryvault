@@ -1,5 +1,3 @@
-"""B2-D / 04 P2-5 backend: reading progress must only move forward."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime

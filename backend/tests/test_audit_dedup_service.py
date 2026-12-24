@@ -1,5 +1,3 @@
-"""T10: cross-gid dedup service must narrow queries, thread the clustering and own the lock."""
-
 from __future__ import annotations
 
 import asyncio

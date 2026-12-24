@@ -1,13 +1,3 @@
-"""Guards for gallery-update finalize: never delete the old copy before ingest.
-
-``download_worker`` marks the update download task ``success`` before (and
-independently of) ingest.  The finalize path used to trust that status alone, so
-a slow or failed ingest let it delete the old Gallery row and its files while
-the replacement did not exist.  These tests pin the new precondition: finalize
-only runs once the new Gallery exists with a verifiable copy on disk, otherwise
-the update stays ``downloading`` and is failed only after a bounded wait.
-"""
-
 from types import SimpleNamespace
 
 import pytest
@@ -26,8 +16,6 @@ WAITING = "waiting for ingest"
 
 
 class _FakeSession:
-    """Minimal async session backing ``finalize_gallery_update``."""
-
     def __init__(self, *, old_gallery, update_row, new_gallery, deleted):
         self.old_gallery = old_gallery
         self.update_row = update_row
@@ -131,7 +119,6 @@ def _install(monkeypatch, *, old_gallery, update_row, new_gallery):
 
 
 async def test_finalize_waits_when_new_gallery_not_ingested(tmp_path, monkeypatch):
-    """Task success but no Gallery row for the new gid: keep the old copy untouched."""
     old_gallery, _, update_row = _make_galleries(tmp_path, new_dir_exists=True)
     deleted, delete_calls = _install(
         monkeypatch, old_gallery=old_gallery, update_row=update_row, new_gallery=None
@@ -150,7 +137,6 @@ async def test_finalize_waits_when_new_gallery_not_ingested(tmp_path, monkeypatc
 
 
 async def test_finalize_waits_when_new_gallery_files_missing(tmp_path, monkeypatch):
-    """A Gallery row without its files on disk is not an ingested replacement."""
     old_gallery, new_gallery, update_row = _make_galleries(
         tmp_path, new_dir_exists=False
     )
@@ -173,7 +159,6 @@ async def test_finalize_waits_when_new_gallery_files_missing(tmp_path, monkeypat
 
 
 async def test_finalize_completes_when_new_gallery_ingested(tmp_path, monkeypatch):
-    """The existing happy path still removes the old gallery and its files."""
     old_gallery, new_gallery, update_row = _make_galleries(tmp_path, new_dir_exists=True)
     deleted, delete_calls = _install(
         monkeypatch,
@@ -197,7 +182,6 @@ async def test_finalize_completes_when_new_gallery_ingested(tmp_path, monkeypatc
 
 
 async def test_finalize_allows_cold_archive_copy_without_local_files(tmp_path, monkeypatch):
-    """Cold-archived replacements live on a possibly unmounted root: no disk check."""
     old_gallery, new_gallery, update_row = _make_galleries(
         tmp_path, new_dir_exists=False, new_storage_type="cold"
     )
@@ -273,8 +257,6 @@ def _run_loop(monkeypatch, *, finalize, ticks: int, wait_limit: int):
 
 
 async def test_finalize_loop_fails_update_after_wait_limit(monkeypatch):
-    """A permanent ingest failure becomes ``failed`` only after the bounded wait."""
-
     async def never_ingested(_row):
         return f"{WAITING}: new gallery not stored yet"
 
@@ -292,7 +274,6 @@ async def test_finalize_loop_fails_update_after_wait_limit(monkeypatch):
 
 
 async def test_finalize_loop_resets_wait_count_after_success(monkeypatch):
-    """A later successful finalize clears the wait counter instead of failing the row."""
     snapshots: list[dict[int, int]] = []
 
     async def waiting_then_done(_row):

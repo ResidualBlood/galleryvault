@@ -1,6 +1,3 @@
-"""B2-D #7/#8: request DB sessions must not stay checked out during network
-I/O or while a streaming/file response is being transferred."""
-
 from __future__ import annotations
 
 import io
@@ -20,8 +17,6 @@ from galleryvault.app.schemas import (
 
 
 class _Session:
-    """Minimal async session double recording transaction boundaries."""
-
     def __init__(self, events: list[str]) -> None:
         self.events = events
         self.in_tx = True
@@ -79,7 +74,6 @@ async def test_release_session_rolls_back_open_transaction() -> None:
 
 
 async def test_release_session_ignores_non_session_values() -> None:
-    # Endpoints called directly without FastAPI DI may hold a Depends marker.
     await release_session(object())
 
 

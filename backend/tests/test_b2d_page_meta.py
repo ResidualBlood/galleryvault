@@ -1,5 +1,3 @@
-"""B2-D #15: /pages/{i}/meta must not swallow errors and return 200."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace

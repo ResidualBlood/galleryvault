@@ -1,5 +1,3 @@
-"""A source is only deleted when nothing in it would be lost."""
-
 from __future__ import annotations
 
 import json
@@ -114,9 +112,9 @@ def test_cold_copy_must_hold_the_same_content(tmp_path: Path) -> None:
 
     assert may_delete_copy(good, source) is True
     for members in (
-        [("0001.jpg", b"ONE"), ("0002.jpg", b"TWO")],  # same count, other bytes
-        [("ComicInfo.xml", b"<ComicInfo/>")],  # no pages
-        [("0001.jpg", one), ("0001.jpg", two)],  # repeated member name
+        [("0001.jpg", b"ONE"), ("0002.jpg", b"TWO")],
+        [("ComicInfo.xml", b"<ComicInfo/>")],
+        [("0001.jpg", one), ("0001.jpg", two)],
     ):
         assert may_delete_copy(_zip(tmp_path / "bad.cbz", members), source) is False
     assert may_delete_copy(broken, source) is False
@@ -124,7 +122,6 @@ def test_cold_copy_must_hold_the_same_content(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("max_cbz_bytes", [1 << 30, 1], ids=["cbz", "dir"])
 async def test_pack_that_loses_pages_fails(tmp_path: Path, monkeypatch, max_cbz_bytes) -> None:
-    """A writer that drops pages leaves no pack; the raise marks the task failed."""
     cold, source, gallery = _setup(tmp_path, monkeypatch)
     pack = partial(cold_pack_gallery, max_cbz_bytes=max_cbz_bytes)
     monkeypatch.setattr(cold_orchestrate, "cold_pack_gallery", pack)
@@ -174,7 +171,6 @@ def _sidecar(tags: list[str]) -> bytes:
 
 
 def _tagged_session(gallery, tags: list[str]):
-    """A restore-test session whose gallery carries ``tags`` ("namespace:name")."""
     session = _factory(gallery)()
     rows = SimpleNamespace(all=lambda: [tuple(tag.split(":", 1)) for tag in tags])
     plain = session.execute
@@ -225,7 +221,6 @@ async def test_restored_gallery_can_be_archived_again(tmp_path: Path, later) -> 
 
 
 async def test_restore_of_control_characters_off_the_loop(tmp_path: Path, monkeypatch) -> None:
-    """ComicInfo.xml that no parser accepts, and the pack check in a worker thread."""
     gallery = _restorable(_write(tmp_path / "downloads" / "337-Restore Me", PAGES))
     gallery.title = "bad\x01title"
     threads, count = [], cold_restore._count_source_image_pages
@@ -272,8 +267,8 @@ async def test_older_pack_is_refused_and_the_download_says_why(tmp_path: Path, m
         ("00000001.jpg.damaged", False),
         ("00000002.jpg.damaged3", False),
         ("00000001.jpg.abc123.partial", False),
-        ("00000009.jpg.damaged", True),  # no good page replaced it
-        ("holiday.jpg.damaged", True),  # not a page the downloader set aside
+        ("00000009.jpg.damaged", True),
+        ("holiday.jpg.damaged", True),
     ],
 )
 async def test_downloader_leftovers(tmp_path: Path, monkeypatch, leftover, kept) -> None:
@@ -291,7 +286,7 @@ def test_cold_copy_with_a_corrupt_member_covers_nothing(tmp_path: Path) -> None:
     assert may_delete_copy(pack, source) is True
 
     data = bytearray(pack.read_bytes())
-    data[data.index(b"B" * 100_000) + 50_000] ^= 1  # directory and CRC entries stay intact
+    data[data.index(b"B" * 100_000) + 50_000] ^= 1
     pack.write_bytes(bytes(data))
 
     assert may_delete_copy(pack, source) is False
@@ -348,7 +343,7 @@ async def test_user_comic_info_copied_into_the_sidecar_is_kept(tmp_path: Path) -
     batches = LibraryService([tmp_path / "library"]).scan_batches()
     GalleryIngestService.sync_directory_sidecars([m for batch in batches for m in batch])
     assert b"my shelf" in (source / ".galleryvault.json").read_bytes()
-    session = _tagged_session(_restorable(source), ["female:from-e-site"])  # after tag sync
+    session = _tagged_session(_restorable(source), ["female:from-e-site"])
 
     await cold_orchestrate.archive_one(
         10, cold_root=tmp_path / "cold", delete_source=True, session_factory=session

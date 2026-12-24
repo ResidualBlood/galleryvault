@@ -1,10 +1,3 @@
-"""Migration 0048 and the ORM models of the content-dedup tables.
-
-Runs in a throwaway schema so the real test database is untouched.  Skipped
-automatically when no database is reachable (host runs); the container
-acceptance requires 0 skipped.
-"""
-
 import importlib.util
 import uuid
 from pathlib import Path
@@ -94,7 +87,6 @@ async def _tables(conn, schema_name) -> list[str]:
 
 
 async def _create_referenced_tables(conn) -> None:
-    """The existing tables the migration touches, reduced to their keys."""
     await conn.execute(
         text("CREATE TABLE galleries (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY)")
     )
@@ -124,7 +116,6 @@ async def _cloud_item_columns(conn, schema_name) -> list[str]:
 
 
 async def _rejected(conn, statement: str) -> bool:
-    """Whether the statement violates a constraint (rolled back either way)."""
     savepoint = await conn.begin_nested()
     try:
         await conn.execute(text(statement))
@@ -151,7 +142,6 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
             await conn.execute(text(f"CREATE SCHEMA {schema_name}"))
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
             await _create_referenced_tables(conn)
-            # A cloud member that exists before the migration keeps its row.
             series_id = await conn.scalar(text("INSERT INTO series DEFAULT VALUES RETURNING id"))
             await conn.execute(
                 text("INSERT INTO series_cloud_items (series_id, gid) VALUES (:s, 900)"),
@@ -173,8 +163,6 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
             await conn.commit()
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
             assert await _tables(conn, schema_name) == TABLES
-            # Nothing tells which existing cloud members were added by hand, so all
-            # are kept as such; rows written afterwards are computed by default (§4.2).
             assert await conn.scalar(text("SELECT source FROM series_cloud_items")) == "manual"
             await conn.execute(
                 text("INSERT INTO series_cloud_items (series_id, gid) VALUES (:s, 901)"),
@@ -195,9 +183,6 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
             }
             for column in ("page_keys", "size_pairs", "band_keys", "title_keys", "author_keys"):
                 assert "USING gin" in indexes[f"idx_gallery_fingerprints_{column}"]
-            # The two counters change on every recompute.  An index naming them
-            # would turn each of those updates into a rewrite of all five GIN
-            # entries, so there is none and pages keep room for heap-only updates.
             assert not [name for name, definition in indexes.items() if "revision" in definition]
             options = await conn.scalar(
                 text(
@@ -229,7 +214,6 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
                 )
             ).one()
             assert tuple(defaults) == (0, [], False, [], b"", 0, [], [], [], [], 1, None, None, None)
-            # A new fingerprint has no links yet, so it is what the worker picks up.
             stale = "SELECT count(*) FROM gallery_fingerprints WHERE links_revision IS DISTINCT FROM revision"
             assert await conn.scalar(text(stale)) == 1
             await conn.execute(text("UPDATE gallery_fingerprints SET links_revision = revision"))
@@ -242,11 +226,9 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
             assert not await _rejected(conn, link.format("1, 2, 'deletable', 'contained', 1, NULL"))
             assert not await _rejected(conn, link.format("1, 2, 'version', 'part_look', NULL, 2"))
             assert not await _rejected(conn, link.format("1, 2, 'review', 'title', NULL, NULL"))
-            # Pairs are stored once, smaller gid first.
             assert await _rejected(conn, link.format("2, 1, 'version', 'near', NULL, NULL"))
             assert await _rejected(conn, link.format("1, 1, 'version', 'near', NULL, NULL"))
             assert await _rejected(conn, link.format("1, 2, 'certain', 'near', NULL, NULL"))
-            # Only the deletable tier may name a redundant gallery, and only one of the pair.
             assert await _rejected(conn, link.format("1, 2, 'version', 'visual_dense', 1, NULL"))
             assert await _rejected(conn, link.format("1, 2, 'review', 'partial', 2, NULL"))
             assert await _rejected(conn, link.format("1, 2, 'deletable', 'contained', 3, NULL"))
@@ -283,16 +265,12 @@ async def test_alembic_0048_upgrade_downgrade_upgrade_and_constraints():
             )
             await conn.commit()
 
-            # Deleting a gallery takes its fingerprint along.  What the user
-            # decided is keyed by gid and stays: the removal, the tombstone and
-            # the pair decision all outlive the gallery row.
             await conn.execute(text("DELETE FROM galleries WHERE id = :id"), {"id": gallery_id})
             await conn.commit()
             assert await conn.scalar(text("SELECT count(*) FROM gallery_fingerprints")) == 0
             assert await conn.scalar(text("SELECT count(*) FROM series_item_removals")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM series_tombstones")) == 1
             assert await conn.scalar(text("SELECT count(*) FROM duplicate_decisions")) == 1
-            # A removal belongs to its series and goes with it; a tombstone does not.
             await conn.execute(text("DELETE FROM series WHERE id = :id"), {"id": series_id})
             await conn.commit()
             assert await conn.scalar(text("SELECT count(*) FROM series_item_removals")) == 0
@@ -320,7 +298,6 @@ async def test_models_round_trip_through_the_migrated_tables():
         pytest.skip(f"Database connection unavailable: {exc}")
 
     schema_name = f"test_mig_0048_{uuid.uuid4().hex[:8]}"
-    # A page key is crc32 << 32 | size folded into a signed 64-bit integer.
     page_keys = [-(1 << 63), -1, 1, (1 << 63) - 1]
     looks = bytes(range(32)) + bytes(32)
     try:

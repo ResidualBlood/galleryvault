@@ -1,9 +1,3 @@
-"""T4.1: migration 0044 adds ``storage_tier``/``cold_at`` and the cold index.
-
-Skipped automatically when no database is reachable (host runs); the container
-acceptance requires 0 skipped.
-"""
-
 import importlib.util
 import uuid
 from pathlib import Path
@@ -89,8 +83,6 @@ async def test_alembic_0044_storage_tier_columns_and_backfill():
                 ("storage_tier", "character varying", "NO", "'hot'::character varying"),
             ]
 
-            # Existing rows are backfilled with the default; reconcile (runtime
-            # cold roots) is what later flips genuinely cold rows.
             row = (
                 await conn.execute(text("SELECT storage_tier, cold_at FROM galleries"))
             ).fetchone()
@@ -108,7 +100,6 @@ async def test_alembic_0044_storage_tier_columns_and_backfill():
             assert "storage_tier" in index_def
             assert "WHERE" in index_def.upper()
 
-            # The check constraint is enforced by the real database.
             with pytest.raises(IntegrityError):
                 await conn.execute(
                     text(

@@ -1,9 +1,3 @@
-"""Tests for the ExHentai archive (zip) download channel.
-
-Covers the archiver.php parser, the executor's full unzip->rename->metadata
-flow, the GP funds gate, and the idempotent resume (persisted zip URL).
-"""
-
 from __future__ import annotations
 
 import io
@@ -83,8 +77,6 @@ def test_parse_archive_info_page() -> None:
 
 
 def test_parse_archive_info_without_balance_does_not_misread_cost() -> None:
-    """A page with no ``You have X GP`` row (current ExHentai layout) must not
-    treat the ``Download Cost`` labels as the balance."""
     info = _parse_archive_info(ARCHIVER_PAGE.replace("You have <b style=\"color:#1a1a1a\">1,250</b> GP", ""))
     assert info.funds is None
     assert info.original_cost == 0 and info.original_size == int(18.46 * 1024**2)
@@ -100,8 +92,6 @@ def test_parse_gp_balance_kpg() -> None:
 
 
 def test_parse_archive_info_unavailable_tier() -> None:
-    """A tier with ``N/A`` cost/size must parse without crashing and mark its
-    URL as unavailable so it is never charged or downloaded."""
     page = """<html><body>
     <div style="font-weight:bold">You have <b style="color:#1a1a1a">1,250</b> GP</div>
     <div style="width:180px; float:left">
@@ -217,8 +207,6 @@ async def test_archive_downloader_writes_renamed_gallery(tmp_path: Path) -> None
     assert client.requests == [
         ("https://exhentai.org/archiver.php?gid=1&token=t&or=key", "res")
     ]
-    # Renaming follows the archive's sorted filename order: a.png -> 1, b.jpg -> 2,
-    # c.gif -> 3.
     assert sorted(p.name for p in result.path.glob("*.jpg")) == ["00000002.jpg"]
     assert sorted(p.name for p in result.path.glob("*.png")) == ["00000001.png"]
     assert sorted(p.name for p in result.path.glob("*.gif")) == ["00000003.gif"]
@@ -228,7 +216,6 @@ async def test_archive_downloader_writes_renamed_gallery(tmp_path: Path) -> None
     assert not (result.path / ".archive.json").exists()
     assert not (result.path / "archive.zip").exists()
 
-    # Unified .galleryvault.json sidecar written with all offline SSOT fields
     assert (result.path / ".galleryvault.json").exists()
     gv_data = json.loads((result.path / ".galleryvault.json").read_text(encoding="utf-8"))
     assert gv_data["version"] == 1
@@ -244,9 +231,6 @@ async def test_archive_downloader_writes_renamed_gallery(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_archive_downloader_records_speed_stats(tmp_path: Path) -> None:
-    """Archive downloads must feed the live speed/ETA stats so the tasks UI
-    shows a speed (the page-by-page path does via _record_bytes; the archive
-    zip path used to skip it entirely)."""
     client = FakeArchiveClient()
     downloader = Downloader(client, tmp_path)
     recorded: list[tuple[int, int]] = []
@@ -275,10 +259,6 @@ async def test_archive_original_tier_passes_org_dltype(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_archive_insufficient_funds_is_not_retryable(tmp_path: Path) -> None:
-    """With fallback disabled, insufficient GP still fails the task with
-    ArchiveNotRetryableError (never burns the retry budget on a non-healing
-    condition)."""
-
     class PoorClient(FakeArchiveClient):
         settings = SimpleNamespace(
             download_quality="resample",
@@ -307,8 +287,6 @@ async def test_archive_insufficient_funds_is_not_retryable(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_archive_resume_keeps_zip_url(tmp_path: Path) -> None:
-    """A failed transfer must not re-request the archive on the next attempt."""
-
     class FlakyClient(FakeArchiveClient):
         def __init__(self) -> None:
             super().__init__()
@@ -318,7 +296,7 @@ async def test_archive_resume_keeps_zip_url(tmp_path: Path) -> None:
             self.download_calls += 1
             if not self._failed:
                 self._failed = True
-                dest.write_bytes(b"\x50\x4b" + b"\x00" * 32)  # partial zip
+                dest.write_bytes(b"\x50\x4b" + b"\x00" * 32)
                 raise EhClientError("ExHentai archive download failed")
             return await super().download_archive(url, dest, cb)
 
@@ -328,11 +306,9 @@ async def test_archive_resume_keeps_zip_url(tmp_path: Path) -> None:
         await downloader.execute(
             DownloadTask(1, "t", "title", id=1, mode="archive", quality="resample")
         )
-    # The persisted zip URL survives the failed attempt…
     state_file = tmp_path / ".gv-1" / ".archive.json"
     assert state_file.exists()
     assert client.requests == [("https://exhentai.org/archiver.php?gid=1&token=t&or=key", "res")]
-    # …so a retry resumes the zip instead of charging GP a second time.
     result = await downloader.execute(
         DownloadTask(1, "t", "title", id=1, mode="archive", quality="resample")
     )
@@ -343,10 +319,6 @@ async def test_archive_resume_keeps_zip_url(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_archive_unavailable_tier_falls_back_to_pages(tmp_path: Path) -> None:
-    """A gallery whose requested archive tier is unavailable (resample N/A)
-    falls back to the page-by-page channel when archive_fallback_pages is on,
-    instead of failing the whole download."""
-
     class NoResampleClient(FakeArchiveClient):
         async def fetch_archive_info(self, gid: int, token: str) -> ArchiveInfo:
             return ArchiveInfo(
@@ -364,7 +336,6 @@ async def test_archive_unavailable_tier_falls_back_to_pages(tmp_path: Path) -> N
     task = DownloadTask(1, "t", "title", mode="archive", quality="resample")
     assert task.archive_fallback is False
     result = await downloader.execute(task)
-    # No archive was ever requested; the gallery came down page-by-page.
     assert client.requests == []
     assert result.pages == 3
     assert task.archive_fallback is True
@@ -378,9 +349,6 @@ async def test_archive_unavailable_tier_falls_back_to_pages(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_archive_fallback_disabled_keeps_failure(tmp_path: Path) -> None:
-    """With archive_fallback_pages off, an unavailable archive tier still
-    fails the task with ArchiveNotRetryableError."""
-
     class NoResampleClient(FakeArchiveClient):
         settings = SimpleNamespace(
             download_quality="resample",
@@ -408,7 +376,6 @@ async def test_archive_fallback_disabled_keeps_failure(tmp_path: Path) -> None:
 
 
 def test_safe_extract_zip_blocks_zip_slip_and_symlink(tmp_path: Path) -> None:
-    """_extract_zip must reject path traversal and symlinks in archive."""
     dest = tmp_path / "extract_dest"
     zip_slip = tmp_path / "slip.zip"
     with zipfile.ZipFile(zip_slip, "w") as zf:
@@ -421,7 +388,6 @@ def test_safe_extract_zip_blocks_zip_slip_and_symlink(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_download_archive_416_resets_corrupt_file(tmp_path: Path) -> None:
-    """When server returns 416 and local file is corrupt/oversized, file is removed."""
     from galleryvault.config import Settings
     from galleryvault.services.eh_client import EhClient
 
@@ -450,7 +416,6 @@ async def test_download_archive_416_resets_corrupt_file(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_archive_fallback_restart_and_marker_retention(tmp_path: Path) -> None:
-    """When marker file exists, task and Downloader maintain archive_fallback=True, mode stays unchanged."""
     marker_dir = tmp_path / ".gv-201"
     marker_dir.mkdir(parents=True, exist_ok=True)
     marker_file = marker_dir / ".archive_fallback"
@@ -459,17 +424,14 @@ async def test_archive_fallback_restart_and_marker_retention(tmp_path: Path) -> 
     class DummyClient:
         pass
 
-    # Initial downloader instance detects marker
     downloader = Downloader(DummyClient(), tmp_path)  # type: ignore[arg-type]
     assert downloader.is_archive_fallback(201) is True
     assert Downloader.check_archive_fallback(tmp_path, 201) is True
 
-    # "Restart": new Downloader instance pointing to same root with marker file present
     restarted_downloader = Downloader(DummyClient(), tmp_path)  # type: ignore[arg-type]
     assert restarted_downloader.is_archive_fallback(201) is True
     assert Downloader.check_archive_fallback(tmp_path, 201) is True
 
-    # Task execution under restarted downloader sets task.archive_fallback=True and keeps mode="archive"
     class FakePagesClient(FakeArchiveClient):
         pass
 
@@ -489,7 +451,6 @@ async def test_archive_fallback_restart_and_marker_retention(tmp_path: Path) -> 
 async def test_downloads_api_archive_fallback_serialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GET /api/downloads serializes archive_fallback correctly."""
     from galleryvault.app.routers import downloads as downloads_router
     from galleryvault.app.state import app_state
 

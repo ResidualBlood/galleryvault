@@ -1,5 +1,3 @@
-"""Batch 1 scanner fixes (review 05: P2-1, P2-3, P2-4, P3-1, P3-2, P3-3, P3-4, P3-14)."""
-
 import json
 import typing
 import zipfile
@@ -25,11 +23,6 @@ def _write_zip(path: Path, entries: list[tuple[str, bytes]]) -> None:
             archive.writestr(name, data)
 
 
-# ---------------------------------------------------------------------------
-# P2-1: ComicInfo.xml size cap
-# ---------------------------------------------------------------------------
-
-
 def test_cbz_oversize_comicinfo_is_skipped_with_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -48,11 +41,6 @@ def test_cbz_oversize_comicinfo_is_skipped_with_warning(
     assert [p.name for p in meta.pages] == ["0001.jpg"]
     assert "comic_info" not in meta.source_meta
     assert any("size limit" in warning for warning in meta.warnings)
-
-
-# ---------------------------------------------------------------------------
-# P2-3 / P2-4: 7z page count/order preserved, no full extraction for sizes
-# ---------------------------------------------------------------------------
 
 
 def test_sevenzip_scan_keeps_oversize_page_without_extracting(
@@ -107,11 +95,6 @@ def test_sevenzip_scan_annotation_is_gallery_meta() -> None:
     assert typing.get_type_hints(SevenZipScanner.scan)["return"] is GalleryMeta
 
 
-# ---------------------------------------------------------------------------
-# P3-1: page-less archives are rejected instead of being ingested
-# ---------------------------------------------------------------------------
-
-
 def test_cbz_without_images_is_rejected(tmp_path: Path) -> None:
     cbz = tmp_path / "empty.cbz"
     _write_zip(cbz, [("readme.txt", b"no pages here")])
@@ -127,11 +110,6 @@ def test_sevenzip_without_images_is_rejected(tmp_path: Path) -> None:
         archive.write(tmp_path / "payload.bin", "payload.bin")
     with pytest.raises(ValueError, match="no image pages"):
         SevenZipScanner().scan(archive_path)
-
-
-# ---------------------------------------------------------------------------
-# P3-2: encrypted members must warn, not abort the scan on every run
-# ---------------------------------------------------------------------------
 
 
 def test_cbz_encrypted_comicinfo_and_sidecar_become_warnings(
@@ -158,11 +136,6 @@ def test_cbz_encrypted_comicinfo_and_sidecar_become_warnings(
     assert [p.name for p in meta.pages] == ["0001.jpg"]
     assert any("cannot read ComicInfo.xml" in warning for warning in meta.warnings)
     assert any("cannot read .galleryvault.json" in warning for warning in meta.warnings)
-
-
-# ---------------------------------------------------------------------------
-# P3-3: JHenTai probe is not limited to the first 4 KiB
-# ---------------------------------------------------------------------------
 
 
 def test_jhentai_metadata_gallery_key_after_4kb(tmp_path: Path) -> None:
@@ -193,11 +166,6 @@ def test_jhentai_metadata_without_gallery_key_does_not_match(tmp_path: Path) -> 
     assert JhentaiDirScanner().matches(gallery_dir) is False
 
 
-# ---------------------------------------------------------------------------
-# P3-4: one gid rule for archive names and directory names
-# ---------------------------------------------------------------------------
-
-
 def test_gid_prefix_rule_shared_between_archives_and_directories(tmp_path: Path) -> None:
     assert parse_gid_prefix("12345-title") == 12345
     assert parse_gid_prefix("12345 - title") == 12345
@@ -221,8 +189,6 @@ def test_gid_prefix_rule_shared_between_archives_and_directories(tmp_path: Path)
     assert bare.scan(short_dir).gid is None
     assert bare.scan(long_dir).gid == 12345
 
-    # A directory with an .ehviewer sentinel keeps trusting its parsed metadata
-    # even when the name has a short numeric prefix.
     sentinel_dir = tmp_path / "1234-sentinel"
     sentinel_dir.mkdir()
     (sentinel_dir / ".ehviewer").write_text(

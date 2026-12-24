@@ -1,9 +1,3 @@
-"""B2/T2.1: ingest state columns, backfill and downgrade on real PostgreSQL.
-
-Skipped automatically when no database is reachable (host runs); the container
-acceptance requires 0 skipped.
-"""
-
 import importlib.util
 import uuid
 from pathlib import Path
@@ -115,7 +109,6 @@ async def test_alembic_0043_ingest_state_columns_and_backfill():
             assert index_predicate is not None
             assert "ingest_status" in index_predicate
 
-            # The check constraint is enforced by the real database.
             with pytest.raises(IntegrityError):
                 await conn.execute(
                     text(

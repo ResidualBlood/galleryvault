@@ -1,14 +1,3 @@
-"""Golden response-key shapes for the endpoints the UI reads constantly.
-
-These tests go through the real FastAPI app (middleware, routing, response
-models) while swapping only the database-backed repositories for deterministic
-fakes.  That keeps the contract check HTTP-level without needing Postgres, and
-the committed goldens under ``golden/`` make any accidental key rename or
-dropped field visible in review.
-
-Set ``CONTRACT_GOLDEN_UPDATE=1`` to regenerate the goldens intentionally.
-"""
-
 from __future__ import annotations
 
 import json
@@ -65,8 +54,6 @@ def client(tmp_path: Path) -> TestClient:
         auth_secret="contract-test-secret",
         library_roots=[str(library)],
         download_root=str(library),
-        # Pin the list-valued settings so the response shape does not depend on
-        # the developer/CI environment (e.g. COLD_STORAGE_ROOT in the test stack).
         cold_storage_root="",
         archive_roots=[],
         exhentai_cookies={},
@@ -89,7 +76,6 @@ def client(tmp_path: Path) -> TestClient:
 
 
 def _shape(value: Any) -> Any:
-    """Collapse a JSON value to its key structure, ignoring leaf values."""
     if isinstance(value, dict):
         return {key: _shape(item) for key, item in value.items()}
     if isinstance(value, list):

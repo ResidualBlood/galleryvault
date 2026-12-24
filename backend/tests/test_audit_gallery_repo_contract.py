@@ -1,15 +1,3 @@
-"""T6 audit fixes: gallery repository contract + atomic reading progress.
-
-Covers the two methods the routers/services already called but the repository
-never implemented (``category_counts`` -> 500 on ``/api/galleries/categories``,
-``get_by_gid`` -> 500 on identifier lookups) and the read-then-write progress
-upsert that could lose the furthest page under concurrent saves.
-
-The PostgreSQL path is asserted by compiling the generated statement; the
-monotonic behaviour is executed for real against SQLite (the session shim
-below bridges the sync driver the unit-test environment ships).
-"""
-
 from __future__ import annotations
 
 import inspect
@@ -32,11 +20,6 @@ _PG = postgresql.dialect()
 
 def _sql(stmt: object) -> str:
     return str(stmt.compile(dialect=_PG, compile_kwargs={"literal_binds": True})).replace("\n", " ")
-
-
-# --------------------------------------------------------------------------- #
-# contract
-# --------------------------------------------------------------------------- #
 
 
 def test_contract_methods_exist_with_expected_signatures() -> None:
@@ -116,13 +99,8 @@ async def test_get_by_gid_returns_none_on_miss() -> None:
     assert await GalleryRepository(_ScalarSession(None)).get_by_gid(1234) is None
 
 
-# --------------------------------------------------------------------------- #
-# atomic progress / history
-# --------------------------------------------------------------------------- #
-
-
 class _PgBind:
-    class dialect:  # plain attribute container
+    class dialect:
         name = "postgresql"
 
 
@@ -135,8 +113,6 @@ class _OneResult:
 
 
 class _PgSession:
-    """Fake async session that captures the statement for compilation checks."""
-
     def __init__(self, row: tuple) -> None:
         self.row = row
         self.stmt: object | None = None
@@ -176,8 +152,6 @@ async def test_advance_progress_reports_forward_writes() -> None:
 
 
 class _AsyncSessionShim:
-    """Async facade over a sync SQLAlchemy session (no aiosqlite in the suite)."""
-
     def __init__(self, session: Session) -> None:
         self.session = session
 
@@ -194,8 +168,6 @@ class _AsyncSessionShim:
 def _sqlite_engine():
     engine = create_engine("sqlite://")
     ReadingProgress.__table__.create(engine)
-    # ``ReadingHistory.id`` uses an Identity column that SQLite cannot render;
-    # the same shape with AUTOINCREMENT is enough to execute the real upsert.
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -251,7 +223,6 @@ async def test_save_progress_mirrors_persisted_page_into_history(monkeypatch) ->
             pass
 
         async def advance_progress(self, gallery_id: int, current: int, total: int):
-            # A concurrent request already stored page 9; ours (6) was stale.
             return SimpleNamespace(current_page=9, total_pages=total), True
 
         async def record_history(self, gallery_id: int, current: int, total: int) -> None:

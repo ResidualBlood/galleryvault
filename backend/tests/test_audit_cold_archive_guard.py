@@ -1,10 +1,3 @@
-"""Fail-closed guards for cold-archive adoption and source purging (audit T1).
-
-Deleting the only source is only allowed when the cold copy provably covers it:
-the destination must exist, be readable, contain real image pages (not just
-metadata), and have at least as many pages as the source.
-"""
-
 from __future__ import annotations
 
 import json
@@ -48,8 +41,6 @@ class _Result:
 
 
 class _PurgeSession:
-    """Minimal async session matching the three queries purge performs."""
-
     def __init__(self, rows: list[tuple[int, str]], active_gids: list[int] | None = None) -> None:
         self.rows = rows
         self.active_gids = active_gids or []
@@ -166,7 +157,6 @@ async def test_archive_one_refuses_stale_single_page_cbz(tmp_path: Path, monkeyp
             61, cold_root=cold_root, delete_source=True, session_factory=lambda: FakeSession()
         )
 
-    # The only source survives and DB still points at it.
     assert source.exists()
     assert (source / "03.jpg").exists()
     assert gallery_obj.storage_path == str(source)

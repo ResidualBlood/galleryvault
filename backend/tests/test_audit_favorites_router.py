@@ -1,20 +1,3 @@
-"""Regression tests for the favorites router/repository audit findings (T7).
-
-1. ``POST /api/favorites/note`` without a token must fall back to the local
-   gallery row (``GalleryRepository.get_by_gid``) and still call ExHentai
-   instead of blowing up while reading the fallback.
-2. ``POST /api/favorites/add`` supports a batch note only: an ``item.note``
-   that differs from ``body.note`` is rejected with 422 before any cloud call,
-   and the local cache stores the same ``body.note`` the cloud receives.
-3. Cover cache writes must use a unique temp file per call so two concurrent
-   cold-cache misses for one gid cannot race on a shared ``.tmp`` path.
-4. ``FavoritesRepository.list_items`` must end every ORDER BY with the unique
-   ``favorite_items.id`` key, otherwise ties (a batch shares one
-   ``last_seen_at``) can repeat or skip rows across pages.
-5. ``POST /api/favorites/add`` resolves missing tokens with a single
-   ``GalleryRepository.metadata_map`` batch instead of one query per gid.
-"""
-
 from __future__ import annotations
 
 import threading
@@ -33,8 +16,6 @@ from galleryvault.db.repositories.favorites import FavoritesRepository
 
 
 class _FakeSession:
-    """Minimal async session: records statements, returns canned scalar values."""
-
     def __init__(self, scalars: list[Any] | None = None) -> None:
         self._scalars = list(scalars or [])
         self.sql: list[str] = []
@@ -109,11 +90,6 @@ def _quiet_task_manager(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fav_mod, "spawn_task", lambda *a, **k: None)
 
 
-# ---------------------------------------------------------------------------
-# 1. note token fallback
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_note_falls_back_to_gallery_row_for_missing_token(
     monkeypatch: pytest.MonkeyPatch,
@@ -122,8 +98,6 @@ async def test_note_falls_back_to_gallery_row_for_missing_token(
     from galleryvault.app.routers import favorites as fav_mod
 
     gallery = Gallery(id=1, gid=4242, token="gallery-token", title="t")
-    # First scalar() serves FavoritesRepository.item_for_gid() -> no cached item,
-    # second serves GalleryRepository.get_by_gid() -> the local gallery row.
     session = _FakeSession(scalars=[None, gallery])
     _install_session(monkeypatch, session)
 
@@ -147,7 +121,6 @@ async def test_note_falls_back_to_gallery_row_for_missing_token(
     assert result["cloud_ok"] is True
     assert result["note"] == "hello"
     assert calls == [(4242, "gallery-token", 3, "hello")]
-    # The persisted note used the same value the cloud accepted.
     assert result["local_updated"] == 1
 
 
@@ -165,11 +138,6 @@ async def test_note_without_token_anywhere_is_422(
             FavoriteNoteRequest(gid=4242, note="hello", favcat=3)
         )
     assert excinfo.value.status_code == 422
-
-
-# ---------------------------------------------------------------------------
-# 2. batch note only / local mirrors cloud
-# ---------------------------------------------------------------------------
 
 
 class _RecordingFavoritesRepo:
@@ -232,7 +200,6 @@ async def test_add_rejects_item_note_conflicting_with_batch_note(
 
     assert excinfo.value.status_code == 422
     assert "note" in str(excinfo.value.message)
-    # Neither the cloud nor the local cache may be touched on a rejected body.
     assert cloud_calls == []
     assert _RecordingFavoritesRepo.remembered == []
 
@@ -286,9 +253,9 @@ async def test_add_uses_batch_note_for_cloud_and_local_cache(
             target_favcat=3,
             note="batch-note",
             items=[
-                {"gid": 7, "token": "tok7"},  # no item note
-                {"gid": 8, "token": "tok8", "note": ""},  # empty item note
-                {"gid": 9, "token": "tok9", "note": "batch-note"},  # same note
+                {"gid": 7, "token": "tok7"},
+                {"gid": 8, "token": "tok8", "note": ""},
+                {"gid": 9, "token": "tok9", "note": "batch-note"},
             ],
         )
         result = await fav_mod.favorites_add(body)
@@ -334,8 +301,6 @@ async def test_add_without_any_note_stores_none_locally(
 
 
 class _RecordingGalleryRepo:
-    """GalleryRepository stand-in that counts metadata lookups."""
-
     instances: ClassVar[list[_RecordingGalleryRepo]] = []
     metadata_map_calls: ClassVar[list[list[int]]] = []
     metadata_for_gid_calls: ClassVar[list[int]] = []
@@ -376,7 +341,6 @@ async def test_add_missing_token_uses_single_metadata_map(
     _RecordingGalleryRepo.metadata = {
         101: {"gid": 101, "token": "tok101", "title": "Cached 101"},
         102: {"gid": 102, "token": "tok102", "title": None},
-        # 103 has no metadata row at all -> must still be judged a failure.
     }
 
     cloud_calls: list[Any] = []
@@ -404,21 +368,14 @@ async def test_add_missing_token_uses_single_metadata_map(
     finally:
         app_state.eh_client = original_client
 
-    # One batched lookup for every gid still missing a token.
     assert _RecordingGalleryRepo.metadata_map_calls == [[101, 102, 103]]
     assert _RecordingGalleryRepo.metadata_for_gid_calls == []
-    # Same token/title resolution the old per-gid loop produced.
     assert cloud_calls == [[(101, "tok101"), (102, "tok102")]]
     assert result["successful_gids"] == [101, 102]
     assert result["cloud_failed"] == [103]
     remembered = {item.gid: item for item in _RecordingFavoritesRepo.remembered}
-    assert remembered[101].title == "Cached 101"  # backfilled from metadata
-    assert remembered[102].title == "client-title"  # client title wins
-
-
-# ---------------------------------------------------------------------------
-# 3. cover temp file uniqueness
-# ---------------------------------------------------------------------------
+    assert remembered[101].title == "Cached 101"
+    assert remembered[102].title == "client-title"
 
 
 def test_cover_write_uses_unique_temp_file_per_call(
@@ -433,8 +390,6 @@ def test_cover_write_uses_unique_temp_file_per_call(
     def recording_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
         fd, name = real_mkstemp(*args, **kwargs)
         used_names.append(name)
-        # Both writers must be inside the write at the same time; with a shared
-        # fixed ".tmp" name they would clobber each other here.
         barrier.wait()
         return fd, name
 
@@ -446,7 +401,7 @@ def test_cover_write_uses_unique_temp_file_per_call(
     def writer(payload: bytes) -> None:
         try:
             fav_mod._write_cover_atomic(target, payload)
-        except BaseException as exc:  # noqa: BLE001 - surfaced in the assertion
+        except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
     threads = [
@@ -464,11 +419,6 @@ def test_cover_write_uses_unique_temp_file_per_call(
     assert all(not Path(name).exists() for name in used_names)
     assert target.read_bytes() in {b"first-image", b"second-image"}
     assert list(target.parent.glob("*.tmp")) == []
-
-
-# ---------------------------------------------------------------------------
-# 4. list_items ORDER BY tiebreaker
-# ---------------------------------------------------------------------------
 
 
 class _Rows:

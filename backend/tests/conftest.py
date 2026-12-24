@@ -9,10 +9,8 @@ from typing import Any
 
 os.environ.setdefault("GALLERYVAULT_ENABLE_WORKERS", "0")
 
-# 统一忽略非关键的 asyncpg connection._cancel unawaited 垃圾回收告警
 warnings.filterwarnings("ignore", message=r".*Connection\._cancel.*", category=RuntimeWarning)
 
-# Passlib PBKDF2 iterations optimization (if installed)
 try:
     from passlib.handlers.pbkdf2 import pbkdf2_sha256
 
@@ -21,10 +19,6 @@ try:
 except ImportError:
     pass
 
-# Fast PBKDF2 for the application's own password hashing, to eliminate CPU cost in the
-# test suite. Only calls made from galleryvault.auth are shortened: asyncpg >= 0.32
-# derives the SCRAM-SHA-256 salted password through hashlib.pbkdf2_hmac as well, and
-# rewriting its iteration count breaks database (password) authentication.
 _orig_pbkdf2_hmac = hashlib.pbkdf2_hmac
 _AUTH_MODULE_SUFFIX = "galleryvault/auth.py"
 
@@ -51,11 +45,9 @@ from galleryvault.services.tasks import default_task_manager
 
 @pytest.fixture(autouse=True)
 def _fast_asyncio_sleep(monkeypatch):
-    """Automatically mock asyncio.sleep to eliminate hard sleep / backoff delays while preserving event loop tick."""
     _orig_sleep = asyncio.sleep
 
     async def _fast_sleep(delay=0, result=None, *args, **kwargs):
-        # 仅跳过下载与重试的等待（downloader, download_worker 及后台重试 backoff）
         frame = inspect.currentframe().f_back
         filename = frame.f_code.co_filename if frame else ""
         if (
@@ -73,7 +65,6 @@ def _fast_asyncio_sleep(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_eh_cooldown():
-    """A ban/quota pause is process-wide; keep it from leaking between tests."""
     from galleryvault.services.eh_client import eh_cooldown
 
     def reset() -> None:
@@ -88,15 +79,6 @@ def _no_eh_cooldown():
 
 @pytest.fixture(autouse=True)
 def _fresh_loaded_settings():
-    """Clear the process-wide ``load_settings`` cache around every test.
-
-    ``load_settings`` is ``lru_cache(maxsize=1)`` in production, so the first
-    call in a process wins.  Tests that set environment variables (or replace
-    the runtime ``app_state.settings``) would otherwise observe values cached by
-    an earlier test, and a mutated ``Settings`` instance would leak forwards.
-    Clearing before and after keeps each test's baseline independent without
-    changing production caching behaviour.
-    """
     from galleryvault.config import load_settings
 
     load_settings.cache_clear()
@@ -108,7 +90,6 @@ def _fresh_loaded_settings():
 
 @pytest.fixture(autouse=True)
 def _isolate_app_state():
-    """隔离每个测试对全局 app_state 和 app.state 的修改，防止状态泄露。"""
     orig_settings = app_state.settings
     orig_session_factory = app_state.session_factory
     orig_eh_client = app_state.eh_client
@@ -117,10 +98,6 @@ def _isolate_app_state():
     orig_downloader = app_state.downloader
     orig_extra = dict(app_state.extra)
 
-    # ``TaskManager.task_history`` is mutated in place by ``record_task`` and
-    # the default manager is a process singleton. Snapshot and clear it so
-    # records written by one test
-    # cannot leak into the next one (and cannot depend on test ordering).
     task_managers = [default_task_manager]
     if app_state.task_manager is not None and app_state.task_manager is not default_task_manager:
         task_managers.append(app_state.task_manager)
@@ -132,7 +109,6 @@ def _isolate_app_state():
             history.clear()
             manager.task_history = history
 
-    # 单元测试默认隔离 worker 连接池，避免跨 loop 污染及打到真实 DB
     if app_state.worker_engine is not None:
         try:
             app_state.worker_engine.sync_engine.dispose()
@@ -166,14 +142,6 @@ def _isolate_app_state():
 
 @pytest.fixture(autouse=True)
 def _reset_login_throttle_state():
-    """Keep the process-local login counters from leaking across tests.
-
-    ``galleryvault.auth`` keeps the per-IP rate window and the single-admin
-    account backoff in module globals. Without a reset, failures recorded by one
-    test lock out later tests (they see 429 instead of 303/401), so every test
-    starts with a clean throttle. Production logic is untouched; the state is
-    also cleared afterwards so a test cannot pollute anything that follows.
-    """
     from galleryvault import auth as auth_module
 
     def _clear() -> None:
@@ -191,13 +159,6 @@ def _reset_login_throttle_state():
 
 @pytest.fixture(autouse=True)
 def _reset_remote_cover_state():
-    """Keep the process-local remote-cover throttle from leaking across tests.
-
-    ``favorites.cover_cache`` remembers per-gid cover failures and holds a
-    single-flight map plus a semaphore bound to the running event loop. Without
-    a reset a negative entry (or a stale loop-bound semaphore) written by one
-    test would change the next test's upstream call count.
-    """
     def _clear() -> None:
         from galleryvault.services.favorites import cover_cache
 
@@ -219,7 +180,6 @@ def _reset_remote_cover_state():
 
 
 def bind_runtime(**kwargs):
-    """测试唯一入口：写入 app_state，并镜像到 app.state（若已创建）。"""
     for k, v in kwargs.items():
         setattr(app_state, k, v)
     from galleryvault.app.state import sync_state

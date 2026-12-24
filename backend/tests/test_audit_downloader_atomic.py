@@ -1,5 +1,3 @@
-"""Regression tests for atomic page writes and resume-time image validation."""
-
 from __future__ import annotations
 
 import io
@@ -18,7 +16,6 @@ from galleryvault.services.downloader import (
 
 
 def _jpeg_bytes(size: tuple[int, int] = (128, 128)) -> bytes:
-    """Return a real JPEG whose random pixels keep it comfortably above 512 bytes."""
     width, height = size
     image = PILImage.frombytes(
         "RGB", (width, height), os.urandom(width * height * 3)
@@ -50,7 +47,6 @@ def test_valid_page_file_is_accepted(tmp_path: Path) -> None:
 
 
 def test_complete_partial_leftover_is_not_resumed_as_page(tmp_path: Path) -> None:
-    """Crash after fsync but before replace leaves a full ``.partial``; never a page."""
     leftover = tmp_path / "00000001.jpg.abc123.partial"
     leftover.write_bytes(_jpeg_bytes())
 

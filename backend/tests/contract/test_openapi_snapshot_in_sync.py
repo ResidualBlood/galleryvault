@@ -1,11 +1,3 @@
-"""The committed OpenAPI snapshot must match the running application.
-
-``backend/docs/openapi.json`` is what API consumers and the docs site read.  It
-drifts silently whenever a route is added, removed, or re-pathed.  Comparing the
-runtime schema's path+method set keeps the snapshot honest without pinning
-descriptions or generated operation ids.
-"""
-
 from __future__ import annotations
 
 import json

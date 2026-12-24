@@ -1,6 +1,3 @@
-"""B2-D #17/#23: batch endpoints reject a second run and heavy seeding no
-longer blocks the HTTP request."""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock

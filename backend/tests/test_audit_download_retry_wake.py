@@ -1,13 +1,3 @@
-"""Task T2: idle download workers must claim due retries without external events.
-
-Report 01 P1-4: when ``claim_pending`` found nothing, the worker blocked on
-``my_event.wait()`` forever. ``retry_at`` becoming due never set that event, so
-a transient failure could sit in ``pending`` until an unrelated enqueue or a
-restart. The worker now waits with a bounded timeout derived from the earliest
-scheduled ``retry_at`` (with a safety-net poll when none is scheduled); the
-event is only an early-wakeup hint.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -49,8 +39,6 @@ class _FakeFactory:
 
 
 class _RecordingRepo:
-    """Repository stub: never claims a row, records each claim attempt."""
-
     def __init__(self, next_retry_at: datetime | None) -> None:
         self._next_retry_at = next_retry_at
         self.claims = 0
@@ -68,10 +56,8 @@ class _RecordingRepo:
 async def _start_worker(monkeypatch, repo: _RecordingRepo) -> asyncio.Task:
     monkeypatch.setattr(wake, "_get_background_session_factory", lambda: _FakeFactory(repo))
     monkeypatch.setattr(worker, "DownloadRepository", lambda session: session.repo)
-    # Keep the cooperative-drain check from exiting our sole worker.
     monkeypatch.setattr(worker.pool, "target", 8)
     task = asyncio.create_task(worker._download_worker())
-    # The worker exits immediately unless it recognises itself as supervised.
     worker.pool.tasks.append(task)
     return task
 
@@ -85,12 +71,9 @@ async def _stop_worker(task: asyncio.Task) -> None:
 
 def test_idle_poll_timeout_is_bounded() -> None:
     assert worker._idle_poll_timeout(None) == worker._WORKER_POLL_MAX_SECONDS
-    # A retry that is already due (or due in <1s) uses the minimum wait so the
-    # worker neither spins nor sleeps past the deadline.
     assert worker._idle_poll_timeout(datetime.now(UTC) + timedelta(seconds=0.2)) == (
         worker._WORKER_POLL_MIN_SECONDS
     )
-    # Distant retries and SQLite's naive datetimes are clamped to the cap.
     assert worker._idle_poll_timeout(datetime.now(UTC) + timedelta(hours=3)) == (
         worker._WORKER_POLL_MAX_SECONDS
     )
@@ -110,7 +93,6 @@ async def test_idle_worker_reclaims_due_retry_without_event(monkeypatch) -> None
 
     assert repo.claims >= 2
     assert not any(ev.is_set() for ev in wake._worker_events), "no external wakeup was sent"
-    # retry_at was <1s away, so the bounded wait is the 1s minimum.
     assert elapsed <= 1.5, f"worker re-claimed only after {elapsed:.2f}s"
 
 

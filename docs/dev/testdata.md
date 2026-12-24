@@ -15,6 +15,13 @@
 - 测试库含少量真实画廊（用于真实 E2E/截图），登录口令按名加载 `local-credentials/galleryvault-test.env`（禁止抄进仓库）。
 - E-Hentai 表站测试账号：无里站权限（`igneous` 空），Cookie 只放本地 `TEMP/cookies.txt`；测发现页须 `exhentai_base_url=https://e-hentai.org`。禁止配进生产。
 
+## 后端测试套（`backend/tests/`）
+
+- 数据库连不上时，迁移测试（`test_alembic_00*`）和名字带 `_pg` 的测试会跳过而不是失败。本机全绿不代表它们跑过，看输出里的 skipped 数和 `-rs` 列出的原因。
+- `conftest.py` 的 `_fast_asyncio_sleep` 让下载相关模块里的 `asyncio.sleep`，以及非测试文件里 1 秒以上的 `asyncio.sleep` 立即返回。测退避或超时的时长时，要断言传入的秒数，不能量实际耗时。
+- 响应快照：`CONTRACT_GOLDEN_UPDATE=1` 跑 `test_response_shapes.py` 会重写 `golden/` 里的响应结构；`route_resolution.json` 没有这个开关，用 `test_route_resolution.py` 的 `collect_route_resolution()` 的结果手工更新。
+- `backend/tests/e2e/` 会登录并改写它连上的后端（设置、阅读进度、收藏），所以默认跳过，设了 `E2E_PASSWORD` 或 `E2E_BASE_URL` 才跑，在 CI 里还要 `RUN_E2E=1`。不要对着生产跑。
+
 ## 约定
 
 - **不复制被测算法**：测试真实实现，按需 mock，不用复制被测算法来“证明”自己（AGENTS.md）。
