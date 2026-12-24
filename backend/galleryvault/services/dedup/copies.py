@@ -1,11 +1,3 @@
-"""What deleting one copy would destroy, and whether another copy holds all of it.
-
-docs/specs/dedup-series.md §3.4 (the scan's suggestion) and §13 (the check before a
-deletion).  Judgements about pages are made by ``gallery_dedup``; this module reads
-the files and adds refusals: a deletion takes the whole file or directory, not only
-the pages, so everything in it has to be accounted for.  Nothing here deletes.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -55,7 +47,6 @@ COMMENT_LABEL = "压缩包注释"
 
 
 def unsupported(path: Path, storage_type: str) -> str | None:
-    """Why such a copy is never reviewed (§13.1), in words for the user; else ``None``."""
     if storage_type not in ZIP_TYPES | FOLDER_TYPES:
         return "格式不支持"
     if storage_type in ZIP_TYPES:
@@ -63,15 +54,14 @@ def unsupported(path: Path, storage_type: str) -> str | None:
             with path.open("rb") as handle:
                 end = zipfile._EndRecData(handle)  # type: ignore[attr-defined]
         except (OSError, zipfile.BadZipFile):
-            return None  # not a matter of format: reading it will fail and say so
+            return None
         signature = zipfile._ECD_SIGNATURE  # type: ignore[attr-defined]
         if end and end[signature] == zipfile.stringEndArchive64:  # type: ignore[attr-defined]
-            return "压缩包过大，暂不支持"  # ZIP64
+            return "压缩包过大，暂不支持"
     return None
 
 
 def _walk(path: Path) -> Iterator[tuple[Path, os.stat_result]]:
-    """``path`` and everything under it, without following symlinks."""
     info = path.lstat()
     yield path, info
     if stat.S_ISDIR(info.st_mode):
@@ -118,13 +108,6 @@ def files_intact(path: Path, before: Stamp | None) -> bool:
 
 
 def _check_zip(path: Path, *, keeper: bool) -> frozenset[tuple[str, bytes]]:
-    """Return the comments, as (member name or "" for the archive, comment).
-
-    The directory read must be the one ending the file and must account for all of it.
-
-    ``zipfile`` also lists a truncated file that happens to end in a stored inner zip,
-    or one with bytes appended after its directory.  A keeper is read in full as well.
-    """
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         end = zipfile._EndRecData(archive.fp)  # type: ignore[attr-defined]
@@ -148,16 +131,10 @@ def _check_zip(path: Path, *, keeper: bool) -> frozenset[tuple[str, bytes]]:
 
 @dataclass(frozen=True)
 class CopyReading:
-    """One copy as it was on disk when read."""
-
     path: Path
-    #: Page keys in reading order, as a scan records them.
     pages: tuple[int, ...]
-    #: (name, key) of every other file that must survive somewhere; key 0 = unprovable.
     files: tuple[tuple[str, int], ...]
-    #: Every provable key the copy holds, for when it is the keeper.
     held: frozenset[int]
-    #: The ZIP comments (ComicBookInfo tags live in one); no file holds them.
     comments: frozenset[tuple[str, bytes]]
     stamp: tuple[tuple[str, int, int, int, int], ...]
 
@@ -169,23 +146,18 @@ class CopyReading:
 
 
 def _keys(path: Path, storage_type: str, listing: dict) -> dict[str, int]:
-    """``page_key`` of every non-empty file the copy holds, by name."""
     if storage_type in ZIP_TYPES:
         return {name: _entry_key(entry) for name, entry in listing.items() if entry[0]}
     keys = {}
     for item, info in _walk(path):
         name = item.relative_to(path).as_posix()
-        # A symlink is a pointer, not data.
         if stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or not info.st_size:
             continue
-        # Folder galleries are flat; anything deeper is not this gallery's page.
         keys[name] = _file_key(path, name) if item.parent == path else 0
     return keys
 
 
 def _reader(path: Path, storage_type: str, listing: dict) -> Callable[[str], bytes | None]:
-    """Bytes of a small file in the copy, to see what it really is."""
-
     def read(name: str) -> bytes | None:
         try:
             if storage_type in FOLDER_TYPES:
@@ -195,28 +167,21 @@ def _reader(path: Path, storage_type: str, listing: dict) -> Callable[[str], byt
                 return None
             with zipfile.ZipFile(path) as archive:
                 return archive.read(name)
-        except Exception:  # noqa: BLE001 - what cannot be read is not recognised
+        except Exception:  # noqa: BLE001
             return None
 
     return read
 
 
 def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | None:
-    """Read a copy now; ``None`` when it cannot be read or its format is not supported.
-
-    A keeper is also read in full against its checksums, because it is about to be the
-    only copy; folders need nothing extra, their keys come from every byte.
-    """
     if unsupported(path, storage_type):
         return None
     try:
-        # Taken first, so a change made while reading is noticed afterwards.
         stamp = _stamp(path)
         comments = _check_zip(path, keeper=keeper) if storage_type in ZIP_TYPES else frozenset()
         listing = _listing(path, storage_type) if storage_type in ZIP_TYPES else {}
         keys = _keys(path, storage_type, listing)
         names = _page_names(path, storage_type, listing)
-        # A folder page can be a symlink, which ``keys`` leaves out.
         pages = tuple(
             keys[name] if name in keys else _file_key(path, name) if not listing else 0
             for name in names
@@ -231,7 +196,7 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
         )
     except MemoryError:
         raise
-    except Exception as exc:  # noqa: BLE001 - whatever cannot be read proves nothing
+    except Exception as exc:  # noqa: BLE001
         logger.warning("Cannot read copy", extra=log_extra(path=str(path), error=str(exc)))
         return None
     held = frozenset(keys.values()) - {0}
@@ -239,16 +204,11 @@ def read_copy(path: Path, storage_type: str, *, keeper: bool) -> CopyReading | N
 
 
 def unaccounted_files(keeper: CopyReading, doomed: CopyReading) -> tuple[str, ...]:
-    """Files of ``doomed``, other than pages, holding something ``keeper`` does not.
-
-    Lost comments are named first, under :data:`COMMENT_LABEL`.
-    """
     lost = [COMMENT_LABEL] if doomed.comments - keeper.comments else []
     return (*lost, *sorted(name for name, key in doomed.files if key not in keeper.held))
 
 
 def missing_pages(keeper: CopyReading, doomed: CopyReading) -> int:
-    """How many pages of ``doomed`` are not shown to be in ``keeper``."""
     need = doomed.pages
     if contains(keeper.pages, need):
         return 0
@@ -257,18 +217,10 @@ def missing_pages(keeper: CopyReading, doomed: CopyReading) -> int:
 
 
 def missing_from(keeper: CopyReading, doomed: CopyReading) -> int:
-    """How many pages, or else other files, of ``doomed`` are not shown to be in ``keeper``.
-
-    0 is the only answer that allows deleting ``doomed``.
-    """
     return missing_pages(keeper, doomed) or len(unaccounted_files(keeper, doomed))
 
 
 def shares_files(keeper: Path, doomed: Path) -> bool:
-    """Would deleting ``doomed`` take anything of ``keeper`` with it?
-
-    True when in doubt: symlinks, nesting, one file under two names, unreadable paths.
-    """
     try:
         if keeper.is_symlink() or doomed.is_symlink():
             return True
@@ -288,19 +240,14 @@ def shares_files(keeper: Path, doomed: Path) -> bool:
 
 @dataclass(frozen=True)
 class CopiesReview:
-    """Same-gid copies measured against the one the user wants to keep (§13.4)."""
-
     keeper_readable: bool
-    #: (path, pages or files the keeper lacks; ``None`` when the copy cannot be read)
     not_contained: tuple[tuple[Path, int | None], ...] = ()
-    #: Copies that are not separate from the keeper: never delete these, confirmed or not.
     shares_keeper: tuple[Path, ...] = ()
 
 
 def review_copies(
     keep: tuple[Path, str], others: Sequence[tuple[Path, str]]
 ) -> CopiesReview:
-    """Read the chosen copy and every other one as ``(path, storage_type)`` pairs."""
     keeper = read_copy(*keep, keeper=True)
     if keeper is None:
         return CopiesReview(keeper_readable=False)
@@ -321,11 +268,6 @@ def review_copies(
 
 
 def suggest_deletion(copies: Sequence[tuple[Path, str]]) -> dict[str, object]:
-    """Which same-gid copies are redundant (§3.4); ``copies`` in order of preference.
-
-    Only ZIP directories are read.  The deletion itself is checked again later.
-    """
-
     def none(reason: str) -> dict[str, object]:
         return {"keep_path": None, "redundant_paths": [], "reason": reason}
 

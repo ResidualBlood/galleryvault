@@ -1,9 +1,3 @@
-"""The check run before switching to the content engine (docs/specs/dedup-series.md §7.2).
-
-Reads the files of every deletable pair again and checks that no dismissal was
-lost.  It changes no relation and no file.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -42,7 +36,6 @@ logger = logging.getLogger(__name__)
 TASK_NAME = "dedup-verify"
 DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01
 _HEARTBEAT_SECONDS = 2
-#: Two requests arriving together must not both find no check running.
 _starting = asyncio.Lock()
 
 SessionFactory = async_sessionmaker[AsyncSession]
@@ -67,7 +60,6 @@ async def start_verify(
     worker_enabled: bool,
     spawn: Callable[[Coroutine[Any, Any, bool]], object],
 ) -> str | None:
-    """Start a check through ``spawn``; returns ``None``, or the §8.2 code refusing it."""
     async with _starting:
         async with session_factory() as session, session.begin():
             runs = TaskRunRepository(session)
@@ -86,7 +78,6 @@ async def start_verify(
 
 
 async def run_verify(session_factory: SessionFactory, *, run_id: str) -> bool:
-    """Check, and record the outcome on the run ``start_verify`` opened."""
     try:
         payload = await _check(session_factory, run_id)
     except Exception as exc:
@@ -120,7 +111,6 @@ def _keys(copies: list[tuple[str, str]]) -> list[tuple[int, ...] | None]:
 
 
 def _still_contained(keeper: list[tuple[str, str]], other: list[tuple[str, str]]) -> bool:
-    """Is every copy of ``other``, as read now, in some copy of ``keeper``?"""
     held = [keys for keys in _keys(keeper) if keys]
     wanted = _keys(other)
     return bool(held and wanted) and all(
@@ -133,7 +123,6 @@ async def _check(session_factory: SessionFactory, run_id: str) -> dict[str, Any]
         await import_dismissed_groups(session)
     async with session_factory() as session:
         repo = DedupFingerprintRepository(session)
-        # Relations written after this have not been checked.
         through = await repo.links_computed_at()
         links = [x for x in await load_links(session, scope="library") if x.tier == DELETABLE]
         places = await repo.locations({gid for x in links for gid in (x.a, x.b)})
@@ -186,7 +175,6 @@ async def _check(session_factory: SessionFactory, run_id: str) -> dict[str, Any]
 
 
 async def verify_blocker(session: AsyncSession) -> str | None:
-    """``verify_missing``, ``verify_failed``, or ``None`` when the last check still counts."""
     run = await TaskRunRepository(session).latest(TASK_NAME)
     if run is None or run.status == "running":
         return "verify_missing"
@@ -202,7 +190,6 @@ async def verify_blocker(session: AsyncSession) -> str | None:
 
 
 async def verify_summary(session: AsyncSession) -> dict[str, Any]:
-    """The ``verify`` object of §8.2."""
     run = await TaskRunRepository(session).latest(TASK_NAME)
     if run is None:
         status, completed, payload = "none", None, {}

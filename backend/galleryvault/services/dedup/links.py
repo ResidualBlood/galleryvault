@@ -1,10 +1,3 @@
-"""Compute and store the relations between galleries (docs/specs/dedup-series.md §5.3).
-
-``gallery_dedup.relate`` decides; this module feeds it from the fingerprint
-table.  Only the dedup worker writes, one gallery at a time, and no
-transaction or connection is held while pairs are compared.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -33,8 +26,6 @@ logger = logging.getLogger(__name__)
 
 
 class _Chains:
-    """The ``parent_gid`` components of the whole library."""
-
     def __init__(self, edges: Iterable[tuple[int, int]]) -> None:
         self.root = version_chains(edges)
         self._members: dict[int, set[int]] = defaultdict(set)
@@ -113,7 +104,6 @@ async def _log_failure(
     message: str,
     **context: int,
 ) -> None:
-    """One gallery must not stop the rest (§5.5); a lost database stops everything."""
     await raise_if_database_lost(session_factory, exc)
     logger.error(message, exc_info=exc, extra=log_extra(**context))
 
@@ -137,13 +127,11 @@ async def _recompute_one(
     links = _relate_all(
         _local_item(own, chains),
         (_local_item(row, chains) for row in rows),
-        # Every key this gallery shares with another is one of its own.
         own.author_skipped,
         common,
     )
     async with session_factory() as session, session.begin():
         repo = DedupLinkRepository(session)
-        # A revision that moved meanwhile no longer equals this one: still stale.
         if not await repo.mark_computed(gallery_id, own.revision):
             return False
         await repo.replace_local_links(own.gid, links)
@@ -154,7 +142,6 @@ async def _recompute_one(
 async def recompute_pending(
     session_factory: async_sessionmaker[AsyncSession], *, limit: int | None = None
 ) -> int:
-    """Recompute the galleries whose relations are stale; returns how many were done."""
     async with session_factory() as session:
         chains = await _Chains.load(session)
         queue = await DedupLinkRepository(session).pending()
@@ -166,7 +153,7 @@ async def recompute_pending(
         started = time.monotonic()
         try:
             done += await _recompute_one(session_factory, gallery_id, chains, common)
-        except Exception as exc:  # noqa: BLE001 - left stale for the next round
+        except Exception as exc:  # noqa: BLE001
             await _log_failure(session_factory, exc, "Relations failed", gallery_id=gallery_id)
         await gallery_done(started)
     return done
@@ -182,8 +169,6 @@ async def _recompute_cloud_items(
     favorites: list[tuple[int, str]],
     chains: _Chains,
 ) -> tuple[int, bool]:
-    """Replace the relations of every cloud-only favourite; ``(done, all succeeded)``."""
-    # A cloud item has a title, a version chain and the fact that it is a favourite.
     items = {
         gid: make_item(gid=gid, title=title, chain=chains.root.get(gid), favorited=True)
         for gid, title in favorites
@@ -211,7 +196,7 @@ async def _recompute_cloud_items(
             async with session_factory() as session, session.begin():
                 await DedupLinkRepository(session).replace_links(gid, links)
             done += 1
-        except Exception as exc:  # noqa: BLE001 - the digest stays unsettled, so it reruns
+        except Exception as exc:  # noqa: BLE001
             complete = False
             await _log_failure(session_factory, exc, "Cloud favourite relations failed", gid=gid)
         await gallery_done(started)
@@ -219,11 +204,6 @@ async def _recompute_cloud_items(
 
 
 async def recompute_cloud(session_factory: async_sessionmaker[AsyncSession]) -> int:
-    """Steps 3 and 4 of §5.1; returns how many cloud-only favourites were recomputed.
-
-    Cloud items are redone when their gids, titles or chains changed, or a
-    relation was written since.  Dangling relations are dropped either way.
-    """
     run = uuid.uuid4().hex
     async with session_factory() as session, session.begin():
         repo = DedupLinkRepository(session)
@@ -245,10 +225,6 @@ async def recompute_cloud(session_factory: async_sessionmaker[AsyncSession]) -> 
 
 
 async def mark_all_stale(session: AsyncSession) -> int:
-    """Full rebuild: every relation is computed again; returns the number of galleries.
-
-    The caller owns the transaction.
-    """
     repo = DedupLinkRepository(session)
     await repo.clear_cloud_signature()
     return await repo.mark_all_stale()

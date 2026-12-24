@@ -1,5 +1,3 @@
-"""Favorites data classes and favorites-page HTML parsing."""
-
 from __future__ import annotations
 
 import re
@@ -28,16 +26,6 @@ class FavoriteData:
 
 
 class FavoriteItems(list[FavoriteData]):
-    """A favorite-folder listing carrying how far its cloud page can be trusted.
-
-    An empty list alone is ambiguous: the folder may really be empty, or the
-    page markup may have changed and no gallery link matched. ``confirmed_empty``
-    is only True when a valid favorites page reported a cloud count of zero for
-    the folder; ``truncated`` marks a listing that stopped short of the count in
-    the page header (pagination silently ended). Callers must not delete local
-    records on an empty list unless ``confirmed_empty`` is set.
-    """
-
     def __init__(self, items: list[FavoriteData] | None = None) -> None:
         super().__init__(items or [])
         self.confirmed_empty = False
@@ -46,9 +34,6 @@ class FavoriteItems(list[FavoriteData]):
 
 
 def _favorites_next_url(body: str) -> str:
-    """The ``next`` cursor URL embedded by ExHentai for favorites paging."""
-    # ExHentai emits either quote style; matching only ``"`` silently stopped
-    # after page 1 if the markup changed, truncating favorites.
     match = re.search(r"var\s+nexturl\s*=\s*[\"']([^\"']*)[\"']", body)
     if not match:
         return ""
@@ -59,7 +44,6 @@ def _favorites_next_url(body: str) -> str:
 
 
 def parse_favorite_note(snippet: str, gid: int) -> str | None:
-    """Extract a per-gallery favorite note from listing HTML when present."""
     patterns = (
         rf'id=["\']favnote{int(gid)}["\'][^>]*>(.*?)</(?:div|p|td)>',
         r'<div[^>]*class=["\'][^"\']*glnote[^"\']*["\'][^>]*>(.*?)</div>',
@@ -75,16 +59,6 @@ def parse_favorite_note(snippet: str, gid: int) -> str | None:
 
 
 def _parse_favorite_counts(body: str) -> dict[int, int] | None:
-    """Per-folder gallery counts from the favorites page header (fp blocks).
-
-    ExHentai renders each favorite folder's current size in the page header
-    (``<div class="fp">…<div>234</div> <div>1 长篇大作</div>…``), so a single
-    request yields every folder's count without paging through the galleries.
-
-    Returns ``None`` when no folder header could be parsed (wrong page, login
-    wall, or markup drift) so callers can tell "could not confirm" apart from a
-    parsed header that reports zero items (``{0: 0}``).
-    """
     result: dict[int, int] = {}
     for block in re.finditer(
         r'<div[^>]+class=["\']fp["\'][\s\S]*?</div>\s*</div>', body, re.IGNORECASE

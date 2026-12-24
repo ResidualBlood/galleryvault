@@ -1,8 +1,3 @@
-"""Progress of the dedup computation and the conditions for switching engines.
-
-docs/specs/dedup-series.md §7.2 and §8.2.  Read only: asking never computes.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -25,7 +20,6 @@ _HISTORY = 200
 
 
 async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> list[str]:
-    """What still forbids ``dedup_engine=content``; empty when it may be switched."""
     counts = await gallery_counts(session)
     other_rules = await DedupLinkRepository(session).common_looks_state() is None
     _, links_stale = await DedupFingerprintRepository(session).links_progress()
@@ -73,11 +67,6 @@ async def engine_status(
     saved_engine: str | None = None,
     fallback_reasons: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The body of ``GET /api/library/duplicates/engine``.
-
-    ``worker`` is the state of the subprocess: whether it runs, and how often
-    in a row it has crashed.
-    """
     repo = DedupFingerprintRepository(session)
     counts = await gallery_counts(session)
     _, links_stale = await repo.links_progress()

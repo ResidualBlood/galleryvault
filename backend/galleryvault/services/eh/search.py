@@ -32,7 +32,6 @@ def _search_response_urls(response: httpx.Response) -> list[str]:
     return urls
 
 def classify_search_response(response: httpx.Response) -> str:
-    """Classify HTTP-level search failures. ``ok`` means continue to the body."""
     status = response.status_code
     if status in (429, 509):
         return "rate_limited"
@@ -57,19 +56,6 @@ async def search_galleries(
     jump: str | None = None,
     seek: str | None = None,
 ) -> EhSearchResult:
-    """Fetch one ExHentai listing (cursor, not ``page=N``).
-
-    ``list_type``: ``search`` (``/``), ``popular`` (``/popular``),
-    ``watched`` (``/watched``), ``toplist`` (``/toplist.php?tl=``).
-    Toplist ``tl`` values match the site: 11 yesterday / 12 month /
-    13 year / 15 all-time.
-
-    ``prev_cursor`` walks back via the list ``prev=`` cursor and is
-    mutually exclusive with ``next_cursor``.  ``jump`` (``1d`` … ``2y``)
-    and ``seek`` (``YYYY-MM-DD``) are E-Hentai's date-jump parameters and
-    extend an existing cursor, so one of ``next_cursor`` / ``prev_cursor``
-    is required (same contract as EhViewer's date-jump dialog).
-    """
     kind = (list_type or "search").strip().lower()
     if kind not in {"search", "popular", "watched", "toplist"}:
         raise ValueError("invalid list")
@@ -152,7 +138,7 @@ async def search_galleries(
             except Exception:  # noqa: BLE001, S110
                 pass
         if cookies:
-            cookies["nw"] = "1"  # this header replaces the client's cookie jar
+            cookies["nw"] = "1"
             cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
             req_kwargs["headers"] = {"Cookie": cookie_str}
     try:

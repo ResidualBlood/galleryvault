@@ -1,9 +1,3 @@
-"""Delete duplicates the user chose, judged by the files as they are now.
-
-docs/specs/dedup-series.md §13.  Nothing stored about relations, fingerprints or what
-the page showed is consulted: a request only says which gallery goes and which stays.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,7 +50,7 @@ class InvalidDeleteRequest(ValueError):
 class DeleteResult:
     gid: int
     keeper_gid: int
-    status: str  # deleted / rejected / failed
+    status: str
     reason: str | None = None
     detail: dict[str, object] | None = None
 
@@ -74,7 +68,6 @@ def _check_items(items: Sequence[tuple[int, int]]) -> None:
     doomed = [gid for gid, _ in items]
     if len(set(doomed)) != len(doomed):
         raise InvalidDeleteRequest("a gallery is listed for deletion twice")
-    # Covers gid == keeper_gid, mutual pairs and chains (§13.3).
     if set(doomed) & {keeper for _, keeper in items}:
         raise InvalidDeleteRequest("a gallery cannot be both deleted and kept")
 
@@ -85,23 +78,19 @@ async def delete_redundant(
     *,
     remove_favorite: bool,
 ) -> list[DeleteResult]:
-    """Review and delete ``(gid, keeper_gid)`` pairs one by one under the delete lock.
-
-    Raises :class:`InvalidDeleteRequest` or ``LocalDeleteBusy`` with nothing touched.
-    """
     _check_items(items)
     keepers: dict[_Local, CopyReading | None] = {}
     results: list[DeleteResult] = []
     async with local_delete_lock() as lock:
         for gid, keeper_gid in items:
-            done: dict[str, object] = {}  # steps that cannot be taken back
+            done: dict[str, object] = {}
             try:
                 status, reason, detail = await _delete_one(
                     lock, session_factory, gid, keeper_gid, keepers, remove_favorite, done
                 )
             except LocalDeleteLockLost:
                 status, reason, detail = "failed", "lock_lost", None
-            except Exception:  # one broken item must not hide what was already deleted
+            except Exception:
                 logger.exception("duplicate deletion failed", extra=log_extra(gid=gid))
                 status, reason, detail = "failed", "delete_failed", None
             if status == "failed" and done:
@@ -125,12 +114,6 @@ async def _local_gallery(session_factory: Callable[[], Any], gid: int) -> _Local
 
 
 def _confirmed_gone(path: Path) -> bool:
-    """Is there really nothing at ``path``?  An unmounted disk also says "not found".
-
-    So only a directory under a scan root that still has content can vouch for it.
-    An offline disk whose mount point still holds files passes too: accepted, since no
-    file is lost and the copy is only ingested again once the disk is back (§13.1).
-    """
     try:
         os.lstat(path)
         return False
@@ -202,7 +185,6 @@ async def _delete_one(
         return "rejected", "extra_files", {"files": list(extra[:MAX_NAMED_FILES])}
 
     async def stale() -> str | None:
-        """The review can take minutes: is everything still what was reviewed?"""
         if await _local_gallery(session_factory, keeper_gid) != keeper:
             return "keeper_missing"
         if await _local_gallery(session_factory, gid) != doomed:
@@ -217,7 +199,6 @@ async def _delete_one(
 
     if reason := await stale():
         return "rejected", reason, None
-    # The review ran unguarded for minutes; the cloud is changed only while still holding.
     await lock.ensure_held()
     if remove_favorite:
         cloud_failure = await _remove_from_cloud(session_factory, gid)
@@ -231,15 +212,13 @@ async def _delete_one(
                 session,
                 redundant_id=doomed.id,
                 keeper_id=keeper.id,
-                # Page numbers only carry over when the order is the same too.
                 same_bytes=gone.pages == kept.pages,
                 page_count=len(kept.pages),
             )
-    except Exception:  # whatever it was, the doomed copy stays
+    except Exception:
         logger.exception("user data transfer failed", extra=log_extra(gid=gid))
         return "failed", "transfer_failed", None
 
-    # Last look before the step that cannot be undone.
     if reason := await stale():
         logger.warning(
             "duplicate deletion stopped: files changed after the review",
@@ -268,7 +247,7 @@ async def _delete_one(
             delete_all_copies=False,
             delete_fn=delete_reviewed,
         )
-    except Exception:  # what is left on disk decides what happens next
+    except Exception:
         logger.exception("duplicate file removal failed", extra=log_extra(gid=gid))
     if outcomes and outcomes[0]["db_removed"] and not outcomes[0]["failed_paths"]:
         return "deleted", None, None
@@ -280,10 +259,6 @@ async def _delete_one(
 async def _after_failed_delete(
     session_factory: Callable[[], Any], doomed: _Local, gone: CopyReading, *, refused: bool
 ) -> dict[str, object]:
-    """What a failed removal left behind; an untouched gallery goes back to how it was.
-
-    The ordinary delete leaves it in the recycle bin, where a retry would not find it.
-    """
     if refused or await asyncio.to_thread(gone.unchanged):
         async with session_factory() as session, session.begin():
             await session.execute(
@@ -306,7 +281,6 @@ async def _after_failed_delete(
 
 
 async def _remove_from_cloud(session_factory: Callable[[], Any], gid: int) -> str | None:
-    """The ordinary favorites removal; ``None``, or the step that failed."""
     from ...app.dependencies import get_eh_client_manager
 
     body = SimpleNamespace(gids=[gid], delete_local=False, delete_files=False)
@@ -326,7 +300,7 @@ async def _remove_from_cloud(session_factory: Callable[[], Any], gid: int) -> st
                 settings=app_state.settings or get_settings(),
                 deps=deps,
             )
-    except Exception as exc:  # either way nothing is deleted
+    except Exception as exc:
         logger.exception("favorite removal failed", extra=log_extra(gid=gid))
         confirmed = gid in getattr(exc, "cloud_removed", ())
         return "favorite_sync_failed" if confirmed else "cloud_failed"

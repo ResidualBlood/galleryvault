@@ -52,11 +52,6 @@ from .session import EXHENTAI_API_CHUNK_SIZE, _quota_exceeded_error
 logger = logging.getLogger("galleryvault.services.eh_client")
 
 def _page_token_from_href(absolute: str) -> str | None:
-    """Extract the 10-hex pToken from a viewer URL (mirrors Ehviewer_CN_SXJ).
-
-    Tries the current ``/s/<pToken>/<gid>-<page>`` format, then the legacy
-    3-segment format, then the query ``p`` parameter.
-    """
     viewer = VIEWER_HREF_RE.search(absolute)
     if viewer:
         return viewer.group("ptoken")
@@ -66,16 +61,6 @@ def _page_token_from_href(absolute: str) -> str | None:
     return parse_qs(urlparse(absolute).query).get("p", [""])[0] or None
 
 async def check_login(client) -> tuple[str, str]:
-    """Probe ExHentai and return ``(state, detail)``.
-
-    ``state`` is one of ``ok`` / ``not_logged_in`` / ``no_exhentai_access`` /
-    ``ip_banned`` / ``failed``; ``detail`` carries the HTTP status or exception type for the
-    failure message. Probes ``/uconfig.php`` (a member-only settings page):
-    every session state answers HTTP 200, but the body distinguishes them —
-    a full page for a valid session, ``expired login session`` for a dead
-    one, and an empty/blank body when no cookies or no access are present.
-    Retries once on transport errors or empty/blank 200 responses.
-    """
     last_error: Exception | None = None
     last_response: httpx.Response | None = None
     for _ in range(2):
@@ -117,7 +102,6 @@ async def check_login(client) -> tuple[str, str]:
     return "failed", type(last_error).__name__
 
 async def probe_challenge(client, sample_path: str = "/") -> bool:
-    """Probe ExHentai to check if the 302 anti-abuse challenge has cleared."""
     try:
         response = await client._get(sample_path)
         url_str = str(response.url)
@@ -128,11 +112,7 @@ async def probe_challenge(client, sample_path: str = "/") -> bool:
         return False
 
 async def fetch_gallery_metadata(client, gid: int, token: str) -> GalleryData:
-    """Fetch only gallery metadata; tag sync must not enumerate or download pages."""
     response = await client._get(f"/g/{int(gid)}/{token}/")
-    # Mirror fetch_gallery's anti-abuse challenge guard: ExHentai sometimes
-    # 302s through remoteapi.php and lands on "/" with no content. The
-    # cookie is still valid — treat as transient, not "gone".
     if not str(response.url.path).startswith("/g/"):
         raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
     body = response.text
@@ -144,10 +124,6 @@ async def fetch_gallery_metadata(client, gid: int, token: str) -> GalleryData:
     tags = _parse_tags(body)
     newer = parse_newer_gallery(body, int(gid))
     if not title and newer is None:
-        # ExHentai answers non-existent / deleted galleries with a tiny
-        # 200 page that has no title (or a real 404). But an empty/challenged
-        # page also has no title — the guards above already filtered those, so
-        # this remaining case is a genuine gone gallery.
         raise GalleryGoneError("gallery does not exist on ExHentai")
     return GalleryData(
         int(gid), token, title, [], tags, _parse_category(body), title_jpn,
@@ -157,11 +133,6 @@ async def fetch_gallery_metadata(client, gid: int, token: str) -> GalleryData:
 async def _fetch_gallery_html(
     client, gid: int, token: str, *, page: int | None = None
 ) -> httpx.Response:
-    """Fetch a gallery page (optionally ``?p=N``) and classify its state.
-
-    Unlike :meth:`_get`, this raises the *distinguishable* auth/banned
-    exceptions so online endpoints can pass ``state`` through verbatim.
-    """
     base = f"/g/{int(gid)}/{token}/"
     kwargs: dict[str, Any] = {}
     if page is not None:
@@ -185,7 +156,6 @@ async def _fetch_gallery_html(
         raise EhAuthRequiredError("ExHentai authentication is required or expired")
     if response.status_code >= 400:
         client._raise_for_status(response, gallery_404=True)
-    # ExHentai's remoteapi.php anti-bot challenge 302s to the site root.
     if not str(response.url.path).startswith("/g/"):
         raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
     if not body.strip():
@@ -193,12 +163,6 @@ async def _fetch_gallery_html(
     return response
 
 async def fetch_online_gallery(client, gid: int, token: str) -> OnlineGalleryDetail:
-    """One online-detail payload: gallery HTML plus best-effort gdata.
-
-    The HTML page is authoritative (and the only required request); gdata
-    is a typed-value enrichment, so a failed gdata chunk must not turn a
-    readable detail page into an error.
-    """
     response = await client._fetch_gallery_html(int(gid), token)
     gdata: dict[str, Any] = {}
     try:
@@ -215,7 +179,6 @@ async def fetch_online_gallery(client, gid: int, token: str) -> OnlineGalleryDet
 async def fetch_gallery_preview_page(
     client, gid: int, token: str, page: int = 0
 ) -> PreviewPage:
-    """Fetch one ``?p=`` preview page (page indices + sprite thumbnails)."""
     response = await client._fetch_gallery_html(int(gid), token, page=page)
     return parse_gallery_preview(response.text, int(gid))
 
@@ -230,14 +193,9 @@ async def fetch_gallery(
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
     if resolve_urls:
-        # Resolving pages spends image quota: refuse before asking for anything.
         cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     base = f"/g/{int(gid)}/{token}/"
     response = await client._get(base)
-    # ExHentai's remoteapi.php anti-bot challenge: the /g/ URL 302s through
-    # forums.e-hentai.org/remoteapi.php?ex=… and lands on the site root
-    # (…/?poni=no). The session cookie is fine — the IP is being
-    # rate-challenged temporarily. Callers treat this as retryable.
     if not str(response.url.path).startswith("/g/"):
         raise EhChallengeError("ExHentai is challenging this client (temporary anti-abuse)")
     body = response.text
@@ -248,15 +206,11 @@ async def fetch_gallery(
             "newer version notice ignored",
             extra=log_extra(gid=int(gid), new_gid=newer[0]),
         )
-    # ExHentai lists roughly 20 page links per gallery page and paginates
-    # long galleries with ?p=N.  Enumerate every gallery sub-page so whole
-    # galleries are downloaded, not just the first screenful.
     page_hrefs: list[str] = []
     seen: set[str] = set()
     gid_pattern = re.compile(rf"/s/[0-9a-fA-F]+/{int(gid)}-\d+", re.IGNORECASE)
 
     def _collect_hrefs(page_body: str, limit: int | None = None) -> int:
-        """Collect viewer hrefs from one gallery page; returns count added."""
         collected = 0
         for href in re.findall(
             r'<a[^>]+href=["\']([^"\']+)["\']', page_body, re.IGNORECASE
@@ -271,9 +225,6 @@ async def fetch_gallery(
             seen.update(page_hrefs)
         return collected
 
-    # Size the enumeration with gdata's filecount so the gallery sub-pages
-    # can be fetched concurrently instead of serially (a 255-page gallery
-    # previously walked 13 pages one at a time).
     estimate = 0
     try:
         gdata = await client.fetch_gmetadata([(int(gid), token)])
@@ -281,7 +232,7 @@ async def fetch_gallery(
         estimate = int(info.get("file_count") or 0)
     except (EhBannedError, EhQuotaExceededError):
         raise
-    except Exception:  # noqa: BLE001 - fall back to sequential enumeration
+    except Exception:  # noqa: BLE001
         estimate = 0
     gallery_pages = max(1, (estimate + 19) // 20) if estimate > 0 else 0
     _collect_hrefs(body, max_pages)
@@ -292,8 +243,6 @@ async def fetch_gallery(
     if gallery_pages > 1 and not truncated_by_limit:
         offsets = list(range(1, min(gallery_pages, 512)))
 
-        # Queue here rather than on the client's limiter, so that pages still
-        # waiting when one is refused are never requested.
         gate = asyncio.Semaphore(max(1, int(client.settings.exhentai_max_concurrency)))
         refused = False
 
@@ -319,7 +268,7 @@ async def fetch_gallery(
                 fetched[offset] = text
         except (EhBannedError, EhChallengeError, EhQuotaExceededError):
             raise
-        except Exception:  # noqa: BLE001 - redo the range serially below
+        except Exception:  # noqa: BLE001
             fetched = {}
         if fetched:
             for offset in sorted(fetched):
@@ -327,18 +276,8 @@ async def fetch_gallery(
                     break
                 if max_pages is not None and max_pages > 0 and len(page_hrefs) >= max_pages:
                     break
-            # The gdata filecount may be stale or undercount: keep walking
-            # from the end of the concurrent batch until a page is empty.
             start = max(offsets) + 1
     if not truncated_by_limit:
-        # Serial tail walk. Fix for stale gdata under-report: the old
-        # ``gallery_pages + 2`` guard truncated long galleries when gdata
-        # file_count was outdated (e.g. actual 255 pages but gdata said 20
-        # => only 2 extra pages walked). Now walk until two consecutive
-        # empty pages, which tolerates a single glitched page but still
-        # terminates, and is unbounded when estimate==0. A hard 5000-offset
-        # cap (~100k images) prevents an infinite loop if the server echoes
-        # content.
         offset = start
         empty_streak = 0
         while True:
@@ -352,8 +291,6 @@ async def fetch_gallery(
                 empty_streak += 1
                 if empty_streak >= 2:
                     break
-                # One empty after we have passed estimate+2 could be real tail,
-                # but require two empties to be safe against a transient gap.
                 offset += 1
                 continue
             empty_streak = 0
@@ -365,10 +302,6 @@ async def fetch_gallery(
     if resolve_urls:
         pages = await client._resolve_gallery_pages(int(gid), str(response.url), page_hrefs)
     else:
-        # Lazy mode: return index + viewer URL + pToken only, leaving
-        # image_url empty.  The downloader resolves each page's URL right
-        # before fetching (see resolve_page) so a long download never
-        # serves a keystamp that has already expired.
         pages = [
             GalleryPageData(
                 index,
@@ -389,17 +322,9 @@ async def fetch_gallery(
 async def _resolve_gallery_pages(
     client, gid: int, base_url: str, page_hrefs: list[str]
 ) -> list[GalleryPageData]:
-    """Resolve every viewer href to its image URL (mirrors Ehviewer_CN_SXJ).
-
-    The first page is resolved via full HTML so its ``showkey`` is available
-    for the lightweight ``showpage`` API on the remaining pages.  All pages
-    resolve concurrently (bounded by the shared ExHentai semaphore): serial
-    resolution of a 255-page gallery took minutes.
-    """
     showkey = ShowkeyState()
 
     async def _resolve_page_html(href: str) -> GalleryPageData:
-        """Resolve one viewer page from its full HTML (also yields the showkey)."""
         absolute = urljoin(base_url, html.unescape(href))
         p_token = _page_token_from_href(absolute)
         page_response = await client._get(absolute)
@@ -420,10 +345,6 @@ async def _resolve_gallery_pages(
         nl_match = re.search(r"nl\(\s*['\"](.*?)['\"]\s*\)", body)
         showkey_match = SHOWKEY_RE.search(body)
         if showkey_match:
-            # Always refresh from the latest viewer page: a showkey expires
-            # after a while, so HTML fallbacks must re-seed it or every
-            # remaining page pays for a failing showpage call plus its HTML
-            # fallback.
             showkey.value = showkey_match.group(1)
         origin_url = (
             urljoin(str(page_response.url), html.unescape(origin_match.group(1)))
@@ -442,15 +363,6 @@ async def _resolve_gallery_pages(
         )
 
     async def _resolve_page_api(href: str) -> GalleryPageData:
-        """Resolve one viewer page through the lightweight ``showpage`` API.
-
-        Mirrors Ehviewer_CN_SXJ's ``getGalleryPageApi``: one POST to api.php
-        returns JSON ``{i3, i6, i7}`` carrying the resample URL, the H@H
-        skip key and the original (fullimg) URL — far smaller and stabler to
-        parse than the whole viewer-page HTML.  Requires the pToken from the
-        gallery-page preview links plus a ``showkey`` (from the first viewer
-        page); falls back to HTML on any failure.
-        """
         absolute = urljoin(base_url, html.unescape(href))
         viewer = VIEWER_HREF_RE.search(absolute)
         if not viewer:
@@ -464,8 +376,6 @@ async def _resolve_gallery_pages(
         except (EhBannedError, EhQuotaExceededError):
             raise
         except EhClientError:
-            # API hiccup (stale showkey, throttled, changed markup): fall back
-            # to the full HTML path, which re-seeds showkey if needed.
             return await _resolve_page_html(href)
         return GalleryPageData(
             -1,
@@ -500,13 +410,6 @@ async def resolve_page(
     *,
     skip_hath: bool = False,
 ) -> GalleryPageData:
-    """Resolve one page's fresh image URLs right before downloading.
-
-    Called by the downloader per page so the keystamp is never stale (a
-    long gallery would otherwise serve URLs signed 20 minutes earlier,
-    which H@H nodes reject with 403).  Prefers the lightweight showpage
-    API when a showkey is known and falls back to full HTML otherwise.
-    """
     cooldown.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
     if showkey is None:
         showkey = ShowkeyState()
@@ -545,8 +448,6 @@ async def resolve_page(
         except (EhBannedError, EhQuotaExceededError):
             raise
         except EhClientError:
-            # Stale showkey / throttled API: fall back to HTML, which
-            # re-seeds the showkey (same as fetch_gallery does).
             return await client._resolve_page_from_html(gid, page, showkey)
         return GalleryPageData(
             page.index,
@@ -561,12 +462,6 @@ async def resolve_page(
 async def _resolve_page_from_html(
     client, gid: int, page: GalleryPageData, showkey: ShowkeyState | None = None
 ) -> GalleryPageData:
-    """Full-HTML resolution for a single page (mirrors ``_resolve_page_html``).
-
-    Used by ``resolve_page`` when no showkey is available or the showpage
-    API rejects.  Reuses the fresh viewer HTML so the image URL, origin URL
-    and H@H skip key are all current.
-    """
     absolute = page.url
     p_token = _page_token_from_href(absolute)
     page_response = await client._get(absolute)
@@ -612,13 +507,6 @@ async def _showpage(
     showkey: str,
     referer: str | None = None,
 ) -> dict[str, str]:
-    """Resolve one page's image URLs via the ExHentai ``showpage`` API.
-
-    ``page`` is 1-based.  Returns ``{image_url, origin_url, skip_hath_key}``
-    exactly like parsing the viewer HTML would, but from a small JSON body.
-    ``referer`` should be the gallery viewer URL this call originates from —
-    ExHentai expects the browser-like Referer + Origin on its JSON API.
-    """
     payload = {
         "method": "showpage",
         "gid": int(gid),
@@ -638,10 +526,6 @@ async def _showpage(
             headers=headers,
         )
     except httpx.RequestError as exc:
-        # Raw transport errors (e.g. ConnectTimeout) must surface as
-        # EhClientError: callers treat it as retryable-with-backoff, whereas
-        # a leaked httpx exception would retry immediately without the 30s
-        # challenge backoff.
         logger.warning(
             "ExHentai showpage request failed",
             extra=log_extra(error=type(exc).__name__),
@@ -665,9 +549,6 @@ async def _showpage(
     skip_match = SHOWPAGE_SKIP_KEY_RE.search(i6)
     skip_hath_key = html.unescape(skip_match.group(1)) if skip_match else None
     origin_url = None
-    # Prefer the i7 ``fullimg`` link (the original-quality URL), matching the
-    # HTML path and Ehviewer_CN_SXJ's preference for originImageUrl.  The i6
-    # prompt URL is only a fallback when the origin link is missing.
     if i7 is not None:
         origin_match = SHOWPAGE_ORIGIN_RE.search(i7)
         if origin_match:
@@ -690,17 +571,6 @@ async def _showpage(
 async def fetch_gmetadata(
     client, pairs: list[tuple[int, str]]
 ) -> dict[int, dict[str, Any]]:
-    """Batch-fetch gallery metadata via the ExHentai ``gdata`` API.
-
-    ExHentai caps each request at 25 galleries, so larger lists are chunked.
-    Returns ``{gid: {thumb, title, title_jpn, category, file_count,
-    file_size, tags}}`` for every gallery the API answered with.
-
-    A chunk that fails is logged and skipped so the galleries already
-    fetched are still returned; if no chunk succeeded the error is
-    re-raised.  Quota/rate-limit errors abort immediately (retrying them
-    would only deepen the limit).
-    """
     result: dict[int, dict[str, Any]] = {}
     chunk_count = 0
     failed_chunks = 0
@@ -731,10 +601,6 @@ async def fetch_gmetadata(
         except EhQuotaExceededError:
             raise
         except EhClientError as exc:
-            # A failed chunk must not discard the chunks that already
-            # succeeded: keep the partial result and only fail hard when
-            # nothing at all came back (single-chunk callers keep the old
-            # "raise on failure" contract).
             failed_chunks += 1
             last_error = exc
             logger.warning(
@@ -777,7 +643,6 @@ async def fetch_gmetadata(
     return result
 
 async def fetch_gallery_by_category(client, category: str) -> tuple[int, str] | None:
-    """Return the first ``(gid, token)`` listed for an ExHentai content category."""
     masks = {
         "doujinshi": 1,
         "manga": 2,
