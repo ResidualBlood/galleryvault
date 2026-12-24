@@ -1,11 +1,15 @@
 """Save and restore what the user decided, around a downgrade (spec §7.4).
 
     python -m galleryvault.scripts.dedup_manual_data export > decisions.json
+    python -m galleryvault.scripts.dedup_manual_data import --dry-run < decisions.json
     python -m galleryvault.scripts.dedup_manual_data import < decisions.json
 
 Downgrading past the content dedup migration drops pair decisions, series
 removals, deleted-series records and which cloud members were added by hand.
-Run both with the backend stopped, ``import`` right after the upgrade.
+``import`` also removes the automatic series the old release rebuilt although
+they had been deleted, unless the user touched them there; ``--dry-run`` only
+reports.  Run everything with the backend stopped, ``import`` right after the
+upgrade.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -26,12 +30,16 @@ from ..config import get_settings
 from ..db.models import (
     DuplicateDecision,
     DuplicateGroup,
+    Gallery,
     Series,
     SeriesCloudExclusion,
     SeriesCloudItem,
+    SeriesItem,
     SeriesItemRemoval,
     SeriesTombstone,
 )
+from ..db.repositories.series import SeriesRepository
+from ..services.series import blocked_by_tombstone
 
 FORMAT = 1
 _PAIR_KINDS = ("cross_gid", "favorites")
@@ -64,7 +72,91 @@ async def export_manual_data(session: AsyncSession) -> dict[str, Any]:
         "cloud_items": await rows(
             select(SeriesCloudItem.__table__, series.c.match_key).join(series)
         ),
+        "auto_series": [sorted(gids) for gids in (await _auto_series_gids(session)).values()],
     }
+
+
+async def _auto_series_gids(session: AsyncSession) -> dict[int, set[int]]:
+    local = (
+        select(SeriesItem.series_id, Gallery.gid)
+        .join(Gallery, Gallery.id == SeriesItem.gallery_id)
+        .join(Series, Series.id == SeriesItem.series_id)
+        .where(Series.match_key.is_not(None), Gallery.gid.is_not(None))
+    )
+    cloud = (
+        select(SeriesCloudItem.series_id, SeriesCloudItem.gid)
+        .join(Series, Series.id == SeriesCloudItem.series_id)
+        .where(Series.match_key.is_not(None))
+    )
+    found: dict[int, set[int]] = {}
+    for series_id, gid in await session.execute(local.union(cloud)):
+        found.setdefault(series_id, set()).add(gid)
+    return found
+
+
+async def _drop_series_brought_back(
+    session: AsyncSession, before: list[set[int]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    repo = SeriesRepository(session)
+    tombstones = [
+        (t.match_key, frozenset(t.member_gids)) for t in await repo.list_tombstones()
+    ]
+    removed_from = {series_id for series_id, _ in await repo.get_removals()}
+    added_to = set(
+        await session.scalars(
+            select(SeriesItem.series_id).where(SeriesItem.source == "manual")
+        )
+    )
+    cloud_added: dict[int, set[int]] = {}
+    for series_id, gid in await session.execute(
+        select(SeriesCloudItem.series_id, SeriesCloudItem.gid).where(
+            SeriesCloudItem.source == "manual"
+        )
+    ):
+        cloud_added.setdefault(series_id, set()).add(gid)
+    members = await _auto_series_gids(session)
+    automatic = await session.execute(
+        select(Series.id, Series.match_key, Series.name, Series.name_manual)
+        .where(Series.match_key.is_not(None))
+        .order_by(Series.id)
+    )
+
+    dropped: list[dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
+    for series_id, match_key, name, name_manual in automatic.all():
+        gids = members.get(series_id, set())
+        hits = [
+            tombstone
+            for tombstone in tombstones
+            if blocked_by_tombstone(match_key, gids, [tombstone])
+        ]
+        if not hits:
+            continue
+        deleted_gids = frozenset().union(*(gone for _, gone in hits))
+        traces = {
+            "renamed": name_manual,
+            "hand_added": series_id in added_to
+            or bool(cloud_added.get(series_id, set()) - deleted_gids),
+            "members_removed": series_id in removed_from,
+            "existed_at_export": any(2 * len(gids & old) > len(gids) for old in before),
+        }
+        reasons = [reason for reason, found in traces.items() if found]
+        row = {"id": series_id, "name": name, "match_key": match_key, "gids": sorted(gids)}
+        if reasons:
+            kept.append(row | {"reasons": reasons})
+        else:
+            dropped.append(row)
+            await session.execute(delete(Series).where(Series.id == series_id))
+    return dropped, kept
+
+
+async def run_import(
+    factory: async_sessionmaker[AsyncSession], data: dict[str, Any], *, dry_run: bool
+) -> dict[str, Any]:
+    async with factory() as session:
+        report = await import_manual_data(session, data)
+        await (session.rollback() if dry_run else session.commit())
+    return {"dry_run": dry_run} | report
 
 
 async def import_manual_data(session: AsyncSession, data: dict[str, Any]) -> dict[str, Any]:
@@ -136,12 +228,24 @@ async def import_manual_data(session: AsyncSession, data: dict[str, Any]) -> dic
             )
             restored["cloud_items"] += 1
 
+    before = [set(gids) for gids in data["auto_series"]]
+    dropped, kept = await _drop_series_brought_back(session, before)
+
     return {
         "restored": {
             name: restored[name]
             for name in ("decisions", "removals", "tombstones", "cloud_items")
         },
         "skipped": skipped,
+        "removed_series": dropped,
+        "kept_series": kept,
+        "counts": {
+            "restored": sum(restored.values()),
+            "skipped": len(skipped),
+            "series_removed": len(dropped),
+            "series_kept": len(kept),
+            "kept_by_reason": dict(Counter(r for row in kept for r in row["reasons"])),
+        },
     }
 
 
@@ -173,15 +277,15 @@ async def _import_decisions(session: AsyncSession, rows: list, restored: Counter
             skip("decisions", "decided_later", row)
 
 
-async def _run(command: str) -> None:
+async def _run(command: str, *, dry_run: bool) -> None:
     engine = create_async_engine(get_settings().database_url)
     try:
         factory = async_sessionmaker(engine)
-        async with factory() as session, session.begin():
-            if command == "export":
+        if command == "export":
+            async with factory() as session:
                 data = await export_manual_data(session)
-            else:
-                data = await import_manual_data(session, json.load(sys.stdin))
+        else:
+            data = await run_import(factory, json.load(sys.stdin), dry_run=dry_run)
     finally:
         await engine.dispose()
     json.dump(data, sys.stdout, ensure_ascii=False, indent=1)
@@ -193,7 +297,11 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("command", choices=("export", "import"))
-    asyncio.run(_run(parser.parse_args().command))
+    parser.add_argument("--dry-run", action="store_true", help="import: report only")
+    args = parser.parse_args()
+    if args.dry_run and args.command != "import":
+        parser.error("--dry-run only applies to import")
+    asyncio.run(_run(args.command, dry_run=args.dry_run))
 
 
 if __name__ == "__main__":

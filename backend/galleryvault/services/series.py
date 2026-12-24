@@ -577,7 +577,7 @@ class SeriesPlan:
 _KEY_SUFFIX_RE = re.compile(r"^(s::.*::.*)::\d+$")
 
 
-def _tombstoned(
+def blocked_by_tombstone(
     key: str, gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
 ) -> bool:
     """Whether a cluster is a deleted series come back (§6.2)."""
@@ -670,7 +670,7 @@ def plan_series(
     for i in range(len(clusters)):
         if i in target:
             continue
-        if _tombstoned(keys[i], gids[i], decisions.tombstones):
+        if blocked_by_tombstone(keys[i], gids[i], decisions.tombstones):
             skipped.add(i)
             continue
         for series_id in namesakes.get(keys[i], ()):

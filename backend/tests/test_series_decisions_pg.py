@@ -1,9 +1,12 @@
 from dataclasses import dataclass, field
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from test_series_plan import (
     add_galleries,
+    add_series,
     call,
     cloud_rows,
     favourite,
@@ -11,6 +14,8 @@ from test_series_plan import (
     throwaway_database,
 )
 
+from galleryvault.app.dependencies import get_session
+from galleryvault.app.routers import series as series_router
 from galleryvault.app.routers.series import (
     SeriesCloudItemsRequest,
     SeriesCreateRequest,
@@ -209,3 +214,25 @@ async def test_every_pair_of_decisions_survives_a_rebuild(first: str) -> None:
                     assert await snapshot(factory) == settled
                 except AssertionError as failure:
                     raise AssertionError(case) from failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{"gids": [1001]}, {"ids": [1]}, {}])
+async def test_adding_items_without_gallery_ids_is_refused(body) -> None:
+    async with throwaway_database() as (_, factory):
+        series_id = await add_series(factory, "Shelf", None, {})
+        app = FastAPI()
+        app.include_router(series_router.router)
+
+        async def session():
+            async with factory() as request_session:
+                yield request_session
+
+        app.dependency_overrides[get_session] = session
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            url = f"/api/series/{series_id}/items"
+            refused = await http.post(url, json=body)
+            empty = await http.post(url, json={"gallery_ids": []})
+
+    assert refused.status_code == 422, refused.text
+    assert (empty.status_code, empty.json()["added"]) == (200, 0)

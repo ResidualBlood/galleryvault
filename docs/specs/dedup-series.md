@@ -598,8 +598,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
   同 GID 副本不再返回删除建议、删除时不再复核（入库本来就不随引擎变，3.4）。
   系列的三条改动不随引擎切换（它们是对现有缺陷的修正），要撤只能回退代码。
   指纹、关系、决定三张表原样保留，工作进程可以继续跑也可以关掉。
-- 迁移降级即删五张表和 `series_cloud_items.source`，并从 `user_settings` 去掉 `dedup_engine`、`dedup_worker_enabled`，
-  再升级时按默认值从 `title`、工作进程关闭开始。
+- 迁移降级即删五张表和 `series_cloud_items.source`，从 `user_settings` 去掉 `dedup_engine`、`dedup_worker_enabled`，
+  并删掉 `dedup-compute`、`dedup-verify` 的运行记录（它们说的是被删掉的数据）。再升级时按默认值从 `title`、工作进程关闭开始。
 - 换回旧版镜像前必须先降级（旧代码不认识本迁移，后端起不来）。步骤：停后端 → 用新镜像导出人工数据 → 用新镜像降级 → 换旧镜像。
   重新升级：停后端 → 用新镜像升级数据库 → 导回 → 启动。可直接执行的命令见 `CHANGELOG.md`『升级须知』。
 - 导出、导回用 `python -m galleryvault.scripts.dedup_manual_data export|import`：对级决定、系列移除记录、墓碑、云端成员的 `source`。
@@ -608,6 +608,11 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
   系列被旧版重建换了 id 的按 `match_key` 找，找不到的跳过。跳过的行逐条列在输出里。可重复执行。
   导回也把导出时为 `auto` 的云端成员改回 `auto`，因为升级会把现有行全记成 `manual`（4.2）。
   命令读完全部数据才写标准输出，中途失败不留半个文件。
+- 回退期间旧版重建会把删过的自动系列重新建出来；已存在的系列在重建里按成员重叠认领，轮不到墓碑挡它。
+  所以导回在写完墓碑后，对每个自动系列用重建的同一个判断（`blocked_by_tombstone`，键与现有成员）找出对得上墓碑的，
+  没有人工痕迹的删掉（只删系列归组），有的保留：改过名、有手动加入的本地成员、有不在该墓碑里的手动云端成员
+  （升级把云端成员全记成 `manual`，在墓碑里的那些不算痕迹）、有移除记录、或多数成员在导出时就同属一个自动系列
+  （导出记下当时各自动系列的成员，避免删掉回退前就有的系列）。`--dry-run` 走同样的步骤后整体回滚。
 - 内容引擎期间 `duplicate_groups` 的 `cross_gid`、`favorites` 行只有 `status` 随决定变（7.3），成员没有被改写；
   标题引擎回来时接着用，下一次扫描重写成员并按决定重新推导状态。
 
@@ -685,7 +690,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 `engine` 是正在提供列表的引擎，`saved_engine` 是保存的设置，两者不同时 `fallback_reasons` 说明原因（7.2）。
 `blockers` 的取值见 7.2；`verify.status`：`none` / `running` / `passed` / `failed`（核对自己出错也是 `failed`）。
-`ready` 是 `dedup-compute` 成功结束过（看最近 200 条运行记录）；`progress.running` 是此刻有一条在跑。
+`ready` 是现有指纹里至少有一行算过关系（`links_ever_computed`，与启动检查的 `relations_missing` 同一判断），且 `dedup-compute` 成功结束过；`progress.running` 是此刻有一条在跑。
 `worker` 是子进程的状态（只在后端内存里，后端重启即清零）：`alive` 是否在跑，`failures` 连续异常退出的次数，
 `last_error` 最近一次退出的原因，`retry_at` 下次重启的时间（ISO 8601，没有待重启时为 null）。
 `progress.galleries` 是有效本地画廊数；`look_complete` 是页数大于 0 且有外观的页达到 `DENSE_COMPLETE` 的画廊数（与 7.2 同一口径）；`errors` 是有 `error` 的画廊数，`errors_retrying` 是其中 `missing`、`unreadable` 的
@@ -716,7 +721,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 内容引擎下，决定先筛到当前范围（6.1：只用两侧都在范围内、此刻都有效的对，在 `load_groups` 里做），然后：
 `status=open` 的组 = `build_groups(apply_decisions(关系, 决定))`；
 `status=dismissed` 的组 = 对「有 `distinct` 决定且仍有关系的对」做 `build_groups`。
-`ready` = 关系至少完整算过一轮（`dedup-compute` 至少成功结束过一次）。只返回两侧此刻都还在的关系（本地一侧须是有效本地画廊）。
+`ready` 与 8.2 同一判断（`relations_ready`）。只返回两侧此刻都还在的关系（本地一侧须是有效本地画廊）。
 范围：跨 GID 页面取两侧都是本地画廊的关系；收藏夹页面（8.6）取两侧都在收藏夹里的关系，含只在云端的条目。
 
 **现有** `POST /api/library/duplicates/cross-gid/{group_id}/dismiss`、`…/restore`：
@@ -851,7 +856,10 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 **现有** `POST /api/series/{id}/items/remove`：请求、响应不变。行为改为按 gid 记入 `series_item_removals`（只对自动系列），
 不再写全局排除；没有 gid 的画廊例外，仍写全局排除（6.2）。
 
-**现有** `POST /api/series/{id}/items`：不变；加入时删掉该 gid 在这个系列上的移除记录，加入的云端成员写 `source='manual'`。
+**现有** `POST /api/series/{id}/items`：只认 `gallery_ids`（画廊 id，不是 gid），缺少它时 422；加入时删掉该 gid 在这个系列上的移除记录。
+
+**现有** `POST /api/series/{id}/cloud-items`：按 gid 手动加入走这里（`gids`），本地已有的写成手动本地成员，只在收藏里的写
+`source='manual'` 的云端成员，同样删掉移除记录。
 
 **现有** `DELETE /api/series/{id}`：响应新增 `tombstoned`（bool）；删的是自动系列、且现有成员或两张移除表里至少有一个 gid
 时写墓碑，否则 `tombstoned=false`（6.2）。
@@ -971,6 +979,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 19. 迁移升级、降级、再升级和 `alembic check` 通过；`gallery_fingerprints` 上没有引用 `revision` 的索引、`fillfactor` 为 70；
     `series_cloud_items.source` 升级后有、降级后没有，原有的行不丢；升级前就有的行升级后都是 `manual`，之后插入的行默认 `auto`。
     降级后 `user_settings` 里没有两项查重设置；导出、降级、升级、导回之后四项人工数据一条不少。
+    回退期间旧版重建出来的、没有人工痕迹的已删系列在导回后不存在，手动系列和画廊不受影响；导回重复执行结果不变。
 20. 旧的忽略不丢：补导出错时扫描落库整体回滚，`dismissed` 行原样；旧代码写下的、没有决定的 `dismissed` 行，
     在下一次扫描落库或工作进程一轮之后决定齐全、状态仍是 `dismissed`；补导重复执行不产生新行。
 21. `ALGO_VERSION` 变化后每个画廊的指纹都重读文件重算（`algo` 是新值，页面键和外观不是旧行原样留下的），关系随之重算。

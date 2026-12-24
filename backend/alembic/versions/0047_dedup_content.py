@@ -230,6 +230,7 @@ def downgrade() -> None:
         "UPDATE app_config SET value = value - 'dedup_engine' - 'dedup_worker_enabled' "
         "WHERE key = 'user_settings'"
     )
+    op.execute("DELETE FROM task_runs WHERE name IN ('dedup-compute', 'dedup-verify')")
     op.drop_column("series_cloud_items", "source")
     op.drop_table("series_tombstones")
     op.drop_index("idx_series_item_removals_gid", table_name="series_item_removals")

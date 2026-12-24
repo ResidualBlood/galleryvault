@@ -109,6 +109,7 @@ async def _create_referenced_tables(conn) -> None:
         )
     )
     await conn.execute(text("CREATE TABLE app_config (key TEXT PRIMARY KEY, value JSONB)"))
+    await conn.execute(text("CREATE TABLE task_runs (name TEXT)"))
 
 
 async def _cloud_item_columns(conn, schema_name) -> list[str]:
