@@ -13,6 +13,7 @@ from galleryvault.app.routers import updates as updates_router
 from galleryvault.app.state import app_state
 from galleryvault.db.repositories.updates import GalleryUpdatesRepository
 from galleryvault.services.maintain import updates_detect, updates_finalize
+from galleryvault.services.maintain.updates_normalize import split_title_parts
 from galleryvault.services.updates_worker import (
     detect_gallery_updates,
     finalize_updates_for_new_gid,
@@ -145,6 +146,26 @@ def test_removing_a_note_does_not_cut_off_what_follows_it():
         assert first != n(f"Summer Days {note} Another Story")
 
 
+def test_a_bar_inside_brackets_does_not_split_the_title():
+    n = normalize_update_title
+    for left, right in ("[]", "()", "【】"):
+        maker = f"{left}Alpha | Harbor Works{right}"
+        assert n(f"{maker} Summer Days") != n(f"{maker} Winter Nights")
+        assert n(f"{maker} Summer Days | 架空の夏") == n(f"{maker} Summer Days")
+
+
+def test_an_unclosed_bracket_does_not_swallow_the_bar():
+    n = normalize_update_title
+    assert n("[Alpha Summer Days | 架空の夏") == n("Alpha Summer Days")
+
+
+def test_a_bar_inside_nested_brackets_does_not_split_the_title():
+    assert split_title_parts("[Alpha (Harbor | Works)] Summer Days | 架空の夏") == [
+        "[Alpha (Harbor | Works)] Summer Days",
+        "架空の夏",
+    ]
+
+
 # --- detection scan ---------------------------------------------------------
 
 
@@ -214,6 +235,57 @@ async def test_detect_gallery_updates_finds_old_versions(monkeypatch):
     assert by_gid[101]["new_gid"] == 201
     assert app_state.task_manager.gallery_updates_state["found"] == 2
     assert app_state.task_manager.gallery_updates_state["last_error"] is None
+
+
+async def test_detect_does_not_match_on_half_a_bracketed_name(monkeypatch):
+    maker = "[Alpha | Harbor Works]"
+    fav_rows = [(200, "tok", f"{maker} Summer Days", 0)]
+    gallery_rows = [
+        (1, 100, f"{maker} Winter Nights", None),
+        (2, 101, f"{maker} Summer Days [Chinese]", None),
+    ]
+    seen = []
+
+    class Sess:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        def begin(self):
+            return self
+
+        async def execute(self, stmt):
+            return _Res(fav_rows if "favorite_items" in str(stmt) else gallery_rows)
+
+    class FakeRepo:
+        def __init__(self, session):
+            pass
+
+        async def tracking_by_gallery_id(self):
+            return {}
+
+        async def local_new_gids(self, gids):
+            return set()
+
+        async def replacement_chain_pairs(self, pairs):
+            return set()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
+
+        async def detect_many(self, entries, *, known_gallery_ids):
+            seen.extend(entries)
+            return len(entries)
+
+    monkeypatch.setattr(app_state, "session_factory", lambda: Sess())
+    monkeypatch.setattr(updates_detect, "GalleryUpdatesRepository", FakeRepo)
+
+    await detect_gallery_updates()
+
+    assert app_state.task_manager.gallery_updates_state["last_error"] is None
+    assert [e["gallery_id"] for e in seen] == [2]
 
 
 async def test_detect_gallery_updates_skips_already_tracked(monkeypatch):
