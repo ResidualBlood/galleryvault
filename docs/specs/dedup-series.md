@@ -425,7 +425,12 @@
 | 不拖住页面请求 | 列表接口只读 `duplicate_links`，从不触发计算；候选查询（GIN）只在工作进程自己的连接上跑，带 `statement_timeout`（`DEDUP_WORKER_STATEMENT_TIMEOUT_MS = 120000`），超时的画廊留到下一轮。实测缓存热时一个画廊的候选查询合计中位约 25 毫秒、最慢约 80 毫秒，首次碰冷索引页时个别查询到过几秒到 30 秒：这些只会让工作进程变慢 |
 | 失败 | 子进程异常退出由后端按 1、2、4…分钟退避重启，上限 1 小时（`DEDUP_WORKER_RESTART_MAX_SECONDS = 3600`）；连续运行满 `DEDUP_WORKER_HEALTHY_SECONDS = 600` 秒或把开关关掉再打开，连续失败次数清零。每次退出在 `task_runs` 记一条 `failed`（原因取子进程最后一条错误日志和退出码），子进程的日志转进后端日志；状态接口的 `worker` 字段给出是否在跑、连续失败次数、最近的错误和下次重启时间（8.2） |
 
-耗时是估计，没有在生产实测：缩略图哈希约每页 2 毫秒，全库约 2 小时计算，按 0.5 占空比约 4 小时；关系首算约 15 到 20 分钟。
+耗时没有在生产实测。缩略图哈希约每页 2 毫秒，全库 359 万页约 2 小时计算，按 0.5 占空比约 4 小时，这一项仍是估计
+（实验库只有 12% 的缩略图）。关系首算有实测：实验库 17,938 个画廊，工作进程占空比调到 1.0、机器另有负载时，
+首轮全量 5,599 秒（指纹约 24 分钟、关系约 69 分钟）；评测脚本直接调同一批函数算关系是 47 到 52 分钟。
+按默认占空比 0.5 约翻倍，也就是关系首算要按 1.5 到 2.5 小时准备，不是早先估的 15 到 20 分钟。
+空转的开销：10 分钟内工作进程、数据库和监督合计 2.94 秒 CPU（单核的 0.49%），每小时一次的全量对比约 3 到 3.5 秒 CPU。
+工作进程内存峰值 189 MiB。
 
 ## 6. 人工决定的保存
 
@@ -1012,6 +1017,8 @@ async def fill_folder_checksums(session_factory, *, thumbs_root: Path, limit: in
 def item_evidence(row) -> dict[str, Any]
     # 指纹行到 make_item 参数的唯一转换；没有 CRC 的行只把页面大小交出去（4.1）
 async def store_fingerprint(session, gallery_id: int, evidence: FingerprintInput) -> bool   # 变了返回 True，并使 revision 加 1
+def paced(after_gallery) -> ContextManager[None]     # 工作进程用：其间每算完一个画廊就 await after_gallery(耗时秒数)（5.5 的占空比）
+async def gallery_done(started: float) -> None       # 指纹和关系的逐画廊循环在每个画廊之后调用；没有 paced 时什么都不做
 @dataclass(frozen=True)
 class FingerprintInput:        # 评测脚本用它直接灌入证据
     source_sig: str
@@ -1031,6 +1038,14 @@ class FingerprintInput:        # 评测脚本用它直接灌入证据
 async def recompute_pending(session_factory, *, limit: int | None = None) -> int       # 返回重算的画廊数
 async def recompute_cloud(session_factory) -> int
 async def mark_all_stale(session) -> int                                               # 全量重建
+
+# services/dedup/worker.py、status.py、verify.py（W；路由由 D 调）
+async def supervise(enabled: Callable[[], bool], session_factory, *, command=None, tick: float = 5) -> None   # 后端里常驻，管子进程
+def state_snapshot() -> dict[str, Any]                                                 # 8.2 的 worker 字段
+async def switch_blockers(session, *, worker_enabled: bool) -> list[str]              # 7.2
+async def engine_status(session, *, engine: str, worker_enabled: bool) -> dict[str, Any]   # 8.2 的响应体
+async def start_verify(session_factory, *, worker_enabled: bool, spawn) -> str | None  # None 即已启动，否则是 8.2 的拒绝码
+async def run_verify(session_factory, *, run_id: str) -> bool
 
 # services/dedup/views.py
 async def load_links(session, *, scope: Literal["library", "favorites"]) -> list[gallery_dedup.Link]
