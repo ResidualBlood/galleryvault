@@ -21,6 +21,7 @@ import {
 import {
   canRetryDeleteResult,
   deleteResultRemainingFiles,
+  describeContentUnfavOutcome,
   formatDeleteResultReason,
   linkEvidenceLabel,
   resolveEmptyPageFallback,
@@ -486,6 +487,52 @@ describe("CrossGidView in content engine", () => {
     expect(vi.mocked(fetchCrossGidDuplicates).mock.calls.length).toBeGreaterThan(loadsBefore);
   });
 
+  it("reports error instead of success when content unfav-only fails or removes zero items", async () => {
+    const withFav = {
+      ...DELETABLE_RESPONSE,
+      groups: [
+        {
+          ...DELETABLE_RESPONSE.groups[0],
+          items: [
+            { ...DELETABLE_RESPONSE.groups[0].items[0], favorited: true },
+            { ...DELETABLE_RESPONSE.groups[0].items[1], favorited: true },
+          ],
+        },
+      ],
+    };
+    vi.mocked(fetchCrossGidDuplicates).mockResolvedValue(withFav);
+    vi.mocked(removeFavorites).mockResolvedValueOnce({
+      cloud_ok: false,
+      successful_gids: [],
+      cloud_failed: [9001],
+    });
+
+    const { wrapper } = await mountCrossGid();
+    const ui = useUiStore();
+
+    await wrapper.get('[data-testid="dedup-unfav-9001"]').trigger("click");
+    await flushPromises();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="dupxgid-content-unfav-dialog"] [data-testid="confirm-accept"]')
+      ?.click();
+    await flushPromises();
+
+    expect(ui.toasts.some((toast) => toast.kind === "success")).toBe(false);
+    expect(ui.toasts.some((toast) => toast.kind === "error" && toast.text.includes("移出失败"))).toBe(true);
+
+    expect(
+      describeContentUnfavOutcome({ cloud_ok: true, successful_gids: [] }, 1, i18n.global.t).kind,
+    ).toBe("error");
+    const partial = describeContentUnfavOutcome(
+      { cloud_ok: false, successful_gids: [9001], cloud_failed: [9002] },
+      2,
+      i18n.global.t,
+    );
+    expect(partial.kind).toBe("error");
+    expect(partial.message).toContain("部分移出失败");
+    expect(partial.message).toContain("1");
+  });
+
   it("jumps back to the last valid page when current page becomes empty while total_groups > 0", async () => {
     vi.mocked(fetchCrossGidDuplicates)
       .mockResolvedValueOnce({
@@ -678,6 +725,8 @@ describe("DedupEnginePanel plain-language status", () => {
   it("renders backfill progress, plain-language blockers, and skipped authors", async () => {
     vi.mocked(fetchDedupEngine).mockResolvedValue({
       engine: "title",
+      saved_engine: "title",
+      fallback_reasons: [],
       worker_enabled: true,
       ready: false,
       blockers: ["fingerprints_missing", "verify_missing"],
@@ -734,11 +783,14 @@ describe("DedupEnginePanel plain-language status", () => {
       "synthetic_collective",
     );
     expect(wrapper.find('[data-testid="dedup-worker-crash"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="dedup-engine-fallback"]').exists()).toBe(false);
   });
 
   it("renders a one-sentence worker crash notice and derives switch readiness from blockers", async () => {
     vi.mocked(fetchDedupEngine).mockResolvedValue({
       engine: "title",
+      saved_engine: "title",
+      fallback_reasons: [],
       worker_enabled: true,
       ready: true,
       blockers: ["verify_missing"],
@@ -788,6 +840,72 @@ describe("DedupEnginePanel plain-language status", () => {
     expect(crash).toContain("自动重启");
     // Even though ready=true, blockers is non-empty so switch readiness must stay false
     expect(wrapper.get('[data-testid="dedup-engine-ready"]').text()).toContain("暂不能切换");
+    expect(wrapper.find('[data-testid="dedup-engine-fallback"]').exists()).toBe(false);
+  });
+
+  it("renders a one-sentence fallback notice in zh and en only when saved content engine fell back to title", async () => {
+    vi.mocked(fetchDedupEngine).mockResolvedValue({
+      engine: "title",
+      saved_engine: "content",
+      fallback_reasons: ["relations_missing", "never_verified"],
+      worker_enabled: true,
+      ready: false,
+      blockers: ["fingerprints_missing", "verify_missing"],
+      progress: {
+        galleries: 200,
+        fingerprints: 0,
+        fingerprints_stale: 0,
+        links_stale: 0,
+        errors: 0,
+        errors_retrying: 0,
+        look_complete: 0,
+        running: false,
+      },
+      nomination: {
+        author_block_limit: 1000,
+        skipped_galleries: 0,
+        skipped_authors: [],
+      },
+      verify: {
+        status: "none",
+        completed_at: null,
+        deletable_checked: 0,
+        deletable_failed: 0,
+        dismissed_groups: 0,
+        dismissed_pairs_missing: 0,
+        links: { deletable: 0, version: 0, review: 0 },
+        by_kind: {},
+      },
+      imported: true,
+      worker: {
+        alive: true,
+        failures: 0,
+        last_error: null,
+        retry_at: null,
+      },
+    });
+
+    const wrapper = mount(DedupEnginePanel, {
+      global: { plugins: [createPinia(), i18n] },
+    });
+    await flushPromises();
+
+    const zhNotice = wrapper.get('[data-testid="dedup-engine-fallback"]').text();
+    expect(zhNotice).toContain("旧版标题方式");
+    expect(zhNotice).toContain("还没有算过页面重复关系");
+    expect(zhNotice).toContain("还没有通过过切换前核对");
+    expect(zhNotice).toContain("重启后端");
+    expect(zhNotice).toContain("重新保存");
+
+    i18n.global.locale.value = "en";
+    await nextTick();
+    const enNotice = wrapper.get('[data-testid="dedup-engine-fallback"]').text();
+    expect(enNotice).toContain("title matching (legacy)");
+    expect(enNotice).toContain("page duplicate relations have not been computed yet");
+    expect(enNotice).toContain("pre-switch verification has never passed");
+    expect(enNotice).toContain("restart the backend");
+    expect(enNotice).toContain("re-save");
+    wrapper.unmount();
   });
 });
 

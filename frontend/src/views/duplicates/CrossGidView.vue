@@ -26,6 +26,7 @@ import DuplicateGroupCard from "./components/DuplicateGroupCard.vue";
 import MaintenanceNav from "./components/MaintenanceNav.vue";
 import {
   buildDeleteTarget,
+  describeContentUnfavOutcome,
   isLocalItem,
   isRedundantItem,
   itemTitle as contentItemTitle,
@@ -642,10 +643,9 @@ async function confirmContentUnfav(): Promise<void> {
   actionBusy.value = true;
   try {
     const result = await removeFavorites(gids, false);
-    const removedCount = result.successful_gids?.length ?? gids.length;
-    let message = t("maintenance.duplicates.content.unfavDialog.doneOk", { n: removedCount });
-    if (!result.cloud_ok) message += ` · ${t("maintenance.duplicates.favorites.cloudFailed")}`;
-    ui.success(message);
+    const outcome = describeContentUnfavOutcome(result, gids.length, t);
+    if (outcome.kind === "success") ui.success(outcome.message);
+    else ui.error(outcome.message);
     selected.value = [];
     await load();
   } catch (cause) {

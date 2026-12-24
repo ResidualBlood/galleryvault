@@ -310,6 +310,8 @@ export async function mockSettingsBackend(
     if (path === dedupEngineEp.path && method === "GET") {
       await json(route, 200, {
         engine: settings.dedup_engine === "content" ? "content" : "title",
+        saved_engine: settings.dedup_engine === "content" ? "content" : "title",
+        fallback_reasons: [],
         worker_enabled: Boolean(settings.dedup_worker_enabled),
         ready: false,
         blockers: settings.dedup_worker_enabled ? ["verify_missing"] : ["worker_disabled"],

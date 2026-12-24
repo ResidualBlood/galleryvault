@@ -169,6 +169,7 @@ interface ContentMockState {
   sameGidNotContainedOnce: boolean;
   sameGidBusyOnce: boolean;
   workerCrashed: boolean;
+  engineFallback: boolean;
   stale: boolean;
 }
 
@@ -196,6 +197,7 @@ async function installContentMock(
     sameGidNotContainedOnce: true,
     sameGidBusyOnce: false,
     workerCrashed: false,
+    engineFallback: false,
     stale: true,
   };
 
@@ -518,6 +520,8 @@ async function installContentMock(
 
   let engineState = {
     engine: "title",
+    saved_engine: "title",
+    fallback_reasons: [] as string[],
     worker_enabled: true,
     ready: false,
     blockers: ["fingerprints_missing", "verify_missing"],
@@ -1070,7 +1074,14 @@ async function installContentMock(
               retry_at: "2030-01-02T03:04:05Z",
             }
           : engineState.worker;
-        await json(route, { ...engineState, worker });
+        const fallbackPatch = state.engineFallback
+          ? {
+              engine: "title",
+              saved_engine: "content",
+              fallback_reasons: ["relations_missing", "never_verified"],
+            }
+          : {};
+        await json(route, { ...engineState, ...fallbackPatch, worker });
         return;
       }
       if (path === dedupVerifyEp.path && method === "POST") {
@@ -1550,6 +1561,16 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await page.getByTestId("dedup-engine-panel").scrollIntoViewIfNeeded();
     await page.waitForTimeout(150);
     await page.screenshot({ path: join(SHOT_DIR, "settings-worker-crash-1280.png") });
+
+    state.workerCrashed = false;
+    state.engineFallback = true;
+    await page.getByTestId("dedup-engine-refresh").click();
+    await expect(page.getByTestId("dedup-engine-fallback")).toBeVisible();
+    await expect(page.getByTestId("dedup-engine-fallback")).toContainText("还没有算过页面重复关系");
+    await expect(page.getByTestId("dedup-engine-fallback")).toContainText("重启后端");
+    await page.getByTestId("dedup-engine-panel").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(SHOT_DIR, "settings-engine-fallback-1280.png") });
 
     expect(csp).toEqual([]);
     const unexpectedConsole = errors.consoleErrors.filter(

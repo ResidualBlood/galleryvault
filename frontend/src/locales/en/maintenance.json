@@ -343,7 +343,9 @@
         "bodyOne": "Remove “{title}” from favourites? Local files will be kept and not deleted.",
         "bodyMany": "Remove the {n} selected item(s) from favourites? Local files will be kept and not deleted.",
         "confirm": "Remove from favourites (keep local)",
-        "doneOk": "Removed {n} item(s) from favourites; local files were kept"
+        "doneOk": "Removed {n} item(s) from favourites; local files were kept",
+        "failed": "Could not remove from cloud favourites; nothing was changed and local files were kept.",
+        "partialFailed": "Partially failed: removed {ok} item(s) (local files kept), but {failed} item(s) could not be removed."
       },
       "decision": {
         "markedDistinct": "Marked as not duplicate; will not be suggested again",

@@ -138,6 +138,8 @@ export interface DedupWorkerStatus {
 
 export interface DedupEngineStatus {
   engine: DedupEngine;
+  saved_engine: DedupEngine;
+  fallback_reasons: string[];
   worker_enabled: boolean;
   ready: boolean;
   blockers: string[];
