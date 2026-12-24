@@ -487,8 +487,16 @@ async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
 
             return _Result(self.items)
 
+        async def get(self, model, ident):
+            if model is Gallery:
+                return next((g for g in self.items if g.id == ident), None)
+            return None
+
         async def commit(self):
             self.committed = True
+
+        async def rollback(self):
+            pass
 
     def session_factory():
         return FakeSession([gallery])

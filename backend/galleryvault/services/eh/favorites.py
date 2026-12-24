@@ -55,8 +55,15 @@ def _validate_favorites_write_response(
         )
 
 
-_PER_GID_CIRCUIT_BREAKER_LIMIT = 3
+_TRANSPORT_CIRCUIT_BREAKER_LIMIT = 3
 _HTTP_5XX_RE = re.compile(r"\bhttp\s+5\d\d\b")
+
+
+def _is_transport_favorites_error(exc: Exception) -> bool:
+    if isinstance(exc, (httpx.RequestError, TimeoutError, OSError)):
+        return True
+    cause = exc.__cause__ or exc.__context__
+    return isinstance(cause, (httpx.RequestError, TimeoutError, OSError))
 
 
 def _is_fatal_favorites_error(exc: Exception) -> bool:
@@ -99,12 +106,14 @@ async def _mutate_favorites_batched(
     ]
     failed: list[int] = []
     succeeded_any = False
+    consecutive_transport_failures = 0
     ctx = dict(extra_ctx or {})
 
     for chunk_idx, chunk in enumerate(chunks):
         try:
             await post_batch(chunk)
             succeeded_any = True
+            consecutive_transport_failures = 0
             continue
         except Exception as exc:
             if _is_fatal_favorites_error(exc):
@@ -129,18 +138,46 @@ async def _mutate_favorites_batched(
                     extra=log_extra(gid=chunk[0], error=str(exc), **ctx),
                 )
                 failed.append(chunk[0])
+                if _is_transport_favorites_error(exc):
+                    consecutive_transport_failures += 1
+                    if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
+                        remaining = [g for rest in chunks[chunk_idx + 1 :] for g in rest]
+                        logger.warning(
+                            f"per-gid favorites {action} tripped transport circuit breaker",
+                            extra=log_extra(
+                                gid=chunk[0],
+                                remaining=len(remaining),
+                                error=str(exc),
+                                **ctx,
+                            ),
+                        )
+                        failed.extend(remaining)
+                        break
+                else:
+                    consecutive_transport_failures = 0
                 continue
+            if _is_transport_favorites_error(exc) and consecutive_transport_failures > 0:
+                consecutive_transport_failures += 1
+                if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
+                    remaining = [g for rest in chunks[chunk_idx:] for g in rest]
+                    logger.warning(
+                        f"batch favorites {action} tripped transport circuit breaker",
+                        extra=log_extra(remaining=len(remaining), error=str(exc), **ctx),
+                    )
+                    failed.extend(remaining)
+                    break
+            elif not _is_transport_favorites_error(exc):
+                consecutive_transport_failures = 0
             logger.info(
                 f"batch favorites {action} failed; retrying per gid",
                 extra=log_extra(chunk_size=len(chunk), error=str(exc), **ctx),
             )
             abort_batch = False
-            consecutive_zero_success_failures = 0
             for idx, gid in enumerate(chunk):
                 try:
                     await post_batch([gid])
                     succeeded_any = True
-                    consecutive_zero_success_failures = 0
+                    consecutive_transport_failures = 0
                 except Exception as single_exc:
                     if _is_fatal_favorites_error(single_exc):
                         if not succeeded_any:
@@ -165,14 +202,14 @@ async def _mutate_favorites_batched(
                         extra=log_extra(gid=gid, error=str(single_exc), **ctx),
                     )
                     failed.append(gid)
-                    if not succeeded_any:
-                        consecutive_zero_success_failures += 1
-                        if consecutive_zero_success_failures >= _PER_GID_CIRCUIT_BREAKER_LIMIT:
+                    if _is_transport_favorites_error(single_exc):
+                        consecutive_transport_failures += 1
+                        if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
                             remaining = list(chunk[idx + 1 :]) + [
                                 g for rest in chunks[chunk_idx + 1 :] for g in rest
                             ]
                             logger.warning(
-                                f"per-gid favorites {action} tripped circuit breaker after consecutive failures with zero successes",
+                                f"per-gid favorites {action} tripped transport circuit breaker",
                                 extra=log_extra(
                                     gid=gid,
                                     remaining=len(remaining),
@@ -183,6 +220,8 @@ async def _mutate_favorites_batched(
                             failed.extend(remaining)
                             abort_batch = True
                             break
+                    else:
+                        consecutive_transport_failures = 0
             if abort_batch:
                 break
     return failed

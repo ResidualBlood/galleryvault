@@ -100,6 +100,7 @@ Token 与组件规范不在这里复制：规范正文见
 - `favoriteToGalleryItem` 给出的 `id` 是 EH 的 gid，不是本地画廊 id：收藏单夹的选择、下载、移动、移除都按 gid 提交。
 - `FAV_TABLE_COLUMNS` 只给标题列 `sortKey`：收藏接口的页数、大小、评分只有降序，遇到不认识的 `order_by` 不报错，直接按 `last_seen_desc` 排。要让别的列也能排，先在后端补升序。
 - 共用卡片的 `posted_at` 不一定是发布时间：收藏单夹在默认/首次收藏排序下放 `first_seen_at`，按 `posted_at_desc` 排序时优先放 `posted_at`（后端未返回时留空，不以 `first_seen_at` 冒充发布时间）；历史放 `last_read_at`，回收站放 `trashed_at` 或 `updated_at`。
+- 在线搜索列表（`OnlineListView.vue` / `normalizePosted`）与在线详情页（`OnlineDetailView.vue` / `formatPosted`）优先使用后端透传的账号时区原文 `posted_text`（无时区后缀的 `YYYY-MM-DD HH:MM`）：`normalizePosted`、`formatDate`（`src/stores/library.ts`）与 `formatPosted`（`src/views/gallery/format.ts`）遇到无时区后缀的墙钟日期时间字符串时不经 `new Date()` 按浏览器时区换算，保证账号时区非 UTC 时列表与详情日期完全一致、不跨日偏移；带时区后缀的 ISO 字符串（本机库 PostgreSQL 时间）与时间戳回退分支仍按浏览器本地时区格式化。
 - `FavListView.vue` 的 `linkPropsFor` 为网格、列表、表格行生成真实目标（本地条目指向 `gallery_id` 对应的详情与阅读器，云端条目按 `planFavoriteOpen` 指向在线路由或外链），支持中键、右键新标签与修饰键打开；`onCollectionClick` 绑在捕获阶段，放行修饰键与非左键，仅在云端设置未预载完时拦截补拉或在 `cookieFallback` 时给出提示。`OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，把标签追加到当前搜索词，而不是整个替换。
 
 ### 导航

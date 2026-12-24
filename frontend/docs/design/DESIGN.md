@@ -310,9 +310,9 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 
 ### C02 GalleryCard（网格变体，本机库）
 
-**结构**：封面（3:4）叠层 → 标题（固定两行）→ 元信息（作者 · 大小）→ 可选 4px 进度条。角标约定：左上状态（未读圆点/已读）、右上格式（CBZ/PDF/文件夹/数量）、左下评分或语言、右下操作菜单。悬停时封面中央出现“阅读”按钮。
+**结构**：封面（3:4）叠层 → 标题（固定两行）→ 元信息（上传者 · 大小/日期）→ 可选 3px 封面底边进度条。角标约定：左上阅读状态（未读圆点/已读图标，开启批量选择时悬停/聚焦/选中切换为复选框）、右上分类角标（本机热层附 `HOT` 角标）、左下页数或阅读进度、封面底部右侧快捷栏（快速阅读、标签弹窗触发、操作插槽）。
 
-**尺寸**：网格最小列宽 152px；封面 `aspect-ratio: var(--gv-size-card-cover-aspect)`；卡片圆角 `--gv-radius-md`；标题 `title-small` + 2 行 clamp，`min-height: calc(var(--gv-type-title-small-line) * 2)`；进度条仅“未读完”显示，高度 4px，圆角 full。
+**尺寸**：网格最小列宽 152px；封面 `aspect-ratio: var(--gv-size-card-cover-aspect)`；卡片圆角 `--gv-radius-md`；信息区高 80px（对齐 `GRID_CARD_INFO_HEIGHT`），标题 `title-small` + 2 行 clamp，`min-height: calc(var(--gv-type-title-small-line) * 2)`；进度条在已开始阅读时显示于封面底边，高度 3px。
 
 **Token**：`--gv-color-surface-container`、`--gv-color-surface-container-high`、`--gv-color-on-surface`、`--gv-color-on-surface-variant`、`--gv-color-primary`（进度）、`--gv-color-outline-variant`、`--gv-elev-1`、`--gv-radius-md`、`--gv-type-title-small`、`--gv-type-body-small`。
 
@@ -378,7 +378,7 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 
 **状态**：默认只读；hover / focus-visible 显示底色 + 1px `--gv-tagns-*` 描边；按下 12% 状态层；`+N` 与普通 chip 同高但用 `outline` 描边，不叠色点。
 
-**交互**：单击本机库 / 收藏 / 系列内的 tag → `tags=<ns>:<name>&tag_mode=and`；在线列表 / 在线详情 → `q=<ns>:"<name>$"`（`formatEhTagQuery` 必须幂等：已带引号或 `$` 时不重复包裹）。长按（触屏）或右键（桌面）打开同一菜单，仅提供「复制原文 `ns:name`」与「在官方页查看该 tag」（有外部链接时）；不做屏蔽、订阅。chip 点击必须 `@click.stop.prevent`，避免触发行跳转；焦点顺序按视觉顺序，`+N` 在末尾。
+**交互**：单击本机库 / 收藏 / 系列内的 tag → `tags=<ns>:<name>&tag_mode=and`；在线列表 / 在线详情 → `q=<ns>:"<name>$"`（`formatEhTagQuery` 必须幂等：已带引号或 `$` 时不重复包裹）。长按（触屏）或右键（桌面）打开同一菜单（`TagMenu.vue`），提供 4 项操作：「复制原文 `ns:name`」「在本机库筛选」「在线搜索」「排除此标签」（按当前 `source` 在本机库或在线搜索中排除）。chip 点击必须 `@click.stop.prevent`，避免触发行跳转；焦点顺序按视觉顺序，`+N` 在末尾。
 
 参考 EhViewer SXJ `GalleryListScene.java:794-812`（chip 只显示标签体、按翻译开关切换）、`GalleryListScene.java:557-574`（`ns:"name$"` 包裹与幂等）、`GalleryListScene.java:828-873`（点击 tag 以 AND 追加筛选）。
 
@@ -536,7 +536,7 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 **结构**：浏览类页面（本机库 `library`、首页 `browse`、在线列表 `online`、收藏单夹 `favlist`、系列 `series`、历史 `history`、完整性 `integrity`、回收站 `recycle`）在工具栏右端提供 `ViewModeToggle`（图标式分段：网格 / 列表 / 表格，带 `aria-label` 与 tooltip）。偏好按页面记忆：`localStorage.gv_view_mode = { <pageKey>: "grid" | "list" | "table" }`，不进设置页。`<600` 不提供表格；已存 table 偏好临时回退 list，**不覆盖原值**。默认：本机库 / 首页网格，在线列表列表。
 
 - 网格：封面 3:4 + 标题 2 行 + 类别角标；tag 默认不显示，卡片 hover 或 `:focus-within` 时用浮层展示前 4 条 + `+N`。
-- 列表：行高 `--gv-size-list-row`（152 / <600 132），左封面 2:3（约 96×144），右标题 2 行 + 元信息行 + 前 3–4 条 tag + `+N` + 行尾操作。
+- 列表：行高 `--gv-size-list-row`（152 / <600 132），左封面 3:4（`96×128`，`<600` 为 `80×107`），右标题 2 行 + 元信息行 + 前 3–4 条 tag + `+N` + 行尾操作。
 - 表格：行高 `--gv-size-table-row`（56），列为 标题（主列）/ 类别 / tag（前 3 + `+N`）/ 页数 / 评分 / 时间 / 状态图标 / 操作；表头 `label-small`，数值右对齐；本机库表头映射 `order_by`，在线列表不可排序（EH 搜索不支持）。窄屏表格不渲染，避免横向滚动。
 
 **尺寸**：ViewModeToggle 高 `--gv-size-chip`（32），每段 32×32，图标 18；表格单元格内边距 0 12px，分隔线 1px `outline-variant`；列表行内 tag chip 24，表格行内 tag chip 24。

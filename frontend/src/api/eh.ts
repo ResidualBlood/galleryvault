@@ -50,6 +50,7 @@ export interface OnlineSearchItem {
   rating?: number | null;
   tags?: OnlineTag[] | null;
   posted?: string | number | null;
+  posted_text?: string | null;
   uploader?: string | null;
   in_library?: boolean;
   gallery_id?: number | null;
@@ -98,7 +99,8 @@ export interface OnlineGallery {
   title_jpn?: string | null;
   category: string;
   uploader?: string | null;
-  posted?: string | null;
+  posted?: string | number | null;
+  posted_text?: string | null;
   pages: number;
   rating?: number | null;
   file_size?: number | null;

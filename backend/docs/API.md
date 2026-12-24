@@ -125,7 +125,7 @@ curl -H "Authorization: Basic <base64(galleryvault:password)>" http://localhost:
   "archive_delete_source": false,
   "auth_required": true,
   "tag_translation_update_interval_minutes": 720,
-  "trusted_proxies": ["192.168.1.0/24"],
+  "trusted_proxies": ["192.168.1.10/32"],
   "favorites": [
     {"favcat": 0, "enabled": true, "mode": "incremental", "poll_interval_minutes": 720}
   ]

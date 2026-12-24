@@ -28,7 +28,7 @@
 页面与会话：
 
 - 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以移动和移除收藏时，`_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。加收藏（`add_favorite`）走弹窗页，只查登录失效和封禁。
-- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非致命 `EhClientError` 时降级逐个 gid 重试以隔离坏 gid；空白页、非收藏页、HTTP 5xx、`EhChallengeError` 及认证/限流/封禁均由 `_is_fatal_favorites_error` 判为致命错误立即停止不降级，且单块在 0 成功时连续 3 次单 gid 失败（`_PER_GID_CIRCUIT_BREAKER_LIMIT`）即熔断止损；只要已有前序分块在云端成功，后续分块遇任何错误都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
+- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非致命错误时降级逐个 gid 重试以隔离坏 gid；空白页、非收藏页、HTTP 5xx、`EhChallengeError` 及认证/限流/封禁均由 `_is_fatal_favorites_error` 判为致命错误立即停止不降级；瞬时传输错误（`httpx.RequestError` / `TimeoutError` / `OSError` 及以其为 cause 的异常，由 `_is_transport_favorites_error` 判定）按全局连续失败次数计数，无论前序分块是否成功，连续达到 `_TRANSPORT_CIRCUIT_BREAKER_LIMIT`（3 次）立即熔断止损并将剩余 gid 记为失败，而单 gid 业务拒绝（非致命、非传输错误）会清零连续传输失败计数以免前 3 个坏 gid 误杀后续有效 gid；只要已有前序分块在云端成功，后续分块遇任何错误都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
 - `fetch_favorites` 离开 `/favorites.php` 就报错：首页一类的通用页面也有 `/g/` 链接，当成收藏导入后，清理会误删真实记录。
 - 只有页头的数量能证明收藏夹是空的（`confirmed_empty`）或没翻完（`truncated`）。调用方在 `confirmed_empty` 为假时不能因为列表为空就删本地记录。
 - 收藏页把整张标签表套在标题链接里，标题取 `<div class="glink">`，找不到这个标记才退回整个链接的文字。
@@ -36,7 +36,7 @@
 - `parse_login_state`：`/uconfig.php` 在各种会话状态下都回 200，只能看正文，而且要有设置页特有的标记（`_UCONFIG_POSITIVE_MARKERS`）才算登录正常；按「正文非空」判断过，失效的 Cookie 被报成正常。空正文在 `exhentai.org` 上表示没有里站权限，在其他域名上只算临时失败。
 - `_is_auth_failure_page` 单独认出 Sad Panda 页，它也是 200 而且没有画廊内容；混进「画廊不存在」的话，一次会话失效会把大批画廊标成已删除。
 - `fetch_gallery_metadata` 把「200、没有标题、也没有新版提示」判为画廊不存在，挑战页和空页同样没有标题，所以这个判断必须排在那几个检查之后。
-- 详情页 `Posted:` 按账号设置的时区显示，`_parse_posted` 的结果只能兜底，准确值取 `gdata` 的 `posted`。
+- 列表页和详情页 HTML 的 `Posted:` 均按 E 站登录账号设置的时区输出无时区后缀文本 `YYYY-MM-DD HH:MM`：`_search_posted_text`（`eh/parsers/search.py`）与 `_parse_posted_text`（`eh/parsers/gallery.py`）原样提取为 `posted_text` 经 `/api/eh/search`（`_gallery_payload`）和 `/api/eh/galleries/{gid}/{token}`（`_detail_payload`）透传前端按账号时区展示；兼容字段 `posted` 保留原有语义（详情页优先 `gdata` 的真实 UTC 时间戳，缺失时由 `_parse_posted` 兜底）。
 
 取图：
 
@@ -125,7 +125,7 @@
 - 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
 - `measure_dir_bytes`（`storage_usage.py`）的 `du -sbx` 带 `-x`，只算起始目录所在的文件系统，挂在库目录下的冷存储才不会重复计入。没有 `du` 时退回的 `_walk` 不分文件系统，会算进去。
 - 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
-- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本先将待修记录提取为普通 `_GallerySnap` 值对象，逐条先改名再在独立会话按 `id` 加载并 `commit()`，DB 失败时回滚会话、还原磁盘文件且只读 `_GallerySnap` 字段（避免 `rollback()` 后访问过期 ORM 属性触发 `MissingGreenlet`）并继续后续条目；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
+- `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本先将待修记录提取为普通 `_GallerySnap` 值对象，逐条在独立会话中先 `item_session.get(Gallery, snap.id)` 加载数据库行（`get()` 失败或缺失时记录跳过且不碰磁盘），再执行 `os.replace` 与 `commit()`，提交失败时回滚会话、还原磁盘文件且只读 `_GallerySnap` 字段（避免 `rollback()` 后访问过期 ORM 属性触发 `MissingGreenlet`）并继续后续条目；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。
 - `cold/verify.py` 的 `_REGENERABLE_NAMES`、`_PAGE_PARTIAL`、`_DAMAGED_PAGE` 照着 `downloader.py` 写出的文件名匹配（`_write_page_atomic`、`_set_aside_damaged`）。下载器换了命名而这里没跟上，残留文件会被当成用户内容，冷归档就不删源。

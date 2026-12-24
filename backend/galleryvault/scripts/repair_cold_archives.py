@@ -558,7 +558,6 @@ async def repair_cold_archives(
                 )
                 for g in galleries
             ]
-            fallback_by_id = {int(g.id): g for g in galleries}
 
         for snap in snapshots:
             raw_path = snap.storage_path
@@ -647,48 +646,37 @@ async def repair_cold_archives(
                     skipped_conflict += 1
                     continue
 
-                try:
-                    new_p.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(old_p, new_p)
-                except OSError as exc:
-                    logger.error(
-                        "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
-                        snap.id,
-                        old_p,
-                        new_p,
-                        exc,
-                    )
-                    skipped_error += 1
-                    continue
-
                 async with session_factory() as item_session:
-                    uses_real_get = hasattr(item_session, "get")
-                    target = (
-                        await item_session.get(Gallery, snap.id)
-                        if uses_real_get
-                        else fallback_by_id.get(snap.id)
-                    )
-                    if target is None:
-                        try:
-                            os.replace(new_p, old_p)
-                        except OSError as revert_exc:
-                            logger.error(
-                                "[ERROR] Failed to revert rename for missing Gallery ID %d (%s -> %s): %s",
-                                snap.id,
-                                new_p,
-                                old_p,
-                                revert_exc,
-                            )
+                    try:
+                        target = await item_session.get(Gallery, snap.id)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(
+                            "[ERROR] Failed to load Gallery ID %d before rename: %s",
+                            snap.id,
+                            exc,
+                        )
                         skipped_error += 1
                         continue
-                    orig_storage_path = snap.storage_path
-                    orig_path_hash = snap.path_hash
-                    orig_storage_tier = (
-                        None if uses_real_get else getattr(target, "storage_tier", None)
-                    )
-                    orig_cold_at = (
-                        None if uses_real_get else getattr(target, "cold_at", None)
-                    )
+                    if target is None:
+                        logger.error(
+                            "[ERROR] Gallery ID %d missing in DB before rename",
+                            snap.id,
+                        )
+                        skipped_error += 1
+                        continue
+                    try:
+                        new_p.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(old_p, new_p)
+                    except OSError as exc:
+                        logger.error(
+                            "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
+                            snap.id,
+                            old_p,
+                            new_p,
+                            exc,
+                        )
+                        skipped_error += 1
+                        continue
                     try:
                         target.storage_path = expected_storage_path
                         target.path_hash = path_hash(new_p)
@@ -718,13 +706,7 @@ async def repair_cold_archives(
                                 old_p,
                                 revert_exc,
                             )
-                        if hasattr(item_session, "rollback"):
-                            await item_session.rollback()
-                        if not uses_real_get:
-                            target.storage_path = orig_storage_path
-                            target.path_hash = orig_path_hash
-                            target.storage_tier = orig_storage_tier
-                            target.cold_at = orig_cold_at
+                        await item_session.rollback()
                         logger.error(
                             "[ERROR] DB commit failed after rename for Gallery ID %d; reverted disk rename: %s",
                             snap.id,
@@ -812,48 +794,37 @@ async def repair_cold_archives(
                     local_skipped_conflict += 1
                     continue
 
-                try:
-                    new_p.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(old_p, new_p)
-                except OSError as exc:
-                    logger.error(
-                        "[ERROR] Failed to rename local path for Gallery ID %d (%s -> %s): %s",
-                        snap.id,
-                        old_p,
-                        new_p,
-                        exc,
-                    )
-                    local_skipped_error += 1
-                    continue
-
                 async with session_factory() as item_session:
-                    uses_real_get = hasattr(item_session, "get")
-                    target = (
-                        await item_session.get(Gallery, snap.id)
-                        if uses_real_get
-                        else fallback_by_id.get(snap.id)
-                    )
-                    if target is None:
-                        try:
-                            os.replace(new_p, old_p)
-                        except OSError as revert_exc:
-                            logger.error(
-                                "[ERROR] Failed to revert local rename for missing Gallery ID %d (%s -> %s): %s",
-                                snap.id,
-                                new_p,
-                                old_p,
-                                revert_exc,
-                            )
+                    try:
+                        target = await item_session.get(Gallery, snap.id)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(
+                            "[ERROR] Failed to load local Gallery ID %d before rename: %s",
+                            snap.id,
+                            exc,
+                        )
                         local_skipped_error += 1
                         continue
-                    orig_storage_path = snap.storage_path
-                    orig_path_hash = snap.path_hash
-                    orig_storage_tier = (
-                        None if uses_real_get else getattr(target, "storage_tier", None)
-                    )
-                    orig_cold_at = (
-                        None if uses_real_get else getattr(target, "cold_at", None)
-                    )
+                    if target is None:
+                        logger.error(
+                            "[ERROR] Local Gallery ID %d missing in DB before rename",
+                            snap.id,
+                        )
+                        local_skipped_error += 1
+                        continue
+                    try:
+                        new_p.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(old_p, new_p)
+                    except OSError as exc:
+                        logger.error(
+                            "[ERROR] Failed to rename local path for Gallery ID %d (%s -> %s): %s",
+                            snap.id,
+                            old_p,
+                            new_p,
+                            exc,
+                        )
+                        local_skipped_error += 1
+                        continue
                     try:
                         target.storage_path = expected_storage_path
                         target.path_hash = path_hash(new_p)
@@ -879,13 +850,7 @@ async def repair_cold_archives(
                                 old_p,
                                 revert_exc,
                             )
-                        if hasattr(item_session, "rollback"):
-                            await item_session.rollback()
-                        if not uses_real_get:
-                            target.storage_path = orig_storage_path
-                            target.path_hash = orig_path_hash
-                            target.storage_tier = orig_storage_tier
-                            target.cold_at = orig_cold_at
+                        await item_session.rollback()
                         logger.error(
                             "[ERROR] DB commit failed after local rename for Gallery ID %d; reverted disk rename: %s",
                             snap.id,

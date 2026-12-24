@@ -168,6 +168,9 @@ class MockSession:
     async def commit(self):
         self.committed = True
 
+    async def rollback(self):
+        pass
+
 
 @pytest.mark.asyncio
 async def test_repair_cleanse_titles_cache_hit(tmp_path: Path) -> None:

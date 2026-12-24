@@ -36,6 +36,7 @@ __all__ = [
     '_parse_pages',
     '_parse_parent_gid',
     '_parse_posted',
+    '_parse_posted_text',
     '_parse_tags',
     '_sprite_thumb',
     '_tags_from_gdata',
@@ -96,6 +97,7 @@ class OnlineGalleryDetail:
     tags: list[dict[str, str]] = field(default_factory=list)
     newer: tuple[int, str] | None = None
     parent_gid: int | None = None
+    posted_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -206,7 +208,7 @@ def _parse_pages(body: str) -> int | None:
         return None
 
 
-def _parse_posted(body: str) -> int | None:
+def _parse_posted_text(body: str) -> str | None:
     match = _POSTED_RE.search(body or "")
     if not match:
         return None
@@ -220,6 +222,14 @@ def _parse_posted(body: str) -> int | None:
         parsed = datetime(*(int(part) for part in parts.groups()), tzinfo=UTC)
     except ValueError:
         return None
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+def _parse_posted(body: str) -> int | None:
+    posted_text = _parse_posted_text(body)
+    if not posted_text:
+        return None
+    parsed = datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
     return int(parsed.timestamp())
 
 
@@ -327,10 +337,13 @@ def parse_online_gallery(
     uploader = _text(uploader_match.group(1)) if uploader_match else None
     if data.get("uploader"):
         uploader = str(data.get("uploader"))
+    posted_text = _parse_posted_text(body)
     posted_value = data.get("posted")
     posted = int(posted_value) if posted_value else None
-    if posted is None:
-        posted = _parse_posted(body)
+    if posted is None and posted_text:
+        posted = int(
+            datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp()
+        )
     rating_value = data.get("rating")
     rating = float(rating_value) if rating_value else None
     if rating is None:
@@ -367,6 +380,7 @@ def parse_online_gallery(
         tags=tags,
         newer=parse_newer_gallery(body, int(gid)),
         parent_gid=parent_gid,
+        posted_text=posted_text,
     )
 
 

@@ -28,6 +28,7 @@ __all__ = [
     '_search_next_cursor',
     '_search_pages',
     '_search_posted',
+    '_search_posted_text',
     '_search_rating',
     '_search_tags',
     '_search_thumb',
@@ -58,6 +59,7 @@ class SearchGallery:
     tags: list[dict[str, str]] = field(default_factory=list)
     posted: int | None = None
     uploader: str | None = None
+    posted_text: str | None = None
 
 
 @dataclass
@@ -358,7 +360,7 @@ def _search_tags(snippet: str) -> list[dict[str, str]]:
     return tags
 
 
-def _search_posted(snippet: str) -> int | None:
+def _search_posted_text(snippet: str) -> str | None:
     match = _LIST_POSTED_RE.search(snippet)
     if not match:
         return None
@@ -372,6 +374,14 @@ def _search_posted(snippet: str) -> int | None:
         parsed = datetime(*(int(part) for part in parts.groups()), tzinfo=UTC)
     except ValueError:
         return None
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+def _search_posted(snippet: str) -> int | None:
+    posted_text = _search_posted_text(snippet)
+    if not posted_text:
+        return None
+    parsed = datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
     return int(parsed.timestamp())
 
 
@@ -423,6 +433,12 @@ def parse_search_page(
         )
         title = _text(glink.group(1)) if glink else _text(label)
         snippet = _search_item_window(body, gid, token)
+        posted_text = _search_posted_text(snippet)
+        posted = (
+            int(datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp())
+            if posted_text
+            else None
+        )
         items.append(
             SearchGallery(
                 gid,
@@ -434,8 +450,9 @@ def parse_search_page(
                 _search_pages(snippet),
                 _search_rating(snippet),
                 _search_tags(snippet),
-                _search_posted(snippet),
+                posted,
                 _search_uploader(snippet),
+                posted_text,
             )
         )
     return items, _search_next_cursor(body)

@@ -179,7 +179,7 @@ const cards = computed<GalleryItem[]>(() =>
       tags,
       tag_count: tags.length,
       uploader: item.uploader?.trim() || null,
-      posted_at: normalizePosted(item.posted),
+      posted_at: normalizePosted(item.posted_text || item.posted),
       file_size: null,
       rating: item.rating ?? null,
       favorite: favorite ? favorite.favorited : Boolean(item.favorited),

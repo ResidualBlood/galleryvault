@@ -219,9 +219,34 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
 }
 
+const WALL_CLOCK_DATE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "";
-  const date = new Date(iso);
+  const trimmed = iso.trim();
+  const wall = WALL_CLOCK_DATE_RE.exec(trimmed);
+  if (wall) {
+    const year = Number(wall[1]);
+    const month = Number(wall[2]);
+    const day = Number(wall[3]);
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (
+      check.getUTCFullYear() !== year ||
+      check.getUTCMonth() !== month - 1 ||
+      check.getUTCDate() !== day
+    ) {
+      return "";
+    }
+    if (wall[4] !== undefined && wall[5] !== undefined) {
+      const hour = Number(wall[4]);
+      const minute = Number(wall[5]);
+      const second = wall[6] !== undefined ? Number(wall[6]) : 0;
+      if (hour > 23 || minute > 59 || second > 59) return "";
+    }
+    return `${wall[1]}-${wall[2]}-${wall[3]}`;
+  }
+  const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return "";
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;

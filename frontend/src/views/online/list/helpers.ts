@@ -63,6 +63,34 @@ export function inlineTags(tags: readonly TagLike[] | null | undefined): TagLike
   return sortTagsForInline(tags);
 }
 
+const WALL_CLOCK_DATE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+
+function parseWallClockDate(value: string): string | null {
+  const match = WALL_CLOCK_DATE_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year <= 1970) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  if (match[4] !== undefined && match[5] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] !== undefined ? Number(match[6]) : 0;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
 export function normalizePosted(
   value: string | number | null | undefined,
 ): string | null {
@@ -71,12 +99,18 @@ export function normalizePosted(
   if (typeof value === "number") {
     if (!Number.isFinite(value) || value <= 0) return null;
     date = new Date(value * 1000);
-  } else if (/^\d+$/.test(value.trim())) {
-    const seconds = Number(value);
-    if (!Number.isFinite(seconds) || seconds <= 0) return null;
-    date = new Date(seconds * 1000);
   } else {
-    date = new Date(value);
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const wall = parseWallClockDate(trimmed);
+    if (wall !== null) return wall;
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number(trimmed);
+      if (!Number.isFinite(seconds) || seconds <= 0) return null;
+      date = new Date(seconds * 1000);
+    } else {
+      date = new Date(trimmed);
+    }
   }
   if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1970) return null;
   return date.toISOString();

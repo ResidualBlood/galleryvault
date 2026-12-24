@@ -58,9 +58,51 @@ def test_row_without_tag_nodes_returns_empty_list() -> None:
 def test_posted_and_uploader_parsed_from_list_row() -> None:
     items, _ = parse_search_page(_fixture_body(), "https://e-hentai.org")
     assert items[0].posted == 1794505140
+    assert items[0].posted_text == "2026-11-12 17:39"
     assert items[0].uploader == "SirNrei"
     assert items[1].uploader == "1234kakkakkak"
     assert items[2].posted is not None
+
+
+def test_posted_text_preserved_verbatim_across_search_and_detail_payloads() -> None:
+    from galleryvault.services.eh_parsers import parse_online_gallery
+
+    search_html = """
+    <html><body>
+    <table class="itg gltc">
+    <tr>
+      <td class="gl2c"><div id="posted_555555">2026-11-12 20:19</div></td>
+      <td class="gl3c glname">
+        <a href="https://e-hentai.org/g/555555/abcdef1234/"><div class="glink">Account TZ Title</div></a>
+      </td>
+    </tr>
+    </table>
+    </body></html>
+    """
+    items, _ = parse_search_page(search_html, "https://e-hentai.org")
+    assert len(items) == 1
+    assert items[0].posted_text == "2026-11-12 20:19"
+    assert _gallery_payload(items[0])["posted_text"] == "2026-11-12 20:19"
+
+    detail_html = """
+    <html><body>
+      <h1 id="gn">Account TZ Title</h1>
+      <div id="gdd"><table>
+        <tr><td class="gdt1">Posted:</td><td class="gdt2">2026-11-12 20:19</td></tr>
+        <tr><td class="gdt1">Length:</td><td class="gdt2">20 pages</td></tr>
+      </table></div>
+    </body></html>
+    """
+    detail_with_gdata = parse_online_gallery(
+        detail_html, 555555, "abcdef1234", gdata={"posted": 1794485940}
+    )
+    assert detail_with_gdata.posted == 1794485940
+    assert detail_with_gdata.posted_text == "2026-11-12 20:19"
+    assert _detail_payload(detail_with_gdata)["posted_text"] == "2026-11-12 20:19"
+
+    detail_without_gdata = parse_online_gallery(detail_html, 555555, "abcdef1234")
+    assert detail_without_gdata.posted_text == "2026-11-12 20:19"
+    assert _detail_payload(detail_without_gdata)["posted_text"] == "2026-11-12 20:19"
 
 
 def test_search_payload_adds_tags_display_posted_uploader() -> None:

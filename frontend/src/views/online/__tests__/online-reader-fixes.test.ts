@@ -3,9 +3,10 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import OnlineDetailView from "../detail/OnlineDetailView.vue";
+import OnlineListView from "../list/OnlineListView.vue";
 import OnlineReaderView from "../reader/OnlineReaderView.vue";
 import OnlineReaderShell from "../reader/OnlineReaderShell.vue";
-import { fetchOnlineDetail, fetchOnlinePages } from "@/api/eh";
+import { fetchOnlineDetail, fetchOnlinePages, searchOnline } from "@/api/eh";
 import { fetchOnlineProgress, resolveOnlinePage, saveOnlineProgress } from "@/api/eh-reader";
 import { OnlineDirectPageSource } from "@/reader/sources";
 import { i18n } from "@/i18n";
@@ -16,6 +17,7 @@ vi.mock("@/api/eh", async (importOriginal) => {
     ...actual,
     fetchOnlineDetail: vi.fn(),
     fetchOnlinePages: vi.fn(),
+    searchOnline: vi.fn(),
   };
 });
 
@@ -175,5 +177,90 @@ describe("Online detail first thumbnail and OnlineReaderShell source cleanup", (
 
     expect(disposedPageCounts).toEqual([0, 10]);
     wrapper.unmount();
+  });
+
+  it("renders account-timezone posted_text identically on online list and detail without shifting date", async () => {
+    vi.mocked(searchOnline).mockResolvedValue({
+      state: "ok",
+      items: [
+        {
+          gid: 9001,
+          token: "abc123",
+          title: "Account TZ Sample",
+          category: "manga",
+          pages: 10,
+          rating: 4.5,
+          tags: [],
+          uploader: "tester",
+          posted: 1794514740,
+          posted_text: "2026-11-12 20:19",
+          in_library: false,
+          favorited: false,
+        },
+        {
+          gid: 9002,
+          token: "def456",
+          title: "Early Morning Account TZ",
+          category: "manga",
+          pages: 12,
+          rating: 4.0,
+          tags: [],
+          uploader: "tester",
+          posted: 1794442740,
+          posted_text: "2026-11-12 00:19",
+          in_library: false,
+          favorited: false,
+        },
+      ],
+      next: null,
+      prev: null,
+    } as never);
+    vi.mocked(fetchOnlineDetail).mockResolvedValue({
+      state: "ok",
+      gallery: {
+        ...DETAIL.gallery,
+        posted: 1794514740,
+        posted_text: "2026-11-12 20:19",
+      },
+    } as never);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/online", name: "online", component: OnlineListView },
+        { path: "/online/g/:gid/:token", name: "online-detail", component: OnlineDetailView },
+        {
+          path: "/online/g/:gid/:token/read/:page",
+          name: "online-reader",
+          component: OnlineReaderView,
+        },
+      ],
+    });
+    await router.push("/online");
+    await router.isReady();
+
+    const listWrapper = mount(OnlineListView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const metas = listWrapper.findAll('[data-testid="online-row-meta"]').map((el) => el.text());
+    expect(metas).toHaveLength(2);
+    expect(metas[0]).toContain("2026-11-12");
+    expect(metas[0]).not.toContain("2026-11-13");
+    expect(metas[1]).toContain("2026-11-12");
+    expect(metas[1]).not.toContain("2026-11-11");
+    listWrapper.unmount();
+
+    await router.push("/online/g/9001/abc123");
+    await router.isReady();
+    const detailWrapper = mount(OnlineDetailView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    expect(detailWrapper.text()).toContain("2026年11月12日");
+    expect(detailWrapper.text()).not.toContain("2026年11月13日");
+    detailWrapper.unmount();
   });
 });

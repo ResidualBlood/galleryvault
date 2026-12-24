@@ -76,7 +76,10 @@ const coverUrl = computed(() => {
 });
 
 const posted = computed(() =>
-  formatPosted(gallery.value?.posted, locale.value === "zh" ? "zh-CN" : "en-US"),
+  formatPosted(
+    gallery.value?.posted_text || gallery.value?.posted,
+    locale.value === "zh" ? "zh-CN" : "en-US",
+  ),
 );
 const size = computed(() => formatBytes(gallery.value?.file_size));
 const rating = computed(() => {

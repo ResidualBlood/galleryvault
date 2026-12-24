@@ -656,6 +656,8 @@ async def test_downloader_refuses_archive_when_cost_is_none(tmp_path: Path) -> N
 class _RepairSession:
     def __init__(self, galleries: list[Gallery], *, fail_commit_on: int | None = None) -> None:
         self.galleries = galleries
+        self._by_id = {g.id: g for g in galleries}
+        self._pending_snapshot: tuple[Gallery, str, str | None, str | None, Any] | None = None
         self.commit_count = 0
         self.rollback_count = 0
         self.fail_commit_on = fail_commit_on
@@ -679,13 +681,35 @@ class _RepairSession:
 
         return _Res()
 
+    async def get(self, model: Any, ident: Any) -> Any:
+        if model is Gallery:
+            target = self._by_id.get(ident)
+            if target is not None:
+                self._pending_snapshot = (
+                    target,
+                    target.storage_path,
+                    target.path_hash,
+                    getattr(target, "storage_tier", None),
+                    getattr(target, "cold_at", None),
+                )
+            return target
+        return None
+
     async def commit(self) -> None:
         self.commit_count += 1
         if self.fail_commit_on is not None and self.commit_count == self.fail_commit_on:
             raise RuntimeError("simulated db commit failure")
+        self._pending_snapshot = None
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+        if self._pending_snapshot is not None:
+            target, storage_path, p_hash, storage_tier, cold_at = self._pending_snapshot
+            target.storage_path = storage_path
+            target.path_hash = p_hash
+            target.storage_tier = storage_tier
+            target.cold_at = cold_at
+            self._pending_snapshot = None
 
 
 @pytest.mark.asyncio
@@ -971,7 +995,7 @@ async def test_mutate_favorites_stops_immediately_on_sitewide_failure(
 
 
 @pytest.mark.asyncio
-async def test_mutate_favorites_stops_on_challenge_and_trips_zero_success_breaker() -> None:
+async def test_mutate_favorites_stops_on_challenge_and_breaks_by_error_kind() -> None:
     challenge_calls = 0
 
     async def _raise_challenge(batch: list[int]) -> None:
@@ -985,18 +1009,34 @@ async def test_mutate_favorites_stops_on_challenge_and_trips_zero_success_breake
         )
     assert challenge_calls == 1
 
-    breaker_calls = 0
+    transport_calls = 0
 
-    async def _always_fail_nonfatal(batch: list[int]) -> None:
-        nonlocal breaker_calls
-        breaker_calls += 1
-        raise EhClientError("unconfirmed folder")
+    async def _drop_after_first_chunk(batch: list[int]) -> None:
+        nonlocal transport_calls
+        transport_calls += 1
+        if transport_calls == 1:
+            return
+        raise httpx.ConnectError("network down")
 
-    failed = await eh_favorites._mutate_favorites_batched(
-        list(range(1, 501)), _always_fail_nonfatal, action="move"
+    transport_failed = await eh_favorites._mutate_favorites_batched(
+        list(range(1, 501)), _drop_after_first_chunk, action="remove"
     )
-    assert breaker_calls == 4
-    assert failed == list(range(1, 501))
+    assert transport_calls == 5
+    assert transport_failed == list(range(26, 501))
+
+    business_calls = 0
+
+    async def _reject_first_three_business(batch: list[int]) -> None:
+        nonlocal business_calls
+        business_calls += 1
+        if any(gid in {1, 2, 3} for gid in batch):
+            raise EhClientError("unconfirmed folder")
+
+    business_failed = await eh_favorites._mutate_favorites_batched(
+        [1, 2, 3, 4], _reject_first_three_business, action="move"
+    )
+    assert business_calls == 5
+    assert business_failed == [1, 2, 3]
 
 
 @pytest.mark.asyncio
@@ -1214,3 +1254,252 @@ async def test_repair_scripts_real_async_session_continue_after_first_commit_fai
             assert Path(rows[3]).exists() and rows[3] != str(files_2[2])
     finally:
         verify_sync.dispose()
+
+
+@pytest.mark.asyncio
+async def test_repair_scripts_get_error_skips_without_rename_and_local_commit_reverts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from sqlalchemy import create_engine, event, text
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.schema import CreateTable
+    from sqlalchemy.util import await_only
+
+    class _SqliteAsyncEngine(AsyncEngine):
+        def __init__(self, sync_engine: Any) -> None:
+            self.sync_engine = sync_engine
+
+        async def dispose(self, close: bool = True) -> None:
+            self.sync_engine.dispose(close=close)
+
+    def _build_sqlite_factory(db_file: Path) -> tuple[Any, Any]:
+        sync_eng = create_engine(
+            f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
+        )
+        with sync_eng.begin() as conn:
+            conn.execute(CreateTable(Gallery.__table__))
+            conn.execute(
+                text(
+                    "CREATE TABLE duplicate_groups ("
+                    "id INTEGER PRIMARY KEY, kind TEXT, group_key TEXT, status TEXT, "
+                    "member_gids TEXT, legacy_keys TEXT, title TEXT, artist TEXT, "
+                    "payload TEXT, present BOOLEAN, last_seen_at DATETIME, "
+                    "dismissed_at DATETIME, created_at DATETIME, updated_at DATETIME)"
+                )
+            )
+
+        @event.listens_for(sync_eng, "before_cursor_execute")
+        def _require_greenlet(*_args: Any) -> None:
+            await_only(asyncio.sleep(0))
+
+        async_eng = _SqliteAsyncEngine(sync_eng)
+        base_factory = async_sessionmaker(async_eng, expire_on_commit=False)
+        return async_eng, base_factory
+
+    def _fail_first_get_factory(base_factory: Any) -> Any:
+        gets = 0
+
+        class _FailFirstGetSession(AsyncSession):
+            async def get(self, entity: Any, ident: Any, **kw: Any) -> Any:
+                nonlocal gets
+                gets += 1
+                if gets == 1:
+                    raise ConnectionError("simulated db get failure")
+                return await super().get(entity, ident, **kw)
+
+        return async_sessionmaker(
+            base_factory.kw["bind"], class_=_FailFirstGetSession, expire_on_commit=False
+        )
+
+    def _fail_first_commit_factory(base_factory: Any) -> Any:
+        commits = 0
+
+        class _FailFirstCommitSession(AsyncSession):
+            async def commit(self) -> None:
+                nonlocal commits
+                commits += 1
+                if commits == 1:
+                    raise RuntimeError("simulated local commit failure")
+                await super().commit()
+
+        return async_sessionmaker(
+            base_factory.kw["bind"], class_=_FailFirstCommitSession, expire_on_commit=False
+        )
+
+    cold_root = tmp_path / "cold_get_err"
+    cbz_dir = cold_root / "cbz" / "11" / "22"
+    cbz_dir.mkdir(parents=True)
+    cold_files = []
+    for idx in (1, 2, 3):
+        p = cbz_dir / f"{300 + idx}-{300 + idx}-Cold{idx}.cbz"
+        p.write_bytes(f"cold-{idx}".encode())
+        cold_files.append(p)
+
+    eng_cold, base_cold = _build_sqlite_factory(tmp_path / "cold_get.db")
+    try:
+        async with base_cold() as seed:
+            for idx, p in enumerate(cold_files, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=300 + idx,
+                        title=f"Cold{idx}",
+                        storage_type="cbz",
+                        storage_path=str(p),
+                        path_hash=path_hash(p),
+                        storage_signature=f"cold-sig-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        summary_cold = await repair_cold_archives(
+            _fail_first_get_factory(base_cold),
+            execute=True,
+            cold_root_override=cold_root,
+            fix_titles=False,
+            fix_local=False,
+        )
+        assert summary_cold["repaired"] == 2
+        assert summary_cold["skipped_error"] == 1
+        assert cold_files[0].exists()
+        assert not cold_files[1].exists()
+        assert not cold_files[2].exists()
+    finally:
+        await eng_cold.dispose()
+
+    local_root_get = tmp_path / "local_get_err"
+    local_root_get.mkdir()
+    local_dirs_get = []
+    for idx in (1, 2, 3):
+        d = local_root_get / f"{400 + idx}-{400 + idx}-LocalGet{idx}"
+        d.mkdir()
+        (d / "001.jpg").write_bytes(b"img")
+        local_dirs_get.append(d)
+
+    eng_local_get, base_local_get = _build_sqlite_factory(tmp_path / "local_get.db")
+    try:
+        async with base_local_get() as seed:
+            for idx, d in enumerate(local_dirs_get, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=400 + idx,
+                        title=f"LocalGet{idx}",
+                        title_jpn=f"LocalGet{idx}",
+                        storage_type="dir",
+                        storage_path=str(d),
+                        path_hash=path_hash(d),
+                        storage_signature=f"lget-sig-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        summary_local_get = await repair_cold_archives(
+            _fail_first_get_factory(base_local_get),
+            execute=True,
+            fix_titles=False,
+            fix_cold=False,
+            fix_local=True,
+        )
+        assert summary_local_get["local_repaired"] == 2
+        assert summary_local_get["local_skipped_error"] == 1
+        assert local_dirs_get[0].exists()
+        assert not local_dirs_get[1].exists()
+        assert not local_dirs_get[2].exists()
+    finally:
+        await eng_local_get.dispose()
+
+    local_root_commit = tmp_path / "local_commit_err"
+    local_root_commit.mkdir()
+    local_dirs_commit = []
+    for idx in (1, 2, 3):
+        d = local_root_commit / f"{500 + idx}-{500 + idx}-LocalCommit{idx}"
+        d.mkdir()
+        (d / "001.jpg").write_bytes(b"img")
+        local_dirs_commit.append(d)
+
+    eng_local_commit, base_local_commit = _build_sqlite_factory(tmp_path / "local_commit.db")
+    try:
+        async with base_local_commit() as seed:
+            for idx, d in enumerate(local_dirs_commit, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=500 + idx,
+                        title=f"LocalCommit{idx}",
+                        title_jpn=f"LocalCommit{idx}",
+                        storage_type="dir",
+                        storage_path=str(d),
+                        path_hash=path_hash(d),
+                        storage_signature=f"lcom-sig-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        summary_local_commit = await repair_cold_archives(
+            _fail_first_commit_factory(base_local_commit),
+            execute=True,
+            fix_titles=False,
+            fix_cold=False,
+            fix_local=True,
+        )
+        assert summary_local_commit["local_repaired"] == 2
+        assert summary_local_commit["local_skipped_error"] == 1
+        assert local_dirs_commit[0].exists()
+        assert not local_dirs_commit[1].exists()
+        assert not local_dirs_commit[2].exists()
+        async with base_local_commit() as verify:
+            g1 = await verify.get(Gallery, 1)
+            g2 = await verify.get(Gallery, 2)
+            g3 = await verify.get(Gallery, 3)
+            assert g1 is not None and g1.storage_path == str(local_dirs_commit[0])
+            assert g2 is not None and Path(g2.storage_path).exists()
+            assert g3 is not None and Path(g3.storage_path).exists()
+    finally:
+        await eng_local_commit.dispose()
+
+    mod = _load_repair_cbz_module()
+    cbz_root_get = tmp_path / "cbz_get_err"
+    cbz_sub = cbz_root_get / "cbz" / "55" / "66"
+    cbz_sub.mkdir(parents=True)
+    cbz_files = []
+    for idx in (1, 2, 3):
+        p = cbz_sub / f"{600 + idx}-Trunc{idx}.cbz"
+        p.write_bytes(f"cbz-get-{idx}".encode())
+        cbz_files.append(p)
+
+    db_cbz_get = tmp_path / "cbz_get.db"
+    eng_cbz, base_cbz = _build_sqlite_factory(db_cbz_get)
+    try:
+        async with base_cbz() as seed:
+            for idx, p in enumerate(cbz_files, start=1):
+                seed.add(
+                    Gallery(
+                        id=idx,
+                        gid=600 + idx,
+                        title=f"FullCbzGet{idx}",
+                        storage_type="cbz",
+                        storage_path=str(p),
+                        path_hash=path_hash(p),
+                        storage_signature=f"cbzget-sig-{idx}",
+                    )
+                )
+            await seed.commit()
+
+        failing_cbz_factory = _fail_first_get_factory(base_cbz)
+        monkeypatch.setattr(mod, "create_async_engine", lambda *a, **k: eng_cbz)
+        monkeypatch.setattr(mod, "async_sessionmaker", lambda *a, **k: failing_cbz_factory)
+        summary_cbz_get = await mod.repair_cbz_filenames(
+            f"sqlite:///{db_cbz_get}",
+            execute=True,
+            cold_root_override=cbz_root_get,
+        )
+        assert summary_cbz_get["repaired"] == 2
+        assert summary_cbz_get["skipped_error"] == 1
+        assert cbz_files[0].exists()
+        assert not cbz_files[1].exists()
+        assert not cbz_files[2].exists()
+    finally:
+        await eng_cbz.dispose()
