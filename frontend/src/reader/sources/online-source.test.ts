@@ -68,7 +68,6 @@ describe("online image mode", () => {
     });
     expect(direct.kind).toBe("online-direct");
     expect(proxy.kind).toBe("online-proxy");
-    // Online sources never own the local progress writer.
     expect(direct.saveProgress).toBeUndefined();
     expect(proxy.saveProgress).toBeUndefined();
     expect(proxy.officialUrl()).toBe(
@@ -116,13 +115,11 @@ describe("direct source expiry", () => {
     await source.page(0);
     expect(resolve).toHaveBeenCalledTimes(1);
 
-    // Remaining 6 s > 5 s skew: still valid.
     now += 4_000;
     expect(source.isExpired(0)).toBe(false);
     await source.page(0);
     expect(resolve).toHaveBeenCalledTimes(1);
 
-    // Remaining 4 s <= 5 s skew: stale, resolve again.
     now += 2_000;
     expect(source.isExpired(0)).toBe(true);
     await source.page(0);
@@ -196,7 +193,6 @@ describe("direct source retry ladder", () => {
     expect(resolve).toHaveBeenCalledTimes(3);
     expect(events).toEqual([{ type: "blocked", page: 2, reason: "image_failed" }]);
 
-    // A blocked page is not retried again by a later preload call.
     await expect(source.page(2)).rejects.toBeInstanceOf(OnlineSourceError);
     expect(resolve).toHaveBeenCalledTimes(3);
   });

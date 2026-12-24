@@ -45,9 +45,7 @@ export interface GalleryDetail {
   title_english?: string | null;
   title_jpn?: string | null;
   storage_type?: string | null;
-  /** Storage tier (T4.2): `hot` on the download root, `cold` in the archive. */
   storage_tier?: "hot" | "cold" | string | null;
-  /** When the gallery was moved to cold storage (ISO timestamp). */
   cold_at?: string | null;
   category?: string | null;
   page_count: number;
@@ -88,8 +86,6 @@ function withId<M extends HttpMethod>(endpoint: Endpoint<M>, id: number): Endpoi
   };
 }
 
-/** Thumbnail URL for page `index`; keep this in the API layer so views never
- * hand-build `/api/...` strings (ESLint bare-path guard). */
 export function galleryThumbUrl(galleryId: number, index: number): string {
   return `/api/galleries/${galleryId}/thumb/${index}`;
 }
@@ -107,8 +103,6 @@ export function getGalleryProgress(
 ): Promise<GalleryProgress> {
   return request<GalleryProgress>(withId(galleryProgressEp, id), options);
 }
-
-/* --------------------------------------------------------- manage actions */
 
 export interface GalleryFavoriteInfo {
   gid: number | null;
@@ -132,7 +126,6 @@ export interface GalleryLocalResult {
   tags?: GalleryTag[];
 }
 
-/** Page thumbnail URL (kept out of views so they never build `/api/` paths). */
 export function galleryThumbPath(galleryId: number, index: number): string {
   return galleryThumbEp.path
     .replace("{id}", String(galleryId))
@@ -171,11 +164,9 @@ export function deleteGallery(
 }
 
 export interface RedownloadOptions extends GalleryRequestOptions {
-  /** Confirm creating a second copy when the gallery lives outside download_root. */
   allowCopy?: boolean;
 }
 
-/** True for the backend's 409 `requires_copy` guard (T2.4). */
 export function isRequiresCopyError(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 409) return false;
   const detail = error.detail;
@@ -218,7 +209,6 @@ export interface FavoriteNoteInput {
   note: string;
 }
 
-/** Cloud-first favourite note; only `cloud_ok` updates the local copy. */
 export function setGalleryFavoriteNote(
   input: FavoriteNoteInput,
   options: GalleryRequestOptions = {},
@@ -234,16 +224,12 @@ export function setGalleryFavoriteNote(
   });
 }
 
-/** Direct download link for the CBZ export (rendered as an `<a download>`). */
 export function galleryExportCbzUrl(id: number): string {
   return exportGalleryCbzEp.path.replace("{id}", String(id));
 }
 
-/* ------------------------------------------------------ cold storage (T4.4) */
-
 export type ArchiveTaskReply = { status?: string; id?: number; detail?: string };
 
-/** Move one gallery back to the download root (background, cancellable). */
 export function unarchiveGallery(
   id: number,
   options: GalleryRequestOptions = {},
@@ -254,7 +240,6 @@ export function unarchiveGallery(
   });
 }
 
-/** Move one hot gallery to cold storage (background). */
 export function archiveGallery(
   id: number,
   options: GalleryRequestOptions = {},

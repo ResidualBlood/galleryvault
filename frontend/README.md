@@ -164,7 +164,8 @@ and `#/_kit` remains the specimen page for components.
   `X-CSRF-Token` (double-submit, cookie is not httpOnly);
 - default 30 s timeout plus caller `AbortSignal` support (`code: "timeout"`);
 - any 401 calls the handler registered in `main.ts` (clears the auth store and
-  routes to `#/login`); the session probe and login opt out;
+  routes to `#/login`); the session probe, login, logout and the cookie health probe
+  (`fetchCookieHealth`, advisory only) opt out;
 - non-2xx throws `ApiError` with `status` and structured `detail`.
 
 Endpoints are declared only in `src/api/<domain>.ts`:

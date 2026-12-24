@@ -1,12 +1,3 @@
-/**
- * Serialised reading-progress writes with a latest-intent queue and retries.
- *
- * Legacy behaviour kept: only one PUT is in flight per gallery and only the
- * newest intent is kept. The improvement required by inv-frontend.md §8.5 is
- * that a failed PUT is retried instead of being swallowed, so a transient 500
- * or network blip cannot silently lose the last page.
- */
-
 export interface ProgressPayload {
   current_page: number;
   total_pages: number;
@@ -66,7 +57,6 @@ export class ProgressWriter {
     }, this.debounceMs);
   }
 
-  /** Force the current intent out now (pagehide / gallery change). */
   flushNow(): void {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -84,7 +74,6 @@ export class ProgressWriter {
       .then(() => {
         this.inflight = false;
         if (this.disposed) return;
-        // A newer intent arrived while this write was in flight; send it now.
         if (this.pending) this.flush();
       })
       .catch(() => {

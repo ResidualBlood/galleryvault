@@ -22,7 +22,6 @@ export interface SeriesTag {
 }
 
 export interface SeriesMember {
-  /** Local gallery id (null for cloud-only members). */
   id: number | null;
   gallery_id: number | null;
   is_local: boolean;
@@ -199,7 +198,6 @@ export function removeSeriesItems(
   });
 }
 
-/** Attach local galleries (library ids, not gids) to a series. */
 export function addSeriesItems(
   id: number,
   galleryIds: number[],
@@ -216,7 +214,6 @@ export interface DownloadSelectedResult {
   skipped?: number;
 }
 
-/** Queue cloud favourites for download (grouped by favcat by the caller). */
 export function downloadSelectedFavorites(
   favcat: number,
   gids: number[],

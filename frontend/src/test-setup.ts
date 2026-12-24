@@ -1,11 +1,3 @@
-/**
- * Minimal jsdom shims for APIs the components use but jsdom does not implement.
- *
- * jsdom ships `HTMLDialogElement` without `showModal`/`close`, so component
- * tests would crash instead of exercising the real code path. The shim mirrors
- * the observable DOM contract: `showModal()`/`show()` set the `open` attribute,
- * `close()` clears it and dispatches a `close` event.
- */
 const dialogProto = window.HTMLDialogElement?.prototype;
 
 if (dialogProto) {

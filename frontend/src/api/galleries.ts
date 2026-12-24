@@ -1,7 +1,5 @@
 import { ep } from "./client";
 
-/* ------------------------------------------------------------- galleries */
-
 export const galleriesEp = ep("GET", "/api/galleries");
 export const randomGalleryEp = ep("GET", "/api/galleries/random");
 export const galleryEp = ep("GET", "/api/galleries/{id}");
@@ -47,8 +45,6 @@ export const galleryPageMetaEp = ep(
 );
 export const galleryThumbEp = ep("GET", "/api/galleries/{id}/thumb/{id}");
 export const exportGalleryCbzEp = ep("GET", "/api/galleries/{id}/export.cbz");
-
-/* --------------------------------------------------------------- updates */
 
 export const updatesEp = ep("GET", "/api/updates");
 export const ignoredUpdatesEp = ep("GET", "/api/updates/ignored");

@@ -1,10 +1,5 @@
 import { ep, request, type RequestOptions } from "./client";
 
-/**
- * Local reader endpoints. Online reader endpoints live in `online.ts` and are
- * wired in Batch 5; this module only covers the local page source.
- */
-
 export interface ReaderGalleryPage {
   index?: number;
   page_index?: number;
@@ -34,7 +29,6 @@ export interface ReaderProgress {
 
 export interface ReaderPageMeta {
   animated: boolean;
-  /** Total animation duration in milliseconds, capped by the backend at 120000. */
   duration_ms: number;
 }
 
@@ -50,7 +44,6 @@ function fill(path: string, params: Record<string, string | number>): string {
   );
 }
 
-/** Image URL for one page of a local gallery. */
 export function readerPagePath(galleryId: number | string, index: number): string {
   return `/api/galleries/${encodeURIComponent(String(galleryId))}/pages/${index}`;
 }
@@ -99,12 +92,6 @@ export function getNextGallery(
   );
 }
 
-/**
- * Probe one local page for animation timing (GIF/WebP).
- *
- * `readerPageMetaEp.path` has two `{id}` placeholders; `fill` replaces every
- * occurrence at once, so substitute gallery and page index one at a time.
- */
 export async function getReaderPageMeta(
   galleryId: number | string,
   pageIndex: number,

@@ -1,10 +1,3 @@
-/**
- * Server-proxy fallback page source (`…/pages/{n}/image`).
- *
- * Enabled per device via `gv_online_image_mode=proxy` when direct H@H fetches
- * do not work (blocked port, TLS interception, ...). This path spends the
- * backend image budget, so it is never the default.
- */
 import { onlineImagePath } from "@/api/eh-reader";
 import { officialGalleryUrl } from "@/api/eh";
 import type { PageRef, PageSource, PageSourceKind } from "../source";

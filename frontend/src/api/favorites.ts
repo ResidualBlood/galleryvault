@@ -23,8 +23,6 @@ export const downloadSelectedFavoritesEp = ep(
 );
 export const saveFavoriteMonitorSettingsEp = ep("POST", "/api/settings");
 
-/* --------------------------------------------------- favorite duplicates */
-
 export const favoriteDuplicatesStatusEp = ep(
   "GET",
   "/api/favorites/duplicates/status",
@@ -45,8 +43,6 @@ export const ignoredFavoriteDuplicatesEp = ep(
   "GET",
   "/api/favorites/duplicates/ignored",
 );
-
-/* ------------------------------------------------------------ quick actions */
 
 export interface FavoriteCategory {
   favcat: number;
@@ -79,7 +75,6 @@ export interface FavoriteItem {
   cover_url: string | null;
   file_size: number | null;
   note: string | null;
-  /** When the gallery was first recorded as a favourite (no posted date here). */
   first_seen_at: string | null;
   is_local: boolean;
   tags: FavoriteItemTag[];
@@ -156,9 +151,7 @@ export interface FavoriteAddBatchItem {
 }
 
 export interface FavoriteAddBatchOptions {
-  /** ExHentai budget guard: the legacy discover flow used 25 per request. */
   chunkSize?: number;
-  /** Pause between chunks so the backend Semaphore is not the only brake. */
   delayMs?: number;
 }
 
@@ -166,13 +159,6 @@ function gidListBody(gids: number[]): { gids: number[] } {
   return { gids: gids.map((gid) => Math.trunc(gid)).filter((gid) => gid > 0) };
 }
 
-/**
- * Cloud-first favorite mutations.
- *
- * The backend only writes local state for `successful_gids`; callers must use
- * that field (never the request arguments) to update UI state. See
- * PLAN-frontend-rewrite §4.1 and inv-backend.md §3.
- */
 export async function fetchFavoriteCategories(
   signal?: AbortSignal,
 ): Promise<FavoriteCategory[]> {
@@ -219,14 +205,6 @@ export async function addFavorite(
   };
 }
 
-/**
- * Add several galleries through `/api/favorites/add`.
- *
- * The backend applies one cloud call per request and caps concurrency with its
- * own Semaphore; the legacy discover batch still sent 25 items per request with
- * a short pause, so keep that cadence here. Local state follows the returned
- * `successful_gids` only (never the request arguments).
- */
 export async function addFavoritesBatch(
   items: FavoriteAddBatchItem[],
   targetFavcat: number,
@@ -348,8 +326,6 @@ export async function setFavoriteNote(
   };
 }
 
-/* ---------------------------------------------------------- monitor / list */
-
 function favoriteItemPath(favcat: number, params: URLSearchParams): string {
   const suffix = params.toString();
   const path = favoriteItemsEp.path.replace("{id}", String(favcat));
@@ -384,7 +360,6 @@ function normalizeFavoriteItem(raw: FavoriteItem): FavoriteItem {
   };
 }
 
-/** One page of a favourite folder; callers build `params` with buildFavListParams. */
 export async function fetchFavoriteItems(
   favcat: number,
   params: URLSearchParams,

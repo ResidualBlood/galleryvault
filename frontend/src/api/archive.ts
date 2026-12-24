@@ -48,7 +48,6 @@ export interface RestoreReply {
   detail?: string;
 }
 
-/** Move the selected cold galleries back to the download root (background). */
 export function restoreArchives(ids: number[]): Promise<RestoreReply> {
   return request<RestoreReply>(restoreArchivesEp, { body: { ids } });
 }

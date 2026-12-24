@@ -1,36 +1,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
 import { COMPACT_VIEWPORT } from "@/stores/library";
 
-/**
- * Per-page grid / list / table preference (PLAN polish §P5, DESIGN C18).
- *
- * Stored as one JSON object under `localStorage.gv_view_mode`:
- *
- *     { "browse": "table", "library": "grid" }
- *
- * The preference is page-scoped (EhViewer's global list/grid setting is
- * deliberately not copied). Below 600px the table view is unavailable: the
- * effective mode falls back to list but the stored value is left untouched, so
- * widening the window brings the table back.
- */
 export type ViewMode = "grid" | "list" | "table";
 
 export const VIEW_MODES: readonly ViewMode[] = ["grid", "list", "table"];
 export const VIEW_MODE_STORAGE_KEY = "gv_view_mode";
 
 export interface ViewModeOptions {
-  /** Modes the page supports, in render order. */
   allowed?: readonly ViewMode[];
-  /** Mode used when nothing valid is stored. */
   fallback?: ViewMode;
 }
 
 export interface ViewModeState {
-  /** Mode actually rendered (narrow screens already resolved to list). */
   mode: Readonly<Ref<ViewMode>>;
-  /** Raw stored preference for this page, even when it is temporarily unavailable. */
   stored: Readonly<Ref<ViewMode>>;
-  /** Modes currently offerable in the toggle. */
   available: Readonly<Ref<readonly ViewMode[]>>;
   isCompact: Readonly<Ref<boolean>>;
   setMode: (mode: ViewMode) => void;
@@ -42,7 +25,6 @@ function isViewMode(value: unknown): value is ViewMode {
   return typeof value === "string" && (VIEW_MODES as readonly string[]).includes(value);
 }
 
-/** Parse the stored JSON map, ignoring malformed data and unknown modes. */
 export function parseViewModeMap(raw: string | null | undefined): Record<string, ViewMode> {
   if (!raw) return {};
   let parsed: unknown;
@@ -68,7 +50,6 @@ export function readViewModeMap(): Record<string, ViewMode> {
   }
 }
 
-/** Persist the map; private-mode failures are ignored (default view still works). */
 export function writeViewModeMap(map: Record<string, ViewMode>): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -79,12 +60,6 @@ export function writeViewModeMap(map: Record<string, ViewMode>): boolean {
   }
 }
 
-/**
- * Resolve the effective mode from a stored preference.
- *
- * A stored mode outside `allowed` falls back; `table` on a compact viewport
- * temporarily becomes `list` (or the page fallback when list is unsupported).
- */
 export function resolveViewMode(
   stored: unknown,
   allowed: readonly ViewMode[] = DEFAULT_ALLOWED,
@@ -125,8 +100,6 @@ export function useViewMode(pageKey: string, options: ViewModeOptions = {}): Vie
 
   function setMode(next: ViewMode): void {
     if (!allowed.includes(next)) return;
-    // Narrow screens cannot render the table; ignore the request instead of
-    // writing an unreachable preference.
     if (isCompact.value && next === "table") return;
     stored.value = next;
     const map = readViewModeMap();

@@ -1,7 +1,6 @@
 import { ep, request } from "./client";
 
 export const downloadsEp = ep("GET", "/api/downloads");
-/** Remote cover fallback for download rows that are not in the library. */
 export const favoriteCoverEp = ep("GET", "/api/favorites/cover");
 export const createDownloadEp = ep("POST", "/api/downloads");
 export const createDownloadBatchEp = ep("POST", "/api/downloads/batch");
@@ -17,8 +16,6 @@ export const quotaEp = ep("GET", "/api/quota");
 export const pauseEp = ep("GET", "/api/pause");
 export const setPauseEp = ep("POST", "/api/pause");
 
-/* ------------------------------------------------------------ quick actions */
-
 export type DownloadQuality = "original" | "resample";
 
 export type DownloadStatus =
@@ -28,19 +25,12 @@ export type DownloadStatus =
   | "failed"
   | "cancelled";
 
-/**
- * T2.1 state machine: a task whose files are on disk but not yet visible in
- * the library stays `downloading` with `ingest_status='pending'`. `success`
- * is only written after the ingest pump finished (INV-DL-1).
- */
 export type IngestStatus = "pending" | "done" | "failed";
 
 export interface DownloadTask {
   id: number;
   gid: number;
-  /** Local gallery primary key when this gid is already in the library. */
   gallery_id?: number | null;
-  /** Local thumbnail when ingested, remote cover fallback otherwise. */
   cover_url?: string | null;
   title: string;
   status: string;
@@ -142,7 +132,6 @@ export interface CreateDownloadResult {
 export interface DownloadQuery {
   page?: number;
   page_size?: number;
-  /** The backend supports one status value per request. */
   status?: "pending" | "downloading" | "success" | "failed" | "cancelled";
 }
 
@@ -238,10 +227,6 @@ export async function cancelDownload(id: number, signal?: AbortSignal): Promise<
 
 export interface RetryDownloadResult {
   id: number;
-  /**
-   * T2.2: `downloading` when the files are still on disk and only the ingest
-   * is re-run; `pending` when the task needs a fresh download.
-   */
   status: string;
 }
 

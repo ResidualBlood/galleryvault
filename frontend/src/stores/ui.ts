@@ -7,7 +7,6 @@ export interface ToastMessage {
   kind: "info" | "success" | "error";
 }
 
-/** Why a toast's auto-dismiss timer is paused. */
 export type ToastPauseReason = "pointer" | "focus";
 
 const TOAST_TTL_MS = 4000;
@@ -22,7 +21,6 @@ interface ToastTimer {
 export const useUiStore = defineStore("ui", () => {
   const toasts = ref<ToastMessage[]>([]);
   const timers = new Map<number, ToastTimer>();
-  /** Element focused when the toast was pushed, used to restore focus. */
   const returnFocus = new Map<number, HTMLElement | null>();
   let nextId = 1;
 
@@ -71,7 +69,6 @@ export const useUiStore = defineStore("ui", () => {
     return id;
   }
 
-  /** Pause auto-dismiss while the pointer or keyboard focus is on a toast. */
   function pauseToast(id: number, reason: ToastPauseReason): void {
     const timer = timers.get(id);
     if (!timer || timer.pausedBy.has(reason)) return;
@@ -82,7 +79,6 @@ export const useUiStore = defineStore("ui", () => {
     }
   }
 
-  /** Resume with the remaining time once every pause reason is gone. */
   function resumeToast(id: number, reason: ToastPauseReason): void {
     const timer = timers.get(id);
     if (!timer || !timer.pausedBy.has(reason)) return;
@@ -92,7 +88,6 @@ export const useUiStore = defineStore("ui", () => {
     }
   }
 
-  /** Where focus should go if this toast is dismissed and no toast remains. */
   function returnFocusFor(id: number): HTMLElement | null {
     return returnFocus.get(id) ?? null;
   }

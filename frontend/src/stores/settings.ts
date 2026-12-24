@@ -29,10 +29,6 @@ function systemTheme(): "dark" | "light" {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-/**
- * Frontend-only preferences. Keys intentionally match the legacy frontend so
- * upgrading and rolling back keep the user's choices (inv-frontend.md §3.5).
- */
 export const useSettingsStore = defineStore("settings", () => {
   const storedTheme = readLocal(THEME_KEY);
   const theme = ref<ThemeChoice>(

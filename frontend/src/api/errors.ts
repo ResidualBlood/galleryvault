@@ -1,9 +1,5 @@
 import { ApiError } from "./client";
 
-/**
- * Structured error payload defined in docs/specs/dedup-series.md §8.1:
- * `{"detail": {"code": "<value>", "message": "<human text>", ...}}`.
- */
 export interface StructuredApiError {
   code: string;
   message?: string;

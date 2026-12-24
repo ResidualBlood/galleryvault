@@ -3,11 +3,6 @@ import { i18n } from "@/i18n";
 import zhReader from "@/locales/zh/reader.json";
 import enReader from "@/locales/en/reader.json";
 
-/**
- * Register the reader namespace on the shared i18n instance at import time.
- * `frontend/src/i18n/index.ts` is owned by the scaffold; merging here keeps
- * the reader copy in `locales/<lang>/reader.json` without editing that file.
- */
 i18n.global.mergeLocaleMessage("zh", { reader: zhReader });
 i18n.global.mergeLocaleMessage("en", { reader: enReader });
 

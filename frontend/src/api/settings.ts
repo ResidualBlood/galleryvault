@@ -37,12 +37,10 @@ export interface ThumbsStatus {
 
 export interface TagSearchStatus {
   ok?: boolean;
-  /** True while a background translation update is in flight. */
   running?: boolean;
   last_error?: string | null;
   interval_minutes?: number;
   entries?: number;
-  /** ISO timestamp of the last successful translation update (backend `last`). */
   last?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
@@ -84,11 +82,6 @@ export function fetchSettings(): Promise<AppSettings> {
   return request<AppSettings>(settingsEp);
 }
 
-/**
- * Partial save: the backend merges into `user_settings`
- * (inv-settings.md §G). `password` is only attached for the 428 confirmation of
- * security-sensitive keys; the value never leaves this call.
- */
 export function saveSettings(
   payload: Record<string, unknown>,
   password = "",
@@ -98,11 +91,6 @@ export function saveSettings(
   });
 }
 
-/**
- * The health probe is advisory: a 401 here must not send the user to the login
- * page (the session probe owns that decision), otherwise the shell banner could
- * log a signed-in user out on a transient backend hiccup.
- */
 export function fetchCookieHealth(): Promise<CookieHealth> {
   return request<CookieHealth>(cookieHealthEp, { skipAuthRedirect: true });
 }
@@ -135,7 +123,6 @@ export function startTagSync(): Promise<{ queued?: number }> {
   return request<{ queued?: number }>(tagSyncStartEp, { body: {} });
 }
 
-/** Starts the background update and returns as soon as it has been accepted. */
 export function reloadTagTranslation(
   signal?: AbortSignal,
 ): Promise<{ accepted?: boolean }> {
@@ -145,12 +132,6 @@ export function reloadTagTranslation(
 const TAG_TRANSLATION_POLL_MS = 1_500;
 const TAG_TRANSLATION_POLL_TIMEOUT_MS = 180_000;
 
-/**
- * Poll `GET /api/tags/search/status` until the spawned update finishes.
- *
- * The reload endpoint answers 202 immediately, so the UI shows "started" and
- * waits for `running` to flip back to false before refreshing its data.
- */
 export async function waitForTagTranslation(options: {
   signal?: AbortSignal;
   intervalMs?: number;
@@ -178,7 +159,6 @@ export function fetchApiTokenStatus(): Promise<ApiTokenStatus> {
   return request<ApiTokenStatus>(apiTokenEp);
 }
 
-/** The plaintext token is returned exactly once, by this call only. */
 export function createApiToken(): Promise<{ token: string }> {
   return request<{ token: string }>(createApiTokenEp, { body: {} });
 }

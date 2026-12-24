@@ -1,14 +1,3 @@
-/**
- * Online reader endpoints.
- *
- * Contract: PLAN-frontend-rewrite §3.3 / §3.4.
- *
- * - `resolve` turns one page index into a short-lived direct H@H image URL;
- *   the browser then fetches the bytes itself (no server image budget).
- * - `/image` is the optional per-device fallback through the server proxy.
- * - progress / history only persist the page counter and display metadata;
- *   resolved image URLs are never stored anywhere.
- */
 import { ApiError, ep, request, type RequestOptions } from "./client";
 
 export const onlineResolveEp = ep(
@@ -23,17 +12,14 @@ export const onlineSaveProgressEp = ep(
 export const onlineHistoryEp = ep("GET", "/api/eh/history");
 export const onlineQuotaEp = ep("GET", "/api/quota");
 
-/** `retry` ladder used by the direct page source: 0 → 1 → 2. */
 export const ONLINE_RESOLVE_MAX_RETRY = 2;
 
 export interface ResolvedOnlinePage {
   state: string;
-  /** 1-based page number as returned by the backend. */
   page: number;
   url: string;
   width: number;
   height: number;
-  /** ISO timestamp; the reader re-resolves before using an expired URL. */
   expires_at: string | null;
 }
 
@@ -89,12 +75,10 @@ export type OnlineResolveCode =
   | "banned"
   | "unknown";
 
-/** `/api/eh/galleries/{gid}/{token}` with both params URL-encoded. */
 export function onlineGalleryPath(gid: number, token: string, suffix = ""): string {
   return `/api/eh/galleries/${encodeURIComponent(String(gid))}/${encodeURIComponent(token)}${suffix}`;
 }
 
-/** 1-based server proxy URL for one reader page (fallback mode). */
 export function onlineImagePath(gid: number, token: string, page: number): string {
   return onlineGalleryPath(gid, token, `/pages/${Math.max(1, Math.trunc(page))}/image`);
 }
@@ -104,7 +88,6 @@ function numberOr(value: unknown, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/** Extract `detail.code` from a resolve failure (null when not a contract error). */
 export function onlineResolveCode(error: unknown): OnlineResolveCode | null {
   if (!(error instanceof ApiError)) return null;
   const detail = error.detail;
@@ -126,12 +109,6 @@ export function onlineResolveCode(error: unknown): OnlineResolveCode | null {
   }
 }
 
-/**
- * Resolve one page to a direct image URL.
- *
- * `page` is 1-based (backend contract). `retry >= 1` asks the backend to
- * re-fetch the viewer with `nl=` so ExHentai picks another H@H node.
- */
 export async function resolveOnlinePage(
   gid: number,
   token: string,
@@ -160,7 +137,6 @@ export async function resolveOnlinePage(
   };
 }
 
-/** Stored progress, or null when the gallery has never been read online. */
 export async function fetchOnlineProgress(
   gid: number,
   token: string,

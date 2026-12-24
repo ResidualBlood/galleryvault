@@ -8,8 +8,6 @@ import {
 } from "./galleries";
 import { addFavoritesEp } from "./favorites";
 
-/* ------------------------------------------------------------------ lists */
-
 export const listsEp = ep("GET", "/api/lists");
 export const createListEp = ep("POST", "/api/lists");
 export const renameListEp = ep("PATCH", "/api/lists/{id}");
@@ -17,13 +15,9 @@ export const deleteListEp = ep("DELETE", "/api/lists/{id}");
 export const listItemsEp = ep("POST", "/api/lists/{id}/items");
 export const removeListItemsEp = ep("POST", "/api/lists/{id}/items/remove");
 
-/* --------------------------------------------------------- saved searches */
-
 export const savedSearchesEp = ep("GET", "/api/saved-searches");
 export const createSavedSearchEp = ep("POST", "/api/saved-searches");
 export const deleteSavedSearchEp = ep("DELETE", "/api/saved-searches/{id}");
-
-/* ----------------------------------------------------------------- series */
 
 export const seriesEp = ep("GET", "/api/series");
 export const createSeriesEp = ep("POST", "/api/series");
@@ -50,8 +44,6 @@ export const removeSeriesItemsEp = ep(
 export const seriesTombstonesEp = ep("GET", "/api/series/tombstones");
 export const deleteSeriesTombstoneEp = ep("DELETE", "/api/series/tombstones/{id}");
 
-/* ------------------------------------------------------------------- tags */
-
 export const tagsSearchEp = ep("GET", "/api/tags/search");
 export const reloadTagsEp = ep("POST", "/api/tags/search/reload");
 export const tagsStatusEp = ep("GET", "/api/tags/search/status");
@@ -66,21 +58,9 @@ export const repairTagCategoriesEp = ep(
   "/api/tag-sync/repair-categories",
 );
 
-/* ---------------------------------------------------------------- history */
-
 export const historyEp = ep("GET", "/api/history");
 export const clearHistoryEp = ep("DELETE", "/api/history");
 
-/* ------------------------------------------------------------- browse data */
-
-/**
- * State owned by `GalleryListStore` and shared by the browse/library views.
- *
- * The backend contract lives in backend/galleryvault/app/routers/galleries.py
- * (`GET /api/galleries`), tags.py (`GET /api/tags/search`) and
- * galleries.py#history. Do not invent fields: the card only renders what the
- * list endpoint returns.
- */
 export interface GalleryTag {
   namespace: string | null;
   name: string;
@@ -95,15 +75,12 @@ export interface GalleryItem {
   title_english?: string | null;
   title_jpn?: string | null;
   storage_type?: string | null;
-  /** Storage tier (T4.2): `hot` on the download root, `cold` in the archive. */
   storage_tier?: "hot" | "cold" | string | null;
-  /** When the gallery was moved to cold storage (ISO timestamp). */
   cold_at?: string | null;
   category: string;
   page_count: number;
   cover_url: string | null;
   tags: GalleryTag[];
-  /** Total tag count when the response was truncated by `tags_limit`. */
   tag_count?: number | null;
   uploader?: string | null;
   posted_at?: string | null;
@@ -113,13 +90,11 @@ export interface GalleryItem {
   favorite?: boolean;
   favorite_category?: number | null;
   reading_progress?: number | null;
-  /** True when `reading_progress === 0` represents an explicit page-1 history record. */
   has_reading_progress?: boolean;
   expunged?: boolean;
   image_quality?: string | null;
   local_rating?: number | null;
   local_note?: string | null;
-  /** Online cards only: quick-action seed state (merged with the stores). */
   in_library?: boolean;
   download_status?: string | null;
 }
@@ -161,10 +136,6 @@ export interface GalleryQuery {
   storage_tier?: "hot" | "cold";
   min_local_rating?: number;
   list_id?: number;
-  /**
-   * Tag truncation override (be-list-tags): `0` returns every tag. The backend
-   * default stays `4` for older callers.
-   */
   tags_limit?: number;
 }
 
@@ -209,7 +180,6 @@ export interface TagSearchPage {
   items: TagSuggestion[];
 }
 
-/** Query parameters accepted by `GET /api/galleries` (empty values omitted). */
 function queryString(query: Record<string, unknown>): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -249,10 +219,6 @@ export function fetchHistory(
   );
 }
 
-/**
- * Tag autocomplete. The backend exposes this as GET /api/tags/search
- * (legacy calls it with `q`, `page_size=8` and `zh=1` for CJK input).
- */
 export function fetchTagSuggestions(
   q: string,
   signal?: AbortSignal,
@@ -268,7 +234,6 @@ export function fetchTagSuggestions(
   );
 }
 
-/** Namespace facets for the browse tag strip (one row is enough). */
 export function fetchTagFacets(signal?: AbortSignal): Promise<TagSearchPage> {
   return request<TagSearchPage>(
     withQuery(tagsSearchEp, { page: 1, page_size: 1 }),
@@ -276,14 +241,11 @@ export function fetchTagFacets(signal?: AbortSignal): Promise<TagSearchPage> {
   );
 }
 
-/** Thumbnail path for history/continue-reading items. */
 export function galleryThumbUrl(id: number, page = 0): string {
   return galleryThumbEp.path
     .replace("{id}", String(id))
     .replace("{id}", String(page));
 }
-
-/* ------------------------------------------------------- library management */
 
 export interface SavedSearch {
   id: string;
@@ -321,7 +283,6 @@ export interface FilteredDeletePayload {
   image_quality?: string;
   min_local_rating?: number;
   list_id?: number;
-  /** Second-phase guard: only set after the server asked for confirmation. */
   confirm?: boolean;
   match_count?: number;
 }
@@ -385,10 +346,6 @@ export function deleteGalleriesFiltered(
   });
 }
 
-/**
- * Batch favourite add (25 per request, same chunk size as the legacy client).
- * The caller must use `successful_gids` — never the request list — to update UI.
- */
 export async function addGalleriesToFavorites(
   items: FavoriteAddItem[],
   targetFavcat: number,

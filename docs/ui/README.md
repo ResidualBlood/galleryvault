@@ -73,6 +73,25 @@ Token 与组件规范不在这里复制：规范正文见
 `node frontend/scripts/check-design.mjs` 退出码 0；亮 / 暗 × 1280 / 390 四张
 截图存树外，并在回执中列出对照章节。
 
+## 改代码前要知道的事
+
+代码里看不出来、不知道就会改错的约束，按函数名或常量名搜。
+
+### 请求与状态
+
+- `getReaderPageMeta`（`src/api/reader.ts`）的路径里两个占位符都叫 `{id}`，不能用同文件的 `fill`：它会把两个都换成同一个值。
+- `waitForCategoryRefresh`（`src/api/tags.ts`）先等一个间隔再查：接口返回时后台任务还没把自己标成运行中，马上查会当成已经完成。
+- `useAppSettings`：要在点击里 `window.open` 的页面，挂载时先调 `ensureAppSettings` 预载，否则可能等请求等过了浏览器的用户手势时限。读到 `null` 表示按默认值处理，不是「设置已关」。
+- `maskFromEnabled`（`src/stores/online.ts`）全不选和全选都返回 0：EH 的 `f_cats` 是「禁用哪些分类」的位掩码，0 就是不过滤。
+
+### 列表与虚拟滚动
+
+- `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`GRID_CARD_INFO_HEIGHT` 对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
+
+### 阅读器
+
+- 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源没有 `saveProgress`，两者都没有时 `sendProgress` 会写本地进度接口，而 EH 的 gid 可能和某个本地画廊的 id 相同。
+
 ## 交付门槛
 
 - 文案：各页在 `frontend/src/locales/{zh,en}/<feature>.json` 或页面旁的

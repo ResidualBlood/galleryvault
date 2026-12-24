@@ -1,28 +1,4 @@
-/*
- * GalleryVault design tokens — single source of truth.
- *
- * Structure follows Material Design 3 (color roles / type scale / shape /
- * elevation / state layers / window size classes) while the palette continues
- * this repository's warm-gold brand. Numeric evidence:
- * frontend/docs/design/DESIGN.md and REFERENCES.md.
- *
- * Rules for application code:
- *   - never write raw colors, font-size, or border-radius literals;
- *   - use --gv-* tokens only (frontend/scripts/check-design.mjs enforces
- *     this for src/**\/*.{vue,css,ts}, excluding this file).
- *
- * Theme resolution:
- *   1. no data-theme attribute: dark by default, `prefers-color-scheme: light`
- *      switches to light;
- *   2. data-theme="dark" / "light" always wins over the system preference.
- *
- * The light role block is intentionally duplicated for `[data-theme="light"]`
- * and `prefers-color-scheme: light` (no JS needed). Keep both copies in sync;
- * check-design.mjs fails if the two light copies disagree.
- */
-
 :root {
-  /* ---------------------------------------------------------------- type */
   --gv-type-family-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
   --gv-type-family-plain: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
@@ -116,7 +92,6 @@
   --gv-type-label-small-tracking: 0.5px;
   --gv-type-label-small: 500 var(--gv-type-label-small-size) / var(--gv-type-label-small-line) var(--gv-type-family-plain);
 
-  /* --------------------------------------------------------------- space */
   --gv-space-0: 0;
   --gv-space-1: 4px;
   --gv-space-2: 8px;
@@ -135,7 +110,6 @@
   --gv-space-2xl: var(--gv-space-6);
   --gv-space-3xl: var(--gv-space-7);
 
-  /* -------------------------------------------------------------- radius */
   --gv-radius-none: 0;
   --gv-radius-xs: 4px;
   --gv-radius-sm: 8px;
@@ -144,7 +118,6 @@
   --gv-radius-xl: 28px;
   --gv-radius-full: 9999px;
 
-  /* ------------------------------------------------------------ elevation */
   --gv-elev-0: none;
   --gv-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
   --gv-elev-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
@@ -152,7 +125,6 @@
   --gv-elev-4: 0 2px 3px rgba(0, 0, 0, 0.3), 0 6px 10px 4px rgba(0, 0, 0, 0.15);
   --gv-elev-5: 0 4px 4px rgba(0, 0, 0, 0.3), 0 8px 12px 6px rgba(0, 0, 0, 0.15);
 
-  /* ---------------------------------------------------------- state layer */
   --gv-state-hover: 0.08;
   --gv-state-focus: 0.12;
   --gv-state-pressed: 0.12;
@@ -162,7 +134,6 @@
   --gv-state-focus-ring-width: 2px;
   --gv-state-focus-ring-offset: 2px;
 
-  /* --------------------------------------------------------------- motion */
   --gv-motion-duration-short: 120ms;
   --gv-motion-duration-medium: 200ms;
   --gv-motion-duration-long: 300ms;
@@ -171,13 +142,11 @@
   --gv-motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
   --gv-motion-ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
 
-  /* ---------------------------------------------------------- breakpoints */
   --gv-bp-compact: 600px;
   --gv-bp-medium: 840px;
   --gv-bp-expanded: 1200px;
   --gv-bp-large: 1600px;
 
-  /* --------------------------------------------------------------- sizing */
   --gv-size-topbar: 56px;
   --gv-size-navbar: 80px;
   --gv-size-rail-width: 80px;
@@ -190,12 +159,6 @@
   --gv-size-reader-bar: 56px;
   --gv-size-card-cover-aspect: 3 / 4;
 
-  /*
-   * Control ladder (DESIGN.md C12/C16). One row uses one step only:
-   * lg = page toolbars / forms / dialogs, md = inline actions / pager /
-   * settings rows, sm = card actions / filter chips / table rows.
-   * 48 (xl) is reserved for the single-column login and welcome forms.
-   */
   --gv-size-control-xl: 48px;
   --gv-size-control-lg: 40px;
   --gv-size-control-md: 36px;
@@ -207,7 +170,6 @@
   --gv-size-table-row: 56px;
   --gv-size-list-row: 152px;
 
-  /* ------------------------------------------ EH category colors (fixed) */
   --gv-cat-doujinshi: #fc4e4e;
   --gv-cat-doujinshi-ink: #000000;
   --gv-cat-manga: #fcb417;
@@ -233,7 +195,6 @@
   --gv-cat-other: #ffffff;
   --gv-cat-other-ink: #000000;
 
-  /* ------------------------------- EH favorite slot colors 0–9 (fixed) */
   --gv-favcat-0: #9e9e9e;
   --gv-favcat-1: #fc4e4e;
   --gv-favcat-2: #fcb417;
@@ -246,11 +207,6 @@
   --gv-favcat-9: #fe93ff;
 }
 
-/*
- * Pointer / viewport adjustments for the control ladder. Values change, the
- * alignment relationships do not: touch pointers add 4px per step, and the
- * compact viewport (390) uses a shorter list row.
- */
 @media (pointer: coarse) {
   :root {
     --gv-size-control-lg: 44px;
@@ -265,7 +221,6 @@
   }
 }
 
-/* ------------------------------------------------------------- dark (default) */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -330,7 +285,6 @@
   --gv-color-reader-surface: #000000;
   --gv-color-reader-on-surface: #f5f2ea;
 
-  /* ------------------------- tag namespace accents (dark; >=4.5:1 on surface-container) */
   --gv-tagns-female: #f2a6c0;
   --gv-tagns-male: #8fb8f2;
   --gv-tagns-mixed: #cfb0f5;
@@ -348,7 +302,6 @@
   --gv-tagns-uploader: #d6b0e0;
 }
 
-/* --------------------------------------------------------------- light */
 :root[data-theme="light"] {
   color-scheme: light;
 
@@ -412,7 +365,6 @@
   --gv-color-reader-surface: #000000;
   --gv-color-reader-on-surface: #f5f2ea;
 
-  /* ------------------------- tag namespace accents (light; >=4.5:1 on surface-container) */
   --gv-tagns-female: #b3245a;
   --gv-tagns-male: #1f5fa8;
   --gv-tagns-mixed: #6b3fa0;
@@ -430,7 +382,6 @@
   --gv-tagns-uploader: #6f3a80;
 }
 
-/* System preference: only applies while the user has not chosen a theme. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
@@ -513,7 +464,6 @@
   }
 }
 
-/* --------------------------------------------------------------- base */
 *,
 *::before,
 *::after {

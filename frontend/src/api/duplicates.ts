@@ -1,8 +1,6 @@
 import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
 import { isDeleteBusyError, isDeleteUncertainError } from "./errors";
 
-/* ----------------------------------------------------- library duplicate scan */
-
 export const libraryScanEp = ep("POST", "/api/scan");
 export const libraryScanStatusEp = ep("GET", "/api/scan");
 export const libraryDuplicatesEp = ep("GET", "/api/scan/duplicates");
@@ -10,15 +8,11 @@ export const resolveDuplicateEp = ep("POST", "/api/scan/duplicates/{gid}/resolve
 export const duplicateStatusEp = ep("POST", "/api/scan/duplicates/{gid}/{status}");
 export const duplicateThumbEp = ep("GET", "/api/scan/duplicates/thumb/{key}");
 
-/* --------------------------------------------------- content-engine endpoints */
-
 export const dedupEngineEp = ep("GET", "/api/library/duplicates/engine");
 export const dedupVerifyEp = ep("POST", "/api/library/duplicates/verify");
 export const dedupDecisionsEp = ep("POST", "/api/library/duplicates/decisions");
 export const dedupDecisionsRevokeEp = ep("POST", "/api/library/duplicates/decisions/revoke");
 export const dedupDeleteEp = ep("POST", "/api/library/duplicates/delete");
-
-/* --------------------------------------------------------- cross-gid groups */
 
 export const crossGidDuplicatesEp = ep("GET", "/api/library/duplicates/cross-gid");
 export const refreshCrossGidDuplicatesEp = ep(
@@ -33,8 +27,6 @@ export const restoreCrossGidDuplicateEp = ep(
   "POST",
   "/api/library/duplicates/cross-gid/{id}/restore",
 );
-
-/* ------------------------------------------------------ favorite duplicates */
 
 export const favoriteDuplicatesStatusEp = ep(
   "GET",
@@ -57,17 +49,11 @@ export const ignoredFavoriteDuplicatesEp = ep(
   "/api/favorites/duplicates/ignored",
 );
 
-/* ---------------------------------------------------------- favorite removal */
-
 export const removeFavoritesEp = ep("POST", "/api/favorites/remove");
-
-/* ------------------------------------------------------- contract constants */
 
 export const DEDUP_DELETE_BATCH_BYTES = 2 * 1024 * 1024 * 1024;
 export const DEDUP_DELETE_TIMEOUT_MS = DELETE_LOCK_TIMEOUT_MS;
-/** Spec §8.5: at most 20 items per delete request. */
 export const DEDUP_DELETE_MAX_ITEMS = 20;
-/** Spec §8.8: server-side page size for content-engine duplicate lists. */
 export const DEDUP_CONTENT_PAGE_SIZE = 50;
 
 export type DedupEngine = "title" | "content";
@@ -284,7 +270,6 @@ export interface CrossGidItem {
 }
 
 export interface CrossGidGroup {
-  /** `duplicate_groups.id`; null in content engine, integer in title engine. */
   id?: number | null;
   key: string;
   artist?: string | null;
@@ -369,7 +354,6 @@ export interface DedupDeleteItemResult {
   reason: string | null;
   detail?: {
     missing_pages?: number;
-    /** `string[]` for `extra_files`; `"kept" | "partial" | "gone"` for `delete_failed` / `lock_lost`. */
     files?: string[] | "kept" | "partial" | "gone";
     remaining?: string[];
     remaining_count?: number;
@@ -564,13 +548,6 @@ export function deleteDuplicateBatch(
   });
 }
 
-/**
- * Partition redundant-gallery deletions into sequential batches per Spec §8.5:
- *   - at most `maxItems` (20) items per batch;
- *   - sum of distinct keeper `file_size` per batch <= `maxBytes` (2 GiB);
- *   - a single keeper whose `file_size > maxBytes` occupies its own batch(es)
- *     (never mixed with another keeper).
- */
 export function planDedupDeleteBatches(
   targets: readonly DedupDeleteTarget[],
   options: { maxBytes?: number; maxItems?: number } = {},
@@ -597,7 +574,6 @@ export function planDedupDeleteBatches(
     const alreadyInBatch = keepers.has(target.keeper_gid);
 
     if (oversizedKeeper) {
-      // Oversized keeper gets its own batch(es), never mixed with another keeper.
       const onlySameKeeper = keepers.size === 1 && alreadyInBatch;
       if (!onlySameKeeper || current.length >= maxItems) {
         flush();
@@ -629,13 +605,6 @@ export function planDedupDeleteBatches(
   return batches;
 }
 
-/**
- * Execute duplicate deletions sequentially in keeper-byte-bounded batches.
- *
- * Per Spec §8.5: timeout / network disconnect is NOT treated as failure because
- * the server may still be verifying or deleting; the caller must reload the
- * list instead of asking the user to click delete again.
- */
 export async function executeDedupDeletes(
   targets: readonly DedupDeleteTarget[],
   options: {

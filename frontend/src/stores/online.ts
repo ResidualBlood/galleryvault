@@ -10,7 +10,6 @@ import {
   type OnlineState,
 } from "@/api/eh";
 
-/** Legacy-compatible preference key (inv-frontend §3.5 rollback contract). */
 export const ONLINE_DEFAULTS_KEY = "gv_online_defaults";
 
 export const ONLINE_CATEGORIES = [
@@ -28,7 +27,6 @@ export const ONLINE_CATEGORIES = [
 
 export type OnlineCategory = (typeof ONLINE_CATEGORIES)[number];
 
-/** ExHentai `f_cats` bits (backend `_EH_CAT_BITS`, legacy discover.js). */
 export const ONLINE_CATEGORY_BITS: Record<OnlineCategory, number> = {
   doujinshi: 1,
   manga: 2,
@@ -46,7 +44,6 @@ export const ONLINE_CATEGORY_ALL = 1023;
 
 export interface OnlineFilters {
   q: string;
-  /** Disabled-category bitmask; 0 means every category is enabled. */
   category: number;
   min_rating: number | null;
   list: OnlineListType;
@@ -90,18 +87,11 @@ function normalizeTl(value: unknown, list: OnlineListType): number {
   return (ONLINE_TOPLIST_VALUES as readonly number[]).includes(parsed) ? parsed : 15;
 }
 
-/** Categories enabled for a disabled-bitmask (`mask` uses ExHentai `f_cats`). */
 export function enabledCategories(mask: number): OnlineCategory[] {
   const safe = clampMask(mask);
   return ONLINE_CATEGORIES.filter((name) => (safe & ONLINE_CATEGORY_BITS[name]) === 0);
 }
 
-/**
- * Bitmask from the UI checkboxes.
- *
- * Mirrors legacy `discoverFCatsFromForm`: all-off and all-on both mean "no
- * filter" (0), because ExHentai treats `f_cats=0` as every category enabled.
- */
 export function maskFromEnabled(names: readonly string[]): number {
   const enabled = new Set(names);
   const anyOn = ONLINE_CATEGORIES.some((name) => enabled.has(name));
@@ -132,7 +122,6 @@ export function normalizeFilters(input: Partial<OnlineFilters> = {}): OnlineFilt
   };
 }
 
-/** Read filters from a route query; absent keys are simply not returned. */
 export function parseFiltersFromQuery(
   query: Record<string, unknown> | URLSearchParams,
 ): Partial<OnlineFilters> {
@@ -169,7 +158,6 @@ export function hasFilterQuery(query: Record<string, unknown> | URLSearchParams)
   });
 }
 
-/** Omits values that are implied by the defaults, keeping URLs readable. */
 export function filtersToQuery(filters: OnlineFilters): Record<string, string> {
   const normalized = normalizeFilters(filters);
   const out: Record<string, string> = {};
@@ -230,7 +218,6 @@ export function mergeDownloadBadge(
 
 export type OnlinePageDirection = "next" | "prev";
 
-/** Replayable cursor state for one list page (URL query `next`/`prev`). */
 export interface OnlineCursorState {
   cursor?: string | null;
   direction?: OnlinePageDirection;
@@ -250,7 +237,6 @@ interface CacheEntry {
   scrollY: number;
 }
 
-/** Survives list remounts (detail → back) for the whole SPA session. */
 const listCache = new Map<string, CacheEntry>();
 
 function mergeUnique(existing: OnlineSearchItem[], incoming: OnlineSearchItem[]): OnlineSearchItem[] {
@@ -373,13 +359,6 @@ export const useOnlineStore = defineStore("online-list", () => {
     seek.value = null;
   }
 
-  /**
-   * Start or resume a filter set. Returns true when cached items were reused
-   * (the list view then restores the previous scroll offset).
-   *
-   * `initial` replays a cursor from the URL query; when it differs from the
-   * cached page the list refetches instead of showing stale rows.
-   */
   function start(filters: OnlineFilters, initial: OnlineCursorState = {}): boolean {
     const normalized = normalizeFilters(filters);
     const key = filtersKey(normalized);
@@ -441,13 +420,11 @@ export const useOnlineStore = defineStore("online-list", () => {
     return load(nextCursor.value, true);
   }
 
-  /** Replace the list with the next page (`next` cursor). */
   async function goNext(): Promise<boolean> {
     if (!nextCursor.value || !currentKey.value || error.value) return false;
     return load(nextCursor.value, false, { direction: "next" });
   }
 
-  /** Replace the list with the previous page (`prev` cursor). */
   async function goPrev(): Promise<boolean> {
     if (!prevCursor.value || !currentKey.value || error.value) return false;
     const direction: OnlinePageDirection =
@@ -455,7 +432,6 @@ export const useOnlineStore = defineStore("online-list", () => {
     return load(prevCursor.value, false, { direction });
   }
 
-  /** Toplist direct page jump: page 1 maps to no `p`, page N to `p=N-1`. */
   async function goToPage(page: number): Promise<boolean> {
     if (!currentKey.value || error.value) return false;
     if (currentFilters.value.list !== "toplist") return false;
@@ -463,10 +439,6 @@ export const useOnlineStore = defineStore("online-list", () => {
     return load(page > 1 ? String(page - 1) : null, false, { direction: "next" });
   }
 
-  /**
-   * Date jump (`jump=1m` / `seek=YYYY-MM-DD`). E-Hentai extends an existing
-   * cursor, so this requires the current page's next or prev cursor.
-   */
   async function jumpDate(value: { jump?: string | null; seek?: string | null }): Promise<boolean> {
     if (!currentKey.value || error.value) return false;
     if (currentFilters.value.list === "toplist") return false;

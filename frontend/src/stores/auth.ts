@@ -2,11 +2,6 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { getSession, login as loginRequest, logout as logoutRequest, type SessionInfo } from "@/api/auth";
 
-/**
- * Authentication state. The backend is the source of truth: `init()` probes
- * `/api/auth/session`, and a 401 anywhere in the client calls markUnauthorized()
- * from the handler registered in main.ts.
- */
 export const useAuthStore = defineStore("auth", () => {
   const authenticated = ref(false);
   const ready = ref(false);

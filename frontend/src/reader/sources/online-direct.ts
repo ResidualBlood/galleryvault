@@ -1,23 +1,3 @@
-/**
- * Direct online page source: backend resolves, the browser fetches the bytes.
- *
- * Contract: PLAN-frontend-rewrite §3.3 / §3.4.
- *
- * - at most `ONLINE_MAX_RESOLVE_IN_FLIGHT` resolve requests are in flight, so
- *   the reader's two-page preload cannot fan out into extra page-budget usage;
- * - a resolved URL is reused until `expires_at` (minus a small skew) and then
- *   re-resolved before display;
- * - an image that fails to load is re-resolved with `retry=1`, then `retry=2`
- *   (the backend re-fetches the viewer with `nl=` to switch H@H node); after
- *   that the source emits `blocked` so the UI can offer the device proxy or the
- *   official page;
- * - `429 image_limit` (or a 509 placeholder resolved upstream) stops all further
- *   resolution until the reader is reopened or switched to the proxy mode.
- *
- * The image probe loads the resolved URL once with the same browser cache the
- * reader will use, which is the only reliable way to notice a dead H@H node
- * before it is shown as a broken page. It sets `referrerPolicy="no-referrer"`.
- */
 import { officialGalleryUrl } from "@/api/eh";
 import {
   ONLINE_RESOLVE_MAX_RETRY,
@@ -27,17 +7,10 @@ import {
 } from "@/api/eh-reader";
 import type { PageRef, PageSource, PageSourceKind } from "../source";
 
-/** Re-resolve slightly before the backend's 600 s TTL actually elapses. */
 export const ONLINE_EXPIRY_SKEW_MS = 5_000;
 export const ONLINE_MAX_RESOLVE_IN_FLIGHT = 2;
 export const ONLINE_PROBE_TIMEOUT_MS = 20_000;
-/**
- * H@H "image limit" placeholders (509.gif / 509s.gif) are tiny; a normal page
- * is never 4×4 or smaller. Anything at or below this edge is treated as a
- * placeholder and retried on another node.
- */
 export const ONLINE_PLACEHOLDER_MAX_EDGE = 4;
-/** Used only if the backend response omits `expires_at`. */
 export const ONLINE_FALLBACK_TTL_MS = 600_000;
 
 export type OnlineSourceErrorCode =
@@ -96,11 +69,9 @@ interface ResolvedEntry {
   url: string;
   width: number;
   height: number;
-  /** Epoch ms; null means "no expiry information" (never auto-stale). */
   expiresAt: number | null;
 }
 
-/** Load an image once to learn its natural size (and whether it loads at all). */
 export function loadImageSize(
   url: string,
   signal?: AbortSignal,
@@ -145,7 +116,6 @@ export function loadImageSize(
   });
 }
 
-/** A 509 placeholder is tiny; real pages never are. */
 export function isPlaceholderSize(size: OnlineImageSize): boolean {
   if (!(size.width > 0) || !(size.height > 0)) return false;
   return (
@@ -154,8 +124,6 @@ export function isPlaceholderSize(size: OnlineImageSize): boolean {
 }
 
 function isRetryableResolveCode(code: string | null): boolean {
-  // `page_out_of_range` / auth / challenge / banned / image_limit never improve
-  // by switching nodes; upstream / host / network blips can.
   return code === null || code === "upstream" || code === "host_not_allowed";
 }
 
@@ -198,7 +166,6 @@ export class OnlineDirectPageSource implements PageSource {
     );
   }
 
-  /** True once a 429 image_limit was seen; no further page is resolved. */
   get isThrottled(): boolean {
     return this.throttled;
   }
@@ -212,7 +179,6 @@ export class OnlineDirectPageSource implements PageSource {
     return () => this.listeners.delete(listener);
   }
 
-  /** Cached URL is too close to `expires_at` (or already past it). */
   isExpired(index: number, now = this.now()): boolean {
     const entry = this.entries.get(index);
     if (!entry || entry.expiresAt === null) return false;
@@ -223,7 +189,6 @@ export class OnlineDirectPageSource implements PageSource {
     return this.entries.has(index) && !this.isExpired(index);
   }
 
-  /** Resolved dimensions when known (webtoon placeholders). */
   dimensions(index: number): OnlineImageSize | null {
     const entry = this.entries.get(index);
     if (!entry) return null;
@@ -239,7 +204,6 @@ export class OnlineDirectPageSource implements PageSource {
     }
     if (this.disposed) throw new OnlineSourceError("unknown", "source disposed");
 
-    // Already-resolved pages stay readable after a 429: only *new* resolves stop.
     const cached = this.entries.get(index);
     if (cached && !this.isExpired(index)) return toRef(cached);
     if (this.throttled) throw new OnlineSourceError("image_limit");

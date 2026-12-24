@@ -1,9 +1,3 @@
-/**
- * Online page-source factory.
- *
- * The reader UI picks the mode once per mount; switching modes remounts the
- * reader shell so every cached URL is re-derived through the new source.
- */
 import type { PageSource } from "../source";
 import { OnlineDirectPageSource } from "./online-direct";
 import { OnlineProxyPageSource } from "./online-proxy";

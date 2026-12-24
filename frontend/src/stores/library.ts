@@ -11,31 +11,19 @@ export const DEFAULT_PAGE_SIZE = 24;
 export const PAGE_SIZES: readonly number[] = [24, 50, 100, 200, 500];
 export const MAX_INFINITE_ERRORS = 5;
 
-/** Grid metrics come from DESIGN.md C02: min column 152px, 12px gutters. */
 export const GRID_MIN_CARD_WIDTH = 152;
 export const GRID_GAP = 12;
-/** Cover (3:4) + two title lines + one meta line + padding, see GalleryCard. */
 export const GRID_CARD_INFO_HEIGHT = 76;
 
-/** Fixed row heights for the three collection views (DESIGN.md C18). */
 export const LIST_ROW_HEIGHT = 152;
 export const LIST_ROW_HEIGHT_COMPACT = 132;
 export const TABLE_ROW_HEIGHT = 56;
-/** Below this viewport the compact row heights and list-only fallback apply. */
 export const COMPACT_VIEWPORT = 600;
 
-/**
- * List query with the tag truncation override added by `be-list-tags`.
- *
- * `tags_limit: 0` returns every tag (the browse grid overlay and the list/tag
- * `+N` math need the full set); the backend keeps `4` as its default so older
- * callers are unchanged.
- */
 export interface GalleryListQuery extends GalleryQuery {
   tags_limit?: number;
 }
 
-/** All query parameters understood by GET /api/galleries. */
 const QUERY_KEYS = [
   "page",
   "page_size",
@@ -67,12 +55,6 @@ export function clampPageSize(value: unknown, fallback = DEFAULT_PAGE_SIZE): num
   return Math.max(1, Math.min(500, Math.trunc(parsed)));
 }
 
-/**
- * Responsive column count for the virtual grid.
- *
- * `floor((width + gap) / (minWidth + gap))` keeps the resulting cards at or
- * above `minWidth`, matching CSS `repeat(auto-fill, minmax(152px, 1fr))`.
- */
 export function computeColumnCount(
   containerWidth: number,
   minCardWidth = GRID_MIN_CARD_WIDTH,
@@ -84,7 +66,6 @@ export function computeColumnCount(
   return Math.max(1, Math.floor((containerWidth + safeGap) / (safeMin + safeGap)));
 }
 
-/** Width of one card (and therefore the cover height) inside the grid. */
 export function computeColumnWidth(
   containerWidth: number,
   columns: number,
@@ -94,7 +75,6 @@ export function computeColumnWidth(
   return Math.max(0, (containerWidth - gap * (columns - 1)) / columns);
 }
 
-/** Estimated row height used by the windowing math (cover + info + gap). */
 export function computeRowHeight(
   containerWidth: number,
   columns: number,
@@ -104,13 +84,6 @@ export function computeRowHeight(
   return Math.round(width * (4 / 3) + GRID_CARD_INFO_HEIGHT + gap);
 }
 
-/**
- * Height of one virtual row for a collection view.
- *
- * Grid rows grow with the column width (3:4 cover + 76px info + gutter), list
- * and table rows are fixed by token (see DESIGN.md C18); the compact list row
- * is the 132px token used below 600px.
- */
 export function collectionRowHeight(
   mode: "grid" | "list" | "table",
   containerWidth: number,
@@ -123,13 +96,11 @@ export function collectionRowHeight(
   return computeRowHeight(containerWidth, columns, gap);
 }
 
-/** Row index of the first partly visible row (0 when scrolled above). */
 export function firstVisibleRow(scrollY: number, canvasTop: number, rowHeight: number): number {
   if (!Number.isFinite(rowHeight) || rowHeight <= 0) return 0;
   return Math.max(0, Math.floor(Math.max(0, scrollY - canvasTop) / rowHeight));
 }
 
-/** Item index of the first visible row, used as the view-switch anchor. */
 export function firstVisibleItemIndex(
   scrollY: number,
   canvasTop: number,
@@ -140,7 +111,6 @@ export function firstVisibleItemIndex(
   return firstVisibleRow(scrollY, canvasTop, rowHeight) * safeColumns;
 }
 
-/** Scroll offset that puts `itemIndex` at the top of the viewport. */
 export function scrollTopForItem(
   itemIndex: number,
   rowHeight: number,
@@ -156,7 +126,6 @@ export function canAutoRetry(failures: number): boolean {
   return failures < MAX_INFINITE_ERRORS;
 }
 
-/** Keep only meaningful values; `page` is retained (the request needs it). */
 export function normalizeQuery(
   input: GalleryListQuery,
   fallbackPageSize = DEFAULT_PAGE_SIZE,
@@ -184,15 +153,6 @@ export function normalizeQuery(
   return out;
 }
 
-/** Stable request parameters; empty strings/undefined are omitted. */
-/**
- * Request parameters for one page.
- *
- * Every collection row needs the full tag list (the grid overlay, the list /
- * table `+N` counts and the tag filter all read from it), so the list request
- * always pins `tags_limit=0` unless the caller asked for another limit. This is
- * one local SQL read, not an EH request.
- */
 export function withTagLimit(query: GalleryListQuery, page?: number): GalleryListQuery {
   return {
     ...query,
@@ -215,7 +175,6 @@ export function buildGalleryQueryString(query: GalleryListQuery): string {
   return new URLSearchParams(buildGalleryQuery(query)).toString();
 }
 
-/** Cache key: everything except the page number. */
 export function queryCacheKey(query: GalleryListQuery): string {
   return buildGalleryQueryString({ ...query, page: undefined });
 }
@@ -231,7 +190,6 @@ export function mergeUniqueById(existing: GalleryItem[], incoming: GalleryItem[]
   return merged;
 }
 
-/** Convert a 0-based reading progress index to a 1-based page number, clamped to total pages. */
 export function displayPageNumber(
   current: number | null | undefined,
   total: number | null | undefined,
@@ -277,7 +235,6 @@ interface CacheEntry {
   scrollY: number;
 }
 
-/** Survives component remounts (detail → back) within one SPA session. */
 const listCache = new Map<string, CacheEntry>();
 
 function toEntry(page: GalleryPage, items: GalleryItem[], exhausted: boolean, scrollY = 0): CacheEntry {
@@ -367,10 +324,6 @@ export const useLibraryStore = defineStore("library-list", () => {
     }
   }
 
-  /**
-   * Start (or resume) a list. Remounting after a detail visit reuses the cached
-   * items and scroll offset, which is what the back-navigation contract needs.
-   */
   function start(query: GalleryListQuery, fallbackPageSize = DEFAULT_PAGE_SIZE): void {
     const next = normalizeQuery(query, fallbackPageSize);
     const key = queryCacheKey(next);
@@ -402,13 +355,6 @@ export const useLibraryStore = defineStore("library-list", () => {
     return loadPage(page.value + 1);
   }
 
-  /**
-   * Re-fetch the current page after a server-side mutation (batch delete).
-   *
-   * Unlike `loadPage` this always replaces the rows instead of appending, and
-   * when the current page became empty it falls back to the new last page —
-   * the same "delete the last row on page N" behavior as the legacy grid.
-   */
   async function reload(): Promise<boolean> {
     const key = currentKey.value;
     if (!key) return false;
@@ -457,7 +403,6 @@ export const useLibraryStore = defineStore("library-list", () => {
     }
   }
 
-  /** Explicit "click to retry": resets the counter and retries the failed page. */
   async function retry(): Promise<boolean> {
     if (loading.value || !currentKey.value) return false;
     failures.value = 0;
