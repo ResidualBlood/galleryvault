@@ -26,6 +26,7 @@ from .eh_client import (
     eh_cooldown,
 )
 from .eh_metadata import refresh_gdata
+from .http_client import proxied_client
 from .tag_sync import TagSyncService
 from .tag_translation import load_translations, merge_translation_data
 
@@ -207,8 +208,7 @@ async def translation_download_url(client: httpx.AsyncClient) -> str:
 
 async def fetch_translation_db() -> Any:
     settings = app_state.settings or get_settings()
-    proxy = settings.socks5_proxy or settings.http_proxy
-    async with httpx.AsyncClient(timeout=30, proxy=proxy, follow_redirects=True) as client:
+    async with proxied_client(settings, timeout=30, follow_redirects=True) as client:
         url = await translation_download_url(client)
         response = await client.get(url)
         response.raise_for_status()

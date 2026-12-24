@@ -532,6 +532,16 @@ def set_log_level(level: str) -> str:
     return lvl
 
 
+def _report_handler_failure(handler: logging.Handler, record: logging.LogRecord) -> None:
+    error = sys.exc_info()[0]
+    with contextlib.suppress(Exception):
+        sys.stderr.write(
+            f"Logging failed: level={record.levelname} logger={record.name} "
+            f"at={record.filename}:{record.lineno} "
+            f"error={error.__name__ if error else 'unknown'}\n"
+        )
+
+
 def configure_logging(
     level: str = "INFO",
     as_json: bool = False,
@@ -541,6 +551,7 @@ def configure_logging(
     log_backup_count: int = 3,
 ) -> None:
     global _current_log_file, _current_log_root
+    logging.Handler.handleError = _report_handler_failure
     env_json = os.getenv("GALLERYVAULT_LOG_FORMAT", "").strip().lower() == "json"
     effective_as_json = as_json or env_json
 

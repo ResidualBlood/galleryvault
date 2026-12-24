@@ -383,6 +383,11 @@ docker compose -f docker-compose.dev.yml up -d --build   # backend + database
   log download via `iter_redacted_file`). New database columns holding error
   text must use `RedactedText` (`db/models.py`), and error text put into
   in-memory state returned to a page must call `mask_sensitive`.
+- httpx names the raw address in its proxy errors, so build proxied clients
+  with `proxied_client` (`services/http_client.py`), never with
+  `httpx.AsyncClient(proxy=...)`. A new request field holding a credential
+  must be listed for `redact_validation_errors` (`redaction.py`), or 422
+  responses echo it.
 - Do not commit cookies, `.env`, `TEMP/*`, or `media/`. (There is no longer a
   `config.json`; settings persist in the database.)
 - **Runtime settings come from `app_state.settings`.** `get_settings()` /

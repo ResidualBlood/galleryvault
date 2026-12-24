@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 _SENSITIVE_KEYS = {
@@ -28,6 +29,23 @@ _SENSITIVE_KEYS = {
     "client_secret",
     "auth_code",
 }
+
+_CREDENTIAL_REQUEST_FIELDS = frozenset(
+    {
+        "current",
+        "new",
+        "password",
+        "current_password",
+        "api_token",
+        "telegram_bot_token",
+        "exhentai_cookies",
+        "ipb_member_id",
+        "ipb_pass_hash",
+        "igneous",
+        "http_proxy",
+        "socks5_proxy",
+    }
+)
 
 _COOKIE = re.compile(
     r"(?i)\b(ipb_pass_hash|ipb_member_id|ipb_session_id|igneous|star|sk)=([^;\s&'\"\\,)}\]]+)"
@@ -99,3 +117,33 @@ def mask_sensitive(value: Any) -> Any:
     if _redact_text(text) == text and _redact_text(shown) == shown:
         return value
     return _redact_text(text)
+
+
+def _hide_credential_fields(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: "***"
+            if k in _CREDENTIAL_REQUEST_FIELDS and v is not None
+            else _hide_credential_fields(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_hide_credential_fields(item) for item in value]
+    return value
+
+
+def redact_validation_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
+    redacted: list[dict[str, Any]] = []
+    for error in errors:
+        item = dict(error)
+        if "input" in item:
+            loc, value = tuple(item.get("loc", ())), item["input"]
+            unparsed_body = loc == ("body",) and isinstance(value, (str, bytes))
+            credential_value = item.get("type") != "missing" and any(
+                part in _CREDENTIAL_REQUEST_FIELDS for part in loc
+            )
+            item["input"] = (
+                "***" if unparsed_body or credential_value else _hide_credential_fields(value)
+            )
+        redacted.append(item)
+    return redacted

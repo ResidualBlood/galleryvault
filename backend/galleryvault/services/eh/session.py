@@ -19,6 +19,7 @@ from ..eh_parsers import (
     _is_auth_failure_page,
     _is_ip_banned_page,
 )
+from ..http_client import proxied_client
 from . import cooldown
 
 logger = logging.getLogger("galleryvault.services.eh_client")
@@ -168,7 +169,6 @@ class EhSession:
         if client is not None:
             self.client = client
         else:
-            proxy = self.settings.socks5_proxy or self.settings.http_proxy
             raw_cookies = self.settings.exhentai_cookies
             if isinstance(raw_cookies, dict):
                 cookies = dict(raw_cookies)
@@ -189,10 +189,10 @@ class EhSession:
             cookies["oi"] = "y" if self.settings.download_quality == "original" else "n"
             # Skip the "Content Warning" interstitial, which has no gallery title.
             cookies["nw"] = "1"
-            self.client = httpx.AsyncClient(
+            self.client = proxied_client(
+                self.settings,
                 base_url=self.settings.exhentai_base_url.rstrip("/"),
                 cookies=cookies,
-                proxy=proxy,
                 timeout=30.0,
                 transport=transport,
                 headers={
