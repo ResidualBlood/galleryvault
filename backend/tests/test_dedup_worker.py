@@ -60,7 +60,6 @@ class Clock:
 
 
 def make_worker(library, clock=None, **kwargs) -> worker.Worker:
-    kwargs.setdefault("duty", 1.0)
     return worker.Worker(
         library.factory, thumbs_root=library.thumbs, clock=clock or Clock(), **kwargs
     )
@@ -362,38 +361,23 @@ async def test_reading_the_groups_computes_nothing(library) -> None:
     assert (await link_rows(library), await fingerprint_rows(library)) == before
 
 
-async def test_only_reading_folder_originals_is_followed_by_as_long_a_sleep(
-    library, monkeypatch
-) -> None:
+async def test_every_gallery_of_every_stage_is_followed_by_the_hook(library, monkeypatch) -> None:
     await two_books(library)
     await library.add(1003, PAGES[10:14], storage_type="folder", title="Invented Gamma Story")
-    slept: list[float] = []
-    took: dict[str, list[float]] = {}
+    seen: dict[str, int] = {}
     real_done = fp.gallery_done
-    real_sleep = asyncio.sleep
-
-    async def sleep(seconds, *args):
-        slept.append(seconds)
-        await real_sleep(0)
-
-    subject = make_worker(library, duty=0.5)
-    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+    subject = make_worker(library)
     real_after = subject._after_gallery
 
     async def after(seconds):
-        took.setdefault(subject._stage, []).append(seconds)
+        seen[subject._stage] = seen.get(subject._stage, 0) + 1
         await real_after(seconds)
 
     monkeypatch.setattr(subject, "_after_gallery", after)
     await subject.run_round()
 
     assert real_done is fp.gallery_done
-    assert {stage: len(times) for stage, times in took.items()} == {
-        "fingerprints": 3,
-        "links": 3,
-        "folders": 1,
-    }
-    assert [s for s in slept if s] == pytest.approx(took["folders"])
+    assert seen == {"fingerprints": 3, "links": 3, "folders": 1}
 
 
 async def test_the_worker_stops_between_galleries_when_told(library) -> None:
@@ -413,7 +397,6 @@ async def test_the_worker_stops_between_galleries_when_told(library) -> None:
 
 # -- the real subprocess ------------------------------------------------------
 
-#: Slow enough to be killed half way, without the duty-cycle sleep.
 SLOW_WORKER = """
 import asyncio
 from galleryvault.services.dedup import fingerprints, worker
@@ -503,7 +486,7 @@ async def test_a_killed_worker_goes_on_where_it_stopped(library) -> None:
     assert stored == await link_rows(library)
 
 
-FAST = "worker.DEDUP_WORKER_DUTY = 1.0\nworker.main([])\n"
+FAST = "worker.main([])\n"
 
 
 CUT_THE_LOCK = text(

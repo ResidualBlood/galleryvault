@@ -354,7 +354,7 @@ async def test_the_numbers_move_as_the_worker_computes(library) -> None:
     await library.add(7101, PAGES[:4])
     await library.add(7102, PAGES[4:8])
     before = await report(library)
-    subject = worker.Worker(library.factory, thumbs_root=library.thumbs, duty=1.0)
+    subject = worker.Worker(library.factory, thumbs_root=library.thumbs)
     seen: list[tuple] = []
     real = subject._after_gallery
 
@@ -380,7 +380,7 @@ async def test_a_skipped_author_is_reported_and_logged(library, monkeypatch, cap
         await library.add(
             7111 + number, PAGES[number * 4 : number * 4 + 4], artists=("busy painter",)
         )
-    subject = worker.Worker(library.factory, thumbs_root=library.thumbs, duty=1.0)
+    subject = worker.Worker(library.factory, thumbs_root=library.thumbs)
 
     with caplog.at_level(logging.WARNING):
         await subject.run_round()
@@ -444,7 +444,7 @@ async def test_a_keeper_that_changed_fails_the_check(library, damage) -> None:
 
 
 async def run_worker(library) -> None:
-    subject = worker.Worker(library.factory, thumbs_root=library.thumbs, duty=1.0)
+    subject = worker.Worker(library.factory, thumbs_root=library.thumbs)
     await asyncio.sleep(0.02)
     while await subject.run_round():
         pass

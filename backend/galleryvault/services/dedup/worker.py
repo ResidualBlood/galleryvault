@@ -66,7 +66,6 @@ DEDUP_FOLDER_BATCH = 20
 #: Without a change in the database everything is still compared this often, for
 #: what the database does not show: new thumbnails, files that came back.
 DEDUP_WORKER_FULL_CHECK_SECONDS = 3600
-DEDUP_WORKER_DUTY = 0.5
 DEDUP_WORKER_NICE = 19
 DEDUP_WORKER_MEMORY_LIMIT_MB = 2048
 DEDUP_WORKER_STATEMENT_TIMEOUT_MS = 120_000
@@ -102,13 +101,11 @@ class Worker:
         session_factory: async_sessionmaker[AsyncSession],
         *,
         thumbs_root: Path,
-        duty: float = DEDUP_WORKER_DUTY,
         clock: Callable[[], float] = time.monotonic,
         check_alive: Callable[[], None] = lambda: None,
     ) -> None:
         self._factory = session_factory
         self._thumbs = thumbs_root
-        self._duty = duty
         self._clock = clock
         self._check_alive = check_alive
         self._inputs: str | None = None
@@ -280,8 +277,6 @@ class Worker:
                 await TaskRunRepository(session).heartbeat(
                     TASK_NAME, done, total, stage=self._stage, run_id=self._run_id
                 )
-        if self._stage == "folders":
-            await asyncio.sleep(seconds * (1 - self._duty) / self._duty)
 
 
 class LockLost(BaseException):

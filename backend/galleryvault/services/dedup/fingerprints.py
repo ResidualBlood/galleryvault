@@ -19,7 +19,6 @@ import zipfile
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -54,6 +53,19 @@ from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key
 from ..export_cbz import resolve_page_file
 from ..series import UnionFind, gallery_authors
 from ..thumbnails import ThumbnailService, truncated_images
+from .pacing import (
+    DEDUP_DISK_READERS,
+    DEDUP_DISK_SLOW_READ_MS,
+    DEDUP_LOOK_SLOW_READ_MS,
+    DiskMeter,
+    Lane,
+    Limit,
+    LookMeter,
+    device_stat,
+    disk_of,
+    gather,
+    spinning_disk_read_by,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +87,6 @@ _after_gallery: ContextVar[_AfterGallery | None] = ContextVar("dedup_after_galle
 
 @contextlib.contextmanager
 def paced(after_gallery: _AfterGallery) -> Iterator[None]:
-    """Await ``after_gallery(seconds it took)`` between galleries (§5.5 duty cycle)."""
     token = _after_gallery.set(after_gallery)
     try:
         yield
@@ -163,6 +174,44 @@ def _file_key(folder: Path, name: str) -> int:
             crc = zlib.crc32(chunk, crc)
             size += len(chunk)
     return page_key(crc, size)
+
+
+def _bytes_read(key: int) -> int:
+    return page_sizes([key])[0]
+
+
+_disk_lanes: dict[str, Lane] = {}
+
+
+def _disk_lane(disk: str, folder: Path, name: str) -> Lane:
+    on_mergerfs = disk.startswith("/")
+    lane = _disk_lanes.get(disk)
+    if lane is None:
+        meter = DiskMeter(
+            None if on_mergerfs else device_stat(folder), slow_ms=DEDUP_DISK_SLOW_READ_MS
+        )
+        limit = Limit("folders", disk or "unknown", most=DEDUP_DISK_READERS, cautious=1, meter=meter)
+        lane = _disk_lanes[disk] = Lane(limit)
+    if on_mergerfs and lane.limit.meter.stat is None:
+        with contextlib.suppress(OSError):
+            stat = spinning_disk_read_by(lambda: _bytes_read(_file_key(folder, name)))
+            if all(other.limit.meter.stat != stat for other in _disk_lanes.values()):
+                lane.limit.meter.stat = stat
+    return lane
+
+
+def _file_keys(folder: Path, names: list[str]) -> list[int]:
+    disks = [disk_of(resolve_page_file(folder, name)) for name in names]
+    lanes: dict[str, Lane] = {}
+    for disk, name in zip(disks, names, strict=True):
+        if disk not in lanes:
+            lanes[disk] = _disk_lane(disk, folder, name)
+    return gather(
+        [
+            lanes[disk].submit(_file_key, folder, name, units=_bytes_read)
+            for disk, name in zip(disks, names, strict=True)
+        ]
+    )
 
 
 def _page_names(path: Path, storage_type: str, listing: dict) -> list[str]:
@@ -344,13 +393,21 @@ def _hash_thumbnail(path: Path) -> int | None:
 
 
 @functools.cache
-def _look_pool() -> ThreadPoolExecutor:
+def _look_lane(stat: Path | None) -> Lane:
     Image.init()
-    return ThreadPoolExecutor(max_workers=DEDUP_LOOK_THREADS, thread_name_prefix="dedup-look")
+    meter = LookMeter(DiskMeter(stat, slow_ms=DEDUP_LOOK_SLOW_READ_MS, shared=True))
+    return Lane(
+        Limit(
+            "fingerprints", "thumbnails", most=DEDUP_LOOK_THREADS, cautious=2, meter=meter, gain=0.0
+        )
+    )
 
 
 def _hash_thumbnails(paths: list[Path]) -> list[int | None]:
-    return list(_look_pool().map(_hash_thumbnail, paths))
+    if not paths:
+        return []
+    lane = _look_lane(device_stat(paths[0]))
+    return gather([lane.submit(_hash_thumbnail, path, units=lambda _: 1.0) for path in paths])
 
 
 def _page_size(folder: Path, page: _Page) -> int:
@@ -415,7 +472,7 @@ def _current_keys(
         _require_scanned(path, source.storage_type, {}, source.pages)
         if read_before:
             return previous.page_keys, True
-        return [_file_key(path, page.name) for page in source.pages], True
+        return _file_keys(path, [page.name for page in source.pages]), True
     return _inexact_keys([_page_size(path, page) for page in source.pages], previous), False
 
 

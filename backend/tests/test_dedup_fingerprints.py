@@ -273,6 +273,16 @@ async def library(tmp_path):
         yield Library(factory, tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def lanes_without_host_metrics(monkeypatch):
+    monkeypatch.setattr(fp, "_disk_lanes", {})
+    monkeypatch.setattr(fp, "device_stat", lambda path: None)
+    monkeypatch.setattr(fp, "LookMeter", lambda disk: disk)
+    fp._look_lane.cache_clear()
+    yield
+    fp._look_lane.cache_clear()
+
+
 def looks_of(row: GalleryFingerprint) -> list[int]:
     return [int.from_bytes(row.looks[i : i + 32], "big") for i in range(0, len(row.looks), 32)]
 
@@ -704,12 +714,15 @@ async def test_a_long_gallery_hashed_by_several_threads_keeps_every_look_in_its_
         else:
             library.thumb(gallery, index, label)
             expected.append(seeded(label))
-    threads: set[str] = set()
+    running: set[str] = set()
+    peak: list[int] = []
     real = fp._hash_thumbnail
 
     def hash_finishing_out_of_order(path):
-        threads.add(threading.current_thread().name)
+        running.add(threading.current_thread().name)
+        peak.append(len(running))
         time.sleep(0.001 * (3 - int(path.stem) % 4))
+        running.discard(threading.current_thread().name)
         return real(path)
 
     monkeypatch.setattr(fp, "_hash_thumbnail", hash_finishing_out_of_order)
@@ -717,7 +730,7 @@ async def test_a_long_gallery_hashed_by_several_threads_keeps_every_look_in_its_
     assert await library.refresh() == 1
 
     assert looks_of(await library.row(gallery)) == expected
-    assert len(threads) == fp.DEDUP_LOOK_THREADS > 1
+    assert max(peak) == 2
 
 
 async def test_a_look_that_runs_out_of_memory_fails_its_own_gallery_only(
@@ -764,6 +777,40 @@ async def test_a_folder_starts_with_sizes_and_gets_checksums(library) -> None:
     await library.change(gallery, title="Another Made Up Title Entirely")
     await library.refresh()
     assert (await library.row(gallery)).keys_exact is True
+
+
+async def test_a_folder_spread_over_two_disks_is_read_from_both_at_once(
+    library, monkeypatch
+) -> None:
+    labels = [f"spread-{index}" for index in range(12)]
+    gallery = await library.add(540, labels, storage_type="folder")
+    await library.refresh()
+    monkeypatch.setattr(fp, "disk_of", lambda file: "ab"[int(file.stem) % 2])
+    other_disk_done = threading.Event()
+    held_back: list[str] = []
+    left_on_other = set(range(1, 12, 2))
+    real = fp._file_key
+
+    def file_key(folder, name):
+        page = int(Path(name).stem)
+        if page % 2:
+            key = real(folder, name)
+            left_on_other.discard(page)
+            if not left_on_other:
+                other_disk_done.set()
+            return key
+        if not other_disk_done.wait(5):
+            held_back.append(name)
+        return real(folder, name)
+
+    monkeypatch.setattr(fp, "_file_key", file_key)
+
+    assert await library.fill() == 1
+
+    row = await library.row(gallery)
+    assert (row.page_keys, row.keys_exact, row.error) == (keys_of(*labels), True, None)
+    assert not held_back
+    assert fp._disk_lanes["a"].limit is not fp._disk_lanes["b"].limit
 
 
 async def test_checksums_of_a_folder_survive_a_later_thumbnail(library) -> None:
