@@ -285,12 +285,28 @@ Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更�
 
 回退到旧版本镜像时，若两个版本之间有数据库迁移，优先恢复在目标版本上做的数据库备份。也可以先用新版本镜像降级数据库，再换回旧镜像（镜像默认入口会先执行升级，必须覆盖入口）：
 
+修订号取决于要换回哪一版：
+
+| 要换回的版本 | 降级到 |
+|---|---|
+| v1.14.0（最近的发布版） | `0046_task_runs` |
+| 带查重迁移 `0048_dedup_content` 的版本之前的 `dev` 镜像 | `0047_update_confirmed_at` |
+| v1.13.5 | `0041_backfill_gallery_uploader` |
+
+其他版本问它自己的镜像，输出里带 `(head)` 的就是修订号；更早、没有迁移脚本的版本只能恢复在该版本上做的备份：
+
 ```bash
-docker compose stop backend
-docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修订号>
+docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-例如 1.14.0 回退到 v1.13.5 时修订号是 `0041_backfill_gallery_uploader`；回退到更早版本只能恢复在该版本上做的备份。带 `0047_update_confirmed_at` 的版本回退到上一版时修订号是 `0046_task_runs`，不先降级，旧镜像会因不认识该修订号而启动失败。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
+当前库里有查重迁移时，降级前必须先导出人工数据，否则查重决定、系列改动和手动加入的成员会丢。按 [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/dev/CHANGELOG.md) 『升级须知』的步骤做。没有查重迁移的版本直接降级：
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <上表的修订号>
+```
+
+不先降级，旧镜像会因不认识新修订号而启动失败。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
 
 ---
 

@@ -503,10 +503,30 @@ async def test_busy_update_finalize_stays_downloading(world, short_wait, monkeyp
     async with world.factory() as session:
         update = await session.get(GalleryUpdate, update_id)
     assert update.status == "downloading"
-    assert update.error_message
+    assert "will be retried" in update.error_message
 
     assert await updates_finalize.finalize_gallery_update(ref) is None
     assert not old.path.exists() and new.path.exists()
+
+
+@pytest.mark.parametrize(
+    "message", [None, updates_finalize.UNCONFIRMED_MESSAGE, updates_finalize.STALE_MESSAGE]
+)
+async def test_busy_update_leaves_the_note_of_an_unconfirmed_row(
+    world, short_wait, message
+) -> None:
+    old, new, update_id = await _pending_update(world)
+    async with world.factory() as session, session.begin():
+        update = await session.get(GalleryUpdate, update_id)
+        update.status, update.confirmed_at, update.error_message = "pending", None, message
+    async with held_elsewhere():
+        await updates_finalize.finalize_gallery_update(
+            SimpleNamespace(id=update_id, gallery_id=old.id, new_gid=new.gid)
+        )
+    await _assert_untouched(world, old, new)
+    async with world.factory() as session:
+        update = await session.get(GalleryUpdate, update_id)
+    assert (update.status, update.error_message) == ("pending", message)
 
 
 async def test_update_finalize_keeps_the_old_file_once_the_lock_is_lost(
