@@ -4,16 +4,59 @@ from __future__ import annotations
 
 import re
 
+from gallery_dedup import is_noise_bracket
+
 __all__ = ["normalize_update_title"]
 
-_UPDATE_TITLE_VARIANTS = (
-    "中国翻訳", "中国翻译", "中文翻譯", "中文翻译", "中文", "中国語", "汉化", "漢化",
-    "汉化组", "漢化組", "翻译", "翻訳", "english", "chinese", "dl版", "無修正", "无修正",
-    "デジタル版", "デジタル", "digital", "colorized", "color", "スキャナー",
-    "修正版", "未修正", "翻訳版", "翻譯版", "アニメ", "実写", "総集編", "全話",
-    "uncensored", "uncenseored", "decensored", "ai generated", "ongoing", "進行中", "连载中",
-    "連載中", "完結", "完结",
+#: Release notes the rule package does not count as noise. They match whole words
+#: only, so that "Colorful Days" or a circle named "山田組" stays in the title.
+_RELEASE_WORDS = frozenset({
+    "中文", "中国语", "中国語", "中文翻譯", "中文版", "official chinese",
+    "英语", "英語", "日语", "日本語", "offical chinese",
+    "uncensored", "uncenseored", "decensored", "ai decensored", "ai無修正", "ai无修正",
+    "digital", "デジタル", "デジタル版", "スキャナー",
+    "color", "colored", "colorized", "full color", "full color ban",
+    "full color seijin ban", "空中貓個人製作", "空中貓製作室",
+    "修正版", "加筆修正版", "未修正", "アニメ", "アニメーション", "実写", "総集編", "全話",
+    "ongoing", "進行中", "连载中", "連載中", "完結", "完结",
+})
+#: Translators sign with these inside names of their own, which CJK text cannot
+#: split into words; finding one anywhere in a bracket is enough.
+_CREDIT_MARKERS = (
+    "汉化", "漢化", "翻訳", "翻译", "翻譯", "机翻", "機翻", "渣翻", "嵌字", "重嵌",
+    "字幕组", "字幕組", "漫画组", "漫畫組", "洨五組",
 )
+#: In square brackets only, as for page counts: in parentheses these can name the
+#: bonus booklet itself, a work of its own.
+_BONUS_MARKERS = ("特典", "リーフレット", "小冊子", "おまけ付")
+#: Page and chapter counts, in square brackets only: in parentheses a page count
+#: tells one image pack from another. Two digits at least: "[3p]" is a content tag.
+_COUNT_RE = re.compile(r"\d{2,} ?(?:p|pics|pcs)|第?\d+(?:[-~]\d+)?[話话]")
+_LIST_SEPARATOR_RE = re.compile(r"[,、/&+|]")
+_BRACKET_RE = re.compile(r"\s*(?:\[([^\[\]]*)\]|\(([^()]*)\))\s*")
+
+
+def _is_release_note(text: str, square: bool) -> bool:
+    """Whether a whole bracket only describes the release, not the work or maker."""
+    if is_noise_bracket(text) or any(marker in text for marker in _CREDIT_MARKERS):
+        return True
+    if square and any(marker in text for marker in _BONUS_MARKERS):
+        return True
+    parts = [" ".join(part.split()) for part in _LIST_SEPARATOR_RE.split(text)]
+    parts = [part for part in parts if part]
+    return bool(parts) and all(
+        part in _RELEASE_WORDS
+        or (square and _COUNT_RE.fullmatch(part))
+        or is_noise_bracket(part)
+        for part in parts
+    )
+
+
+def _drop_release_note(match: re.Match[str]) -> str:
+    square = match.group(1) is not None
+    inner = match.group(1) if square else match.group(2)
+    # One space: two would read as the subtitle separator further down.
+    return " " if _is_release_note(inner, square) else match.group()
 
 
 def normalize_update_title(title: str) -> str:
@@ -33,13 +76,8 @@ def normalize_update_title(title: str) -> str:
         if parts:
             text = parts[0]
 
-    # Strip metadata tags inside brackets (languages, translation groups, formats)
-    meta_bracket_pattern = r"\[(?:[^\]]*(?:中国|中文|翻訳|翻译|漢化|汉化|english|chinese|dl版|無修正|无修正|uncensor|decensor|デジタル|digital|color|スキャナー|修正|未修正|アニメ|実写|総集編|全話|特典|リーフレット|小冊子|おまけ|進行中|连载中|連載中|ongoing|ai generated|\d+p|\d+話|\d+话|個人|机翻|組|组)[^\]]*)\]"
-    text = re.sub(meta_bracket_pattern, "", text, flags=re.IGNORECASE)
-
-    variants = "|".join(_UPDATE_TITLE_VARIANTS)
-    text = re.sub(rf"\[(?:{variants})\]", "", text, flags=re.IGNORECASE)
-    text = re.sub(rf"\((?:{variants})\)", "", text, flags=re.IGNORECASE)
+    # Strip release notes: languages, translation groups, formats
+    text = _BRACKET_RE.sub(_drop_release_note, text).strip()
 
     # Strip bonus / leaflet additions
     text = re.sub(r"\+\s*[^\[\]()]*?(?:リーフレット|特典|おまけ|小冊子|設定資料)[^\[\]()]*", "", text, flags=re.IGNORECASE)

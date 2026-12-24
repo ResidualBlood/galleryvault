@@ -68,6 +68,83 @@ def test_normalize_update_title_strips_prefix_variants_punctuation():
     )
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "English Breakfast",
+        "Colorful Days",
+        "山田組",
+        "Digital Lantern (Someone)",
+        "Oakcolor",
+        "長夜進行中",
+        "9000Prototype",
+        "架空組 (架空太郎)",
+    ],
+)
+def test_a_name_holding_a_noise_word_stays_in_the_title(name):
+    n = normalize_update_title
+    for left, right in ("[]", "()", "【】"):
+        titled = n(f"{left}{name}{right} Summer Days")
+        assert titled != n("Summer Days")
+        assert titled != n(f"{left}Another Circle{right} Summer Days")
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "English",
+        "中国翻訳",
+        "中国語",
+        "DL版",
+        "無修正",
+        "AI Generated",
+        "Digital",
+        "Decensored",
+        "Uncensored",
+        "Digital, Uncensored",
+        "Colorized",
+        "Full Color",
+        "進行中",
+        "架空汉化组",
+        "架空漢化組",
+        "架空个人机翻",
+        "架空字幕组",
+        "架空漫画组",
+        "中国語、英語、日本語",
+        "アニメーション",
+        "AI無修正",
+        "Full Color Ban",
+    ],
+)
+def test_a_release_note_is_still_removed(note):
+    n = normalize_update_title
+    assert n(f"Summer Days [{note}]") == n("Summer Days")
+    assert n(f"Summer Days ({note})") == n("Summer Days")
+
+
+@pytest.mark.parametrize("note", ["500Pics", "45P"])
+def test_a_page_count_is_removed_from_square_brackets_only(note):
+    n = normalize_update_title
+    assert n(f"Summer Days [{note}]") == n("Summer Days")
+    # In parentheses it tells one image pack from another.
+    assert n(f"Summer Days ({note})") != n("Summer Days")
+
+
+def test_a_bonus_named_in_parentheses_stays_in_the_title():
+    n = normalize_update_title
+    assert n("Summer Days [架空特典小冊子]") == n("Summer Days")
+    # It may be the bonus booklet itself, a work of its own.
+    assert n("Summer Days (架空特典小冊子)") != n("Summer Days")
+
+
+def test_removing_a_note_does_not_cut_off_what_follows_it():
+    n = normalize_update_title
+    for note in ("[Chinese]", "[AI生成]", "(Uncensored)"):
+        first = n(f"Summer Days {note} Extra Story")
+        assert first == n("Summer Days Extra Story")
+        assert first != n(f"Summer Days {note} Another Story")
+
+
 # --- detection scan ---------------------------------------------------------
 
 
