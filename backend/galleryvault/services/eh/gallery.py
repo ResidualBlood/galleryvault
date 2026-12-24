@@ -223,6 +223,7 @@ async def fetch_gallery(
     max_pages: int | None = None,
     *,
     resolve_urls: bool = True,
+    follow_newer: bool = True,
 ) -> GalleryData:
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
@@ -240,7 +241,7 @@ async def fetch_gallery(
     body = response.text
     title, title_jpn = _parse_gallery_titles(body)
     newer = parse_newer_gallery(body, int(gid))
-    if newer is not None:
+    if newer is not None and follow_newer:
         return GalleryData(
             int(gid),
             token,
@@ -387,7 +388,7 @@ async def fetch_gallery(
         raise EhParseError("gallery HTML did not contain a title and page links")
     tags = _parse_tags(body)
     return GalleryData(
-        int(gid), token, title, pages, tags, _parse_category(body), title_jpn
+        int(gid), token, title, pages, tags, _parse_category(body), title_jpn, replaced_by=newer
     )
 
 async def _resolve_gallery_pages(

@@ -41,6 +41,15 @@ def test_parse_newer_gallery_ignores_links_outside_the_notice_block() -> None:
     assert parse_newer_gallery(body, 50) == (99, "newertok")
 
 
+def test_parse_newer_gallery_picks_the_latest_of_several_versions() -> None:
+    body = (
+        '<div id="gnd"><a href="/g/99/oldertok/">v2</a>, added<br />'
+        '<a href="/g/120/latesttok/">v4</a>, added<br />'
+        '<a href="/g/105/middletok/">v3</a>, added<br /></div>'
+    )
+    assert parse_newer_gallery(body, 1) == (120, "latesttok")
+
+
 def test_follow_download_updates_skips_gallery_original_mode() -> None:
     assert follow_download_updates(None) is True
     assert follow_download_updates("archive") is True
@@ -50,8 +59,6 @@ def test_follow_download_updates_skips_gallery_original_mode() -> None:
 
 
 def test_raise_if_replaced_for_paste_not_gallery_mode() -> None:
-    from galleryvault.services.eh_client import GalleryGoneError
-
     gallery = GalleryData(1, "old", "t", [], replaced_by=(2, "new"))
     try:
         raise_if_replaced(DownloadTask(1, "old", "t", mode="archive"), gallery)
@@ -59,13 +66,5 @@ def test_raise_if_replaced_for_paste_not_gallery_mode() -> None:
     except GalleryReplacedError as exc:
         assert exc.new_gid == 2
         assert exc.new_token == "new"
-    try:
-        raise_if_replaced(DownloadTask(1, "old", "t", mode="gallery"), gallery)
-        raise AssertionError("expected GalleryGoneError")
-    except GalleryGoneError:
-        pass
-    try:
-        raise_if_replaced(DownloadTask(1, "old", "t", mode="gallery_archive"), gallery)
-        raise AssertionError("expected GalleryGoneError")
-    except GalleryGoneError:
-        pass
+    for mode in ("gallery", "gallery_archive"):
+        raise_if_replaced(DownloadTask(1, "old", "t", mode=mode), gallery)

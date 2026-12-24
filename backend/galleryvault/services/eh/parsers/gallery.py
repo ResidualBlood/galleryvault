@@ -189,11 +189,12 @@ def parse_newer_gallery(body: str, current_gid: int) -> tuple[int, str] | None:
     block = _NEWER_BLOCK.search(body or "")
     if not block:
         return None
-    for match in GALLERY_RE.finditer(block[1]):
-        gid = int(match["gid"])
-        if gid != int(current_gid):
-            return gid, match["token"]
-    return None
+    newer = [
+        (int(match["gid"]), match["token"])
+        for match in GALLERY_RE.finditer(block[1])
+        if int(match["gid"]) != int(current_gid)
+    ]
+    return max(newer, default=None)
 
 
 _PREVIEW_ANCHOR_RE = re.compile(

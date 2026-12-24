@@ -141,7 +141,7 @@ async def download_gallery_original(
         try:
             with eh_cooldown.needs_quota():
                 preview = await client.fetch_gallery(
-                    gid, token, max_pages=1, resolve_urls=True
+                    gid, token, max_pages=1, resolve_urls=True, follow_newer=False
                 )
         except Exception as exc:
             logger.warning(

@@ -9,7 +9,7 @@ from galleryvault.db.repositories.galleries import GalleryRepository
 from galleryvault.db.repositories.updates import GalleryUpdatesRepository
 from galleryvault.services.download_prepare import prepare_galleries
 from galleryvault.services.downloader import DownloadTask, raise_if_replaced
-from galleryvault.services.eh_client import GalleryData, GalleryGoneError, GalleryReplacedError
+from galleryvault.services.eh_client import GalleryData, GalleryReplacedError
 
 
 class _ScalarResult:
@@ -79,13 +79,9 @@ async def test_list_integrity_does_not_hide_via_max_pages_task() -> None:
     assert "max_pages" not in joined
 
 
-async def test_gallery_mode_replaced_empty_pages_fails() -> None:
+async def test_only_follow_modes_raise_for_a_replaced_gallery() -> None:
     gallery = GalleryData(1, "old", "t", [], replaced_by=(2, "new"))
-    try:
-        raise_if_replaced(DownloadTask(1, "old", "t", mode="gallery"), gallery)
-        raise AssertionError("expected GalleryGoneError")
-    except GalleryGoneError:
-        pass
+    raise_if_replaced(DownloadTask(1, "old", "t", mode="gallery"), gallery)
     try:
         raise_if_replaced(DownloadTask(1, "old", "t", mode="archive"), gallery)
         raise AssertionError("expected GalleryReplacedError")

@@ -278,6 +278,7 @@ async def test_cancel_cancels_sibling_page_writers(monkeypatch, tmp_path: Path) 
             max_pages: int | None = None,
             *,
             resolve_urls: bool = True,
+            follow_newer: bool = True,
         ) -> GalleryData:
             return GalleryData(
                 gid=gid,

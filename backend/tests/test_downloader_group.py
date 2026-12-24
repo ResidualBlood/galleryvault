@@ -64,6 +64,7 @@ class _CountingDownloaderClient:
         max_pages: int | None = None,
         *,
         resolve_urls: bool = True,
+        follow_newer: bool = True,
     ) -> GalleryData:
         pages = [GalleryPageData(0, "p1_url", "tok1", "https://img.test/p1.jpg")]
         return GalleryData(gid, token, "test_gallery", pages)
@@ -127,6 +128,7 @@ class FakeDownloadClient:
         max_pages: int | None = None,
         *,
         resolve_urls: bool = True,
+        follow_newer: bool = True,
     ) -> GalleryData:
         self.calls += 1
         self.last_max_pages = max_pages
@@ -310,7 +312,7 @@ async def test_downloader_reuses_existing_gid_directory(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_downloader_uses_download_title_setting(tmp_path: Path) -> None:
     class JpnDownloadClient(FakeDownloadClient):
-        async def fetch_gallery(self, gid: int, token: str, max_pages: int | None = None, *, resolve_urls: bool = True) -> GalleryData:
+        async def fetch_gallery(self, gid: int, token: str, max_pages: int | None = None, *, resolve_urls: bool = True, follow_newer=True) -> GalleryData:
             self.calls += 1
             pages = [GalleryPageData(0, "one", "p1")]
             if resolve_urls:
@@ -442,6 +444,7 @@ async def test_downloader_aborts_immediately_on_509_placeholder(tmp_path: Path) 
             max_pages: int | None = None,
             *,
             resolve_urls: bool = True,
+            follow_newer: bool = True,
         ) -> GalleryData:
             self.calls = 3
             pages = [GalleryPageData(0, "one", "p1")]
@@ -481,6 +484,7 @@ async def test_downloader_retries_with_skip_hath_on_throttled_node(tmp_path: Pat
             max_pages: int | None = None,
             *,
             resolve_urls: bool = True,
+            follow_newer: bool = True,
         ) -> GalleryData:
             self.calls = 3
             pages = [GalleryPageData(0, "one", "p1")]

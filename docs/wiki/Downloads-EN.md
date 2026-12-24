@@ -14,7 +14,7 @@ The "Add Download" modal at the top supports multi-line URL or `gid/token` batch
 
 | Enqueue Method | Input Format | Quality Determination Rule | Behavior & Constraints |
 | :--- | :--- | :--- | :--- |
-| **Page-by-page** | Multi-line URLs or `gid/token` | Explicitly choose Original or Resampled; defaults to the global image quality setting (resampled if unspecified) | Fetches images sequentially across H@H nodes. Automatically follows replacement galleries (up to 5 hops); "Download original for this copy" on detail pages does not follow replacements; 404/deleted galleries abort immediately with explicit prompts |
+| **Page-by-page** | Multi-line URLs or `gid/token` | Explicitly choose Original or Resampled; defaults to the global image quality setting (resampled if unspecified) | Fetches images sequentially across H@H nodes. Automatically follows the latest replacement gallery (up to 5 hops); "Download original for this copy" on detail pages does not follow replacements; 404/deleted galleries abort immediately with explicit prompts |
 | **Archive download** | Multi-line URLs or `gid/token` | Select Original or Resampled in the popup cost preview window | Uses the official ExHentai archive channel, streaming a single zip package over one connection; consumes account GP |
 
 Task titles are parsed into Japanese or English based on the "Title display" configuration in Settings.
