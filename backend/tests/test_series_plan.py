@@ -400,7 +400,6 @@ def members(state: dict[str, tuple], name: str) -> set[int]:
 
 @pytest.mark.asyncio
 async def test_existing_user_data_survives_the_first_rebuild() -> None:
-    """What the database may already hold when the new rebuild first runs."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory,
@@ -926,7 +925,6 @@ async def drop_gids(factory, *gallery_ids: int) -> None:
 
 @pytest.mark.asyncio
 async def test_a_gallery_without_a_gid_stays_removed() -> None:
-    """Removals are keyed by gid; without one the global exclusion records it."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
@@ -950,7 +948,6 @@ async def test_a_gallery_without_a_gid_stays_removed() -> None:
 
 @pytest.mark.asyncio
 async def test_a_series_without_any_gid_leaves_no_tombstone() -> None:
-    """An empty tombstone would block nothing, so deleting must not claim one."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
@@ -1006,7 +1003,6 @@ async def test_adding_back_clears_the_cloud_removal() -> None:
 
 @asynccontextmanager
 async def impatient_sessions(engine):
-    """Sessions that give up quickly instead of queueing behind a lock."""
     other = create_async_engine(
         engine.url, connect_args={"server_settings": {"lock_timeout": "300ms"}}
     )
@@ -1096,8 +1092,6 @@ async def test_slow_reads_block_nobody_and_later_edits_are_kept(monkeypatch) -> 
 
 @pytest.mark.asyncio
 async def test_a_gallery_being_deleted_does_not_fail_either_side(monkeypatch) -> None:
-    """The delete holds the gallery row and waits for the lock; writing that
-    gallery anyway would deadlock the two."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
@@ -1172,7 +1166,6 @@ async def add_tags(factory, tags: dict[int, list[tuple[str, str]]]) -> None:
 
 @pytest.mark.asyncio
 async def test_a_manual_member_does_not_join_two_series() -> None:
-    """The hand-added gallery matches both series, which do not match each other."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory,
@@ -1221,7 +1214,6 @@ async def test_a_manual_member_does_not_join_two_series() -> None:
 
 @pytest.mark.asyncio
 async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
-    """Two members: what is left no longer clusters, yet the user touched it."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
@@ -1248,7 +1240,6 @@ async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
 async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
     renamed: bool,
 ) -> None:
-    """What a favourite removed while a rebuild was running can leave behind."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(factory, {1: "[Alpha] Quiet Harbor 1"})
         await favourite(factory, 2002, title="[Beta] Silver Orchard")

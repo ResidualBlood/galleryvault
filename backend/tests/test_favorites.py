@@ -1431,7 +1431,6 @@ async def test_favorite_note_cloud_failure_does_not_write_local(monkeypatch: pyt
 async def test_check_category_archive_sizing_uses_refresh_gdata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Archive sizing in check_category must use refresh_gdata pipeline, not throwaway gdata."""
     from galleryvault.services.favorites import FavoritesService
 
     refresh_calls: list[list[tuple[int, str]]] = []

@@ -50,7 +50,6 @@ _LEADING_NUMBER = re.compile(r"^\s*\d+[\s\-]+")
 
 
 def get_current_settings() -> Settings:
-    """Return runtime settings or fallback to env settings."""
     if app_state.settings is not None:
         return app_state.settings
     return get_settings()
@@ -79,7 +78,6 @@ def get_session_factory() -> Any:
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
-    """Yield an async database session for request scope."""
     if app_state.session_factory:
         async with app_state.session_factory() as session:
             yield session
@@ -94,7 +92,6 @@ async def release_session(session: Any) -> None:
 async def get_unit_of_work(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> AsyncIterator[AbstractUnitOfWork]:
-    """Yield a SqlAlchemyUnitOfWork managing the request's active session."""
     async with SqlAlchemyUnitOfWork(session) as uow:
         yield uow
 
@@ -109,7 +106,6 @@ _default_eh_client_manager: EhClientManager | None = None
 
 
 def get_eh_client_manager() -> EhClientManager:
-    """Return the application's EhClientManager instance."""
     global _default_eh_client_manager
     mgr = app_state.extra.get("eh_client_manager")
     if isinstance(mgr, EhClientManager):
@@ -170,7 +166,6 @@ _default_task_dispatcher: TaskDispatcher | None = None
 
 
 def get_task_dispatcher() -> TaskDispatcher:
-    """Return the application's TaskDispatcher instance."""
     global _default_task_dispatcher
     dispatcher = app_state.extra.get("task_dispatcher")
     if isinstance(dispatcher, TaskDispatcher):

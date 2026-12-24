@@ -9,15 +9,11 @@ T = TypeVar("T")
 
 
 class SortDirection(str, Enum):
-    """Sort direction enumeration."""
-
     ASC = "asc"
     DESC = "desc"
 
 
 class SortParams(BaseModel):
-    """Sorting parameters."""
-
     model_config = ConfigDict(extra="ignore")
 
     order_by: str | None = Field(default=None, description="Field name to order by")
@@ -28,8 +24,6 @@ class SortParams(BaseModel):
 
 
 class PageParams(BaseModel):
-    """Pagination query parameters."""
-
     model_config = ConfigDict(extra="ignore")
 
     page: int = Field(default=1, ge=1, description="Page number (1-indexed)")
@@ -37,18 +31,14 @@ class PageParams(BaseModel):
 
     @property
     def offset(self) -> int:
-        """Calculate SQL offset from page and page_size."""
         return (self.page - 1) * self.page_size
 
     @property
     def limit(self) -> int:
-        """Alias for page_size for SQL limit."""
         return self.page_size
 
 
 class PageResponse(BaseModel, Generic[T]):  # noqa: UP046
-    """Generic pagination response envelope."""
-
     model_config = ConfigDict(extra="ignore")
 
     items: list[T] = Field(default_factory=list, description="List of items for current page")
@@ -59,7 +49,6 @@ class PageResponse(BaseModel, Generic[T]):  # noqa: UP046
 
     @classmethod
     def create(cls, items: list[T], total: int, params: PageParams) -> PageResponse[T]:
-        """Construct PageResponse from items list, total count, and PageParams."""
         pages = (total + params.page_size - 1) // params.page_size if params.page_size > 0 else 0
         return cls(
             items=items,
@@ -71,8 +60,6 @@ class PageResponse(BaseModel, Generic[T]):  # noqa: UP046
 
 
 class MessageResponse(BaseModel):
-    """Standard message response DTO."""
-
     model_config = ConfigDict(extra="ignore")
 
     detail: str = Field(default="ok", description="Status or result message")
@@ -80,8 +67,6 @@ class MessageResponse(BaseModel):
 
 
 class StatusResponse(BaseModel):
-    """Standard status response DTO."""
-
     model_config = ConfigDict(extra="ignore")
 
     status: str = Field(default="ok", description="Status code or summary")
@@ -89,16 +74,12 @@ class StatusResponse(BaseModel):
 
 
 class EntityIdResponse(BaseModel):
-    """Identifier response for created or updated entities."""
-
     model_config = ConfigDict(extra="ignore")
 
     id: int | str = Field(description="Unique identifier of the entity")
 
 
 class BatchOperationResult(BaseModel):
-    """Generic summary result for batch operations."""
-
     model_config = ConfigDict(extra="ignore")
 
     total: int = Field(default=0, ge=0, description="Total operations attempted")

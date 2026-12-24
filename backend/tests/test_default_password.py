@@ -19,7 +19,6 @@ def _basic(username: str, password: str) -> str:
 
 @pytest.fixture
 def unconfigured_client() -> TestClient:
-    """Client whose runtime settings have no admin password at all."""
     original = app_state.settings or app.state.settings
     updated = original.model_copy(
         update={

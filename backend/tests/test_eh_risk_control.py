@@ -65,8 +65,6 @@ GIF = _buffer.getvalue()
 
 
 class FakeSession:
-    """A session double: ``async with`` and ``.begin()`` do nothing."""
-
     async def __aenter__(self):
         return self
 
@@ -78,14 +76,6 @@ class FakeSession:
 
 
 class Site:
-    """A scripted ExHentai.
-
-    ``mode``: ``ok``, ``ban``, ``down`` (HTTP 500), ``quota`` (509 placeholder),
-    ``needgp``, ``redirect509``, ``limit429`` (/fullimg), ``gdata429``,
-    ``subpage429``, ``gone`` (gallery 404, then gdata answers with the ban),
-    ``coverban``, ``exchange429``, ``limits429``, ``fav429``, ``rate`` (429 everywhere).
-    """
-
     def __init__(self, mode: str) -> None:
         self.mode = mode
         self.hits: Counter[str] = Counter()

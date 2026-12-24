@@ -12,8 +12,6 @@ from galleryvault.services.list_service import ListService
 
 
 class _FakeListsRepo:
-    """Minimal local-list repository stub returning fixed outcomes."""
-
     def __init__(
         self,
         *,

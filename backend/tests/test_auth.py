@@ -299,11 +299,6 @@ def test_protected_api_requires_authentication(client: TestClient) -> None:
 
 @pytest.mark.asyncio
 async def test_refresh_services_restarts_telegram_bot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rebuilding services (e.g. after saving Settings) must restart the bot.
-
-    Otherwise the old bot keeps polling through a closed client and logs
-    RuntimeError every loop (regression guard for the shared-client fix).
-    """
     from galleryvault.services import settings_service
 
     started = []
@@ -337,7 +332,6 @@ async def test_refresh_services_restarts_telegram_bot(monkeypatch: pytest.Monkey
 async def test_settings_service_refresh_services_syncs_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """settings_service.refresh_services must update both app_state and app.state."""
     from galleryvault.app import dependencies
     from galleryvault.app.main import app
     from galleryvault.app.state import app_state

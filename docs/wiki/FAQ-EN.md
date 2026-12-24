@@ -134,7 +134,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 
 ### 6. How do I batch-clean duplicated leading GID prefixes (e.g., [12345] 12345-Title)?
 - **Cause**: External migrations or scraping tools often stack prefixes (e.g. `[12345] 12345-Title`), causing malformed title parsing.
-- **Remediation**: Use `repair_cold_archives.py` to sanitize names and re-query ExHentai GData to refresh `.galleryvault.json`:
+- **Remediation**: Use `repair_cold_archives.py` to clean the titles in the database (from cached metadata, or the official GData API when missing) and rename the files and directories. The `.galleryvault.json` inside a gallery is not rewritten:
   ```bash
   # Dry-run inspection
   docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run

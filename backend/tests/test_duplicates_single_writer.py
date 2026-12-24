@@ -78,8 +78,6 @@ class _FakeFavoritesRepo:
 
 
 class _RecordingDuplicateRepo:
-    """Stands in for ``DuplicateGroupRepository``; records ``sync`` calls."""
-
     calls: ClassVar[list[tuple[str, list]]] = []
 
     def __init__(self, session):

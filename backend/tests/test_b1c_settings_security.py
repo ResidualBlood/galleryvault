@@ -42,8 +42,6 @@ class _FakeSession:
 
 
 class _Repo:
-    """Settings repository double recording what a save would persist."""
-
     def __init__(self, session: object, *, stored: dict | None = None) -> None:
         self.session = session
         self.stored = dict(stored or {})

@@ -52,7 +52,6 @@ class _RepoSession:
 
 @pytest.mark.asyncio
 async def test_retry_active_gid_returns_409() -> None:
-    """Same gid already active -> 409, and the row stays untouched."""
     row = _Task(status="failed")
     session = _RetrySession(row, active_id=99)
 

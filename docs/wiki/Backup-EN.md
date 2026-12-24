@@ -62,9 +62,9 @@ GalleryVault supports distributing cold CBZ archives across multiple disks or NA
 When external migrations or legacy tools leave archives with stacked GID prefixes or overlong filenames, offline maintenance scripts are available in the repository. Complete parameter definitions and command examples are provided in [Deployment Guide → Offline Maintenance & Repair Utilities](Deployment-EN#offline-maintenance--repair-utilities).
 
 ### 1. Cold Archive & Local Directory Repair (repair_cold_archives.py)
-- **Applicability**: Strips duplicate leading GID prefixes (such as `[12345] 12345-Title`) and queries upstream GData APIs to reconstruct `.galleryvault.json` sidecar indexes.
+- **Applicability**: Strips duplicate leading GID prefixes (such as `[12345] 12345-Title`) updating the titles in the database (from the official GData API when metadata is missing) and renaming files and directories. The `.galleryvault.json` inside a gallery is not rewritten.
 - **Safety**: Supports `--dry-run` simulation mode; recommended to run inside the backend Docker container. See [Deployment Guide → Cold Archive & Local Directory Repair](Deployment-EN#1-cold-archive--local-directory-repair-repair_cold_archivespy).
 
 ### 2. CBZ Filename Truncation Alignment (repair_cbz_filenames.py)
-- **Applicability**: Scans target directories and truncates legacy CBZ filenames to 243 bytes, resolving filesystem boundary errors.
+- **Applicability**: Finds galleries in cold storage through the database, renames those whose filename does not follow the current naming rules (243-byte CBZ base name) and updates the database. It does not scan directories; files without a database record are left alone.
 - **Requirements**: Located at repository root `scripts/`, not packaged into the container image; must be run directly on the host. See [Deployment Guide → CBZ Filename 243-Byte Boundary Alignment](Deployment-EN#2-cbz-filename-243-byte-boundary-alignment-repair_cbz_filenamespy).

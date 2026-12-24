@@ -817,11 +817,6 @@ router.include_router(maintain.favorite_duplicates.router)
 
 
 def _write_cover_atomic(path: Path, data: bytes) -> None:
-    """Write a cover image in one rename, with a per-call unique temp file.
-
-    Two concurrent cache misses for the same gid must not share a temp path:
-    the loser would then ``replace()`` a file the winner already moved away.
-    """
     write_atomic(path, data)
 
 

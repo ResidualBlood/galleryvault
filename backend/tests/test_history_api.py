@@ -14,7 +14,6 @@ from galleryvault.db.repositories.galleries import GalleryRepository
 
 @pytest.fixture
 def auth_client() -> Generator[TestClient, None, None]:
-    """TestClient with valid session token cookie and mocked db session."""
     settings = get_current_settings()
     secret = settings.auth_secret or "test-auth-secret"
     token = create_session(secret, settings.auth_session_ttl)
@@ -46,7 +45,6 @@ def test_clear_endpoints_require_auth() -> None:
 
 @pytest.mark.parametrize("query_param", ["", "?confirm=false", "?confirm=0"])
 def test_clear_history_requires_confirm(auth_client: TestClient, query_param: str) -> None:
-    """DELETE /api/history returns 400 when confirm is not true."""
     resp = auth_client.delete(f"/api/history{query_param}")
     assert resp.status_code == 400
     assert "confirm=true is required" in resp.json().get("detail", "")
@@ -63,7 +61,6 @@ def test_clear_history_success(auth_client: TestClient, monkeypatch: pytest.Monk
 
 @pytest.mark.parametrize("query_param", ["", "?confirm=false", "?confirm=0"])
 def test_clear_progress_requires_confirm(auth_client: TestClient, query_param: str) -> None:
-    """DELETE /api/galleries/progress returns 400 when confirm is not true."""
     resp = auth_client.delete(f"/api/galleries/progress{query_param}")
     assert resp.status_code == 400
     assert "confirm=true is required" in resp.json().get("detail", "")

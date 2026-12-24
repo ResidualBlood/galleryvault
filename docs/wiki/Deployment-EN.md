@@ -309,10 +309,10 @@ Without the downgrade the older image fails to start on the unknown revision. Do
 To clean up legacy issues from multi-device migrations (such as overlong filenames or stacked GID contamination), built-in Python maintenance scripts can be executed directly inside the backend container or on the host:
 
 ### 1. Cold Archive & Local Directory Repair (repair_cold_archives.py)
-- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), queries upstream official GData APIs in chunks, and updates `.galleryvault.json` sidecar indexes. Successful renames also update the database `path_hash` and the copy paths/keys recorded in `duplicate_groups` so duplicate tracking does not become stale.
+- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), updates the titles in the database from cached metadata or the official GData API (queried in batches), then renames the files and directories on disk. It does not rewrite the `.galleryvault.json` inside a gallery. Successful renames also update the database `path_hash` and the copy paths/keys recorded in `duplicate_groups` so duplicate tracking does not become stale.
 - **Parameters**:
-  - Preview only by default (same as `--dry-run`): neither disk nor database is touched. Pass `--execute` to rename files and update the database;
-  - `--cold-root`: Override the cold storage root (defaults to the configured one);
+  - Preview only by default (same as `--dry-run`): neither disk nor database is touched. Pass `--execute` to rename files and update the database. Files are renamed one by one and the database is committed once at the end, so do not interrupt it;
+  - `--cold-root`: Force a different cold storage root. Leave it out normally: without it every gallery stays under the root it is already in and is only renamed. With another directory plus `--execute`, every cold gallery processed is moved under that directory;
   - `--no-fix-titles` / `--no-fix-cold` / `--no-fix-local`: Skip the title, cold CBZ or local directory repair;
   - `--limit`: Maximum number of galleries to process; `--db-url`: Database to use (defaults to `DATABASE_URL`).
 - **Execution**:
@@ -337,8 +337,8 @@ To clean up legacy issues from multi-device migrations (such as overlong filenam
 - **Function**: Finds galleries stored in cold storage, recomputes their filenames with the current naming rules (243-byte CBZ base name), renames the ones that differ and updates `storage_path` in the database. Entries whose target already exists or whose source is missing are skipped.
 - **Environment Requirement**: Located at repository root `scripts/repair_cbz_filenames.py`, **not packaged into the Docker container image**; must be run on the host.
 - **Parameters**:
-  - Preview only by default (same as `--dry-run`); pass `--execute` to rename files and update the database;
-  - `--cold-root`: Override the cold storage root (defaults to the configured one);
+  - Preview only by default (same as `--dry-run`); pass `--execute` to rename files and update the database. Files are renamed one by one and the database is committed once at the end, so do not interrupt it;
+  - `--cold-root`: Force a different cold storage root. Leave it out normally: without it every gallery stays under the root it is already in and is only renamed. With another directory plus `--execute`, every cold gallery processed is moved under that directory;
   - `--limit`: Maximum number of galleries to process; `--db-url`: Database to use (defaults to `DATABASE_URL`).
 - **Host Execution**:
   ```bash

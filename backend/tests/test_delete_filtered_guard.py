@@ -125,7 +125,6 @@ def _install_repo(monkeypatch, rows, captured: dict | None = None):
 
 @pytest.fixture
 def _delete_setup(monkeypatch):
-    """Install an in-memory session factory plus a recording delete stub."""
     from galleryvault.app.state import app_state as state
 
     class Session:
@@ -195,7 +194,6 @@ async def test_delete_filtered_forwards_favorite_read_expunged_media_storage(
 
 @pytest.mark.asyncio
 async def test_delete_filtered_expunged_false_alone_is_forwarded(monkeypatch, _delete_setup):
-    """``{"expunged": false}`` must reach list_page instead of hitting all rows."""
     from galleryvault.app.routers.galleries import delete_galleries_filtered
 
     captured: dict = {}

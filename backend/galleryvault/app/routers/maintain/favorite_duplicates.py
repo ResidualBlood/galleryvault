@@ -156,7 +156,6 @@ async def _title_ignores(session: AsyncSession) -> list[dict[str, Any]]:
 
 
 async def _content_ignores(session: AsyncSession) -> list[dict[str, Any]]:
-    """Dismissed groups of favourites, titled after their first member (§8.6)."""
     from ...dependencies import resolve_display_title
 
     groups = await content_groups(session, scope="favorites", status="dismissed")

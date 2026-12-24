@@ -28,8 +28,6 @@ def _page() -> SimpleNamespace:
 
 @pytest.fixture
 def patched_page(monkeypatch: pytest.MonkeyPatch):
-    """Patch gallery lookup and return an installer for the scanner error."""
-
     monkeypatch.setattr(
         galleries,
         "_invoke_gallery",

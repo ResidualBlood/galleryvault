@@ -56,7 +56,6 @@ def _session_factory(gallery_rows, dup_rows):
 
 @pytest.fixture(autouse=True)
 def _scan_roots_isolated(monkeypatch, tmp_path):
-    """Point get_scan_roots at tmp_path so _in_scan_roots passes tmp paths."""
     from galleryvault.app import dependencies
 
     monkeypatch.setattr(dependencies, "get_scan_roots", lambda: [str(tmp_path)])
@@ -74,7 +73,6 @@ def _gallery(id_, gid, storage_path):
 
 @pytest.mark.asyncio
 async def test_delete_single_directory(tmp_path):
-    """A plain directory copy is deleted and the DB row removed."""
     copy = tmp_path / "g-1"
     copy.mkdir()
     (copy / "page.jpg").write_bytes(b"x")
@@ -93,7 +91,6 @@ async def test_delete_single_directory(tmp_path):
 
 @pytest.mark.asyncio
 async def test_delete_single_cbz_file(tmp_path):
-    """A single-file (CBZ/archive) gallery is unlinked, not rmtree'd."""
     archive = tmp_path / "g-2.cbz"
     archive.write_bytes(b"archive")
     gallery = _gallery(2, 222, archive)
@@ -109,7 +106,6 @@ async def test_delete_single_cbz_file(tmp_path):
 
 @pytest.mark.asyncio
 async def test_delete_outside_scan_roots_safely_blocked(tmp_path, monkeypatch):
-    """A path outside the scan roots is blocked by security boundary; file is preserved."""
     outside = tmp_path.parent / "outside-gv"
     outside.mkdir(exist_ok=True)
     copy = outside / "g-3"
@@ -129,7 +125,6 @@ async def test_delete_outside_scan_roots_safely_blocked(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delete_all_copies_removes_every_copy_and_duplicate_record(tmp_path):
-    """delete_all_copies=True deletes every physical copy + cleans the record."""
     a = tmp_path / "a-4"
     b = tmp_path / "b-4"
     a.mkdir()
@@ -161,7 +156,6 @@ async def test_delete_all_copies_removes_every_copy_and_duplicate_record(tmp_pat
 
 @pytest.mark.asyncio
 async def test_delete_partial_failure_keeps_db_row(tmp_path, monkeypatch):
-    """A read-only copy fails -> the gallery row is kept (no resurrection)."""
     ok = tmp_path / "ok-5"
     bad = tmp_path / "bad-5"
     ok.mkdir()
@@ -205,7 +199,6 @@ async def test_delete_partial_failure_keeps_db_row(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delete_files_false_only_removes_db_row(tmp_path):
-    """delete_files=False soft-deletes to trash (keeps file, keeps row as trashed)."""
     copy = tmp_path / "g-6"
     copy.mkdir()
     gallery = _gallery(6, 666, copy)
@@ -259,7 +252,6 @@ class _EmptyResult:
 
 @pytest.mark.asyncio
 async def test_metadata_map_chunks_in_queries():
-    """metadata_map must issue chunked gid lookups for large gid lists."""
     from galleryvault.db import repository as repo_module
 
     in_sizes: list[int] = []
@@ -279,7 +271,6 @@ async def test_metadata_map_chunks_in_queries():
 
 @pytest.mark.asyncio
 async def test_galleries_for_gids_chunks_in_queries():
-    """Favorites remove-path lookups must stay under asyncpg's param limit."""
     from galleryvault.db import repository as repo_module
 
     in_sizes: list[int] = []
@@ -299,7 +290,6 @@ async def test_galleries_for_gids_chunks_in_queries():
 
 @pytest.mark.asyncio
 async def test_favorite_items_detail_by_gids_chunks_in_queries():
-    """favorite_items_detail_by_gids must chunk both the main and tag queries."""
     from galleryvault.db import repository as repo_module
 
     in_sizes: list[int] = []
@@ -319,7 +309,6 @@ async def test_favorite_items_detail_by_gids_chunks_in_queries():
 
 @pytest.mark.asyncio
 async def test_delete_filtered_pages_and_chunks(monkeypatch):
-    """delete-filtered must page the filter and delete in 500-row batches."""
     from galleryvault.app.routers import galleries as galleries_module
     from galleryvault.app.routers.galleries import delete_galleries_filtered
 
@@ -416,13 +405,6 @@ async def test_delete_filtered_pages_and_chunks(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delete_filtered_with_q_and_read_status(monkeypatch):
-    """delete-filtered must resolve q via _resolve_search_tokens (4-tuple) and
-    forward read_status/min_rating/page limits without ValueError 500.
-
-    Regression for b4f0934 → e653a15: empty-q tests covered paging but not
-    the title-search path where _resolve_search_tokens previously returned
-    3 values yet the caller unpacked 4 (ValueError 500).
-    """
     from galleryvault.app.routers import galleries as galleries_module
     from galleryvault.app.routers.galleries import delete_galleries_filtered
 
@@ -539,8 +521,6 @@ async def test_delete_filtered_with_q_and_read_status(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_delete_filtered_category_not_fav_forwards_exclude_favorited(monkeypatch):
-    """delete-filtered with the pseudo-category ``__not_fav__`` must translate it
-    into ``exclude_favorited=True`` and a ``None`` category before paging."""
     from galleryvault.app.routers import galleries as galleries_module
     from galleryvault.app.routers.galleries import delete_galleries_filtered
 
@@ -639,7 +619,6 @@ async def test_delete_gallery_endpoint_fails_on_partial_file_deletion(monkeypatc
 
 @pytest.mark.asyncio
 async def test_delete_with_downloader_stub_missing_root(tmp_path, monkeypatch):
-    """If app_state.downloader is a mock/stub without 'root', deletion still succeeds."""
     class _NoRootDownloader:
         pass
 

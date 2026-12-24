@@ -17,8 +17,6 @@ NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
 
 class _Store:
-    """In-memory replacement for the ``duplicate_groups`` table."""
-
     def __init__(self, rows: list[DuplicateGroup] | None = None) -> None:
         self.rows = list(rows or [])
         self._next = max([row.id for row in self.rows if row.id is not None] or [0]) + 1
@@ -78,8 +76,6 @@ class _FakeSession:
 
 
 class _FakeDuplicateRepo:
-    """Repository stand-in over :class:`_Store` (same method surface as the real one)."""
-
     def __init__(self, session: _FakeSession) -> None:
         self.session = session
 

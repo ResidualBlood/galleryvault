@@ -60,7 +60,6 @@ def measure_duration(
     labels: dict[str, str] | None = None,
     buckets: tuple[float, ...] = _DEFAULT_BUCKETS,
 ):
-    """Context manager to measure execution time and record to a histogram."""
     start = time.perf_counter()
     try:
         yield

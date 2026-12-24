@@ -31,7 +31,6 @@ def _gal() -> Any:
 async def _gallery_page_count(
     identifier: int, session: AsyncSession | None = None
 ) -> tuple[Any, int]:
-    """Resolve a gallery and count its pages without loading the page list."""
     gal = _gal()
     if session is None:
         if not app_state.session_factory:

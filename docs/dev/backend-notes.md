@@ -6,7 +6,7 @@
 ## 查重工作进程（`services/dedup/`）
 
 - `read_copy`（`copies.py`）先取 `_stamp` 再读内容。顺序反过来，读取期间的改动就不会被 `unchanged` 发现。
-- `_listing`（`fingerprints.py`）把 ZIP 里值为 0 的 CRC、RAR 加密成员的校验值都当作没有：AES 加密的 ZIP 成员 CRC 记 0，RAR 加密成员记的不是明文的 CRC。直接采用的话，大小相同的两页会被判成字节相同。
+- `_listing`（`fingerprints.py`）把值为 0 的 CRC（ZIP、RAR、7z 都一样）和 RAR 加密成员的校验值当作没有：AES 加密的 ZIP 成员 CRC 记 0，RAR 加密成员记的不是明文的 CRC。直接采用的话，大小相同的两页会被判成字节相同。
 - `_now`（`fingerprints.py`）取的是内核写文件时间用的粗粒度时钟，这样 `looks_checked_at` 和缩略图的修改时间才能直接比先后。
 - `_has_new_thumbnail` 先看目录的修改时间，前提是缩略图都经临时文件改名写入（`services/thumbnails.py` 的 `os.replace`）。改成原地覆写，新缩略图就看不到了。
 - `regenerable.py` 的 `_SIDECAR_KEYS`、`_COMIC_FIELDS`、`_EHVIEWER` 照抄三处写入方的格式：`build_galleryvault_json`、`build_comic_info_xml`、`Downloader._write_metadata`。写入方加了字段而这里没跟上，本项目自己写的文件会被当成用户文件，删除复核报 `extra_files`。
@@ -18,7 +18,7 @@
 
 归档与 GP：
 
-- `fetch_gp_balance` 从 GP 兑换页读余额（页面以千为单位），因为 `archiver.php` 多数情况下不再显示。`ARCHIVE_GP_BALANCE_RE` 不设「任意数字加 GP」的兜底，那会把 `Download Cost` 读成余额。
+- `fetch_gp_balance` 从 GP 兑换页读余额（页面以千为单位），因为 `archiver.php` 多数情况下不再显示。`_parse_archive_info` 读归档页余额用的 `ARCHIVE_FUNDS_RE` 只认 `You have … GP`，不要加「任意数字加 GP」的兜底，那会把 `Download Cost` 读成余额。
 - `request_archive` 的那次 POST 就是扣 GP 的动作。`Downloader._download_archive_once` 把返回的链接存进 `.archive.json`，重试先用存下的链接，不重新申请。
 - `_parse_archive_info` 遇到大小为 `N/A` 的档位会清掉它的链接：该画廊没有这一档，不能拿去申请。
 - `download_archive` 故意不设总时限，几 GB 的归档本来就慢；停住的由 30 秒读超时中断，太慢的由 `image_slow_warmup_seconds` 和 `image_min_speed_kb_s` 中断。
@@ -26,14 +26,14 @@
 
 页面与会话：
 
-- 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以 `_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。
+- 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以移动和移除收藏时，`_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。加收藏（`add_favorite`）走弹窗页，只查登录失效和封禁。
 - `fetch_favorites` 离开 `/favorites.php` 就报错：首页一类的通用页面也有 `/g/` 链接，当成收藏导入后，清理会误删真实记录。
 - 只有页头的数量能证明收藏夹是空的（`confirmed_empty`）或没翻完（`truncated`）。调用方在 `confirmed_empty` 为假时不能因为列表为空就删本地记录。
-- 收藏页把整张标签表套在标题链接里，标题只取 `<div class="glink">`。
+- 收藏页把整张标签表套在标题链接里，标题取 `<div class="glink">`，找不到这个标记才退回整个链接的文字。
 - `EXHENTAI_API_CHUNK_SIZE` 是站点的上限，`gdata` 和 `modifygids[]` 每次最多 25 个。
 - `parse_login_state`：`/uconfig.php` 在各种会话状态下都回 200，只能看正文，而且要有设置页特有的标记（`_UCONFIG_POSITIVE_MARKERS`）才算登录正常；按「正文非空」判断过，失效的 Cookie 被报成正常。空正文在 `exhentai.org` 上表示没有里站权限，在其他域名上只算临时失败。
 - `_is_auth_failure_page` 单独认出 Sad Panda 页，它也是 200 而且没有画廊内容；混进「画廊不存在」的话，一次会话失效会把大批画廊标成已删除。
-- `fetch_gallery_metadata` 把「200 但没有标题」判为画廊不存在，挑战页和空页同样没有标题，所以这个判断必须排在那几个检查之后。
+- `fetch_gallery_metadata` 把「200、没有标题、也没有新版提示」判为画廊不存在，挑战页和空页同样没有标题，所以这个判断必须排在那几个检查之后。
 - 详情页 `Posted:` 按账号设置的时区显示，`_parse_posted` 的结果只能兜底，准确值取 `gdata` 的 `posted`。
 
 取图：
@@ -41,38 +41,42 @@
 - `fetch_gallery` 不能拿 `gdata` 的 `filecount` 当终点，它可能过时偏小；末尾逐页往后走，连续两页没有链接才停，最多翻到第 5000 个预览页。
 - 下载用 `resolve_urls=False` 只拿页面链接，`resolve_page` 在下载每一页之前才取图片地址：地址带时效签名，过期后 H@H 节点回 403。
 - `showkey` 也会过期。每次走 HTML 解析都要用新页面里的值更新 `ShowkeyState`，否则后面每一页都先失败一次再回退。
+- `_showpage` 要像浏览器那样带 `Referer`（看图页地址）和 `Origin`，站点的 JSON 接口按这个来。
 - 没有可用封面时站点给一张 1×1 的 GIF，`fetch_gallery_cover` 按小于 200 字节识别。封禁通知同样很短，要先过 `_check_limits`。
 - 被限流的 H@H 节点会用 509 占位图代替图片，只能从地址认出来（`_is_509_placeholder`）；跳转前后的地址都要查。
-- `image_download_timeout_seconds` 管整次传输。httpx 的超时只管单个阶段，一直不发响应头或慢慢挤字节的节点不会触发它。
+- `image_download_timeout_seconds` 管整次传输。httpx 的读超时（30 秒）只管相邻两次收到数据的间隔，一直慢慢挤字节的节点不会触发它。
 
 会话对象（`session.py`）：
 
 - 请求头 `EHVIEWER_USER_AGENT`、`EHVIEWER_ACCEPT`、`EHVIEWER_ACCEPT_LANGUAGE` 照 Ehviewer 的浏览器指纹写，不要换成自定义 UA 或 httpx 默认值，有被站点限流或拦截的风险。
-- 信号量按事件循环共享（`_shared_limiter`）：保存设置会重建客户端，旧客户端在宽限期内还在用。键里带着上限值，所以改了 `exhentai_max_concurrency` 之后，宽限期内新旧客户端各用一份预算。
+- 信号量按事件循环共享（`_shared_limiter`）：保存设置会重建客户端，旧客户端在宽限期内还在用。键里带着上限值，所以改了 `exhentai_max_concurrency` 之后，宽限期内新旧客户端的页面请求各用一份预算；归档的上限固定是 2，始终共用，图片的上限有下限 8，两边算出来相同时也共用。
 - 长传输要自己增减 `_stream_count`。`EhClientManager.retire_client` 等它归零（最多 `_MAX_DRAIN_WAIT_SECONDS`）才关旧客户端，漏计的传输会在保存设置后被切断。
-- Cookie `uh` 决定是否走 H@H，`oi` 决定是否总取原图，`nw=1` 跳过内容警告页（那一页没有画廊标题）。在线列表自己带 `Cookie` 请求头，会整个替换客户端的 Cookie，所以 `search.py` 里要再加一次 `nw`。
+- Cookie `uh` 决定是否走 H@H，`oi` 决定是否总取原图，`nw=1` 跳过内容警告页（那一页没有画廊标题）。在线列表里只有排行榜（`kind == "toplist"`）自己带 `Cookie` 请求头，它会整个替换客户端的 Cookie，所以 `search.py` 在那里要再加一次 `nw`。
 - `cooldown.exit_bans` 记的是换掉的代理出口上的封禁：换代理前建的客户端仍从旧出口发请求，`switch_exit` 清掉全局暂停后要靠它拦住。
 
 ## 接口层（`app/`）
 
-- `routers/galleries/__init__.py` 和 `routers/favorites.py` 里标了 `noqa: F401` 的导入不是没用：它们是再导出和测试打桩点，子模块在调用时经 `_gal()`、`_fav()`、`_settings()` 从包或原模块上取这些名字。删掉或改成在子模块里直接导入，测试的打桩就不生效。
+- `routers/galleries/__init__.py` 和 `routers/favorites.py` 里标了 `noqa: F401` 的导入不是没用：它们是再导出和测试打桩点，子模块在调用时经 `_gal()`、`_fav()` 从这里取这些名字（`saved_searches.py` 的 `_settings()` 同样从 `routers/settings.py` 取 `SettingsRepository`）。删掉或改成在子模块里直接导入，测试的打桩就不生效。
 - `routers/galleries/__init__.py` 里 `include_router` 的先后有意义：`DELETE /api/galleries/progress` 必须先于 `DELETE /api/galleries/{identifier}` 注册，否则被后者接走。
-- 首次安装没有配置密码时，只有网页登录接受内置默认密码（`_matches_default_password`）。OPDS 和 CBZ 导出的 Basic 认证走 `verify_login_password`，没配置密码时一律拒绝，不要合成一个入口。
+- 首次安装没有配置密码时，只有网页登录和登录后修改密码时的「当前密码」接受内置默认密码（`_matches_default_password`）。OPDS 和 CBZ 导出的 Basic 认证走 `verify_login_password`，没配置密码时一律拒绝，不要合成一个入口。
 - `ensure_runtime_auth_secret`（`auth.py`）在第一次认证前从数据库取会话密钥。`GALLERYVAULT_ENABLE_WORKERS=0` 的进程不跑启动时的 `bootstrap_auth`，不这样做的话每个进程各用自己随机生成的密钥，互不认对方签的 Cookie。
 - 删除下载任务时先调 `mark_failed_by_task` 再删任务行。`gallery_updates.download_task_id` 是 `ON DELETE SET NULL`，先删的话按任务号就找不到更新行，它会一直停在 `downloading`。
 - `set_pause` 恢复运行时只解除图片配额暂停，不解除 IP 封禁：封禁期间继续请求会延长封禁。
-- 保存设置时，运行中的设置用明文值（`runtime_values`），只有写进数据库的那份加密。把密文交给运行中的设置，Cookie 和 Bot token 在重启前都不能用。
+- 保存设置时，运行中的设置用明文值（`runtime_values`），只有写进数据库的那份加密。`update_runtime_settings` 会解开 Cookie 和 Bot token 的密文，绕过它直接把密文写进 `app_state.settings`，这两项在重启前就不能用。
+- `load_settings`（`config.py`）只给环境变量和内置默认值，整个进程只算一次；用户在设置页改的值在数据库里，运行时要读 `app_state.settings`（或 `get_current_settings`）。改环境变量的测试要先调 `load_settings.cache_clear()`。
+- `secrets.py` 的 `_SALT`、`_ITERATIONS`、`_NONCE_BYTES` 是 `enc:v1:` 密文格式的一部分。改了任何一个，库里已有的 Cookie、Bot token、`auth_secret` 和密码哈希都解不开，而且 `decrypt` 不报错，原样返回密文。要改就换新的版本前缀，并写好旧密文的重新加密。换 `ENCRYPTION_KEY` 同样没有自动重新加密，见 wiki 的 Encryption 页。
 - `online_reading_progress` 只存 E 站域名的缩略图地址，不存解析出来的图片地址：后者很快过期。
-- CSRF 同源比较只比主机名不比端口（`_auth_and_csrf`）：nginx 的 `$host` 不带端口，比端口会误拒所有非默认端口的部署。
-- 安全响应头有两份：`SECURITY_HEADERS`（直接访问后端时用）和 `frontend/nginx.conf`，改 CSP 的图片来源一类规则时两边都要改。
-- `reconcile_storage_tier` 在每次启动时、任何 worker 之前补齐 `galleries.storage_tier`：迁移 0044 不知道运行时配置的冷存储根，填不了。
+- CSRF 同源比较只比主机名不比端口（`_auth_and_csrf`）：自带的 `frontend/nginx.conf` 传 `$http_host`（带端口），但用户自己的外层反向代理常传 `$host`（不带端口），比端口会误拒这类非默认端口的部署。
+- 安全响应头有两份：`SECURITY_HEADERS`（直接访问后端时用）和 `frontend/nginx.conf`，改 CSP 的图片来源一类规则时两边都要改；`nginx.conf` 里每个写了 `add_header` 的 `location` 各有一份，也要一起改。
+- `reconcile_storage_tier` 在启动时、各 worker 之前补齐 `galleries.storage_tier`（`GALLERYVAULT_ENABLE_WORKERS=0` 的进程不跑）：迁移 0044 不知道运行时配置的冷存储根，填不了。
 - `AppState.background_session_factory` 发现事件循环换了会重建 worker 引擎，不能图省事一直退回接口的连接池，那样后台任务会占满接口的连接。
 
 ## 数据库连接与模型（`db/`）
 
 - `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
-- `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式必须和 PostgreSQL 的 `pg_get_indexdef` 输出逐字一致，否则 `alembic check` 会报索引有变化。
-- asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要经 `_chunked` 切开，多行插入按 `_INSERT_CHUNK` 切。
+- `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式要照 PostgreSQL 的 `pg_get_indexdef` 输出写，中间的括号也要一样，否则 `alembic check` 会报索引有变化（大小写、空格和 `::` 类型转换的差别它会忽略）。
+- asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要切开（`_chunked`，`series.py` 里按 `_INSERT_CHUNK`），多行插入也要分批；要在一条语句里写完时用数组传参，见下面的 `_insert_arrays`。
+- `alembic/env.py` 拿到迁移锁之后的 `RESET statement_timeout`、`RESET lock_timeout` 和紧跟着的 `commit()` 都不能删：超时上限只是给等锁用的，不还原，超过上限（默认 120 秒）的迁移语句会被中断；前面的语句已经自动开了事务，不提交，`connection.begin()` 会报 `InvalidRequestError`，迁移跑不起来。`commit()` 不会放掉锁，它是会话级的。`test_alembic_env_lock.py` 用的是假连接，删掉 `RESET statement_timeout` 或 `commit()` 它照样通过，改这里要连真库跑一次 `alembic upgrade head`。
 - `SettingsRepository.patch_statement` 删顶层键用 `jsonb - text[]`，不能换成 `#-`（那会把整个列表当成一条嵌套路径）；合并要加括号，因为 `-` 比 `||` 先结合。
 - `recover_orphans` 只重置没有 `ingest_status` 的下载行。文件已在磁盘、等着入库的行归入库循环管，重置会把画廊再下载一遍。
 - `prune` 在记录不少于 `_PRUNE_MIN_RECORDED` 条、而这次列表不到记录的一半时不清理：多半是翻页悄悄断了，不是真的大批取消收藏。
@@ -89,29 +93,30 @@
 
 ## 收藏、下载、入库与冷归档（`services/`）
 
-- 有些提示文字被前端按原文识别，改了要两边一起改：`ADOPT_REFUSED`（`cold/orchestrate.py`）对应 `frontend/src/views/downloads/format.ts` 的 `ARCHIVE_PACK_DIFFERS`；更新记录的 `error_message` 里 `_WAIT_PREFIX` 和 `ambiguous: N local galleries match`（`maintain/updates_detect.py`、`updates_finalize.py`）对应 `frontend/src/views/updates/errorFormat.ts`。
+- 有些提示文字被前端按原文识别，改了要两边一起改：`ADOPT_REFUSED`（`cold/orchestrate.py`）对应 `frontend/src/views/downloads/format.ts` 的 `ARCHIVE_PACK_DIFFERS`；更新记录的 `error_message` 里 `_WAIT_PREFIX`、`UNCONFIRMED_MESSAGE`、`STALE_MESSAGE`、`Finalize error` 和 `ambiguous: N local galleries match`（`maintain/updates_detect.py`、`updates_finalize.py`）对应 `frontend/src/views/updates/errorFormat.ts`；下载任务的 `GONE_DETAIL`（`messages.py`）对应 `format.ts` 的 `errorSummary`。
 - `_PARKED_PREFIX`（`download/attempt.py`）写进任务的 `error_message`，解除暂停时 `release_parked` 按这个前缀找回被压住的任务。改文字后，已经压着的旧任务只能等到期。
 - `ingest_downloaded_gallery` 新读一个下载结果里的字段，就要同时加进 `_INGEST_PAYLOAD_FIELDS`，否则入库循环从数据库恢复出来的结果里没有它。
 - `_resolve_notify_old_gid` 要在入库之前算：入库后库里已经有这个 gid，每次新下载都会被通知成「更新」。
 - 画廊被新版本替换、任务又改不到新 gid 时，`_finalize_replacement_skip` 必须写成终态；一直停在 `downloading` 会占着 `idx_download_tasks_active_gid`，这个 gid 以后再也排不进队。
 - `_KNOWN_BAD_FILES` 只记普通文件。文件夹画廊可能只是一时读盘出错，它的签名不变，记进去就不再重试了。
-- 封面是唯一按画廊逐个向站点发的请求，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存。
+- 云端收藏的封面按画廊逐个向站点取，没有失败缓存的话，挑战期间每次重试都会再打一次站点。新的取封面路径也要走 `_remote_cover_slot` 和按 gid 的失败缓存（`_cover_neg_get`、`_cover_neg_set`）。
 - `_fav_counts_cache` 里的 `None` 表示没能确认，不是收藏夹为空；确认为空是 `{favcat: 0}`。
 - `COMPUTE_TASK`（`duplicate_groups.py`）必须等于 `dedup/worker.py` 的 `TASK_NAME`；直接导入会循环引用，所以写了两份。
 - `_record_status` 要在改重复组的状态之前调用。组先标成已忽略的话，这些对会被记成「迁移来的」，而不是用户自己的决定。
-- `runtime_auth` 一行里放着密码、会话密钥和 API token 的哈希。写它的代码都要在同一个事务里先调 `lock_runtime_auth` 再读，否则旧快照会把刚撤销的 token 写回去。
+- `runtime_auth` 一行里放着密码、会话密钥和 API token 的哈希。写它的代码都要在同一个事务里先锁住这一行再读（调 `lock_runtime_auth`；`ensure_runtime_auth_secret` 自己写了 `FOR UPDATE`），否则旧快照会把刚撤销的 token 写回去。
 - 删除锁的连接在核对整包时一直空闲，所以 `_LOCK_SERVER_SETTINGS` 关掉了空闲会话超时。`_held` 里同时记着任务：子任务会继承上下文变量，但并没有持锁。
 - 保存设置会新建 `Downloader`，进行中的下载还在用旧的那个，所以速度统计 `_SPEED_STATS` 按 gid 放在模块上，不能挪进实例。
 - 页任务出错或被取消时，`Downloader` 要等所有写页任务停下再抛出，否则调用方删 `.gv-<gid>` 时还有人在往里写。
 - `_write_metadata` 按每页 20 张缩略图计算预览页数，这是站点画廊页的排法，Ehviewer 靠它找缺少 pToken 的页；`.ehviewer` 第 2 行固定留给它的阅读位置。
 - `_extract_zip` 遇到坏成员写一个空文件而不是抛错：坏页由后面的逐页检查报出来，不值得因此重新花 GP 买归档。
 - `refresh_gdata` 联网前会归还数据库连接，但调用方在 `session.begin()` 块里、或会话里还有已加载的 ORM 对象时不会归还。新调用方要避开这两种写法，否则联网期间一直占着连接。
-- 批量加收藏不支持每项单独写备注：站点一次请求只收一条备注，允许的话本地和云端会不一致。
-- 画廊页说「不存在」不能直接信，`_confirm_gone` 要再问一次 `gdata`：只有返回 `expunged` 才标成已删除，没返回这个 gid 也只算没确认（token 对不上或接口出错都会这样）。
-- `gdata` 某一批失败时会原样交回缓存里的旧行，所以标签同步只在带标签、或本来就没有缓存行时才采用结果；直接采用会把画廊的标签清空。
-- 换代理时的 `switch_exit` 要在新客户端就位之后才调用：早了，旧客户端还会从被封的出口发请求。
+- 批量加收藏不支持每项单独写备注：`EhClient.add_favorites` 整批只收一个 `note`，放行每项的备注，本地会记下云端没有的内容。
+- 画廊页说「不存在」不能直接信，标签同步要经 `_confirm_gone` 再问一次 `gdata`：返回 `expunged` 才算确认，没返回这个 gid 只算没确认（token 对不上或接口出错都会这样）。
+- `gdata` 某一批失败时会原样交回缓存里的旧行，所以标签同步（`fetch_plan`）只在结果带标签，或者带分类而本来没有缓存行时才采用；直接采用会把画廊的标签清空。
+- 换代理时的 `switch_exit` 要在新客户端就位之后才调用：它会解除全局的封禁暂停，新客户端没建成就调用，暂停没了，出口却还是被封的那个。
 - 在线阅读换 H@H 节点只能重新取看图页并带上 `nl`，`showpage` 接口换不了节点。解析结果的有效期 `RESOLVE_TTL_SECONDS` 必须小于图片地址签名的 900 秒。
 - 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
+- `measure_dir_bytes`（`storage_usage.py`）的 `du -sbx` 带 `-x`，只算起始目录所在的文件系统，挂在库目录下的冷存储才不会重复计入。没有 `du` 时退回的 `_walk` 不分文件系统，会算进去。
 - 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。

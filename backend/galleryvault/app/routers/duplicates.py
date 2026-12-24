@@ -643,8 +643,6 @@ async def refresh_cross_gid_groups(
 
 
 class _DecisionRequest(BaseModel):
-    """Either ``gids`` or ``group_key``, ``scope`` and ``member_count`` (§8.4)."""
-
     model_config = ConfigDict(strict=True)
 
     verdict: Literal["distinct", "same"] | None = None

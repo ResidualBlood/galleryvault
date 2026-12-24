@@ -17,13 +17,6 @@ from galleryvault.db.session import safe_transaction
 
 
 class StrictTransactionSession:
-    """模拟真实 SQLAlchemy 2.0 AsyncSession 的事务状态机与 autobegin 行为。
-
-    - 任何 SELECT 或读取操作会隐式开启事务（autobegin），导致 in_transaction() == True。
-    - 若在 in_transaction() == True 时调用 session.begin()，严格抛出 InvalidRequestError。
-    - 通过 safe_transaction 可以安全在处于事务中的 session 上完成提交，避免抛错。
-    """
-
     def __init__(self) -> None:
         self._in_trans: bool = False
         self.commit_count: int = 0
@@ -111,10 +104,6 @@ def _noop_spawn(coro: Any, name: str) -> None:
 
 @pytest.mark.asyncio
 async def test_save_favorites_settings_reusing_session_after_select_no_503(monkeypatch):
-    """验证在复用同一个 session（在经过 SELECT 后）调用保存配置端点（POST /api/settings，
-    传入 favorites 监控配置），不会报 503 InvalidRequestError / Database is unavailable，
-    能够正常返回 200 成功保存。
-    """
     session = StrictTransactionSession()
 
     session.trigger_select_autobegin()
@@ -203,7 +192,6 @@ def test_post_settings_api_http_client_with_favorites_success(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_safe_transaction_protects_against_nested_begin_error():
-    """单元验证 safe_transaction：在 session 处于事务中时正确 commit 而不触发 begin 异常。"""
     session = StrictTransactionSession()
     session.trigger_select_autobegin()
     assert session.in_transaction() is True

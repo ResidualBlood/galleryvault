@@ -163,7 +163,6 @@ def test_delete_local_copy_refuses_root_outside_and_symlink_escape(tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_resolve_duplicate_deletes_cold_storage_copies(tmp_path, monkeypatch):
-    """The dedupe endpoint can finally clear a group whose copies live in cold storage."""
     layout = _make_layout(tmp_path)
     _use_settings(monkeypatch, layout, cold_only=True)
     chosen = layout["cold"] / "dir" / "aa" / "bb" / "111"
@@ -286,7 +285,6 @@ class _PurgeSession:
 
 @pytest.mark.asyncio
 async def test_recycle_bin_purge_deletes_cold_storage_copy(tmp_path, monkeypatch):
-    """Trash purge path (galleries.py purge -> delete_galleries_local) benefits too."""
     layout = _make_layout(tmp_path)
     _use_settings(monkeypatch, layout, cold_only=True)
     from galleryvault.app import dependencies

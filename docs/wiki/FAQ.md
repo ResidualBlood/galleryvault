@@ -134,7 +134,7 @@
 
 ### 6. 本地画廊或冷库 CBZ 存在前导 GID 冗余污染如何批量清洗与修复？
 - **原因**：外部工具导出或迁移产生 `[12345] 12345-标题` 等重复前缀，导致标题与索引识别异常。
-- **处理**：使用 `repair_cold_archives.py` 清洗前缀并通过官方 GData 接口重构 `.galleryvault.json` 索引：
+- **处理**：使用 `repair_cold_archives.py` 清洗数据库里的标题（优先用缓存的元数据，缺的查官方 GData 接口），并给文件和目录改名。画廊里的 `.galleryvault.json` 不会改写：
   ```bash
   # 演练预览
   docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run

@@ -67,8 +67,6 @@ async def test_l2_manual_retry_resets_max_retries(monkeypatch: pytest.MonkeyPatc
 async def test_l8_first_count_call_never_blocks_on_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The cold-cache call must not await a fetch: it spawns the refresh and
-    returns {} so the request loop is never blocked by a slow ExHentai call."""
     spawned = []
 
     def fake_spawn(coro, operation):
@@ -95,9 +93,6 @@ async def test_l8_first_count_call_never_blocks_on_network(
 async def test_l9_existing_rows_prefilters_by_storage_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The streamed select must constrain storage_path to the roots instead of
-    selecting every non-expunged row."""
-
     captured = {}
 
     class FakeStream:

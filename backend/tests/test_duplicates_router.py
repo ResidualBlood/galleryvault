@@ -201,7 +201,6 @@ async def test_cross_gid_get_without_scan(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cross_gid_ready_from_scan_marker_without_groups(monkeypatch):
-    """A clean scan stores a marker, so ``ready`` survives a zero-group result."""
     from types import SimpleNamespace
 
     from galleryvault.app.routers.duplicates import list_cross_gid_groups
@@ -725,7 +724,6 @@ def _cbz(path: Path, *pages: str) -> Path:
 
 @pytest.fixture
 def copies(api, monkeypatch, tmp_path):
-    """Serve ``paths`` as the copies of one gid; reports what was done with them."""
     done = {"ingested": [], "forgotten": []}
     paths: list[Path] = []
 

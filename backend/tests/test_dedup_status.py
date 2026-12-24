@@ -108,7 +108,6 @@ async def add_link(library, **columns) -> None:
 
 @pytest.fixture
 async def ready(library):
-    """A hundred galleries, computed and checked: nothing forbids switching."""
     await seed(library, 100)
     await checked(library)
     assert await blockers(library) == []
@@ -542,8 +541,6 @@ async def test_when_a_check_is_refused(library) -> None:
 
 @pytest.fixture
 def current(monkeypatch):
-    """The running settings, restored afterwards; returns a setter."""
-
     async def nothing():
         return None
 

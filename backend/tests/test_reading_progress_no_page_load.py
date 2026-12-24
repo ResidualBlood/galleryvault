@@ -13,8 +13,6 @@ from galleryvault.app.schemas import ProgressRequest
 
 
 class _NoPageLoadRepo:
-    """Gallery repository double whose ``get_pages`` must never be reached."""
-
     calls: ClassVar[list[object]] = []
     page_total: ClassVar[int] = 3
 

@@ -15,8 +15,6 @@ from galleryvault.services.download_worker import ingest_downloaded_gallery
 
 
 class _FakeSession:
-    """Minimal async session double for the ingest path."""
-
     def __init__(self, prev=None, duplicate=None):
         self._prev = prev
         self._duplicate = duplicate

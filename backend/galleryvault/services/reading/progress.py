@@ -29,8 +29,6 @@ __all__ = [
 
 @dataclass(frozen=True)
 class ReadingDeps:
-    """Local-library collaborators injected by ``app/routers/reading.py``."""
-
     gallery_repo: type
     gallery_page_count: Callable[..., Awaitable[tuple[Any, int]]]
     display_title: Callable[[Any], str]
@@ -38,8 +36,6 @@ class ReadingDeps:
 
 @dataclass(frozen=True)
 class OnlineReadingDeps:
-    """Online collaborators injected by ``app/routers/eh_progress.py``."""
-
     online_repo: type
     db_error: Callable[[Exception], Exception]
 

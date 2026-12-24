@@ -53,8 +53,6 @@ def settings_client() -> TestClient:
 
 
 class _Repo:
-    """Settings repository double; ``get`` can be made to fail."""
-
     def __init__(self, session: object, *, stored=None, get_error=None, save_error=None):
         self.session = session
         self.stored = dict(stored or {})

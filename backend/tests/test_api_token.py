@@ -407,7 +407,6 @@ def test_empty_bearer_is_unauthorized_and_never_falls_back_to_cookie(
 def test_mixed_cookie_and_valid_bearer_still_runs_cookie_csrf(
     auth_settings: dict[str, Any], extra_headers: dict[str, str]
 ) -> None:
-    """A valid Bearer header must not let a cookie session skip CSRF."""
     mini = _mini_app()
     with TestClient(
         mini, client=("192.168.1.50", 50000), base_url="http://galleryvault.local"
