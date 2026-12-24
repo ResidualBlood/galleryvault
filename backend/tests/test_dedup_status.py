@@ -238,6 +238,8 @@ async def test_the_report_has_the_documented_shape(library) -> None:
 
     assert set(body) == {
         "engine",
+        "saved_engine",
+        "fallback_reasons",
         "worker_enabled",
         "ready",
         "blockers",

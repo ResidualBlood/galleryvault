@@ -59,6 +59,8 @@ class DedupWorker(BaseModel):
 
 class DedupEngineStatus(BaseModel):
     engine: str
+    saved_engine: str
+    fallback_reasons: list[str]
     worker_enabled: bool
     ready: bool
     blockers: list[str]

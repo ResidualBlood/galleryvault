@@ -92,7 +92,7 @@ def group_not_found() -> HTTPException:
 
 def content_engine() -> bool:
     # Settings stubbed with only the paths mean the default engine.
-    return getattr(get_current_settings(), "dedup_engine", "title") == "content"
+    return getattr(get_current_settings(), "active_dedup_engine", "title") == "content"
 
 
 def _engine_mismatch() -> HTTPException:
@@ -795,7 +795,9 @@ async def dedup_engine_status(
     settings = get_current_settings()
     return await engine_status(
         session,
-        engine=settings.dedup_engine,
+        engine=settings.active_dedup_engine,
+        saved_engine=settings.dedup_engine,
+        fallback_reasons=settings.dedup_fallback,
         worker_enabled=settings.dedup_worker_enabled,
     )
 

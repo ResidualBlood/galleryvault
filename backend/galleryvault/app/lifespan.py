@@ -29,6 +29,7 @@ from ..secrets import (
     is_encrypted,
 )
 from ..services.api_token import lock_runtime_auth
+from ..services.dedup.status import startup_fallback
 from ..services.downloader import holds_paid_archive
 from ..services.eh_client import eh_cooldown
 from ..services.settings_service import (
@@ -179,6 +180,36 @@ async def migrate_plaintext_secrets() -> None:
         logger.warning("plaintext secret migration failed", extra=log_extra(error=str(exc)))
 
 
+async def load_persisted_settings() -> None:
+    try:
+        if app_state.session_factory:
+            async with app_state.session_factory() as session:
+                persisted = await SettingsRepository(session).get()
+            eh_cooldown.restore(persisted)
+            update_runtime_settings(decrypt_user_settings(persisted))
+    except Exception:  # noqa: BLE001
+        logger.warning("user settings could not be loaded at startup")
+    await check_dedup_engine()
+
+
+async def check_dedup_engine() -> None:
+    settings = app_state.settings
+    if settings is None or settings.dedup_engine != "content":
+        return
+    if not app_state.session_factory:
+        return
+    async with app_state.session_factory() as session:
+        reasons = await startup_fallback(session)
+    if not reasons:
+        return
+    app_state.settings = settings.with_dedup_fallback(reasons)
+    sync_state()
+    logger.warning(
+        "Content dedup engine cannot serve; using the title engine",
+        extra=log_extra(reasons=list(reasons)),
+    )
+
+
 async def startup() -> None:
     sync_state()
     hydrate_startup_logs()
@@ -221,14 +252,7 @@ async def startup() -> None:
         )
 
     # Full production startup
-    try:
-        if app_state.session_factory:
-            async with app_state.session_factory() as session:
-                persisted = await SettingsRepository(session).get()
-            eh_cooldown.restore(persisted)
-            update_runtime_settings(decrypt_user_settings(persisted))
-    except Exception:  # noqa: BLE001
-        logger.warning("user settings could not be loaded at startup")
+    await load_persisted_settings()
 
     # Backfill galleries.storage_tier from the runtime cold roots before any
     # worker starts; the 0044 migration cannot know them.  Idempotent.

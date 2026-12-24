@@ -5,6 +5,7 @@ docs/specs/dedup-series.md §7.2 and §8.2.  Read only: asking never computes.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from gallery_dedup import ALGO_VERSION, AUTHOR_BLOCK_LIMIT, DENSE_MAX_PAGES
@@ -14,6 +15,7 @@ from ...db.repositories.dedup_decisions import count_missing_dismissed_pairs
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from .fingerprints import FOLDER_TYPES
+from .verify import TASK_NAME as VERIFY_TASK_NAME
 from .verify import verify_blocker, verify_summary
 from .worker import TASK_NAME, state_snapshot
 
@@ -52,8 +54,24 @@ async def switch_blockers(session: AsyncSession, *, worker_enabled: bool) -> lis
     return [name for name, blocks in found.items() if blocks]
 
 
+async def startup_fallback(session: AsyncSession) -> tuple[str, ...]:
+    counts = await _counts(session)
+    computed = await DedupFingerprintRepository(session).links_ever_computed()
+    runs = await TaskRunRepository(session).history(_HISTORY, name=VERIFY_TASK_NAME)
+    found = {
+        "relations_missing": counts.galleries > 0 and not computed,
+        "never_verified": not any(run.status == "success" for run in runs),
+    }
+    return tuple(name for name, blocks in found.items() if blocks)
+
+
 async def engine_status(
-    session: AsyncSession, *, engine: str, worker_enabled: bool
+    session: AsyncSession,
+    *,
+    engine: str,
+    worker_enabled: bool,
+    saved_engine: str | None = None,
+    fallback_reasons: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The body of ``GET /api/library/duplicates/engine``.
 
@@ -67,6 +85,8 @@ async def engine_status(
     runs = await TaskRunRepository(session).history(_HISTORY, name=TASK_NAME)
     return {
         "engine": engine,
+        "saved_engine": saved_engine or engine,
+        "fallback_reasons": list(fallback_reasons),
         "worker_enabled": worker_enabled,
         "ready": any(run.status == "success" for run in runs),
         "blockers": await switch_blockers(session, worker_enabled=worker_enabled),

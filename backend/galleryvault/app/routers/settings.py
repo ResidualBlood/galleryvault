@@ -52,7 +52,7 @@ from ..dependencies import (
     spawn_task,
 )
 from ..schemas import LogLevelRequest, SettingsRequest
-from ..state import app_state
+from ..state import app_state, sync_state
 from . import saved_searches
 from .saved_searches import (
     saved_searches_add,
@@ -300,11 +300,14 @@ async def _check_dedup_change(values: dict[str, object], session: AsyncSession) 
     if "dedup_engine" not in values and "dedup_worker_enabled" not in values:
         return
     current = get_current_settings()
+    serving = current.active_dedup_engine == "content"
+    if "dedup_engine" not in values and not serving:
+        return
     engine = values.get("dedup_engine", current.dedup_engine)
     worker = bool(values.get("dedup_worker_enabled", current.dedup_worker_enabled))
     if engine != "content":
         return
-    if current.dedup_engine != "content":
+    if not serving:
         blockers = await switch_blockers(session, worker_enabled=worker)
         if blockers:
             raise _dedup_refusal(
@@ -490,6 +493,9 @@ async def _save_settings(
     # Runtime (in-memory) settings only change once the database write succeeded,
     # so a failed save cannot make the running app diverge from disk state.
     update_runtime_settings(runtime_values)
+    if "dedup_engine" in runtime_values:
+        app_state.settings = get_current_settings().with_dedup_fallback(())
+        sync_state()
 
     old_base = str(db_settings.get("exhentai_base_url") or "")
     new_base = str(values.get("exhentai_base_url") or old_base)
