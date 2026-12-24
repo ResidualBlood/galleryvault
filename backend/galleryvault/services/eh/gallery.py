@@ -148,7 +148,7 @@ async def fetch_gallery_metadata(client, gid: int, token: str) -> GalleryData:
         raise GalleryGoneError("gallery does not exist on ExHentai")
     return GalleryData(
         int(gid), token, title, [], tags, _parse_category(body), title_jpn,
-        _parse_file_size(body), newer,
+        _parse_file_size(body),
     )
 
 async def _fetch_gallery_html(
@@ -241,16 +241,9 @@ async def fetch_gallery(
     title, title_jpn = _parse_gallery_titles(body)
     newer = parse_newer_gallery(body, int(gid))
     if newer is not None:
-        return GalleryData(
-            int(gid),
-            token,
-            title,
-            [],
-            _parse_tags(body),
-            _parse_category(body),
-            title_jpn,
-            _parse_file_size(body),
-            newer,
+        logger.info(
+            "newer version notice ignored",
+            extra=log_extra(gid=int(gid), new_gid=newer[0]),
         )
     # ExHentai lists roughly 20 page links per gallery page and paginates
     # long galleries with ?p=N.  Enumerate every gallery sub-page so whole

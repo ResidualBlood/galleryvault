@@ -36,6 +36,7 @@ from ..models import (
 from . import galleries_common
 from .base import _chunked, path_hash
 from .duplicates import DuplicateGroupRepository
+from .updates import GalleryUpdatesRepository
 
 
 def storage_tier_for(
@@ -151,6 +152,7 @@ class GalleryIngestMixin:
                 existing_by_path[row.path_hash] = row
 
         changed: list[tuple[Gallery, GalleryMeta]] = []
+        reidentified: list[int] = []
         for key, gallery in unique.items():
             p_hash = path_hash(gallery.path)
             row: Gallery | None = None
@@ -175,6 +177,8 @@ class GalleryIngestMixin:
                 or (gallery.gid is not None and row.gid != gallery.gid)
                 or row.path_hash != p_hash
             ):
+                if None not in (row.gid, gallery.gid) and row.gid != gallery.gid:
+                    reidentified.append(row.id)
                 for name, value in values_by_key[key].items():
                     if name == "image_quality" and value is None:
                         # Keep an already-known quality: a re-scan of a download
@@ -196,6 +200,8 @@ class GalleryIngestMixin:
                 if row.path_hash:
                     existing_by_path[row.path_hash] = row
                 changed.append((row, gallery))
+        if reidentified:
+            await GalleryUpdatesRepository(self.session).withdraw_confirmations(reidentified)
         if changed:
             await self.session.flush()
         if not changed:

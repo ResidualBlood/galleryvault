@@ -219,7 +219,6 @@ def _page_ranges(numbers: list[int]) -> str:
 
 
 def follow_download_updates(mode: str | None) -> bool:
-    """Page-by-page / archive / favorites follow replacement chains; not 'this copy'."""
     return not str(mode or "").startswith("gallery")
 
 

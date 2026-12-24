@@ -17,7 +17,7 @@ GalleryVault is a single-page application built on hash routing (for example, `#
 - **Quota and global pause**: When the image limit nears exhaustion the Image Limit row on the Downloads page is highlighted, and the online reader shows its own quota notice; there is no top-bar quota banner. Global pause appears in the top-bar global-controls sheet and on the Downloads page.
 
 **In-App Notification Center**:
-The bell icon next to the random gallery button serves as the in-app notification center. It logs background events including download completions, download failures, retargeted updates, library scan results, archive progress and status, expired cookies, and IP bans. Background events remain visible in the UI even without Telegram bot integration. The panel provides a one-click clear button, and timestamps reflect the container local timezone.
+The bell icon next to the random gallery button serves as the in-app notification center. It logs background events including download completions, download failures, version updates, library scan results, archive progress and status, expired cookies, and IP bans. Background events remain visible in the UI even without Telegram bot integration. The panel provides a one-click clear button, and timestamps reflect the container local timezone.
 
 ---
 

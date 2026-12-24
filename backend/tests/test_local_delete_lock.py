@@ -14,6 +14,7 @@ import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -466,6 +467,7 @@ async def _pending_update(world) -> tuple[SimpleNamespace, SimpleNamespace, int]
             title="made-up",
             favcat=1,
             status="downloading",
+            confirmed_at=datetime.now(UTC),
         )
         session.add(row)
     return old, new, row.id

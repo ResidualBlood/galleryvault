@@ -1,6 +1,6 @@
 # 查重与系列：规则、数据模型、接口与验收
 
-> 状态：规格已定，表已建（迁移 `0047_dedup_content`），其余未实现。
+> 状态：规格已定，表已建（迁移 `0048_dedup_content`），其余未实现。
 > 覆盖四项功能：重复副本（同 GID）、跨 GID 重复、收藏夹重复、系列作品。
 > 判定规则和全部阈值归 `gallery-dedup` 包（0.3.0 起，第 12 节）；主仓只调用包，不复制规则，本文按常量名引用。
 > 文中的测量数字来自一份 17,938 个画廊、359 万页的库（2026-12），评测脚本不随主仓发布。
@@ -187,7 +187,7 @@
 
 ### 4.1 表
 
-五张新表，另给现有的 `series_cloud_items` 加一列，由迁移 `0047_dedup_content` 一次完成。后续批次不再加迁移；要改列先改本节。
+五张新表，另给现有的 `series_cloud_items` 加一列，由迁移 `0048_dedup_content` 一次完成。后续批次不再加迁移；要改列先改本节。
 
 **有效本地画廊** = `galleries` 里有 gid、`expunged=false` 且 `trashed=false` 的行；下文都用这个定义。
 扫描发现文件不见了置的是 `expunged`，移进回收站置的是 `trashed`，两者都不参与查重。
@@ -260,7 +260,7 @@
 
 ### 4.2 迁移
 
-`0047_dedup_content` 建五张表、加一列，降级即删列删表。对现有数据只写这一列：迁移时已有的 `series_cloud_items` 行
+`0048_dedup_content`（接在线上的 `0047_update_confirmed_at` 之后）建五张表、加一列，降级即删列删表。对现有数据只写这一列：迁移时已有的 `series_cloud_items` 行
 全部记为 `manual`，之后新写的行默认 `auto`；其余现有数据不读不改。
 
 全记 `manual` 的原因：旧数据分不出哪些云端成员是用户手动加的，而重建会清掉 `auto` 行，按默认值填的话，
@@ -600,7 +600,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
   指纹、关系、决定三张表原样保留，工作进程可以继续跑也可以关掉。
 - 迁移降级即删五张表和 `series_cloud_items.source`，并从 `user_settings` 去掉 `dedup_engine`、`dedup_worker_enabled`，
   再升级时按默认值从 `title`、工作进程关闭开始。
-- 换回旧版镜像前必须先降级（旧代码不认识本迁移，后端起不来）。步骤：停后端 → 用新镜像导出人工数据 → 用新镜像降级 → 换旧镜像。
+- 换回旧版镜像前必须先降级到上一版的最后一个迁移 `0047_update_confirmed_at`（旧代码不认识本迁移，后端起不来）。
+  步骤：停后端 → 用新镜像导出人工数据 → 用新镜像 `alembic downgrade 0047_update_confirmed_at` → 换旧镜像。
   重新升级：停后端 → 用新镜像升级数据库 → 导回 → 启动。可直接执行的命令见 `CHANGELOG.md`『升级须知』。
 - 导出、导回用 `python -m galleryvault.scripts.dedup_manual_data export|import`：对级决定、系列移除记录、墓碑、云端成员的 `source`。
   导回（`import_manual_data`）时回退期间在旧版做的更晚的选择优先：当时忽略过含 `same` 对的组，不导回该 `same`
@@ -1006,7 +1007,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 | 批 | 内容 | 改的文件 | 依赖 | 断言 |
 |---|---|---|---|---|
-| 0 | 迁移与模型：五张表，`series_cloud_items.source`（已完成） | `backend/alembic/versions/0047_dedup_content.py`、`db/models.py`、`tests/test_alembic_0047.py` | 无 | 4、19 |
+| 0 | 迁移与模型：五张表，`series_cloud_items.source`（已完成） | `backend/alembic/versions/0048_dedup_content.py`、`db/models.py`、`tests/test_alembic_0048.py` | 无 | 4、19 |
 | A | 包 0.3.0：第 12 节的全部函数与常量，由原型移植；属性测试 | `gallery-dedup` 仓：`gallery_dedup/content.py`（新）、`gallery_dedup/__init__.py`（只加导出）、`tests/test_content.py`（新）、`pyproject.toml`、`README.md` | 无 | 1、2（大小提名）、3、4、5、6、7、14（`same` 的提升） |
 | F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者的唯一取法 `gallery_authors` | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 6、8、9 |
 | B | 指纹：读中央目录、现读页面键（`read_page_keys`，E、X、W 都用它）、缩略图哈希、标题键与作者键（作者用 F 的 `gallery_authors`）、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖升到 `gallery-dedup>=0.3.0`；两个配置项的字段（只校验取值） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`（均新）、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A、F | 2（回收再恢复）、16、21、23 |
@@ -1028,8 +1029,8 @@ E 与 X 由同一个 worker 先后做。C、D、W 同一次上线，任何一批
 
 | 批 | 命令 :: 期望 |
 |---|---|
-| 0 | `alembic upgrade head && alembic downgrade 0046_task_runs && alembic upgrade head && alembic check` :: 退出码 0（19） |
-| 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0047.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（现有行升级后为 `manual`，新行默认 `auto`）（4、19） |
+| 0 | `alembic upgrade head && alembic downgrade 0047_update_confirmed_at && alembic upgrade head && alembic check` :: 退出码 0（19） |
+| 0 | `pytest -q -p no:cacheprovider tests/test_alembic_0048.py -rs` :: 4 passed，0 skipped，含非可删级不能带 `redundant_gid` 的约束、指纹表没有引用 `revision` 的索引且 `fillfactor=70`、移除记录按 gid 且不随画廊行删除、`series_cloud_items.source`（现有行升级后为 `manual`，新行默认 `auto`）（4、19） |
 | A | `pytest -q tests/test_content.py` :: 全部通过，含：换顺序与哈希种子结果相同（1）、大小提名的三种组合在 `candidate_pairs` 与 `relate` 里一致（2）、可删必被 `contains` 证实（3）、非可删不带 `redundant`（4）、两个不相交部分无关系（5）、`apply_decisions`（6）及 `same` 提升待确认（14）、`resolve_copies` 的各情形：完全相同、完整含残缺、重编码、各有独有页、没有 CRC（7） |
 | A | `python -c "import gallery_dedup as g; print(g.ALGO_VERSION, g.AUTHOR_BLOCK_LIMIT)"` :: `1 1000` |
 | F | `pytest -q -p no:cacheprovider tests/test_series_plan.py tests/test_series_author_gate.py tests/test_gid_swap_transfer_pg.py` :: 全部通过，断言 8 的各项各有用例，含移空后按键找回、墓碑成员随版本更新换 gid（8、9）、决定随版本更新复制（6） |

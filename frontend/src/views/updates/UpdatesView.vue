@@ -304,8 +304,8 @@ async function remove(): Promise<void> {
 
 async function retryOne(item: GalleryUpdate): Promise<void> {
   try {
-    await runUpdates([item.id]);
-    ui.success(t("maintenance.updates.message.updated", { n: 1 }));
+    const result = await runUpdates([item.id]);
+    ui.success(updateMessage(result, 1));
     await load();
   } catch (cause) {
     ui.error(cause instanceof Error ? cause.message : String(cause));
@@ -545,7 +545,7 @@ onBeforeUnmount(() => poller.stop());
                   <Icon name="status-blocked" size="dense" aria-hidden="true" />
                   {{ t("maintenance.updates.match.ambiguous", { n: item.ambiguous_count ?? 2 }) }}
                   <Button
-                    v-if="item.status === 'pending'"
+                    v-if="item.status === 'pending' || item.status === 'failed'"
                     variant="text"
                     size="sm"
                     data-testid="updates-force-update"

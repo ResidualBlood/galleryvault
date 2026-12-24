@@ -116,7 +116,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 
 ### 3. Why does an updated gallery still appear under Updates after downloading?
 - **Cause**: Once a replacement gallery GID completes downloading, an update verification check is required.
-- **Remediation**: Click **Scan now**; the system verifies the new version on disk and purges the obsolete copy. Ignored entries are preserved without deletion.
+- **Remediation**: For rows with an official parent relation, click **Scan now**; the old copy is removed once the new version is verified on disk. Rows marked "title match only" are never deleted automatically: check them, then select and click **Update selected**, or ignore. Ignored entries are preserved without deletion.
 
 ### 4. What is Cross-GID Deduplication?
 - **Mechanism**: Strips convention prefixes, scanlation tags, and version suffixes to cluster matching works across different GIDs based on core title and `artist` namespace similarity.

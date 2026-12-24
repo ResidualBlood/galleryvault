@@ -24,8 +24,8 @@ deletes the ones marked ``auto``, so they are all kept (spec §6.2).  Dismissed
 groups are imported into ``duplicate_decisions`` by the application (spec
 §7.3), so ``downgrade()`` drops the column and the five tables.
 
-Revision ID: 0047_dedup_content
-Revises: 0046_task_runs
+Revision ID: 0048_dedup_content
+Revises: 0047_update_confirmed_at
 Create Date: 2026-12-24
 """
 
@@ -34,8 +34,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision = "0047_dedup_content"
-down_revision = "0046_task_runs"
+revision = "0048_dedup_content"
+down_revision = "0047_update_confirmed_at"
 branch_labels = None
 depends_on = None
 

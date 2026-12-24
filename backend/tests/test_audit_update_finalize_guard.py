@@ -43,7 +43,7 @@ class _FakeSession:
     def begin(self):
         return self
 
-    async def get(self, model, pk):
+    async def get(self, model, pk, **options):
         if model is Gallery:
             return self.old_gallery if self.old_gallery.id == pk else None
         if model is GalleryUpdate:
@@ -55,6 +55,10 @@ class _FakeSession:
         if "gallery_updates" in sql:
             return self.update_row
         return self.new_gallery
+
+    async def execute(self, stmt):
+        link = [(NEW_GID, OLD_GID)]
+        return SimpleNamespace(all=lambda: link)
 
     async def scalars(self, stmt):
         class _Rows(list):

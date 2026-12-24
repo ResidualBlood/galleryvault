@@ -9,6 +9,7 @@ pin the ordering (transfer inside the same transaction, before ``delete``), the
 transfer clamp + ``GREATEST`` ordering-independent.
 """
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -56,6 +57,7 @@ def _galleries(*, new_page_count: int | None = 5, new_storage_path: str | None =
         title="Title",
         favcat=1,
         status="downloading",
+        confirmed_at=datetime.now(UTC),
     )
     return old_gallery, new_gallery, update_row
 
@@ -78,7 +80,7 @@ class _FakeSession:
     def begin(self):
         return self
 
-    async def get(self, model, pk):
+    async def get(self, model, pk, **options):
         if model is Gallery:
             if self.old_gallery.id == pk:
                 return self.old_gallery

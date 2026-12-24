@@ -32,6 +32,22 @@ export function formatUpdateError(rawMessage: string, t: Translator): LocalizedU
       raw,
     };
   }
+  if (/^unconfirmed:/i.test(raw)) {
+    return {
+      tone: "info",
+      summary: t("maintenance.updates.errors.unconfirmedSummary"),
+      guidance: t("maintenance.updates.errors.unconfirmedGuidance"),
+      raw,
+    };
+  }
+  if (/^stale:/i.test(raw)) {
+    return {
+      tone: "info",
+      summary: t("maintenance.updates.errors.staleSummary"),
+      guidance: t("maintenance.updates.errors.staleGuidance"),
+      raw,
+    };
+  }
   if (/ehparseerror|parse\s+error|failed\s+to\s+parse/i.test(raw)) {
     return {
       tone: "error",

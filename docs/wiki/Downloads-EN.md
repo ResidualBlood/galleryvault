@@ -14,7 +14,7 @@ The "Add Download" modal at the top supports multi-line URL or `gid/token` batch
 
 | Enqueue Method | Input Format | Quality Determination Rule | Behavior & Constraints |
 | :--- | :--- | :--- | :--- |
-| **Page-by-page** | Multi-line URLs or `gid/token` | Explicitly choose Original or Resampled; defaults to the global image quality setting (resampled if unspecified) | Fetches images sequentially across H@H nodes. Automatically follows replacement galleries (up to 5 hops); "Download original for this copy" on detail pages does not follow replacements; 404/deleted galleries abort immediately with explicit prompts |
+| **Page-by-page** | Multi-line URLs or `gid/token` | Explicitly choose Original or Resampled; defaults to the global image quality setting (resampled if unspecified) | Fetches images sequentially across H@H nodes. Downloads the gallery you asked for even when ExHentai lists a newer version and never follows it automatically (archive and favorites auto downloads behave the same); newer versions in your favorites are handled on the Gallery Updates page; 404/deleted galleries abort immediately with explicit prompts |
 | **Archive download** | Multi-line URLs or `gid/token` | Select Original or Resampled in the popup cost preview window | Uses the official ExHentai archive channel, streaming a single zip package over one connection; consumes account GP |
 
 Task titles are parsed into Japanese or English based on the "Title display" configuration in Settings.
@@ -57,7 +57,7 @@ A running task that hits an IP ban or an exhausted image quota goes back to pend
 ### Task Completion & Notifications
 
 - **Immediate Ingestion**: Upon download completion, gallery records, page entries, and tags are written directly to the database with cover thumbnails generated as needed, bypassing full library scans. Stored file signatures match the scanner, so subsequent manual scans skip these folders automatically. If a full library scan is running, download ingestion is deferred and processed automatically after the scan finishes; it is not dropped.
-- **Telegram Notifications**: When Telegram Bot is configured, the system pushes notifications on download completion, download failure, version replacements, or 404 deletions. Notifications default to summary digest mode, with options in Settings to switch to immediate, failures-only, or disabled.
+- **Telegram Notifications**: When Telegram Bot is configured, the system pushes notifications on download completion, download failure, version updates, or 404 deletions. Notifications default to summary digest mode, with options in Settings to switch to immediate, failures-only, or disabled.
 
 ## Archive Downloads (ExHentai archive)
 
@@ -120,4 +120,4 @@ Every extracted page is checked. Empty, non-image, truncated or undecodable page
 
 ### Completion & Ingestion
 
-When an archive zip completes downloading, it executes the standard finalization pipeline: writes `.ehviewer` and `.galleryvault.json` metadata, sends notifications, ingests immediately into the database, and deletes superseded version files if the task was a gallery update.
+When an archive zip completes downloading, it executes the standard finalization pipeline: writes `.ehviewer` and `.galleryvault.json` metadata, sends notifications, ingests immediately into the database, and deletes superseded version files if you clicked update on that row in the Updates page or the official API names the old gallery as the parent of the new one.

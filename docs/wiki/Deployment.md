@@ -290,7 +290,7 @@ docker compose stop backend
 docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修订号>
 ```
 
-例如 1.14.0 回退到 v1.13.5 时修订号是 `0041_backfill_gallery_uploader`；回退到更早版本只能恢复在该版本上做的备份。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
+例如 1.14.0 回退到 v1.13.5 时修订号是 `0041_backfill_gallery_uploader`；回退到更早版本只能恢复在该版本上做的备份。带 `0047_update_confirmed_at` 的版本回退到上一版时修订号是 `0046_task_runs`，不先降级，旧镜像会因不认识该修订号而启动失败。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
 
 ---
 

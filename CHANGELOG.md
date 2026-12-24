@@ -13,12 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 本版包含查重的数据库迁移，后端启动时自动执行。升级前请备份数据库。
 - 回退到上一版不能直接换旧镜像：旧代码不认识新的迁移，后端起不来。在 compose 目录按下面的步骤做；有自动更新工具（如 watchtower）的先停掉。
   1. 停后端：`docker compose stop backend`
-  2. 仍用新镜像，导出四项人工数据（查重决定、系列移除记录、已删系列记录、手动加入的云端成员），成功后降级到上一版迁移。降级会删掉这些数据和查重指纹、关系，并去掉两项查重设置。
+  2. 仍用新镜像，导出四项人工数据（查重决定、系列移除记录、已删系列记录、手动加入的云端成员），成功后降级到上一版的最后一个迁移 `0047_update_confirmed_at`。降级会删掉这些数据和查重指纹、关系，并去掉两项查重设置。
 
      ```bash
      docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data export > dedup-manual-data.json.new \
        && mv dedup-manual-data.json.new dedup-manual-data.json \
-       && docker compose run --rm --entrypoint alembic backend downgrade 0046_task_runs
+       && docker compose run --rm --entrypoint alembic backend downgrade 0047_update_confirmed_at
      ```
 
   3. 把 compose 里的镜像标签改回上一版，`docker compose pull backend frontend && docker compose up -d backend frontend`。保留 `dedup-manual-data.json`。

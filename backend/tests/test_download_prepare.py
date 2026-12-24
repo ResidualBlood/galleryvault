@@ -14,29 +14,29 @@ from galleryvault.services.eh_client import (
 )
 
 
-def test_parse_newer_gallery_reads_replacement_link() -> None:
+def test_parse_newer_gallery_reads_the_official_notice_block() -> None:
     body = (
-        "<p>This gallery has been replaced with a newer version of the gallery.</p>"
-        '<p><a href="https://exhentai.org/g/99/abcdef1234/">Click here</a></p>'
+        '<div id="gd2"><h1>Old</h1></div>'
+        '<div id="gnd"><p>There are newer versions of this gallery available:</p>'
+        '<a href="https://exhentai.org/g/99/abcdef1234/">New</a>, added 2026-01-01 10:00<br />'
+        "</div>"
     )
     assert parse_newer_gallery(body, 1) == (99, "abcdef1234")
 
 
-def test_parse_newer_gallery_ignores_current_gid_and_unrelated_pages() -> None:
-    assert parse_newer_gallery('<a href="/g/1/aaaaaa/">self</a>', 1) is None
+def test_parse_newer_gallery_ignores_links_in_comments() -> None:
     body = (
-        "This gallery has been replaced with a newer version"
-        '<a href="/g/1/oldtoken/">old</a>'
-        '<a href="/g/22/newtoken/">new</a>'
+        '<div id="cdiv"><div class="c6">A newer version is available</div>'
+        '<div class="c6">try <a href="https://exhentai.org/g/77/aaaabbbb/">this one</a></div></div>'
     )
-    assert parse_newer_gallery(body, 1) == (22, "newtoken")
+    assert parse_newer_gallery(body, 1) is None
 
 
-def test_parse_newer_gallery_ignores_parent_link_before_hint() -> None:
+def test_parse_newer_gallery_ignores_links_outside_the_notice_block() -> None:
     body = (
-        '<a href="/g/10/parenttok/">Parent</a>'
-        "<p>This gallery has been replaced with a newer version of the gallery.</p>"
-        '<a href="/g/99/newertok/">Click here</a>'
+        '<a href="https://exhentai.org/g/11/parenttok/">Parent</a>'
+        '<div id="gnd"><a href="/g/50/selftok/">self</a><a href="/g/99/newertok/">Newer</a></div>'
+        '<div class="c6">replaced with a newer version <a href="/g/77/aaaabbbb/">x</a></div>'
     )
     assert parse_newer_gallery(body, 50) == (99, "newertok")
 
