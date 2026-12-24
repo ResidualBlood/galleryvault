@@ -1049,6 +1049,70 @@ async def test_resolve_keeps_a_copy_that_changed_after_it_was_compared(
     assert copies["forgotten"] == []
 
 
+async def test_resolve_counts_a_copy_already_gone_as_deleted(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    other = _cbz(tmp_path / "other.cbz", "a", "b")
+    copies["paths"] += [keep, other]
+    _after_review(monkeypatch, other.unlink)
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == []
+    assert keep.exists() and copies["forgotten"] == [7]
+
+
+async def test_resolve_forgets_two_records_of_one_file(api, copies, tmp_path) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    (tmp_path / "shelf").mkdir()
+    other = _cbz(tmp_path / "shelf" / "other.cbz", "a", "b")
+    (tmp_path / "alias").symlink_to(tmp_path / "shelf")
+    copies["paths"] += [keep, other, tmp_path / "alias" / "other.cbz"]
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == []
+    assert keep.exists() and not other.exists()
+    assert copies["forgotten"] == [7]
+
+
+async def test_resolve_counts_a_copy_removed_with_the_folder_around_it(
+    api, copies, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b", "c")
+    outer = _folder(tmp_path / "outer", "a", "b")
+    inner = _folder(outer / "inner", "a")
+    copies["paths"] += [keep, outer, inner]
+
+    body = await api.post(RESOLVE, _request(keep, confirm_not_contained=True))
+
+    assert body["failed_paths"] == []
+    assert keep.exists() and not outer.exists()
+    assert copies["forgotten"] == [7]
+
+
+async def test_resolve_reports_a_copy_it_can_no_longer_look_at(
+    api, copies, monkeypatch, tmp_path
+) -> None:
+    keep = _cbz(tmp_path / "keep.cbz", "a", "b")
+    other = _cbz(tmp_path / "other.cbz", "a", "b")
+    copies["paths"] += [keep, other]
+    real = os.lstat
+
+    def denied(path, *args, **kwargs):
+        if os.fspath(path) == str(other):
+            raise PermissionError(path)
+        return real(path, *args, **kwargs)
+
+    _after_review(monkeypatch, lambda: monkeypatch.setattr(os, "lstat", denied))
+
+    body = await api.post(RESOLVE, _request(keep))
+
+    assert body["failed_paths"] == [str(other)]
+    assert other.exists() and copies["forgotten"] == []
+
+
 async def test_resolve_deletes_nothing_once_the_keeper_changed(
     api, copies, monkeypatch, tmp_path
 ) -> None:

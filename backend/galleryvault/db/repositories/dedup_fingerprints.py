@@ -231,7 +231,8 @@ class DedupFingerprintRepository:
         row = GalleryFingerprint
         current = and_(row.algo == algo, row.source_sig == Gallery.storage_signature)
         dense = and_(row.page_count <= dense_max_pages, row.error.is_(None))
-        complete = and_(row.page_count > 0, row.looks_count >= row.page_count)
+        looks_enough = row.looks_count >= dense_complete * row.page_count
+        complete = and_(row.page_count > 0, looks_enough)
         folder = and_(Gallery.storage_type.in_(folder_types), row.page_count > 0)
         rows = func.count(row.gallery_id)
         query = (
@@ -243,9 +244,7 @@ class DedupFingerprintRepository:
                 rows.filter(row.error.in_(("missing", "unreadable"))).label("errors_retrying"),
                 rows.filter(complete).label("look_complete"),
                 rows.filter(dense).label("look_dense"),
-                rows.filter(dense, row.looks_count >= dense_complete * row.page_count).label(
-                    "look_dense_complete"
-                ),
+                rows.filter(dense, looks_enough).label("look_dense_complete"),
                 rows.filter(folder).label("folders"),
                 rows.filter(folder, row.keys_exact).label("folders_exact"),
             )
