@@ -1289,8 +1289,9 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 不在保证内，这些路径删、改本地文件时不取这把锁：下载入库时替换同一 gid 的旧副本
 （`ingest_pump` 的 `remove_superseded_copy`、`prune_merged_stale_pages`、`collapse_same_stem_pages`）、
 下载器把新页合并进已有目录。它们做的是同一个 gid 自己的文件换新，不是按用户的选择删画廊。
-后果：复核通过之后、删除之前，保留者 K 的文件恰好被这些路径原地改写的话，V 仍然会被删。
-13.1 第 5 步挡得住「K 的行没了或进了回收站」，挡不住「K 的行还在而文件被换了」。
+复核期间或复核之后，保留者 K 的文件被这些路径改写的话，删除前的文件状态比对挡得住：查重删除在删 V 前紧接着比对
+K、V（`services/dedup/deletion.py::delete_reviewed`），`resolve` 每删一份前比对保留的那份和这一份
+（`app/routers/duplicates.py::_delete_if_unchanged`），变了就不删。挡不住的只有比对完到删完这一段里的改写。
 
 - 两个请求「删 A 留 B」「删 B 留 A」并发时，后拿到锁的那个在第 1 步发现 B（或 A）已经不在，`keeper_missing`，恰好删掉一个。
   普通删除与查重删除并发时也不会出现「复核通过之后保留者被别的请求删掉」。
