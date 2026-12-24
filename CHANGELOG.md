@@ -27,7 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `dev` 标签会跟着本版移动，换回 `dev` 镜像要用它的提交号标签或升级前自己打的回滚标签。
 - 回退步骤，在 compose 目录做；有自动更新工具（如 watchtower）的先停掉。
   1. 停后端：`docker compose stop backend`
-  2. 仍用新镜像，先导出人工数据（查重决定、系列移除记录、已删系列记录、手动加入的系列成员、改名系列的匹配键、两项查重设置），成功后才降级。`REV` 按上表填。降级会删掉这些数据和查重指纹、关系。
+  2. 仍用新镜像，先导出人工数据（查重决定、系列移除记录、已删系列记录、手动加入的系列成员），成功后才降级。`REV` 按上表填。降级会删掉这些数据和查重指纹、关系。
 
      ```bash
      REV=0046_task_runs
@@ -52,17 +52,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
      docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import < dedup-manual-data.json
      ```
 
-     输出里 `restored` 是各项导回的条数，`skipped` 列出没导回的行和原因：回退期间在旧版做过更晚的选择（`dismissed_later`、`removed_later`、`decided_later`、`moved_later`、`present_again`、`set_later`），或对象已不在（`series_gone`、`gallery_gone`、`key_taken`）。
-
-     旧版重建系列时会把删过的自动系列重新建出来。导回只删掉其中看不出动过的（只删系列归组，不动画廊和文件），列在 `removed_series`；
-     其余保留，连同原因列在 `kept_series`：改过名（`renamed`）、手动加过成员（`hand_added`）、有删除时不在其中的成员（`new_members`）、
-     移除过成员（`members_removed`）、成员被手动挪到别的系列（`members_moved`）、导出时就存在（`existed_at_export`）。要删的话在系列页删一次。
-  3. `docker compose up -d backend frontend`。指纹要重算、核对要重做，在此之前查重按 `title` 引擎运行；核对通过后重启或在设置里保存一次引擎即用回原来的选择。
-- 旧版没有留下记录、导回时分辨不了的几种情况，导回后请到系列页核对：
-  - 在旧版手动把画廊加进某个自动系列，之后旧版又重建过：这次添加被记成自动。所加画廊都是删除前就在那个系列里的，该系列会被当作没动过而删掉。
-  - 在旧版移除云端成员，之后旧版重建把整个系列删掉又建出来：移除记录跟着丢了。
-  - 回退前手动加入的成员，回退期间在旧版手动挪到另一个自动系列、之后又重建过：导回会把它放回原系列。
-  - 只靠手动成员撑着、没改过名的系列，可能被旧版重建整个删掉；导回列为 `series_gone`，需手动重建。
+     导回只写能确认对象没变的记录，不删任何系列。输出里：
+     - `restored`：各项自动带回的条数。
+     - `skipped`：没写回的行和原因，需要的话到系列页或查重页手工处理。`series_gone`（原系列已不在）、`series_changed`（原系列的匹配键变了，或导出时的成员只剩一半以下）、`unverifiable`（导出文件没记该系列当时的成员）、`gallery_gone`（画廊已删或在回收站）、`removed_later` / `moved_later` / `present_again`（之后移出过、挪去了别处、又出现在系列里）、`dismissed_later` / `decided_later`（回退期间做过更晚的查重决定）。
+     - `returned_series`：你删过、又被旧版建回来的系列（编号、名称、成员数）。到系列页再删一次即可，删除记录已导回，以后不会再生成。
+  3. `docker compose up -d backend frontend`。查重设置不导回：再升级后用默认的旧方式（`title` 引擎、工作进程关闭），要用内容引擎按设置页提示重新开启任务、核对、切换。
+- 下面几种导回带不回来，请到系列页核对：
+  - 手动成员占一半及以上的系列，旧版重建清掉它们后确认不了是同一个系列，相关记录列在 `skipped`。
+  - 改过名的自动系列，旧版重建聚不出时会变成手工系列：名字保留，自动成员清空，手动成员列在 `skipped`。
+  - 在旧版手动把画廊加进自动系列，之后旧版又重建过：这次添加没有记录。
+  - 只靠手动成员撑着、没改过名的系列，可能被旧版重建整个删掉，需手动重建（记录列为 `series_gone`）。
 
 ## [1.14.0] - 2026-12-23
 
