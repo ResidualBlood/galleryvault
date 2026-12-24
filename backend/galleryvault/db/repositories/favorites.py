@@ -23,17 +23,9 @@ from .base import BaseRepository, _chunked, count_select, escape_like_wildcards
 
 logger = logging.getLogger(__name__)
 
-# ``prune`` safety net: a cloud listing that would drop most of the recorded
-# rows is far more likely a silently truncated page (broken ``nexturl`` /
-# markup change) than a real mass unfavorite. Directories below the minimum
-# size, and listings that keep at least ``_PRUNE_KEEP_RATIO`` of the rows, are
-# pruned as before.
 _PRUNE_MIN_RECORDED = 20
 _PRUNE_KEEP_RATIO = 0.5
 
-# ``app_config`` key holding the last successful full listing check per folder:
-# ``{"<favcat>": "<iso timestamp>"}``.  It lives outside migrations because
-# ``app_config`` is a generic key/value table.
 FULL_CHECK_CONFIG_KEY = "favorites_full_check"
 
 
@@ -56,13 +48,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         )
 
     async def counts_and_sizes(self) -> dict[int, tuple[int, int, int]]:
-        """Per-favcat stats: (cloud items, local galleries, local bytes).
-
-        ``cloud`` counts every favorite item recorded for the folder; ``local``
-        counts the ones present locally (galleries table, not expunged) and
-        ``local bytes`` is the sum of their file_size.  The API derives an
-        estimated cloud size from these.
-        """
         rows = await self.session.execute(
             select(
                 FavoriteItem.favcat,
@@ -83,13 +68,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return {int(favcat): (int(cloud), int(local), int(size)) for favcat, cloud, local, size in rows}
 
     async def cloud_size_breakdown(self, favcat: int) -> tuple[int, int]:
-        """Exact-ish cloud size for a folder: ``(known bytes, unknown count)``.
-
-        ``known`` sums local gallery file_size for galleries already on disk and
-        the recorded ``favorite_items.file_size`` for the missing ones that have
-        been fetched; ``unknown`` counts missing galleries whose size has not
-        been fetched yet (the API fills those with the local average).
-        """
         row = await self.session.execute(
             select(
                 func.coalesce(
@@ -114,7 +92,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return int(result[0]), int(result[1])
 
     async def cloud_size_breakdown_all(self) -> dict[int, CloudSizeBreakdown]:
-        """Exact-ish cloud size for all folders: {favcat: CloudSizeBreakdown(known bytes, unknown count)}."""
         rows = await self.session.execute(
             select(
                 FavoriteItem.favcat,
@@ -160,7 +137,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return set(rows.all())
 
     async def count_known_gids(self, favcat: int) -> int:
-        """Number of favorite items recorded locally for a folder."""
         return int(
             await self.session.scalar(
                 select(func.count()).select_from(FavoriteItem).where(
@@ -171,11 +147,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         )
 
     async def full_check_times(self) -> dict[int, datetime]:
-        """Last successful full listing check per folder (persisted).
-
-        Returns ``{}`` when the row is missing or malformed, which callers treat
-        as "never checked" so the next scheduled run is a full check.
-        """
         row = await self.session.get(AppConfig, FULL_CHECK_CONFIG_KEY)
         raw = row.value if row is not None and isinstance(row.value, dict) else {}
         times: dict[int, datetime] = {}
@@ -191,7 +162,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return times
 
     async def set_full_check_time(self, favcat: int, when: datetime | None = None) -> None:
-        """Record a successful full listing check for one folder."""
         stamp = when or datetime.now(UTC)
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
@@ -205,7 +175,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         await self.session.flush()
 
     async def all_gids_for_favcat(self, favcat: int) -> list[tuple[int, str, str | None]]:
-        """``(gid, token, thumb)`` for every item in a favorite folder."""
         rows = await self.session.execute(
             select(FavoriteItem.gid, FavoriteItem.token, FavoriteItem.thumb).where(
                 FavoriteItem.favcat == favcat
@@ -214,14 +183,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return [(int(row[0]), str(row[1]), row[2]) for row in rows]
 
     async def existing_gallery_gids(self, gids: list[int]) -> set[int]:
-        """gids that already exist in the local library (galleries table).
-
-        Used to skip favorite downloads for galleries that are already on disk
-        (e.g. an Ehviewer export mounted under a library root), so they are not
-        downloaded a second time into the downloads directory.  Expunged rows
-        (directory removed and the scan expired them) count as missing, so the
-        favorite monitor re-downloads them.
-        """
         if not gids:
             return set()
         found: set[int] = set()
@@ -266,16 +227,8 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         await self.session.flush()
 
     async def remember_many(self, favcat: int, items: list[object]) -> None:
-        """Bulk upsert favorite items, batched for large folders.
-
-        PostgreSQL/asyncpg cap the number of bound parameters per statement, so
-        a folder with thousands of galleries must be inserted in chunks.
-        """
         if not items:
             return
-        # One ``ON CONFLICT`` statement cannot touch the same row twice
-        # (PostgreSQL: "command cannot affect row a second time"), so collapse
-        # duplicate gids here instead of trusting every caller to pre-dedupe.
         deduped: dict[int, object] = {}
         for item in items:
             deduped[int(item.gid)] = item
@@ -328,22 +281,9 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
     async def prune(
         self, favcat: int, current_gids: set[int], allow_empty: bool = False
     ) -> int:
-        """Drop recorded folder items that are no longer in the ExHentai folder.
-
-        Galleries that were unfavorited or expunged vanish from the cloud
-        listing, so a successful full check must remove their recorded rows.
-        Otherwise ``count_known_gids`` drifts above the live cloud count (the
-        scheduled "cloud count unchanged → skip" heuristic never fires again)
-        and phantom cloud-only items linger in the folder list forever.
-
-        ``allow_empty`` must only be set when the caller has confirmed on the
-        cloud side that the folder really is empty; a successful check that
-        merely returned no items cannot be told apart from a broken listing.
-        """
         if not current_gids:
             if not allow_empty:
                 return 0
-            # An empty folder on the cloud means every recorded row is stale.
             result = await self.session.execute(
                 delete(FavoriteItem).where(FavoriteItem.favcat == favcat)
             )
@@ -351,8 +291,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
 
         recorded = await self.count_known_gids(favcat)
         if recorded >= _PRUNE_MIN_RECORDED and len(current_gids) < recorded * _PRUNE_KEEP_RATIO:
-            # Pagination silently stopped early: keep the recorded rows rather
-            # than deleting everything the (partial) listing did not mention.
             logger.warning(
                 "favorites prune skipped for favcat=%s: listing returned %s of %s "
                 "recorded items, looks truncated",
@@ -371,13 +309,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return result.rowcount or 0
 
     async def forget(self, favcat: int, gids: list[int]) -> int:
-        """Drop recorded rows for ``gids`` because they were not handled.
-
-        A favourite whose download could not be enqueued must not stay marked
-        as "seen": the recorded row removes it from every later incremental
-        candidate set, so the retry never happens.  Deleting the row puts the
-        gid back into the cloud-only state and the next check offers it again.
-        """
         removed = 0
         for chunk in _chunked(list(dict.fromkeys(gids))):
             result = await self.session.execute(
@@ -430,12 +361,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         image_quality: str | None = None,
         min_local_rating: int | None = None,
     ) -> tuple[int, list[tuple[object, object | None]]]:
-        """Paginated favorite items for a folder, joined with the local gallery.
-
-        ``state`` filters by whether the item exists on disk: ``local`` (has a
-        gallery row), ``cloud`` (cloud-only) or ``all``.  Returns ``(total,
-        [(FavoriteItem, Gallery|None)])``.
-        """
         query = (
             select(FavoriteItem, Gallery)
             .outerjoin(
@@ -551,10 +476,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
                 FavoriteItem.last_seen_at.desc(),
             ],
         }
-        # ``FavoriteItem.id`` is the only unique column in play here.  Without a
-        # unique tiebreaker Postgres is free to order rows with equal sort keys
-        # differently for each page, so offset pagination can repeat or skip
-        # items (remember_many stores one identical ``last_seen_at`` per batch).
         order_clauses = [
             *order_map.get(order_by, [FavoriteItem.last_seen_at.desc()]),
             FavoriteItem.id.desc(),
@@ -569,12 +490,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return total, [(row[0], row[1]) for row in rows]
 
     async def all_items(self) -> list[tuple]:
-        """Every recorded favorite item joined with the local gallery.
-
-        Returns ``(favcat, gid, token, title, url, gallery_id, file_size,
-        first_seen_at, posted_at)`` where ``file_size`` prefers the on-disk
-        gallery's real size and falls back to the recorded favorite size.
-        """
         rows = await self.session.execute(
             select(
                 FavoriteItem.favcat,
@@ -622,12 +537,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
     async def artist_tags_for_gallery_ids(
         self, gallery_ids: list[int]
     ) -> dict[int, list[tuple[str, str]]]:
-        """Artist-only tag map; cross-gid dedup reads no other namespace.
-
-        The generic ``tags_for_gallery_ids`` loads every namespace (hundreds of
-        megabytes on large libraries) while clustering only looks at
-        ``artist``.
-        """
         if not gallery_ids:
             return {}
         result: dict[int, list[tuple[str, str]]] = {}
@@ -750,7 +659,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return {int(r.favcat): r.name or "" for r in rows}
 
     async def galleries_for_gids(self, gids: list[int]) -> dict[int, int]:
-        """Map gid -> local gallery.id for galleries on disk (not expunged)."""
         if not gids:
             return {}
         result: dict[int, int] = {}
@@ -768,7 +676,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return result
 
     async def gallery_titles_by_gid(self, gids: list[int]) -> dict[int, tuple[str | None, str | None]]:
-        """Map gid -> (title, title_jpn) for galleries on disk."""
         if not gids:
             return {}
         result: dict[int, tuple[str | None, str | None]] = {}
@@ -784,7 +691,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return result
 
     async def favorite_items_detail_by_gids(self, gids: list[int]) -> dict[int, dict]:
-        """Duplicate-scan style item detail for favorite gids (local-join aware)."""
         if not gids:
             return {}
         pairs: list[tuple[FavoriteItem, Gallery | None]] = []
@@ -861,7 +767,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return result
 
     async def update_posted_at(self, gid_to_posted: dict[int, datetime]) -> None:
-        """Persist ExHentai posted timestamps onto on-disk galleries."""
         if not gid_to_posted:
             return
         for gid, posted in gid_to_posted.items():
@@ -872,11 +777,9 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
             )
 
     async def list_categories(self) -> list[FavoritesMonitor]:
-        """Alias for categories() to maintain consistent service-level naming."""
         return await self.categories()
 
     async def get_category(self, favcat: int) -> FavoritesMonitor | None:
-        """Alias for category(favcat) to maintain consistent service-level naming."""
         return await self.category(favcat)
 
     async def upsert_category(
@@ -885,7 +788,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         name: str | None = None,
         enabled: bool | None = None,
     ) -> FavoritesMonitor:
-        """Create or update a favorite folder monitor row."""
         row = await self.category(favcat)
         if row is None:
             row = FavoritesMonitor(
@@ -903,7 +805,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         return row
 
     async def delete_category(self, favcat: int, delete_items: bool = True) -> bool:
-        """Delete monitor configuration and optionally delete associated folder items."""
         row = await self.category(favcat)
         if row is not None:
             await self.session.delete(row)
@@ -917,7 +818,6 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
     async def list_logs(
         self, favcat: int | None = None, limit: int = 50
     ) -> list[FavoritesCheckLog]:
-        """List favorite check logs in descending chronological order."""
         stmt = select(FavoritesCheckLog).order_by(FavoritesCheckLog.id.desc())
         if favcat is not None:
             stmt = stmt.where(FavoritesCheckLog.favcat == favcat)

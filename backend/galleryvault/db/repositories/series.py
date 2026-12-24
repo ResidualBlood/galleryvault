@@ -40,23 +40,19 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-#: rows per multi-row insert (asyncpg allows 32767 bind parameters)
 _INSERT_CHUNK = 5000
 
 
 def _held_cloud() -> Any:
-    """A cloud member placed by hand, on a row joined with its series."""
     return or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None))
 
 
 def _placeable() -> tuple[Any, ...]:
-    """Conditions on ``Gallery`` for a rebuild to be allowed to place it."""
     in_hand_made = exists().where(
         SeriesItem.gallery_id == Gallery.id,
         SeriesItem.series_id == Series.id,
         Series.match_key.is_(None),
     )
-    # A cloud member of a hand-made series becomes its local member.
     listed_by_hand = exists().where(
         SeriesCloudItem.gid == Gallery.gid,
         SeriesCloudItem.series_id == Series.id,
@@ -75,7 +71,6 @@ class SeriesRepository(BaseRepository[Series]):
         super().__init__(session, Series)
 
     async def list_all(self) -> list[tuple[Series, int, list[Any]]]:
-        """List all series with their gallery count and member galleries."""
         series_rows = list(
             (
                 await self.session.scalars(
@@ -165,14 +160,6 @@ class SeriesRepository(BaseRepository[Series]):
         page_size: int = 25,
         show_all: bool = False,
     ) -> tuple[list[tuple[Series, int, list[Any]]], int]:
-        """List series with backend group filtering and pagination.
-
-        Default (show_all=False):
-        - Only series with at least one gallery of category doujinshi/manga are returned.
-        - Member galleries are filtered to doujinshi/manga only.
-        show_all=True:
-        - All series and all member gallery categories are returned.
-        """
         series_query = select(Series)
         if not show_all:
             valid_local_sids = (
@@ -407,7 +394,6 @@ class SeriesRepository(BaseRepository[Series]):
         if not valid_ids:
             return 0
 
-        # Un-exclude if explicitly added back
         await self.session.execute(
             delete(SeriesExclusion).where(SeriesExclusion.gallery_id.in_(valid_ids))
         )
@@ -424,7 +410,6 @@ class SeriesRepository(BaseRepository[Series]):
             ),
         )
 
-        # Upsert: if already in another series, move to this series
         rows = [
             {"series_id": series_id, "gallery_id": gid, "source": source}
             for gid in valid_ids
@@ -453,8 +438,6 @@ class SeriesRepository(BaseRepository[Series]):
             )
         ).all()
         row = await self.get(series_id)
-        # A rebuild never touches a hand-made series, so only automatic ones
-        # need to remember what was taken out (docs/specs/dedup-series.md §8.7).
         if removed and row is not None and row.match_key is not None:
             await self.session.execute(
                 pg_insert(SeriesItemRemoval)
@@ -466,7 +449,6 @@ class SeriesRepository(BaseRepository[Series]):
                 )
                 .on_conflict_do_nothing(index_elements=["series_id", "gid"])
             )
-            # Nothing to key the record on: exclude the gallery row itself.
             excluded = await self.session.scalars(
                 pg_insert(SeriesExclusion)
                 .from_select(
@@ -479,21 +461,17 @@ class SeriesRepository(BaseRepository[Series]):
                 .returning(SeriesExclusion.gallery_id)
             )
             if excluded.all():
-                # The exclusion does not name the series, so the series row has
-                # to say it was touched, or a rebuild may drop it (§6.2).
                 row.name_manual = True
         await self.session.flush()
         return len(removed)
 
     async def _forget_removals(self, series_id: int, gids: list[int]) -> None:
-        """Adding something back lifts both kinds of removal record."""
         if not gids:
             return
         for model in (SeriesItemRemoval, SeriesCloudExclusion):
             await self.session.execute(
                 delete(model).where(model.series_id == series_id, model.gid.in_(gids))
             )
-        # The same work listed as a cloud member would now show up twice.
         await self.session.execute(
             delete(SeriesCloudItem).where(
                 SeriesCloudItem.series_id == series_id,
@@ -506,7 +484,6 @@ class SeriesRepository(BaseRepository[Series]):
         )
 
     async def get_removals(self) -> set[tuple[int, int]]:
-        """(series id, gid) the user took out, as a library or a cloud member."""
         rows = (
             await self.session.execute(
                 select(SeriesItemRemoval.series_id, SeriesItemRemoval.gid).union(
@@ -517,10 +494,6 @@ class SeriesRepository(BaseRepository[Series]):
         return {(series_id, gid) for series_id, gid in rows}
 
     async def add_tombstone(self, series: Series) -> bool:
-        """Remember a deleted automatic series; call before deleting the row.
-
-        A tombstone is matched by gid, so without any there is nothing to store.
-        """
         local = (
             select(Gallery.gid)
             .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
@@ -558,12 +531,6 @@ class SeriesRepository(BaseRepository[Series]):
         return bool(result.rowcount)
 
     async def get_version_pairs(self) -> list[tuple[int, int]]:
-        """gid pairs that are versions of each other, from the duplicate engine.
-
-        One-directional relations (``inside_gid``, byte containment),
-        unconfirmed ``review`` pairs and pairs the user judged distinct are
-        not versions of a work.
-        """
         rows = (
             await self.session.execute(
                 select(DuplicateLink.gid_a, DuplicateLink.gid_b).where(
@@ -594,7 +561,6 @@ class SeriesRepository(BaseRepository[Series]):
     async def get_auto_series_members(
         self, series_ids: list[int]
     ) -> dict[int, dict[int, str]]:
-        """series id -> {gallery id: source}."""
         if not series_ids:
             return {}
         rows = (
@@ -612,7 +578,6 @@ class SeriesRepository(BaseRepository[Series]):
     async def get_auto_series_cloud(
         self, series_ids: list[int]
     ) -> dict[int, dict[int, str]]:
-        """series id -> {gid: source} of the cloud members."""
         if not series_ids:
             return {}
         rows = (
@@ -628,12 +593,6 @@ class SeriesRepository(BaseRepository[Series]):
         return result
 
     async def convert_downloaded_cloud_members(self) -> int:
-        """Turn hand-added cloud members that are now in the library into local ones.
-
-        Every member of a hand-made series counts as hand-added.  A gallery sits
-        in one series only, so a row that cannot be converted because another
-        series holds the gallery by hand is left as it is (§6.2).
-        """
         rows = (
             await self.session.execute(
                 select(
@@ -694,12 +653,10 @@ class SeriesRepository(BaseRepository[Series]):
         return len(converted)
 
     async def get_rebuild_candidate_galleries(self) -> list[Gallery]:
-        """Galleries a rebuild may place: unassigned or in automatic series."""
         stmt = select(Gallery).where(*_placeable()).order_by(Gallery.id.asc())
         return list((await self.session.scalars(stmt)).all())
 
     async def get_placeable_gallery_ids(self, gallery_ids: list[int]) -> set[int]:
-        """Which of these may still be placed, asked again under the lock."""
         found: set[int] = set()
         for start in range(0, len(gallery_ids), _INSERT_CHUNK):
             found.update(
@@ -713,11 +670,6 @@ class SeriesRepository(BaseRepository[Series]):
         return found
 
     async def lock_galleries(self, gallery_ids: list[int]) -> set[int]:
-        """Hold these galleries against deletion until commit; return those held.
-
-        One being deleted right now is skipped: its delete holds the row and is
-        waiting for our table lock, so writing it would deadlock both.
-        """
         held: set[int] = set()
         for start in range(0, len(gallery_ids), _INSERT_CHUNK):
             held.update(
@@ -730,7 +682,6 @@ class SeriesRepository(BaseRepository[Series]):
         return held
 
     async def get_held_cloud_gids(self) -> set[int]:
-        """Cloud gids that belong to one series by hand (§6.2)."""
         rows = await self.session.scalars(
             select(SeriesCloudItem.gid)
             .join(Series, Series.id == SeriesCloudItem.series_id)
@@ -739,13 +690,11 @@ class SeriesRepository(BaseRepository[Series]):
         return set(rows)
 
     async def lock_for_rebuild(self) -> None:
-        """Make series edits wait until the rebuild commits; reads go on."""
         await self.session.execute(
             text("LOCK TABLE series, series_items, series_cloud_items IN SHARE ROW EXCLUSIVE MODE")
         )
 
     async def clear_auto_series_items(self, series_ids: list[int]) -> None:
-        """Drop what a rebuild derives: keys, cloud items, non-manual members."""
         if not series_ids:
             return
         await self.session.execute(
@@ -767,13 +716,10 @@ class SeriesRepository(BaseRepository[Series]):
             await self.session.execute(delete(Series).where(Series.id.in_(series_ids)))
 
     async def update_series(self, rows: list[dict[str, Any]]) -> None:
-        """Bulk update by primary key; rows without ``name`` keep their name."""
         if rows:
-            # Grouped by column set so each set is one executemany.
             await self.session.execute(update(Series), sorted(rows, key=len))
 
     async def create_series_many(self, rows: list[dict[str, Any]]) -> dict[str, int]:
-        """Insert automatic series; returns match key -> id."""
         if not rows:
             return {}
         result = await self.session.execute(
@@ -788,11 +734,6 @@ class SeriesRepository(BaseRepository[Series]):
         await self._insert_arrays(SeriesCloudItem, rows)
 
     async def _insert_arrays(self, model: Any, rows: list[dict[str, Any]]) -> None:
-        """Insert rows as one array per column.
-
-        The statement is the same for any number of rows, so nothing has to be
-        compiled for thousands of values while series edits wait.
-        """
         if not rows:
             return
         table = model.__table__
@@ -996,7 +937,6 @@ class SeriesRepository(BaseRepository[Series]):
             .outerjoin(local_gids_subq, local_gids_subq.c.gid == FavoriteItem.gid)
             .where(
                 local_gids_subq.c.gid.is_(None),
-                # A hand-added cloud member belongs to that series alone (§6.2).
                 ~exists()
                 .where(
                     SeriesCloudItem.gid == FavoriteItem.gid,
@@ -1026,7 +966,6 @@ class SeriesRepository(BaseRepository[Series]):
     async def get_tags_for_galleries(
         self, gallery_ids: list[int], chunk_size: int = 1000
     ) -> dict[int, list[tuple[str, str]]]:
-        """Fetch tags for candidate galleries, filtered to artist/group/parody/other."""
         if not gallery_ids:
             return {}
         unique_ids = sorted(set(gallery_ids))
@@ -1049,5 +988,4 @@ class SeriesRepository(BaseRepository[Series]):
 
 
 def _cloud_source(series: Series, source: str) -> str:
-    # In a hand-made series every member counts as added by hand (§6.2).
     return "manual" if series.match_key is None else source

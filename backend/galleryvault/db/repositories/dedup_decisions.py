@@ -1,10 +1,3 @@
-"""Decisions on gid pairs, and the old groups whose status follows them.
-
-docs/specs/dedup-series.md §6.1 and §7.3: a pair is ignored if and only if
-``duplicate_decisions`` holds ``distinct`` for it, under either engine.  The
-caller owns the transaction.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
@@ -22,7 +15,6 @@ from .duplicates import _int_gids
 
 _D = DuplicateDecision
 _PAIR = tuple_(_D.gid_a, _D.gid_b)
-#: Group kinds whose dismissal is a statement about pairs of galleries.
 _PAIR_KINDS = ("cross_gid", "favorites")
 
 Pair = tuple[int, int]
@@ -42,7 +34,6 @@ def _rows(pairs: Iterable[Pair], verdict: str, source: str) -> list[dict[str, An
 
 
 async def _dismissed_pairs(session: AsyncSession, holding: int | None = None) -> list[Pair]:
-    """Every pair of members of the dismissed old groups (of those holding ``holding``)."""
     stmt = select(DuplicateGroup.member_gids).where(
         DuplicateGroup.kind.in_(_PAIR_KINDS), DuplicateGroup.status == "dismissed"
     )
@@ -68,11 +59,6 @@ async def load_decisions(session: AsyncSession) -> dict[Pair, str]:
 
 
 async def import_dismissed_groups(session: AsyncSession, *, holding: int | None = None) -> int:
-    """Fill in ``distinct`` for dismissed groups; returns the number of new pairs.
-
-    Runs every time rather than once behind a flag: rows dismissed without
-    decisions keep appearing (spec §7.3).
-    """
     written = 0
     for chunk in _chunked(await _dismissed_pairs(session, holding)):
         stmt = (
@@ -86,7 +72,6 @@ async def import_dismissed_groups(session: AsyncSession, *, holding: int | None 
 
 
 async def count_missing_dismissed_pairs(session: AsyncSession) -> int:
-    """Pairs of dismissed groups that have no ``distinct`` decision."""
     pairs = await _dismissed_pairs(session)
     return len(pairs) - len(await _decided(session, pairs, _D.verdict == DISTINCT))
 
@@ -94,10 +79,7 @@ async def count_missing_dismissed_pairs(session: AsyncSession) -> int:
 async def write_decisions(
     session: AsyncSession, pairs: Iterable[Pair], verdict: str, *, source: str = "user"
 ) -> int:
-    """Set ``verdict`` on every pair; returns how many were new or changed."""
     ordered = _ordered(pairs)
-    # An unimported dismissal would otherwise be lost when the group's status is
-    # next derived from the decisions.
     await import_dismissed_groups(session)
     written = 0
     for chunk in _chunked(ordered):
@@ -116,10 +98,7 @@ async def write_decisions(
 
 
 async def revoke_decisions(session: AsyncSession, pairs: Iterable[Pair]) -> int:
-    """Delete the decision of every pair, whatever it says; returns how many existed."""
     ordered = _ordered(pairs)
-    # As in write_decisions: the other pairs of an unimported dismissal must
-    # survive the re-derivation that reopens the group.
     await import_dismissed_groups(session)
     removed = 0
     for chunk in _chunked(ordered):
@@ -129,11 +108,6 @@ async def revoke_decisions(session: AsyncSession, pairs: Iterable[Pair]) -> int:
 
 
 async def rederive_group_status(session: AsyncSession, gids: Collection[int]) -> int:
-    """Re-derive the status of the old groups holding two of ``gids``; returns how many changed.
-
-    Dismissed means two or more members, every pair of them ``distinct``.  Only
-    the status column is written (spec §7.3).
-    """
     wanted = set(gids)
     stmt = select(DuplicateGroup.id, DuplicateGroup.status, DuplicateGroup.member_gids).where(
         DuplicateGroup.kind.in_(_PAIR_KINDS)

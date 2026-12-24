@@ -72,6 +72,15 @@
 
 - `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
 - `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式必须和 PostgreSQL 的 `pg_get_indexdef` 输出逐字一致，否则 `alembic check` 会报索引有变化。
+- asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要经 `_chunked` 切开，多行插入按 `_INSERT_CHUNK` 切。
+- `SettingsRepository.patch_statement` 删顶层键用 `jsonb - text[]`，不能换成 `#-`（那会把整个列表当成一条嵌套路径）；合并要加括号，因为 `-` 比 `||` 先结合。
+- `recover_orphans` 只重置没有 `ingest_status` 的下载行。文件已在磁盘、等着入库的行归入库循环管，重置会把画廊再下载一遍。
+- `prune` 在记录不少于 `_PRUNE_MIN_RECORDED` 条、而这次列表不到记录的一半时不清理：多半是翻页悄悄断了，不是真的大批取消收藏。
+- `upsert_metadata` 逐字段保留旧值，因为 `gdata` 对部分画廊会少给字段，直接覆盖会把以前取全的元数据抹掉；`expunged` 一旦为真就不改回。
+- `mark_tag_not_visible` 不把画廊标成已删除：表站查不到里站专属画廊，只说明没有权限。切回里站后由 `resume_not_visible` 重新排队。
+- `transfer_user_data` 必须在删除旧画廊行之前、同一个事务里执行，否则阅读进度、历史、列表和系列归属会被级联删除带走。标签、页、更新记录、后台任务和收藏备注故意不迁移：前几样属于旧版本，备注是云端的镜像。
+- 相似查找经 `_bitmap_only` 临时关掉顺序扫描和普通索引扫描：键有几十个时，规划器把数组重叠的命中数高估上千倍，会改走全表并解开每一行的数组。`_evidence_columns` 用标量子查询判断收藏也是为了规划，写成 `EXISTS` 会先给全部收藏建哈希。
+- `SeriesRepository.lock_galleries` 跳过正在被删的画廊：删除方拿着行锁在等这里的表锁，等它就会互相死锁。`_insert_arrays` 按列传数组，语句不随行数变化，免得在系列编辑等锁时编译几千个值。
 
 ## 扫描与元数据（`scanners/`、`metadata/`）
 

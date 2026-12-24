@@ -15,8 +15,6 @@ _LEADING_NUMBER = re.compile(r"^\s*\d+[\s\-]+")
 
 
 class DownloadTaskRow(dict):
-    """Row mapping representing a DownloadTask with joined metadata."""
-
     def __getattr__(self, name: str) -> Any:
         try:
             return self[name]
@@ -95,7 +93,6 @@ class DownloadRepository:
         title: str | None = None,
         title_jpn: str | None = None,
     ) -> bool:
-        """Point an active task at a newer gid/token. False if the new gid is already queued."""
         row = await self.session.get(DownloadTask, task_id)
         if row is None:
             return False
@@ -121,9 +118,6 @@ class DownloadRepository:
         return True
 
     async def recover_orphans(self) -> int:
-        # Rows waiting for ingest (ingest_status='pending') are owned by the
-        # DB-driven ingest pump and must keep their ``downloading`` status;
-        # resetting them would re-download a gallery that is already on disk.
         result = await self.session.execute(
             update(DownloadTask)
             .where(
@@ -135,7 +129,6 @@ class DownloadRepository:
         return int(result.rowcount or 0)
 
     async def next_pending_ingest(self) -> dict[str, Any] | None:
-        """Oldest download whose files are on disk but not yet ingested."""
         row = await self.session.scalar(
             select(DownloadTask)
             .where(
@@ -155,7 +148,6 @@ class DownloadRepository:
         }
 
     async def mark_ingest_done(self, task_id: int) -> bool:
-        """Commit ``success`` only after the gallery is in the library."""
         now = datetime.now(UTC)
         result = await self.session.execute(
             update(DownloadTask)
@@ -175,11 +167,6 @@ class DownloadRepository:
         return bool(result.rowcount or 0)
 
     async def mark_ingest_failed(self, task_id: int, error: str) -> bool:
-        """Terminal ``failed`` for an ingest that could not import the files.
-
-        ``ingest_payload`` is kept so a later retry can re-run only the ingest
-        step without downloading the gallery again.
-        """
         now = datetime.now(UTC)
         result = await self.session.execute(
             update(DownloadTask)
@@ -200,7 +187,6 @@ class DownloadRepository:
         return bool(result.rowcount or 0)
 
     async def release_parked(self, error_prefix: str) -> None:
-        """Make pending tasks whose message starts with ``error_prefix`` due now."""
         await self.session.execute(
             update(DownloadTask)
             .where(
@@ -212,8 +198,6 @@ class DownloadRepository:
 
     async def claim_pending(self) -> DownloadTask | None:
         now = datetime.now(UTC)
-        # SKIP LOCKED is not supported on SQLite (tests) — omit locking there to avoid
-        # silent duplication or errors.
         dialect = ""
         try:
             bind = self.session.get_bind()
@@ -251,12 +235,6 @@ class DownloadRepository:
         return row
 
     async def next_retry_at(self) -> datetime | None:
-        """Earliest scheduled ``retry_at`` among pending tasks, if any.
-
-        Workers use this to bound their idle wait: a due retry must be claimed
-        even when nobody enqueues a new task or wakes the worker (report 01
-        P1-4). Returns ``None`` when no pending task has a retry scheduled.
-        """
         return await self.session.scalar(
             select(func.min(DownloadTask.retry_at)).where(
                 DownloadTask.status == "pending",
@@ -265,7 +243,6 @@ class DownloadRepository:
         )
 
     async def count_active(self) -> int:
-        """Number of download tasks still pending or in progress."""
         return int(
             await self.session.scalar(
                 select(func.count())
@@ -318,8 +295,6 @@ class DownloadRepository:
             Gallery.title_jpn,
         ).label("effective_title_jpn")
 
-        # ``Gallery.id`` and size come from the same outer join, so every page
-        # needs a single query: no per-row lookup for the local gallery.
         effective_size = func.coalesce(Gallery.file_size, Gallery.storage_size).label("size_bytes")
         query = (
             select(
@@ -375,7 +350,6 @@ class DownloadRepository:
         return total, items
 
     async def status_counts(self) -> dict[str, int]:
-        """Aggregate live download counts by status and ingest phase in one query."""
         stmt = select(
             DownloadTask.status,
             DownloadTask.ingest_status,
@@ -414,12 +388,6 @@ class DownloadRepository:
         return counts
 
     async def cancel(self, task_id: int) -> str | None:
-        """Cancel an active task and return its real terminal status.
-
-        Returns ``None`` when the task does not exist. Terminal tasks are left
-        untouched and their current status is returned so callers can surface
-        it instead of pretending the cancel took effect.
-        """
         task = await self.session.get(DownloadTask, task_id)
         if task is None:
             return None
@@ -428,7 +396,6 @@ class DownloadRepository:
         return task.status
 
     async def delete(self, task_id: int) -> bool:
-        """Permanently remove a download task (and its attempt log)."""
         task = await self.session.get(DownloadTask, task_id)
         if task is None:
             return False
@@ -449,7 +416,6 @@ class DownloadRepository:
         *,
         by_task_id: bool = False,
     ) -> bool:
-        """Update archive_status and archive_error for a download task."""
         if by_task_id:
             row = await self.session.get(DownloadTask, gid_or_id)
         else:
@@ -468,19 +434,6 @@ class DownloadRepository:
         return True
 
     async def retry_all(self, statuses: list[str] | None = None) -> list[int]:
-        """Reset matching download tasks to a healthy state.
-
-        When ``statuses`` is omitted, keeps the legacy default
-        ``["pending", "failed", "cancelled"]``. When provided (e.g.
-        ``["failed"]``), only tasks in those statuses are touched so user-
-        cancelled or pending tasks remain intact.
-
-        A task whose previous failure was an *ingest* failure and whose files
-        are still on disk goes back to ``downloading + ingest_status='pending'``
-        so only the import is re-run (no re-download). Everything else is
-        requeued for a normal download. De-duplicates by gid to respect the
-        unique active constraint.
-        """
         allowed = {"pending", "failed", "cancelled"}
         target_statuses = (
             ["pending", "failed", "cancelled"]
@@ -491,10 +444,6 @@ class DownloadRepository:
             return []
 
         now = datetime.now(UTC)
-        # Exclude any gid that already holds an active slot (`downloading`, or
-        # also `pending` when `pending` rows are not being updated in place) so
-        # flipping a failed/cancelled row back to active never collides with
-        # the partial unique index ``idx_download_tasks_active_gid``.
         active_excluded_statuses = (
             ("downloading",) if "pending" in target_statuses else ("downloading", "pending")
         )
@@ -577,7 +526,6 @@ class DownloadRepository:
 
     @staticmethod
     async def _files_present(target_path: Any) -> bool:
-        """Whether a task target still exists (filesystem check off the loop)."""
         if not target_path:
             return False
         try:
@@ -586,7 +534,6 @@ class DownloadRepository:
             return False
 
     async def can_rerun_ingest(self, task: DownloadTask) -> bool:
-        """A failed ingest whose files survived can be retried without re-downloading."""
         if getattr(task, "status", None) != "failed":
             return False
         if getattr(task, "ingest_status", None) != "failed":
@@ -594,14 +541,6 @@ class DownloadRepository:
         return await self._files_present(getattr(task, "target_path", None))
 
     async def reset_for_retry(self, task: DownloadTask) -> str:
-        """Move a terminal task back to the queue and return the new status.
-
-        Ingest failures with the downloaded directory still on disk become
-        ``downloading + ingest_status='pending'``: the ingest pump picks the row
-        up and no network request or GP is spent. Otherwise the task goes back
-        to ``pending`` with the ingest state cleared for a normal re-download.
-        Shared by the API endpoint, ``/retry-all`` and the Telegram bot.
-        """
         now = datetime.now(UTC)
         if await self.can_rerun_ingest(task):
             task.status = "downloading"

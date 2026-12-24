@@ -1,5 +1,3 @@
-"""Queries behind the gallery fingerprints (docs/specs/dedup-series.md §4.1, §5.2)."""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -23,15 +21,12 @@ from ..models import (
 )
 from .base import _chunked
 
-#: A valid local gallery (§4.1).
 ACTIVE_GALLERY = and_(
     Gallery.gid.is_not(None),
     Gallery.expunged.is_not(True),
     Gallery.trashed.is_not(True),
 )
 
-# Keeps the order of ``author_keys``, so an unchanged subset compares equal.
-# ``updated_at`` stays: a changed counter is not a check of the evidence.
 _SET_SKIPPED = text(
     """
     update gallery_fingerprints as g
@@ -47,9 +42,6 @@ _SET_SKIPPED = text(
     """
 )
 
-# Sums of row hashes: order-free, and any insert, delete or change moves them.
-# The favorites part counts titles because cloud-only favorites are compared by
-# title (§5.1 step 3).
 _CHANGE_PROBE = text(
     """
     with active as (
@@ -91,7 +83,6 @@ class DedupFingerprintRepository:
         self.session = session
 
     async def galleries(self, ids: Collection[int] | None = None) -> list[Row[Any]]:
-        """Valid local galleries with what their fingerprint is made from."""
         query = select(
             Gallery.id,
             Gallery.gid,
@@ -142,7 +133,6 @@ class DedupFingerprintRepository:
         return list((await self.session.execute(query)).all())
 
     async def states(self) -> dict[int, Row[Any]]:
-        """What decides staleness, without the large arrays."""
         query = select(
             GalleryFingerprint.gallery_id,
             GalleryFingerprint.algo,
@@ -157,7 +147,6 @@ class DedupFingerprintRepository:
         return {row.gallery_id: row for row in await self.session.execute(query)}
 
     async def invalid_rows(self) -> list[tuple[int, int | None]]:
-        """Fingerprint rows whose gallery is no longer valid: ``(gallery_id, gid)``."""
         query = (
             select(GalleryFingerprint.gallery_id, Gallery.gid)
             .join(Gallery, Gallery.id == GalleryFingerprint.gallery_id)
@@ -167,7 +156,6 @@ class DedupFingerprintRepository:
         return [(gallery_id, gid) for gallery_id, gid in await self.session.execute(query)]
 
     async def delete_row(self, gallery_id: int, gid: int | None) -> None:
-        """Drop a fingerprint together with every relation of its gid."""
         await self.session.execute(
             delete(GalleryFingerprint).where(GalleryFingerprint.gallery_id == gallery_id)
         )
@@ -181,7 +169,6 @@ class DedupFingerprintRepository:
     async def checksum_queue(
         self, *, storage_types: Collection[str], algo: int, retry_before: datetime, limit: int
     ) -> list[int]:
-        """Folder galleries still without page checksums and not waiting out an error."""
         query = (
             select(GalleryFingerprint.gallery_id)
             .join(Gallery, Gallery.id == GalleryFingerprint.gallery_id)
@@ -202,16 +189,9 @@ class DedupFingerprintRepository:
         )
         return list(await self.session.scalars(query))
 
-    # -- counts for the worker, the status page and the switch (§7.2, §8.2) --
-
     async def change_probe(
         self, *, folder_types: Collection[str], retry_errors: Collection[str], retry_before: datetime
     ) -> Row[Any]:
-        """One cheap statement that tells whether anything needs looking at.
-
-        ``inputs`` changes with whatever fingerprints and relations are made
-        from in the database; thumbnails and files are not in it.
-        """
         params = {
             "folder_types": sorted(folder_types),
             "retry_errors": sorted(retry_errors),
@@ -227,7 +207,6 @@ class DedupFingerprintRepository:
         dense_complete: float,
         folder_types: Collection[str],
     ) -> Row[Any]:
-        """Counts over the valid local galleries and their fingerprints."""
         row = GalleryFingerprint
         current = and_(row.algo == algo, row.source_sig == Gallery.storage_signature)
         dense = and_(row.page_count <= dense_max_pages, row.error.is_(None))
@@ -255,7 +234,6 @@ class DedupFingerprintRepository:
         return (await self.session.execute(query)).one()
 
     async def links_progress(self) -> tuple[int, int]:
-        """``(fingerprint rows, rows whose relations are stale)``."""
         row = GalleryFingerprint
         query = select(
             func.count(),
@@ -271,7 +249,6 @@ class DedupFingerprintRepository:
         return bool(await self.session.scalar(select(found.exists())))
 
     async def skipped_summary(self) -> tuple[int, list[tuple[str, int]]]:
-        """``(galleries with a skipped author, [(author, galleries)])``, largest first."""
         galleries = await self.session.scalar(
             select(func.count()).where(func.cardinality(GalleryFingerprint.author_skipped) > 0)
         )
@@ -283,7 +260,6 @@ class DedupFingerprintRepository:
         return galleries or 0, authors
 
     async def link_counts(self) -> list[tuple[str, str, int]]:
-        """``(tier, kind, relations)`` of everything stored."""
         query = select(DuplicateLink.tier, DuplicateLink.kind, func.count()).group_by(
             DuplicateLink.tier, DuplicateLink.kind
         )
@@ -293,7 +269,6 @@ class DedupFingerprintRepository:
         return await self.session.scalar(select(func.max(DuplicateLink.computed_at)))
 
     async def locations(self, gids: Collection[int]) -> dict[int, list[tuple[str, str]]]:
-        """gid -> ``(storage_path, storage_type)`` of each valid local copy."""
         found: dict[int, list[tuple[str, str]]] = defaultdict(list)
         for chunk in _chunked(sorted(gids)):
             query = select(Gallery.gid, Gallery.storage_path, Gallery.storage_type).where(
@@ -304,7 +279,6 @@ class DedupFingerprintRepository:
         return found
 
     async def dismissed_groups(self) -> int:
-        """Old groups marked as not duplicates, under the kinds that name pairs."""
         query = select(func.count()).where(
             DuplicateGroup.kind.in_(("cross_gid", "favorites")),
             DuplicateGroup.status == "dismissed",
@@ -312,7 +286,6 @@ class DedupFingerprintRepository:
         return await self.session.scalar(query) or 0
 
     async def authors_over(self, limit: int) -> dict[str, int]:
-        """Author key -> number of galleries, for the keys held by more than ``limit``."""
         query = text(
             "select u.key, count(*) from gallery_fingerprints, unnest(author_keys) as u(key) "
             "group by u.key having count(*) > :limit"
@@ -324,5 +297,4 @@ class DedupFingerprintRepository:
         return set(await self.session.scalars(query))
 
     async def set_skipped_authors(self, keys: list[str]) -> None:
-        """Make every row's ``author_skipped`` its share of ``keys``; changed rows go stale."""
         await self.session.execute(_SET_SKIPPED, {"keys": keys})

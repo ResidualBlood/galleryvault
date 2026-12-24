@@ -1,9 +1,3 @@
-"""Queries behind the relations of duplicate galleries (docs/specs/dedup-series.md §5).
-
-The rules live in ``gallery_dedup``; this module only fetches what a rule needs
-and stores what it said.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
@@ -34,7 +28,6 @@ from .dedup_fingerprints import ACTIVE_GALLERY
 
 Scope = Literal["library", "favorites"]
 
-#: app_config key of the cloud step's digest (spec §5.1 step 3).
 CLOUD_SIG_KEY = "dedup_cloud_sig"
 
 COMMON_LOOKS_KEY = "dedup_common_looks"
@@ -65,7 +58,6 @@ _GIN_LOOKUP_SETTINGS = {
 
 
 def _planner_settings(settings: Mapping[str, str | None]) -> Any:
-    """Set all of ``settings`` for the rest of the transaction; ``None`` = the default."""
     return select(*(func.set_config(name, value, True) for name, value in settings.items()))
 
 
@@ -86,7 +78,6 @@ def _cloud_only(gid: Any) -> ColumnElement[bool]:
 
 
 def _evidence_columns() -> Any:
-    # A scalar lookup per row: EXISTS is planned as a hash of every favourite.
     favorited = (
         select(FavoriteItem.id)
         .where(FavoriteItem.gid == Gallery.gid)
@@ -130,15 +121,10 @@ def _link_values(link: Link) -> dict[str, Any]:
 
 
 class DedupLinkRepository:
-    """``duplicate_links`` and the fingerprint columns a relation is computed from."""
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    # -- work queue --------------------------------------------------------
-
     async def pending(self) -> list[int]:
-        """Gallery ids whose relations are stale, in order."""
         stmt = (
             select(_F.gallery_id)
             .where(_F.links_revision.is_distinct_from(_F.revision))
@@ -147,11 +133,9 @@ class DedupLinkRepository:
         return list((await self.session.scalars(stmt)).all())
 
     async def mark_computed(self, gallery_id: int, revision: int) -> bool:
-        """Record which revision the stored links belong to; False if the row is gone."""
         result = await self.session.execute(
             update(_F)
             .where(_F.gallery_id == gallery_id)
-            # updated_at is when the evidence was last checked (§4.1), not this.
             .values(links_revision=revision, updated_at=_F.updated_at)
         )
         return result.rowcount > 0
@@ -225,8 +209,6 @@ class DedupLinkRepository:
             )
         )
 
-    # -- evidence and candidates -------------------------------------------
-
     async def evidence(self, gallery_id: int) -> Row[Any] | None:
         stmt = _evidence_columns().where(_F.gallery_id == gallery_id, Gallery.gid.is_not(None))
         return (await self.session.execute(stmt)).one_or_none()
@@ -234,11 +216,6 @@ class DedupLinkRepository:
     async def candidates(
         self, own: Row[Any], *, title_lookup: Sequence[str], chain_gids: Collection[int]
     ) -> list[Row[Any]]:
-        """Galleries any source of spec §3.7 nominates for ``own``.
-
-        The same table as ``gallery_dedup.candidate_pairs``, asked of the
-        array indexes.
-        """
         sources = []
 
         def source(*where: ColumnElement[bool]) -> None:
@@ -248,7 +225,6 @@ class DedupLinkRepository:
         if own.keys_exact and page_keys:
             source(_F.keys_exact.is_(True), _F.page_keys.overlap(page_keys))
         if own.size_pairs:
-            # Sizes only nominate when a side has no checksums.
             unchecked = [_F.keys_exact.is_(False)] if own.keys_exact else []
             source(_F.size_pairs.overlap(own.size_pairs), *unchecked)
         if len(own.band_keys) >= MIN_SHARED_BANDS:
@@ -275,7 +251,6 @@ class DedupLinkRepository:
     async def _nominated(
         self, sources: Sequence[Any], *where: ColumnElement[bool]
     ) -> list[Row[Any]]:
-        """Evidence of the galleries any of ``sources`` selects."""
         if not sources:
             return []
         ids = await self._bitmap_only(union(*sources))
@@ -287,13 +262,6 @@ class DedupLinkRepository:
         return list((await self.session.execute(stmt)).all())
 
     async def _bitmap_only(self, stmt: Any) -> list[int]:
-        """Run an array-overlap lookup so that it goes through the GIN indexes (§5.5).
-
-        With tens of keys the planner overestimates ``&&`` a thousandfold and
-        walks the table instead, unpacking every row's arrays.  Only a bitmap
-        scan can use GIN, so the other two are switched off.  A generic plan
-        cannot fit arrays from tens to thousands of keys long either.
-        """
         await self.session.execute(_planner_settings(_GIN_LOOKUP_SETTINGS))
         found = list((await self.session.scalars(stmt)).all())
         await self.session.execute(_planner_settings(dict.fromkeys(_GIN_LOOKUP_SETTINGS)))
@@ -305,7 +273,6 @@ class DedupLinkRepository:
     ) -> list[ColumnElement[bool]]:
         clauses = [_F.title_keys.overlap(list(title_lookup))]
         if authors:
-            # Both sides name authors and none in common: not a title candidate.
             clauses.append(
                 or_(
                     func.cardinality(_F.author_keys) == 0,
@@ -317,7 +284,6 @@ class DedupLinkRepository:
     async def title_or_chain(
         self, *, title_lookup: Sequence[str], chain_gids: Collection[int]
     ) -> list[Row[Any]]:
-        """Local candidates of a cloud-only favourite: it has a title and a chain (§5.3)."""
         sources = []
         if title_lookup:
             sources.append(
@@ -327,13 +293,7 @@ class DedupLinkRepository:
             sources.append(self._ids_of(chain_gids))
         return await self._nominated(sources)
 
-    # -- storing -----------------------------------------------------------
-
     async def replace_local_links(self, gid: int, links: Sequence[Link]) -> None:
-        """Swap the relations of ``gid`` with other fingerprinted galleries.
-
-        Relations with cloud-only favourites belong to the cloud step (§5.3).
-        """
         await self.session.execute(
             delete(_L).where(
                 or_(
@@ -345,15 +305,12 @@ class DedupLinkRepository:
         await self._store(links)
 
     async def replace_links(self, gid: int, links: Sequence[Link]) -> None:
-        """Swap every relation of ``gid``."""
         await self.session.execute(delete(_L).where(or_(_L.gid_a == gid, _L.gid_b == gid)))
         await self._store(links)
 
     async def _store(self, links: Sequence[Link]) -> None:
         for chunk in _chunked(links):
             stmt = insert(_L).values([_link_values(link) for link in chunk])
-            # The other side can lose its fingerprint row between read and
-            # write, and then its old row survives the delete above.
             await self.session.execute(
                 stmt.on_conflict_do_update(
                     index_elements=[_L.gid_a, _L.gid_b],
@@ -367,7 +324,6 @@ class DedupLinkRepository:
             )
 
     async def prune(self) -> int:
-        """Drop relations with a side that is neither fingerprinted nor cloud-only."""
         result = await self.session.execute(
             delete(_L).where(
                 or_(
@@ -380,19 +336,10 @@ class DedupLinkRepository:
         )
         return result.rowcount
 
-    # -- cloud-only favourites ---------------------------------------------
-
     async def cloud_favorites(self) -> list[tuple[int, str]]:
-        """``(gid, title)`` of the cloud-only favourites, by gid.
-
-        A gallery recycled since the last fingerprint step is not one yet: its
-        relations belong to the local steps until that row is dropped, and are
-        dropped with it (§5.2, §5.3).
-        """
         stmt = (
             select(FavoriteItem.gid, FavoriteItem.title)
             .where(~_valid_local(FavoriteItem.gid), ~_fingerprinted(FavoriteItem.gid))
-            # One title per gid, whichever categories it is filed under.
             .ext(distinct_on(FavoriteItem.gid))
             .order_by(FavoriteItem.gid, FavoriteItem.favcat)
         )
@@ -405,7 +352,6 @@ class DedupLinkRepository:
         return (value or {}).get("sig")
 
     async def claim_cloud_signature(self, run: str) -> None:
-        """Replace the digest by a run marker that any later clearing removes."""
         stmt = insert(AppConfig).values(key=CLOUD_SIG_KEY, value={"run": run})
         await self.session.execute(
             stmt.on_conflict_do_update(
@@ -415,7 +361,6 @@ class DedupLinkRepository:
         )
 
     async def settle_cloud_signature(self, run: str, signature: str) -> bool:
-        """Store the digest unless the marker of ``run`` was cleared meanwhile."""
         result = await self.session.execute(
             update(AppConfig)
             .where(AppConfig.key == CLOUD_SIG_KEY, AppConfig.value["run"].astext == run)
@@ -424,13 +369,9 @@ class DedupLinkRepository:
         return result.rowcount > 0
 
     async def clear_cloud_signature(self) -> None:
-        """Make the next round redo the cloud step (§5.1, §8.6)."""
         await self.session.execute(delete(AppConfig).where(AppConfig.key == CLOUD_SIG_KEY))
 
-    # -- reading -----------------------------------------------------------
-
     async def links_in_scope(self, scope: Scope) -> list[Row[Any]]:
-        """Stored relations whose two sides are both in ``scope`` right now."""
         member = _valid_local if scope == "library" else _favorite
         stmt = select(
             _L.gid_a,
@@ -446,8 +387,6 @@ class DedupLinkRepository:
             _L.coverage,
         ).where(member(_L.gid_a), member(_L.gid_b))
         if scope == "favorites":
-            # A favourite whose file is gone stays in scope as a cloud item, but
-            # what was read from that file no longer holds.
             stmt = stmt.where(
                 or_(
                     and_(_valid_local(_L.gid_a), _valid_local(_L.gid_b)),

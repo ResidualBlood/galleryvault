@@ -1,30 +1,3 @@
-"""Persistence for duplicate groups detected by the three duplicate scanners.
-
-A single table replaces the three former sources of truth (``duplicate_records``,
-the in-memory cross-gid snapshot and ``favorite_duplicate_ignores``).  Every
-scan funnels through :meth:`DuplicateGroupRepository.sync`, which is the only
-writer: it reconciles the scan result against the stored rows so a dismissed
-group survives key drift and temporarily-disappearing groups.
-
-``plan_sync`` keeps the merge rules pure so they can be tested without a
-database.  The rules (Batch 5 of PLAN-backend-hardening):
-
-* rows are matched by ``(kind, group_key)``;
-* an unmatched group inherits a dismissed row of the same kind when their
-  ``legacy_keys`` intersect or the new members are a subset of the stored ones
-  (the key drifts when upstream versions/merges change the display key);
-* dismissed rows that are missing from the scan are kept with
-  ``present=false``; open rows that are missing are deleted;
-* a new member joining a dismissed group reopens it;
-* the three kinds never share rows, even when their ``group_key``s collide.
-
-The status of the ``cross_gid`` and ``favorites`` groups a scan finds is not
-taken from the row: it follows the pair decisions, which both engines share
-(docs/specs/dedup-series.md §7.3).
-
-The read queries behind the content engine's group lists are here too.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -49,7 +22,6 @@ from .base import _chunked
 from .dedup_fingerprints import ACTIVE_GALLERY
 
 KINDS: tuple[str, ...] = ("same_gid", "cross_gid", "favorites")
-#: Kinds whose dismissal is a statement about pairs of galleries.
 PAIR_KINDS: tuple[str, ...] = ("cross_gid", "favorites")
 STATUSES: tuple[str, ...] = ("open", "dismissed")
 
@@ -58,8 +30,6 @@ _SAME_GID_FIELDS = ("policy", "winner_path", "copies")
 
 @dataclass
 class SyncUpsert:
-    """One row to insert or update, produced by :func:`plan_sync`."""
-
     group_key: str
     status: str
     member_gids: list[int]
@@ -74,8 +44,6 @@ class SyncUpsert:
 
 @dataclass
 class SyncPlan:
-    """Result of reconciling a scan with the stored rows of one kind."""
-
     upserts: list[SyncUpsert] = field(default_factory=list)
     deletes: list[int] = field(default_factory=list)
 
@@ -108,7 +76,6 @@ def _validate_kind(kind: str) -> None:
 
 
 def normalize_group(kind: str, group: Mapping[str, Any]) -> dict[str, Any]:
-    """Coerce a scanner result into the canonical stored shape."""
     _validate_kind(kind)
 
     items = list(group.get("items") or [])
@@ -149,17 +116,11 @@ def normalize_group(kind: str, group: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable[Any]) -> SyncPlan:
-    """Pure reconciliation of one scan result against stored rows.
-
-    ``existing`` may contain rows of other kinds (they are ignored) and accepts
-    ``DuplicateGroup`` instances or plain mappings.
-    """
     _validate_kind(kind)
 
     rows = [row for row in existing if _value(row, "kind") == kind]
     consumed: set[int] = set()
 
-    # Deduplicate the scan by key; the last occurrence wins.
     normalized: dict[str, dict[str, Any]] = {}
     for raw in groups:
         group = normalize_group(kind, raw)
@@ -176,8 +137,6 @@ def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable
             matched[key] = candidates[0]
             consumed.add(candidates[0])
 
-    # Key drift: a dismissed row whose legacy keys or member set still identify
-    # the same group keeps its dismissed state under the new key.
     for key, group in normalized.items():
         if key in matched:
             continue
@@ -261,10 +220,6 @@ def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable
 
 
 def derive_statuses(plan: SyncPlan, decisions: Mapping[tuple[int, int], str]) -> None:
-    """Dismissed: two or more members, every pair of them ``distinct`` (§7.3).
-
-    Rows the scan no longer finds are left as they are.
-    """
     for upsert in plan.upserts:
         if not upsert.present:
             continue
@@ -278,24 +233,14 @@ def derive_statuses(plan: SyncPlan, decisions: Mapping[tuple[int, int], str]) ->
 
 
 class DuplicateGroupRepository:
-    """Read/write access to the converged ``duplicate_groups`` table."""
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def sync(self, kind: str, groups: Iterable[Mapping[str, Any]]) -> list[DuplicateGroup]:
-        """Reconcile one kind with a scan result and persist the differences.
-
-        The caller owns the transaction; ``sync`` flushes but never commits.
-        Returns the rows that are present in this scan, in scan order.
-        """
         _validate_kind(kind)
         if kind in PAIR_KINDS:
-            # Imported here: that module builds on this one.
             from .dedup_decisions import import_dismissed_groups, load_decisions
 
-            # Before any member list is rewritten.  A failure takes the whole
-            # sync with it: without the pairs a dismissed group would reopen.
             await import_dismissed_groups(self.session)
         rows = list(
             (
@@ -379,10 +324,7 @@ class DuplicateGroupRepository:
         await self.session.flush()
         return True
 
-    # -- content engine ------------------------------------------------------
-
     async def member_details(self, gids: Iterable[int]) -> dict[int, dict[str, Any]]:
-        """The list fields of §8.1 for galleries and cloud-only favourites."""
         wanted = sorted(set(gids))
         local: dict[int, Any] = {}
         favorites: dict[int, Any] = {}
@@ -430,7 +372,6 @@ class DuplicateGroupRepository:
         }
 
     async def cached_tags(self, gids: Iterable[int]) -> dict[int, Any]:
-        """The stored gdata tags of galleries that are not in the library."""
         found: dict[int, Any] = {}
         for chunk in _chunked(sorted(set(gids))):
             stmt = select(GalleryMetadata.gid, GalleryMetadata.tags).where(
@@ -440,7 +381,6 @@ class DuplicateGroupRepository:
         return found
 
     async def links_stale(self) -> bool:
-        """Is there a gallery whose relations still have to be recomputed?"""
         stale = exists().where(
             GalleryFingerprint.links_revision.is_distinct_from(GalleryFingerprint.revision)
         )
@@ -451,7 +391,6 @@ class DuplicateGroupRepository:
         return bool(await self.session.scalar(select(done)))
 
     async def unknown_gids(self, gids: Iterable[int]) -> list[int]:
-        """Those that are neither a gallery here nor a favourite."""
         wanted = set(gids)
         known: set[int] = set()
         for column in (Gallery.gid, FavoriteItem.gid):
@@ -466,7 +405,6 @@ def _of(row: Any, name: str) -> Any:
 
 
 def _member(gid: int, gallery: Any, favorite: Any, cached: Any) -> dict[str, Any]:
-    """One entry of a group's ``items``; ``storage_path`` only names the folder."""
     pages = (
         gallery.page_count or gallery.file_count
         if gallery is not None

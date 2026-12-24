@@ -1,15 +1,3 @@
-"""Read-only query methods of ``GalleryRepository`` (mixins split).
-
-Pure move out of ``db.repositories.galleries``: the 41 read-side methods now
-live on ``GalleryQueryMixin`` so the repository can be assembled from focused
-mixins while keeping a single concrete class (class-attribute monkeypatches
-such as ``GalleryRepository.list_page`` keep working).
-
-The mixin only relies on ``self.session`` (an ``AsyncSession`` or a test
-double); it never touches ``model_cls`` or other repository state, so it can be
-mixed into any repository exposing a session.
-"""
-
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
@@ -36,13 +24,6 @@ from .galleries_common import _title_sort_column
 
 
 class GalleryTagMap(dict[int, list[tuple[str, str]]]):
-    """Per-gallery tag rows plus each gallery's full tag count.
-
-    Subclasses ``dict`` so every existing caller keeps treating the result as a
-    plain ``{gallery_id: [(namespace, name), ...]}`` map, while list endpoints
-    read ``counts`` (from the same single query) to render a ``+N`` chip.
-    """
-
     counts: dict[int, int]
 
     def __init__(self) -> None:
@@ -51,12 +32,9 @@ class GalleryTagMap(dict[int, list[tuple[str, str]]]):
 
 
 class GalleryQueryMixin:
-    """Read-only gallery queries (requires ``self.session``)."""
-
     session: AsyncSession
 
     async def get_by_id(self, gallery_id: Any) -> Gallery | None:
-        """Fetch gallery by primary key with mock-session fallback."""
         get_fn = getattr(self.session, "get", None)
         if callable(get_fn):
             return await get_fn(Gallery, gallery_id)
@@ -97,9 +75,6 @@ class GalleryQueryMixin:
     ) -> tuple[int, list[Gallery]]:
         query = select(Gallery)
         if q and q.strip():
-            # Multiple free-form tokens are ANDed as separate substrings rather
-            # than one contiguous pattern, so "mimu gif" matches any title that
-            # contains both words anywhere (order- and position-independent).
             for token in q.split():
                 pattern = f"%{escape_like_wildcards(token)}%"
                 query = query.where(Gallery.title.ilike(pattern) | Gallery.title_jpn.ilike(pattern))
@@ -138,8 +113,6 @@ class GalleryQueryMixin:
             )
             query = query.where(in_list.exists())
         if exclude_favorited or favorite is not None:
-            # A local gallery is favorited when its gid is in a favorite folder
-            # or when a tracked update points at a favorited new_gid.
             fav_exists = select(1).select_from(FavoriteItem).where(FavoriteItem.gid == Gallery.gid)
             updated_fav_exists = (
                 select(1)
@@ -254,7 +227,6 @@ class GalleryQueryMixin:
         return {r.gallery_id: r.current_page for r in rows}
 
     async def next_gallery_id(self, current_id: int) -> int | None:
-        """The next non-expunged gallery id after ``current_id`` (ascending)."""
         return await self.session.scalar(
             select(Gallery.id)
             .where(Gallery.id > current_id, Gallery.expunged.is_(False), Gallery.trashed.is_(False))
@@ -281,7 +253,6 @@ class GalleryQueryMixin:
                 unique_candidates.append(item)
 
         resolved: dict[tuple[str | None, str], int] = {}
-        # 1. Exact match on (namespace, name) using tags_namespace_name_key
         stmt = select(Tag.id, Tag.namespace, Tag.name).where(
             tuple_(Tag.namespace, Tag.name).in_(unique_candidates)
         )
@@ -289,7 +260,6 @@ class GalleryQueryMixin:
         for tag_id, ns, name in rows:
             resolved[(ns, name)] = tag_id
 
-        # 2. For unresolved candidates, fallback to case-insensitive match
         unresolved = [pair for pair in unique_candidates if pair not in resolved]
         for ns, name in unresolved:
             stmt_lower = select(Tag.id).where(
@@ -297,7 +267,6 @@ class GalleryQueryMixin:
                 func.lower(Tag.name) == name.lower(),
             )
             matched_ids = (await self.session.scalars(stmt_lower)).all()
-            # Clause 3: 查不到唯一 tag 则回落 ILIKE
             if len(matched_ids) == 1:
                 resolved[(ns, name)] = matched_ids[0]
 
@@ -313,9 +282,6 @@ class GalleryQueryMixin:
         if pattern:
             match = match.where(Tag.name.ilike(pattern) | Tag.namespace.ilike(pattern))
         total = await count_select(self.session, match)
-        # Limit the tag rows first, then compute usage counts only for the
-        # visible page — counting usage for every matching tag then slicing was
-        # a full-table aggregation on large libraries.
         page_ids_query = (
             match.order_by(Tag.namespace, Tag.name)
             .offset((page - 1) * page_size)
@@ -343,14 +309,6 @@ class GalleryQueryMixin:
     async def resolve_tag_names(
         self, names: list[str]
     ) -> dict[str, list[tuple[str, str, int]]]:
-        """Map exact (case-insensitive) English tag names to their tags.
-
-        Returns ``{name.lower(): [(namespace, name, usage_count), ...]}`` where
-        each list is ordered by usage count descending (ties by namespace), so
-        callers can pick the most representative tag when a name lives in
-        several namespaces.  Used by the smart search-box parsing to promote
-        plain English tokens that are real tag names into tag filters.
-        """
         if not names:
             return {}
         lowered = [n.lower() for n in names]
@@ -378,11 +336,6 @@ class GalleryQueryMixin:
         return result
 
     async def category_counts(self) -> list[tuple[str, int]]:
-        """Gallery counts per category for the category pills.
-
-        Only usable rows are counted (not expunged, not trashed) and rows with
-        no category are skipped instead of being bucketed under ``None``.
-        """
         rows = await self.session.execute(
             select(Gallery.category, func.count(Gallery.id))
             .where(
@@ -396,7 +349,6 @@ class GalleryQueryMixin:
         return [(category, int(count)) for category, count in rows]
 
     async def tag_facets(self) -> list[tuple[str, int]]:
-        """Per-namespace gallery counts for the tag browser pills."""
         rows = await self.session.execute(
             select(Tag.namespace, func.count(GalleryTag.gallery_id.distinct()))
             .join(GalleryTag, GalleryTag.tag_id == Tag.id)
@@ -409,13 +361,6 @@ class GalleryQueryMixin:
     async def tags_for_galleries(
         self, gallery_ids: Sequence[int], limit_per_gallery: int = 4
     ) -> GalleryTagMap:
-        """Tags for a set of galleries in one query, ordered per gallery.
-
-        ``limit_per_gallery`` caps the returned list (the historical 4-chip
-        preview); ``0`` returns every tag. The map carries ``counts`` with each
-        gallery's full tag total so list payloads can render a ``+N`` chip
-        without a second query.
-        """
         if not gallery_ids:
             return GalleryTagMap()
         rows = await self.session.execute(
@@ -435,7 +380,6 @@ class GalleryQueryMixin:
     async def tag_counts_for(
         self, pairs: Sequence[tuple[str, str]]
     ) -> list[tuple[str, str, int]]:
-        """Usage counts for a specific list of (namespace, name) pairs."""
         if not pairs:
             return []
         tag_rows = (
@@ -497,7 +441,6 @@ class GalleryQueryMixin:
     async def list_integrity_issues(
         self, page: int, page_size: int, extra_ids: Sequence[int] | None = None
     ) -> tuple[int, list[Gallery]]:
-        # Page count vs actual gallery_pages rows, excluding trashed/expunged
         page_count_sub = (
             select(GalleryPage.gallery_id, func.count(GalleryPage.id).label("cnt"))
             .group_by(GalleryPage.gallery_id)
@@ -578,8 +521,6 @@ class GalleryQueryMixin:
         return model, list(pages)
 
     async def get_for_tag_sync(self, identifier: int) -> Gallery | None:
-        # Two-pass lookup: ``or_`` + ``scalar_one_or_none`` raises
-        # MultipleResultsFound when one gallery's id equals another's gid.
         row = await self.session.scalar(select(Gallery).where(Gallery.id == identifier))
         if row is not None:
             return row
@@ -588,12 +529,6 @@ class GalleryQueryMixin:
     async def pending_category_refresh_ids(
         self, limit: int = 500, last_id: int = 0
     ) -> list[int]:
-        """Gallery ids still in the generic 'other' bucket despite having tags.
-
-        These are galleries that were tag-synced before category refresh existed,
-        so their real 大分类 was never written back.  They are re-fetched (once)
-        to correct the category.
-        """
         rows = await self.session.execute(
             select(Gallery.id)
             .where(
@@ -622,21 +557,12 @@ class GalleryQueryMixin:
         return int(rows or 0)
 
     async def get_by_identifier(self, identifier: int) -> Gallery | None:
-        """Fetch a gallery by ``id`` or ``gid`` without deleting it."""
-        # Two-pass lookup: ``or_`` + ``scalar_one_or_none`` raises
-        # MultipleResultsFound when one gallery's id equals another's gid.
         row = await self.session.scalar(select(Gallery).where(Gallery.id == identifier))
         if row is not None:
             return row
         return await self.session.scalar(select(Gallery).where(Gallery.gid == identifier))
 
     async def get_by_gid(self, gid: int) -> Gallery | None:
-        """Fetch a live gallery by ExHentai ``gid``.
-
-        ``gid`` is not unique in the schema (rescans may leave duplicate rows)
-        and trashed/expunged rows must not be served, so take the newest live
-        row explicitly instead of ``scalar_one_or_none``.
-        """
         return await self.session.scalar(
             select(Gallery)
             .where(
@@ -649,7 +575,6 @@ class GalleryQueryMixin:
         )
 
     async def metadata_map(self, gids: list[int]) -> dict[int, dict]:
-        """Return cached gdata metadata for gids, ``{gid: {…}}`` with parsed tags."""
         if not gids:
             return {}
         result: dict[int, dict] = {}
@@ -688,7 +613,6 @@ class GalleryQueryMixin:
         return (await self.metadata_map([gid])).get(gid)
 
     async def cold_metadata_gids(self, favcat: int, limit: int = 500) -> list[tuple[int, str]]:
-        """``(gid, token)`` for folder galleries missing from the metadata cache."""
         rows = await self.session.execute(
             select(FavoriteItem.gid, FavoriteItem.token)
             .select_from(FavoriteItem)
@@ -701,7 +625,6 @@ class GalleryQueryMixin:
     async def storage_size_map(
         self, gids: list[int]
     ) -> dict[int, tuple[int | None, str | None]]:
-        """``gid -> (local storage_size, storage_type)`` for on-disk galleries."""
         if not gids:
             return {}
         rows = await self.session.execute(
@@ -740,12 +663,6 @@ class GalleryQueryMixin:
     async def pending_tag_sync_ids(
         self, limit: int = 1000, last_id: int = 0
     ) -> list[int]:
-        """Gallery ids with ExHentai coordinates but no synced tags yet.
-
-        Uses keyset pagination (``id > last_id``) so callers advance with the
-        last returned id. This stays O(limit) even across hundreds of thousands
-        of galleries, unlike OFFSET which re-scans skipped rows.
-        """
         rows = await self.session.execute(
             select(Gallery.id)
             .where(
@@ -772,7 +689,6 @@ class GalleryQueryMixin:
     async def get_gallery_with_pages(
         self, gallery_id: int
     ) -> tuple[Gallery, list[GalleryPage]] | None:
-        """Fetch gallery by id and its pages ordered by page_index."""
         gallery = await self.get_by_id(gallery_id)
         if gallery is None:
             return None
@@ -788,7 +704,6 @@ class GalleryQueryMixin:
         return gallery, pages
 
     async def get_pages(self, gallery_id: int) -> list[GalleryPage]:
-        """Fetch pages for gallery ordered by page_index."""
         return list(
             (
                 await self.session.scalars(
@@ -800,7 +715,6 @@ class GalleryQueryMixin:
         )
 
     async def tags_for_gallery(self, gallery_id: int) -> list[tuple[str, str]]:
-        """Fetch all tags for a single gallery as (namespace, name) tuples."""
         rows = await self.session.execute(
             select(Tag.namespace, Tag.name)
             .join(GalleryTag, GalleryTag.tag_id == Tag.id)
@@ -810,15 +724,12 @@ class GalleryQueryMixin:
         return [(ns, name) for ns, name in rows]
 
     async def find_by_gids(self, gids: Sequence[int]) -> list[Gallery]:
-        """Fetch galleries matching provided gids."""
         return await self.get_by_ids(gids, id_attr="gid")
 
     async def find_by_ids(self, ids: Sequence[int]) -> list[Gallery]:
-        """Fetch galleries matching provided primary key ids."""
         return await self.get_by_ids(ids, id_attr="id")
 
     async def _same_gid_group(self, gid: int) -> tuple[Any, Any]:
-        """Return ``(repo, row)`` for one same-GID duplicate group."""
         repo = DuplicateGroupRepository(self.session)
         for row in await repo.list("same_gid"):
             if row.group_key == str(int(gid)):
@@ -863,7 +774,6 @@ class GalleryQueryMixin:
         return True
 
     async def duplicate_copies_for_gid(self, gid: int) -> list[dict[str, object]]:
-        """Return the on-disk copy paths recorded for a duplicate group."""
         _, row = await self._same_gid_group(gid)
         if row is None:
             return []

@@ -1,9 +1,3 @@
-"""Hand a gallery's user data to the copy that is kept (docs/specs/dedup-series.md §13.5).
-
-The caller owns the transaction and deletes nothing until it has committed.  Running
-it again changes nothing, so a failed deletion can simply be retried.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -26,7 +20,6 @@ def merged_note(kept: str | None, gone: str | None) -> str | None:
         return kept
     if not kept:
         return gone
-    # Whole lines only: "好看" is not already said by "不好看，删".
     held, new = ("\n".join(["", *note.splitlines(), ""]) for note in (kept, gone))
     return kept if new in held else f"{kept}\n{gone}"
 
@@ -52,7 +45,6 @@ async def transfer_to_keeper(
     same_bytes: bool,
     page_count: int,
 ) -> None:
-    """``same_bytes``: both hold exactly the same pages, so page numbers still line up."""
     redundant = await session.get(Gallery, redundant_id, with_for_update=True)
     keeper = await session.get(Gallery, keeper_id, with_for_update=True)
     if redundant is None or keeper is None:

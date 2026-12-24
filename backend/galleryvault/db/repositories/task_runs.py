@@ -1,20 +1,3 @@
-"""Durable task-run ledger used by the task state persistence layer.
-
-``TaskManager`` keeps live state in memory for fast polling; this repository is
-the append-only-ish history behind it (PLAN-backend-hardening T7.4/T7.5).  Each
-call is a single statement so it is cheap enough to call from progress
-updates, and every method assumes the caller owns the transaction (it flushes
-but never commits), matching the other repositories.
-
-Invariants enforced here and by the ``task_runs`` table:
-
-* at most one ``running`` row per ``name`` (partial unique index);
-* ``(name, run_id)`` is unique, so a new run never overwrites the previous one;
-* ``payload`` is capped at 256 KiB; an oversized payload is replaced by a
-  ``{"truncated": true, "original_bytes": N}`` marker instead of failing the
-  write (the task itself must not fail because its detail is too large).
-"""
-
 from __future__ import annotations
 
 import json
@@ -60,12 +43,6 @@ def _json_size(value: Any) -> int:
 
 
 def truncate_payload(payload: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Return ``payload`` as a dict, bounded to :data:`MAX_PAYLOAD_BYTES`.
-
-    The marker keeps the fact that detail existed without storing 10 MB of
-    ``corrupt_ids``.  ``original_bytes`` uses the same canonical JSON encoding
-    as the size check, so the value is reproducible in tests.
-    """
     if payload is None:
         return {}
     if not isinstance(payload, Mapping):
@@ -82,7 +59,6 @@ def _now() -> datetime:
 
 
 def _coerce_datetime(value: Any, default: datetime | None = None) -> datetime | None:
-    """Accept a datetime or an ISO-8601 string from the legacy task history."""
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     if value:
@@ -95,8 +71,6 @@ def _coerce_datetime(value: Any, default: datetime | None = None) -> datetime | 
 
 
 class TaskRunRepository:
-    """Persistence for :class:`TaskRun` rows (see module docstring)."""
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
@@ -110,14 +84,6 @@ class TaskRunRepository:
         payload: Mapping[str, Any] | None = None,
         started_at: Any = None,
     ) -> str:
-        """Open a new run for ``name`` and return its ``run_id``.
-
-        A leftover ``running`` row for the same name (previous process died
-        before boot-time reconciliation) is marked ``interrupted`` first so the
-        partial unique index can accept the new row.  Callers that need a
-        guaranteed fresh scan of stale rows should still call
-        :meth:`mark_interrupted` at startup.
-        """
         name = _validate_name(name)
         run_id = str(run_id or uuid.uuid4())
         if len(run_id) > MAX_RUN_ID_LENGTH:
@@ -162,11 +128,6 @@ class TaskRunRepository:
         *,
         run_id: str | None = None,
     ) -> bool:
-        """Update the live progress of the running row; returns whether it matched.
-
-        ``stage`` and ``payload`` are only written when provided, so a caller
-        can report progress without clearing a stage it already set.
-        """
         _validate_name(name)
         now = _now()
         values: dict[str, Any] = {
@@ -199,7 +160,6 @@ class TaskRunRepository:
         total: int | None = None,
         completed_at: Any = None,
     ) -> bool:
-        """Close the running row with a terminal ``status``; returns matched."""
         _validate_name(name)
         if status not in FINISHED_STATUSES:
             raise ValueError(f"invalid terminal task status: {status!r}")
@@ -244,12 +204,6 @@ class TaskRunRepository:
         last_error: str | None = None,
         payload: Mapping[str, Any] | None = None,
     ) -> str:
-        """Insert a finished run that was never opened with :meth:`start`.
-
-        ``record_task`` callers (downloads, favorites, task dispatcher) only
-        know the outcome, not a live run.  This writes the same row shape as a
-        started+finished run so the Logs page has one source of truth.
-        """
         name = _validate_name(name)
         if status not in FINISHED_STATUSES:
             raise ValueError(f"invalid terminal task status: {status!r}")
@@ -280,7 +234,6 @@ class TaskRunRepository:
         return run_id
 
     async def latest(self, name: str) -> TaskRun | None:
-        """Return the newest run for ``name`` (running or finished), if any."""
         _validate_name(name)
         stmt = (
             select(TaskRun)
@@ -291,7 +244,6 @@ class TaskRunRepository:
         return await self.session.scalar(stmt)
 
     async def history(self, limit: int = 50, *, name: str | None = None) -> list[TaskRun]:
-        """Return recent runs, newest first (optionally for one task name)."""
         limit = int(limit)
         if limit <= 0:
             return []
@@ -306,7 +258,6 @@ class TaskRunRepository:
         return list(rows.all())
 
     async def mark_interrupted(self, reason: str = INTERRUPTED_REASON) -> int:
-        """Mark every leftover ``running`` row as ``interrupted``; returns count."""
         now = _now()
         result = await self.session.execute(
             update(TaskRun)
@@ -322,11 +273,6 @@ class TaskRunRepository:
         return int(result.rowcount or 0)
 
     async def prune(self, keep_per_name: int = 20) -> int:
-        """Delete finished rows older than the newest ``keep_per_name`` per name.
-
-        Running rows are never pruned: they are the live state T7.5 restores
-        from.  Returns the number of deleted rows.
-        """
         keep = int(keep_per_name)
         if keep < 1:
             raise ValueError("keep_per_name must be at least 1")

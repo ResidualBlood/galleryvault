@@ -1,18 +1,3 @@
-"""Metadata and tag write methods of ``GalleryRepository`` (mixins split).
-
-Pure move out of ``db.repositories.galleries``: the 18 metadata / tag mutation
-methods now live on ``GalleryMetadataMixin`` so the repository can be assembled
-from focused mixins while keeping a single concrete class (class-attribute
-monkeypatches such as ``GalleryRepository.upsert_metadata`` keep working).
-
-The mixin only relies on ``self.session`` (an ``AsyncSession`` or a test
-double) plus ``self.get_by_id`` from the query mixin.  Unlike the methods that
-stayed in ``galleries``, it resolves the shared ``_upsert_uploader_tag`` helper
-through :mod:`galleries_common` directly, so patching
-``galleries._upsert_uploader_tag`` no longer affects ``apply_cached_metadata``
-(the ``services.tag_sync`` call-time import path is unaffected).
-"""
-
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -34,19 +19,11 @@ from . import galleries_common
 
 
 class GalleryMetadataMixin:
-    """Cached metadata, tag writes and local field edits (needs ``self.session``)."""
-
     session: AsyncSession
 
     async def fetch_starred_and_custom_tag_metadata(
         self,
     ) -> tuple[set[int], set[int], set[int]]:
-        """Fetch metadata sets for custom tags, favorites, and local lists.
-
-        Returns:
-            (custom_tag_gallery_ids, fav_gids, local_list_gallery_ids)
-        """
-        # 1. Custom tag gallery ids: tags in custom/local namespaces
         custom_tag_stmt = (
             select(GalleryTag.gallery_id)
             .join(Tag, GalleryTag.tag_id == Tag.id)
@@ -59,7 +36,6 @@ class GalleryMetadataMixin:
             res = await self.session.execute(custom_tag_stmt)
             custom_tag_ids = {int(row[0]) for row in (res.all() if hasattr(res, "all") else res) if row[0] is not None}
 
-        # 2. Favorite item gids
         fav_stmt = select(FavoriteItem.gid).where(FavoriteItem.gid.is_not(None)).distinct()
         if hasattr(self.session, "scalars"):
             fav_gids = {int(gid) for gid in (await self.session.scalars(fav_stmt)).all() if gid is not None}
@@ -67,7 +43,6 @@ class GalleryMetadataMixin:
             res = await self.session.execute(fav_stmt)
             fav_gids = {int(row[0]) for row in (res.all() if hasattr(res, "all") else res) if row[0] is not None}
 
-        # 3. Local list item gallery ids
         local_list_stmt = select(LocalListItem.gallery_id).where(LocalListItem.gallery_id.is_not(None)).distinct()
         if hasattr(self.session, "scalars"):
             local_list_ids = {int(gid) for gid in (await self.session.scalars(local_list_stmt)).all() if gid is not None}
@@ -78,11 +53,6 @@ class GalleryMetadataMixin:
         return custom_tag_ids, fav_gids, local_list_ids
 
     async def upsert_metadata(self, entries: list[dict]) -> int:
-        """Bulk upsert cached gdata metadata into ``gallery_metadata``.
-
-        ``entries`` is the shape returned by ``EhClient.fetch_gmetadata`` keyed
-        by gid; returns the number of rows written.
-        """
         if not entries:
             return 0
         now = datetime.now(UTC)
@@ -153,11 +123,6 @@ class GalleryMetadataMixin:
         for start in range(0, len(rows), batch_size):
             statement = pg_insert(GalleryMetadata).values(rows[start : start + batch_size])
             excluded = statement.excluded
-            # gdata omits fields for some galleries (title / posted / filesize …),
-            # and the fetch layer turns those into None. Never let a partial
-            # response overwrite metadata already cached from a complete one:
-            # keep the stored value unless it is still empty. ``expunged`` is
-            # sticky for the same reason (a True flag is a fact, not a default).
             updates = {
                 "token": func.coalesce(excluded.token, GalleryMetadata.token),
                 "title": func.coalesce(excluded.title, GalleryMetadata.title),
@@ -186,11 +151,6 @@ class GalleryMetadataMixin:
             statement = statement.on_conflict_do_update(
                 index_elements=["gid"],
                 set_=updates,
-                # Only advance updated_at when the content actually changed, so a
-                # later metadata-apply pass can tell "fresh" from "same as last
-                # time" without rewriting local galleries every check. Compare the
-                # coalesced values: an all-None payload resolves to the stored
-                # values and must not count as a change.
                 where=or_(
                     GalleryMetadata.token.is_distinct_from(updates["token"]),
                     GalleryMetadata.tags.is_distinct_from(updates["tags"]),
@@ -212,12 +172,6 @@ class GalleryMetadataMixin:
         return written
 
     async def seed_metadata_from_galleries(self, favcat: int) -> int:
-        """Backfill the metadata cache from on-disk galleries for a folder.
-
-        Galleries already local already carry title/tags/category/posted, so
-        filling the cache from ``galleries`` avoids a network fetch for them.
-        Returns the number of rows seeded.
-        """
         statement = pg_insert(GalleryMetadata).from_select(
             [
                 "gid",
@@ -271,12 +225,6 @@ class GalleryMetadataMixin:
     async def pending_image_quality_gids(
         self, limit: int = 500, last_id: int = 0
     ) -> list[Gallery]:
-        """Local galleries whose image quality is still unknown.
-
-        Filters to galleries that could ever be inferred: a known ExHentai
-        ``gid``, a token for gdata lookups, a real on-disk ``storage_size`` and
-        not expunged.  Oldest-first, id-cursor paged for bounded memory.
-        """
         return list(
             (
                 await self.session.scalars(
@@ -297,7 +245,6 @@ class GalleryMetadataMixin:
         )
 
     async def null_image_quality_gids(self, gids: list[int]) -> set[int]:
-        """Local gids whose ``image_quality`` is still NULL."""
         if not gids:
             return set()
         rows = (
@@ -311,11 +258,6 @@ class GalleryMetadataMixin:
         return {int(gid) for gid in rows}
 
     async def set_image_qualities(self, mapping: dict[int, str]) -> int:
-        """Persist inferred image quality per gid (never overwrites known ones).
-
-        Only rows whose quality is still ``NULL`` are touched, so a download
-        that explicitly marked a gallery keeps its authoritative value.
-        """
         if not mapping:
             return 0
         stmt = (
@@ -342,16 +284,6 @@ class GalleryMetadataMixin:
         favcat: int | None = None,
         limit: int = 200,
     ) -> int:
-        """Apply fresh cached metadata to local galleries.
-
-        Can target an explicit sequence of local ``Gallery`` objects, a
-        favorite folder (``favcat``), or all pending on-disk galleries.
-        For every gallery whose metadata cache is newer than its last tag
-        sync (or explicitly provided), updates tags (replacing ``gallery_tags``),
-        category, title, title_jpn, uploader, posted_at, file_count, rating,
-        expunged (if explicitly expunged in cache), parent relation, and stamps
-        ``tags_synced_at``. Returns the number of galleries updated.
-        """
         if galleries is not None:
             gids = [g.gid for g in galleries if g.gid is not None]
             if not gids:
@@ -506,7 +438,6 @@ class GalleryMetadataMixin:
         return len(pairs)
 
     async def apply_metadata_to_galleries(self, favcat: int, limit: int = 200) -> int:
-        """Backward-compatible alias for apply_cached_metadata(favcat=favcat, limit=limit)."""
         return await self.apply_cached_metadata(favcat=favcat, limit=limit)
 
     async def replace_tags(
@@ -516,12 +447,6 @@ class GalleryMetadataMixin:
         synced_at: datetime,
         category: str | None = None,
     ) -> int:
-        """Replace one gallery's relations while preserving the global tag dictionary.
-
-        Concurrency-safe: missing tags are inserted with ``ON CONFLICT DO
-        NOTHING`` so parallel tag-sync workers can't race on the unique
-        ``(namespace, name)`` constraint.
-        """
         await self.session.execute(
             delete(GalleryTag).where(
                 GalleryTag.gallery_id == gallery.id,
@@ -574,7 +499,6 @@ class GalleryMetadataMixin:
         return len(unique_tags)
 
     async def set_local_tags(self, gallery_id: int, names: Sequence[str]) -> int:
-        """Replace only ``local:`` tags for a gallery; EH tags are untouched."""
         await self.session.execute(
             delete(GalleryTag).where(
                 GalleryTag.gallery_id == gallery_id,
@@ -622,7 +546,6 @@ class GalleryMetadataMixin:
         title: str | None,
         title_jpn: str | None,
     ) -> bool:
-        """Update gallery title and title_jpn when clean metadata is available."""
         gallery = await self.session.get(Gallery, gallery_id)
         if gallery is None:
             return False
@@ -642,7 +565,6 @@ class GalleryMetadataMixin:
         return changed
 
     async def set_local_rating(self, gallery_id: int, rating: int | None) -> bool:
-        """Update local rating for a gallery."""
         gallery = await self.get_by_id(gallery_id)
         if gallery is None:
             return False
@@ -654,7 +576,6 @@ class GalleryMetadataMixin:
     async def update_gallery_fields(
         self, gallery_id: int, **kwargs: Any
     ) -> Gallery | None:
-        """Update arbitrary gallery attributes."""
         gallery = await self.get_by_id(gallery_id)
         if gallery is None:
             return None
@@ -666,7 +587,6 @@ class GalleryMetadataMixin:
         return gallery
 
     async def refresh_category(self, gallery_id: int, category: str) -> None:
-        """Update a gallery's category in place (used by category backfill)."""
         row = await self.session.get(Gallery, gallery_id)
         if row is not None and category and category != "other":
             row.category = category
@@ -675,7 +595,6 @@ class GalleryMetadataMixin:
         await self.session.flush()
 
     async def sync_categories_from_metadata(self) -> int:
-        """Bulk update galleries with 'misc'/'other' category from gallery_metadata."""
         statement = (
             update(Gallery)
             .where(
@@ -694,15 +613,6 @@ class GalleryMetadataMixin:
         return int(result.rowcount or 0)
 
     async def mark_tag_not_visible(self, gallery_id: int) -> None:
-        """Suspend tag sync for a gallery the current site cannot see.
-
-        Used when the public E-Hentai mirror reports an ExHentai-only gallery
-        as not found: unlike :meth:`mark_tag_synced` with ``deleted`` this does
-        NOT reclassify the gallery — the 404 is a permission/site artefact, not
-        a deletion. ``tags_synced_at`` is stamped so it leaves the pending
-        queue, and ``source_meta.eh_not_visible`` records the reason so a later
-        switch back to ExHentai can resume it (see :meth:`resume_not_visible`).
-        """
         row = await self.session.get(Gallery, gallery_id)
         if row is not None:
             row.tags_synced_at = datetime.now(UTC)
@@ -713,13 +623,6 @@ class GalleryMetadataMixin:
         await self.session.flush()
 
     async def resume_not_visible(self) -> int:
-        """Re-queue every gallery suspended for being not-visible on E-Hentai.
-
-        Clearing ``tags_synced_at`` puts them back on the tag-sync pending
-        queue (the worker reseeds on the next tick); the marker is dropped so a
-        later public-mirror trip cannot re-suspend a synced gallery. Returns
-        the number of galleries resumed.
-        """
         result = await self.session.execute(
             update(Gallery)
             .where(Gallery.source_meta.has_key("eh_not_visible"))
@@ -732,13 +635,6 @@ class GalleryMetadataMixin:
         return int(result.rowcount or 0)
 
     async def mark_tag_synced(self, gallery_id: int, category: str | None = None) -> None:
-        """Mark a gallery's tags as synchronized without writing any tags.
-
-        Used for galleries that no longer exist on ExHentai (404): there is
-        nothing to sync, so we timestamp them to keep them out of the pending
-        queue instead of failing forever.  When ``category`` is given (e.g.
-        ``deleted``) the gallery is reclassified into that category too.
-        """
         row = await self.session.get(Gallery, gallery_id)
         if row is not None:
             row.tags_synced_at = datetime.now(UTC)

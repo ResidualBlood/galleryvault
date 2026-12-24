@@ -8,14 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import DownloadTask, FavoriteItem, Gallery, GalleryMetadata, GalleryUpdate
 from .base import count_select
 
-#: ``list_page`` status marker for "everything the user still has to act on",
-#: i.e. every row except ``ignored``.  Kept separate from the real row statuses
-#: so the filter stays in SQL instead of being applied after pagination.
 ACTIVE_STATE = "active"
 
 
 def _build_list_query(status: str | None):
-    """SELECT backing both the count and the page of ``list_page``."""
     query = select(GalleryUpdate)
     if status == ACTIVE_STATE:
         query = query.where(GalleryUpdate.status != "ignored")
@@ -25,25 +21,12 @@ def _build_list_query(status: str | None):
 
 
 class GalleryUpdatesRepository:
-    """Tracking for local galleries superseded by re-uploaded ExHentai versions.
-
-    Rows cascade-delete with their gallery, so a finished update (old local copy
-    deleted) disappears from the page automatically.  ``failed`` / ``ignored``
-    rows keep re-scans idempotent for that gallery.
-    """
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def detect_many(
         self, entries: Sequence[dict], *, known_gallery_ids: set[int]
     ) -> int:
-        """Insert detected updates, skipping galleries that already have a row.
-
-        ``known_gallery_ids`` are gallery_ids that already have any pending /
-        failed / ignored row (fetched by the caller); they are not re-inserted
-        so repeated scans stay idempotent.
-        """
         rows = [
             GalleryUpdate(
                 gallery_id=e["gallery_id"],
@@ -98,7 +81,6 @@ class GalleryUpdatesRepository:
         return {int(gid) for gid in rows.all() if gid is not None}
 
     async def gallery_gids(self, gallery_ids: Sequence[int]) -> dict[int, int]:
-        """Map ``galleries.id`` to the ExHentai gid for the given local rows."""
         if not gallery_ids:
             return {}
         rows = await self.session.execute(
@@ -273,7 +255,6 @@ class GalleryUpdatesRepository:
         )
 
     async def by_new_gids(self, gids: list[int]) -> list[GalleryUpdate | None]:
-        """Update rows keyed by their new (re-uploaded) gid."""
         if not gids:
             return []
         rows = await self.session.execute(
@@ -301,12 +282,6 @@ class GalleryUpdatesRepository:
         return True
 
     async def mark_ambiguous(self, ids: Sequence[int], error: str) -> int:
-        """Park rows back in ``pending`` when a match cannot be auto-finalized.
-
-        Used when one new gid matches several local galleries without an
-        official replacement link: the user has to pick which copies to update,
-        so nothing may be deleted unattended.
-        """
         if not ids:
             return 0
         result = await self.session.execute(
@@ -321,12 +296,6 @@ class GalleryUpdatesRepository:
         return int(result.rowcount or 0)
 
     async def mark_failed_by_task(self, task_id: int, error: str | None) -> int:
-        """Fail gallery-update rows referencing a removed download task.
-
-        Deleting a download task leaves the ``gallery_updates`` row stuck in
-        ``downloading`` (the finalize loop would never see the task).  Mark
-        them failed so the user can retry or ignore the update.
-        """
         await self.session.execute(
             update(GalleryUpdate)
             .where(GalleryUpdate.download_task_id == task_id)
@@ -370,14 +339,6 @@ class GalleryUpdatesRepository:
         return int(result.rowcount or 0)
 
     async def delete_many(self, ids: Sequence[int]) -> int:
-        """Permanently remove gallery-update rows.
-
-        Only rows that are not mid-download are deletable: a ``downloading``
-        row has a live download task whose finalize loop would look the row up
-        by id, so removing it would orphan that task.  The frontend only shows
-        the delete action for failed rows; this guard also protects against
-        future callers.
-        """
         if not ids:
             return 0
         result = await self.session.execute(
