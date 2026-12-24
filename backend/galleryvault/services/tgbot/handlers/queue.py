@@ -65,21 +65,18 @@ def _build_queue_keyboard(counts: dict[str, int], lang: str) -> dict[str, Any]:
 
 @router.command(["pause"], description="Pause all downloads")
 async def cmd_pause(ctx: BotContext) -> None:
-    """Pause downloads globally."""
     await _set_global_paused(ctx, True)
     await ctx.reply_text(bot_paused(ctx.lang))
 
 
 @router.command(["resume"], description="Resume all downloads")
 async def cmd_resume(ctx: BotContext) -> None:
-    """Resume downloads globally."""
     await _set_global_paused(ctx, False)
     await ctx.reply_text(bot_resumed(ctx.lang))
 
 
 @router.command(["queue"], description="Show download queue snapshot")
 async def cmd_queue(ctx: BotContext) -> None:
-    """Show current downloads in progress, pending, and failed."""
     rows, counts = await list_queue_snapshot()
     text = bot_queue(rows, counts, ctx.lang)
     kb = _build_queue_keyboard(counts, ctx.lang)
@@ -88,7 +85,6 @@ async def cmd_queue(ctx: BotContext) -> None:
 
 @router.command(["cancel"], description="Cancel download task: /cancel <id|gid>")
 async def cmd_cancel(ctx: BotContext) -> None:
-    """Cancel a downloading or pending task by task id or gallery id."""
     raw = ctx.args.strip()
     if not raw:
         await ctx.reply_text(bot_cancel_usage(ctx.lang))
@@ -108,7 +104,6 @@ async def cmd_cancel(ctx: BotContext) -> None:
 
 @router.command(["retry"], description="Retry failed downloads: /retry <id|all>")
 async def cmd_retry(ctx: BotContext) -> None:
-    """Retry a single failed download or all failed downloads."""
     arg = ctx.args.strip().lower()
     if not arg:
         await ctx.reply_text(bot_retry_usage(ctx.lang))
@@ -153,7 +148,6 @@ async def cmd_retry(ctx: BotContext) -> None:
 
 @router.command(["clear"], description="Clear completed download task history")
 async def cmd_clear(ctx: BotContext) -> None:
-    """Clear finished download tasks from history."""
     if not app_state.session_factory:
         await ctx.reply_text(bot_text(ctx.lang, "bot_db_not_ready"))
         return
@@ -164,7 +158,6 @@ async def cmd_clear(ctx: BotContext) -> None:
 
 @router.callback(r"^queue:(.*)$")
 async def cb_queue(ctx: BotContext) -> None:
-    """Handle queue inline keyboard actions (refresh, clear, retry_all)."""
     match = ctx.extra.get("match")
     action = match.group(1) if match else ""
     await ctx.answer_callback()

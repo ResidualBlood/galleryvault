@@ -47,7 +47,7 @@ Image.MAX_IMAGE_PIXELS = 64_000_000
 
 
 class ThumbnailError(Exception):
-    """Raised when a thumbnail cannot be produced for a page."""
+    pass
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:

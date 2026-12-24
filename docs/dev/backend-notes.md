@@ -47,6 +47,8 @@
 - 没有可用封面时站点给一张 1×1 的 GIF，`fetch_gallery_cover` 按小于 200 字节识别。封禁通知同样很短，要先过 `_check_limits`。
 - 被限流的 H@H 节点会用 509 占位图代替图片，只能从地址认出来（`_is_509_placeholder`）；跳转前后的地址都要查。
 - `image_download_timeout_seconds` 管整次传输。httpx 的读超时（30 秒）只管相邻两次收到数据的间隔，一直慢慢挤字节的节点不会触发它。
+- `EhImageSlowError`（`eh/parsers/errors.py`）在 H@H 节点持续慢传或超时中断时抛出，调用方必须退避后重试该页，不要紧循环重打同一节点。
+- `EhBannedError`（`eh/parsers/errors.py`）必须与 `EhAuthRequiredError`（会话失效 / Sad Panda）分离，让在线接口向前端透传 `state=banned` 而非提示重新登录；`EhChallengeError` 对应 302 临时反滥用 / `remoteapi.php` 挑战；`EhGpRequiredError` 表示原图所需 GP 不足，重试无效；`GalleryGoneError` 表示站端 404 画廊不存在，经终态确认后调用方应跳过而非按瞬时故障重试。
 
 会话对象（`session.py`）：
 
@@ -98,7 +100,9 @@
 
 - 有些提示文字被前端按原文识别，改了要两边一起改：`ADOPT_REFUSED`（`cold/orchestrate.py`）对应 `frontend/src/views/downloads/format.ts` 的 `ARCHIVE_PACK_DIFFERS`；更新记录的 `error_message` 里 `_WAIT_PREFIX`、`UNCONFIRMED_MESSAGE`、`STALE_MESSAGE`、`Finalize error` 和 `ambiguous: N local galleries match`（`maintain/updates_detect.py`、`updates_finalize.py`）对应 `frontend/src/views/updates/errorFormat.ts`；下载任务的 `GONE_DETAIL`（`messages.py`）对应 `format.ts` 的 `errorSummary`。
 - `_PARKED_PREFIX`（`download/attempt.py`）写进任务的 `error_message`，解除暂停时 `release_parked` 按这个前缀找回被压住的任务。改文字后，已经压着的旧任务只能等到期。
-- `ingest_downloaded_gallery` 新读一个下载结果里的字段，就要同时加进 `_INGEST_PAYLOAD_FIELDS`，否则入库循环从数据库恢复出来的结果里没有它。
+- `ingest_downloaded_gallery` 新读一个下载结果里的字段，就要同时加进 `_INGEST_PAYLOAD_FIELDS`，否则入库循环从数据库恢复出来的结果里没有它。主入库阶段失败抛出 `IngestError`（`download/ingest_pump.py`），让入库泵将任务落为 `failed` 而非停在 `downloading`；更新收尾与冷归档挂钩等次级步骤只记警告不抛此异常。
+- `ArchiveNotRetryableError`（`downloader.py`）用于需要用户介入才可能恢复的归档失败（如 GP 不足），避免后台 worker 消耗自动重试额度；`ArchiveBadPagesError` 表示归档含无法入库的坏页，任务直接失败由用户决定，不回退逐页下载。
+- `InvalidDeleteRequest`（`dedup/deletion.py`）表示删除请求在检查或删文件前整体拒绝，不留部分删除状态。
 - `_resolve_notify_old_gid` 要在入库之前算：入库后库里已经有这个 gid，每次新下载都会被通知成「更新」。
 - 画廊被新版本替换、任务又改不到新 gid 时，`_finalize_replacement_skip` 必须写成终态；一直停在 `downloading` 会占着 `idx_download_tasks_active_gid`，这个 gid 以后再也排不进队。
 - `_KNOWN_BAD_FILES` 只记普通文件。文件夹画廊可能只是一时读盘出错，它的签名不变，记进去就不再重试了。

@@ -87,7 +87,7 @@ class TagSyncRepository(Protocol):
 
 
 class TagSyncError(ValueError):
-    """The local gallery cannot be synchronized with its current metadata."""
+    pass
 
 
 class GalleryNotFound(TagSyncError):

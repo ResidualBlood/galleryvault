@@ -10,7 +10,7 @@ from galleryvault.app.routers import galleries, galleries_media, media_probe
 
 
 class _Sentinel(Exception):
-    """Raised by fake lookups to prove the moved handler reached them."""
+    pass
 
 _EXPECTED_EXPORTS = (
     "_fast_parse_gif_duration",

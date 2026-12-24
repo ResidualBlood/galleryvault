@@ -34,11 +34,11 @@ _LOCK_SERVER_SETTINGS = {"idle_session_timeout": "0"}
 
 
 class LocalDeleteBusy(Exception):
-    """Another deletion held the lock for longer than the wait allows."""
+    pass
 
 
 class LocalDeleteLockLost(Exception):
-    """The lock is no longer held, so nothing more may be deleted under it."""
+    pass
 
 
 class DeleteLock:

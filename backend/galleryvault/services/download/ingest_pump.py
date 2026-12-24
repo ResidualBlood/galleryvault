@@ -46,12 +46,7 @@ def infer_image_quality(
 
 
 class IngestError(RuntimeError):
-    """The main ingest step of a finished download failed.
-
-    Raised by :func:`ingest_downloaded_gallery` so the ingest pump can persist
-    ``failed`` instead of leaving the task ``downloading`` forever. Secondary
-    steps (update finalize, cold archive hook) stay best-effort warnings.
-    """
+    pass
 
 
 _INGEST_PAYLOAD_FIELDS = (

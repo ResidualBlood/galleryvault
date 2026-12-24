@@ -22,7 +22,6 @@ router = CommandRouter()
 
 @router.command(["ping"], description="Test connection latency")
 async def cmd_ping(ctx: BotContext) -> None:
-    """Respond to /ping with pong and latency."""
     latency_ms: float | None = None
     msg_date = ctx.update.get("message", {}).get("date")
     if msg_date:
@@ -35,7 +34,6 @@ async def cmd_ping(ctx: BotContext) -> None:
 
 @router.command(["status"], description="Query system status and download queue overview")
 async def cmd_status(ctx: BotContext) -> None:
-    """Show system and download status."""
     paused = bool(getattr(app_state.settings, "global_paused", False))
     uptime_seconds: float | None = None
     try:
@@ -75,7 +73,6 @@ async def cmd_status(ctx: BotContext) -> None:
 
 @router.command(["cookie"], description="Check E-Hentai cookie health")
 async def cmd_cookie(ctx: BotContext) -> None:
-    """Probe and check E-Hentai cookie validity."""
     try:
         from galleryvault.services.eh_client import probe_cookie_health
 
@@ -92,7 +89,6 @@ async def cmd_cookie(ctx: BotContext) -> None:
 
 @router.command(["quota"], description="Check E-Hentai image quota")
 async def cmd_quota(ctx: BotContext) -> None:
-    """Query E-Hentai image download quota and GP balance."""
     try:
         from galleryvault.services.quota import get_quota
 
@@ -114,7 +110,6 @@ async def cmd_quota(ctx: BotContext) -> None:
 
 @router.command(["storage"], description="Check storage usage and disk capacity")
 async def cmd_storage(ctx: BotContext) -> None:
-    """Query storage usage for library, downloads, cache and underlying disk."""
     try:
         from galleryvault.services.storage_usage import system_storage
 
@@ -174,7 +169,6 @@ async def cmd_storage(ctx: BotContext) -> None:
 
 @router.command(["scan"], description="Trigger library scan")
 async def cmd_scan(ctx: BotContext) -> None:
-    """Check library scan state and trigger scan if idle."""
     from galleryvault.app.dependencies import get_task_manager, spawn_task
     from galleryvault.services.scan_worker import run_scan
 

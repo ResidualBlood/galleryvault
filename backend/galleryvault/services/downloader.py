@@ -95,15 +95,11 @@ class _ConcurrencyLimiter:
 
 
 class DownloadCancelledError(Exception):
-    """Raised when a pending/active download is cancelled mid-flight."""
+    pass
 
 
 class ArchiveNotRetryableError(Exception):
-    """An archive download cannot succeed without user action (no funds, etc.).
-
-    Raised instead of letting the persistent worker burn its automatic retry
-    budget on a condition that will not heal on its own.
-    """
+    pass
 
 
 @dataclass(frozen=True)
@@ -160,10 +156,7 @@ class DownloadClient(Protocol):
 
 
 class ArchiveBadPagesError(Exception):
-    """The archive holds pages that cannot be stored.
-
-    The task fails for the user to decide; there is no page-by-page fallback.
-    """
+    pass
 
 
 def holds_paid_archive(temp: Path) -> bool:

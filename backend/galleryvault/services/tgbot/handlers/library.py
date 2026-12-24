@@ -438,13 +438,11 @@ async def _execute_search(
 
 @router.command(["search"], description="Search local galleries: /search <query>")
 async def cmd_search(ctx: BotContext) -> None:
-    """Search local galleries by title, uploader, or gid."""
     await _execute_search(ctx, ctx.args.strip(), page=1, is_edit=False)
 
 
 @router.command(["info"], description="View gallery details: /info <gid>")
 async def cmd_info(ctx: BotContext) -> None:
-    """Display gallery details and cover photo."""
     gid = _extract_gid(ctx.args)
     if gid is None:
         await ctx.reply_text(bot_text(ctx.lang, "bot_info_usage"))
@@ -466,7 +464,6 @@ async def cmd_info(ctx: BotContext) -> None:
 
 @router.command(["random"], description="Pick a random gallery")
 async def cmd_random(ctx: BotContext) -> None:
-    """Randomly pick a gallery from local library."""
     if not app_state.session_factory:
         await ctx.reply_text(bot_text(ctx.lang, "bot_db_not_ready"))
         return
@@ -492,7 +489,6 @@ async def cmd_random(ctx: BotContext) -> None:
 
 @router.command(["redownload"], description="Redownload gallery: /redownload <gid>")
 async def cmd_redownload(ctx: BotContext) -> None:
-    """Queue redownload of a gallery by gid."""
     gid = _extract_gid(ctx.args)
     if gid is None:
         await ctx.reply_text(bot_text(ctx.lang, "bot_redownload_usage"))
@@ -543,7 +539,6 @@ async def cmd_redownload(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:p:(.*):p:(\d+)$")
 async def cb_search_page(ctx: BotContext) -> None:
-    """Handle pagination callback for /search results."""
     match = ctx.extra.get("match")
     if not match:
         await ctx.answer_callback()
@@ -560,7 +555,6 @@ async def cb_search_page(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:info:(\d+)$")
 async def cb_gallery_info(ctx: BotContext) -> None:
-    """Handle gallery detail click from search list."""
     match = ctx.extra.get("match")
     gid = int(match.group(1)) if match else None
     await ctx.answer_callback()
@@ -579,14 +573,12 @@ async def cb_gallery_info(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:random$")
 async def cb_random_again(ctx: BotContext) -> None:
-    """Handle 'Random Again' button click."""
     await ctx.answer_callback()
     await cmd_random(ctx)
 
 
 @router.callback(r"^lib:redownload:(\d+)$")
 async def cb_redownload(ctx: BotContext) -> None:
-    """Handle inline redownload button click."""
     match = ctx.extra.get("match")
     gid = int(match.group(1)) if match else None
     await ctx.answer_callback(bot_text(ctx.lang, "bot_cb_redownloading"))
@@ -598,5 +590,4 @@ async def cb_redownload(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:.*noop.*$")
 async def cb_noop(ctx: BotContext) -> None:
-    """Handle noop pagination indicator buttons."""
     await ctx.answer_callback()
