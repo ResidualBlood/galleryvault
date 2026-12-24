@@ -773,6 +773,12 @@ async def rebuild_series_groups_guarded(
         series_rebuild_state["running"] = False
 
 
+def _content_engine_serves() -> bool:
+    from ..app.dependencies import get_current_settings
+
+    return get_current_settings().active_dedup_engine == "content"
+
+
 async def rebuild_series_groups(
     session_factory: async_sessionmaker | None = None,
 ) -> dict[str, int]:
@@ -797,7 +803,7 @@ async def rebuild_series_groups(
         async with session_factory() as session:
             repo = SeriesRepository(session)
             features = await _load_features(repo)
-            version_pairs = await repo.get_version_pairs()
+            version_pairs = await repo.get_version_pairs() if _content_engine_serves() else []
             by_hand = _hand_added(await _load_auto_series(repo), features)
         # Hand-added members stay where they are and take no part in clustering:
         # they are not scored, joined or named from (§6.2).

@@ -129,7 +129,7 @@
    所以没有作者的画廊归到和它证据最强的那一侧。
    手动加入自动系列的成员不参与聚类：不打分、不连边、不参与起名，只留在它所在的系列里（6.2）。
 2. 版本随作品：查重得到的双向版本关系可以把一个落单的画廊带进它另一个版本所在的系列；
-   版本关系不合并两个系列，两个互为版本的落单画廊也不构成系列。`duplicate_links` 里有数据就生效，与 `dedup_engine` 无关。
+   版本关系不合并两个系列，两个互为版本的落单画廊也不构成系列。只在内容引擎实际提供服务时生效（`rebuild_series_groups` 看 `active_dedup_engine`）：`dedup_engine=title`，或保存的是 `content` 但本次运行退回了 `title`（7.2），重建都不读 `duplicate_links`，回填期间算出的关系不会改动系列；这时靠版本关系带进来的自动成员在下一次重建离开系列（用户动过、这一轮又聚不成簇的系列按 6.2 保留原有成员）。
    算数的是版本级的双向关系和字节完全相同的可删关系（`identical`）；单向关系、被包含（`contained`）、待确认不算。
    用户判过 `distinct` 的对不用来带入：`distinct` 也表示「都保留、各自独立」。
    用户写的 `same` 决定不在 `duplicate_links` 里，也不用来带入。带入时不再过作者闸门。
@@ -533,7 +533,7 @@
 | 配置 | 取值 | 默认 | 作用 |
 |---|---|---|---|
 | `dedup_worker_enabled` | bool | `false` | 启动查重工作进程（回填、增量） |
-| `dedup_engine` | `title` / `content` | `title` | 跨 GID、收藏夹重复的列表来源；同 GID 副本的删除建议和删除复核是否启用（3.4、13.4） |
+| `dedup_engine` | `title` / `content` | `title` | 跨 GID、收藏夹重复的列表来源；同 GID 副本的删除建议和删除复核是否启用（3.4、13.4）；系列重建是否读版本关系（3.6 规则 2） |
 
 两项都经现有的 `POST /api/settings` 修改。`dedup_engine=content` 时不允许关掉工作进程（409 `dedup_worker_required`）。
 
@@ -628,7 +628,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 - 把 `dedup_engine` 改回 `title`：列表改读 `duplicate_groups`，下一次扫描按旧规则重写；
   同 GID 副本不再返回删除建议、删除时不再复核（入库本来就不随引擎变，3.4）。
-  系列的三条改动不随引擎切换（它们是对现有缺陷的修正），要撤只能回退代码。
+  系列的作者闸门和对人工决定的保留不随引擎切换（它们是对现有缺陷的修正），要撤只能回退代码；
+  版本带入随引擎走：切回后的下一次重建不再读版本关系，靠它带进来的自动成员离开系列，用户动过、这一轮聚不成簇的系列除外（3.6 规则 2、6.2）。
   指纹、关系、决定三张表原样保留，工作进程可以继续跑也可以关掉。
 - 迁移降级即删五张表和 `series_cloud_items.source`，从 `user_settings` 去掉 `dedup_engine`、`dedup_worker_enabled`，
   并删掉 `dedup-compute`、`dedup-verify` 的运行记录（它们说的是被删掉的数据）。再升级时按默认值从 `title`、工作进程关闭开始。
@@ -1001,6 +1002,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
    - 手动删除的自动系列不重建，多出一话也不重建；它的成员全部被版本更新换成新 gid 之后仍不重建；
      纯云端的聚类、同键而成员不相交的另一个系列不受墓碑影响；撤销墓碑后重建。
    - 判过 `distinct` 的对不把画廊带进系列。
+   - 版本关系只在内容引擎提供服务时把落单的画廊带进系列：`title` 引擎、以及保存 `content` 但退回 `title` 运行时不带入，切回后的下一次重建离开。
    - 手动成员不参与聚类：它不决定同簇其他成员去哪个系列，也不把两个系列连起来。
    - 没有 gid 的画廊被移除后不回到任何自动系列，它原来的系列保留；成员全都没有 gid 的系列删除时返回 `tombstoned=false`，
      不留墓碑，重建后重新生成。
@@ -1075,7 +1077,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 |---|---|---|---|---|
 | 0 | 迁移与模型：五张表，`series_cloud_items.source`（已完成） | `backend/alembic/versions/0048_dedup_content.py`、`db/models.py`、`tests/test_alembic_0048.py` | 无 | 4、19 |
 | A | 包 0.3.0：第 12 节的全部函数与常量，由原型移植；属性测试 | `gallery-dedup` 仓：`gallery_dedup/content.py`（新）、`gallery_dedup/__init__.py`（只加导出）、`tests/test_content.py`（新）、`pyproject.toml`、`README.md` | 无 | 1、2（大小提名）、3、4、5、6、7、14（`same` 的提升） |
-| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者的唯一取法 `gallery_authors` | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 6、8、9 |
+| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（内容引擎提供服务时直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者的唯一取法 `gallery_authors` | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 6、8、9 |
 | B | 指纹：读中央目录、现读页面键（`read_page_keys`，E、X、W 都用它）、缩略图哈希、标题键与作者键（作者用 F 的 `gallery_authors`）、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖升到 `gallery-dedup>=0.3.0`；两个配置项的字段（只校验取值） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`（均新）、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A、F | 2（回收再恢复）、16、21、23 |
 | C | 关系：候选查询、5.3、云端收藏与摘要、清理；由关系和决定出组的读取函数；决定表的读写、补导、旧组状态派生（7.3 的数据层） | `services/dedup/links.py`、`services/dedup/views.py`、`db/repositories/dedup_links.py`、`db/repositories/dedup_decisions.py`、`tests/test_dedup_links.py`、`tests/test_dedup_views.py`、`tests/test_dedup_decisions_repo.py`（均新） | A；合入在 B 之后 | 2、6、14（`same` 的范围）、15、16、20、22 |
 | E | 同 GID：扫描时算删除建议并随组落库、返回（入库选哪份不动）；副本复核函数 | `services/duplicate_resolver.py`、`services/dedup/copies.py`（新）、`db/repositories/galleries_ingest.py`（`sync_duplicates` 透传 `suggestion`）、`db/repositories/galleries_query.py`（`list_duplicates` 返回 `suggestion`）、`tests/test_duplicate_resolver.py`、`tests/test_dedup_copies.py`（新） | A、B | 7 |

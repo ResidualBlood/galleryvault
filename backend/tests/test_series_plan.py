@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from galleryvault.app import dependencies
 from galleryvault.app.routers.series import (
     SeriesCloudItemsRequest,
     SeriesCreateRequest,
@@ -604,8 +605,52 @@ async def test_renamed_series_and_removals_survive_an_emptied_series() -> None:
             }
 
 
+def serve_duplicates_with(monkeypatch, saved: str, fallback: tuple[str, ...] = ()) -> None:
+    settings = get_settings().model_copy(update={"dedup_engine": saved})
+    monkeypatch.setattr(
+        dependencies, "get_current_settings", lambda: settings.with_dedup_fallback(fallback)
+    )
+
+
 @pytest.mark.asyncio
-async def test_versions_come_from_duplicate_links() -> None:
+@pytest.mark.parametrize(
+    ("saved", "fallback"),
+    [("title", ()), ("content", ("relations_missing",))],
+    ids=["title", "content fallen back to title"],
+)
+async def test_versions_bring_nobody_in_unless_the_content_engine_serves(
+    monkeypatch, saved, fallback
+) -> None:
+    serve_duplicates_with(monkeypatch, saved, fallback)
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Alpha] Quiet Harbor 1",
+                2: "[Alpha] Quiet Harbor 2",
+                3: "[Alpha] Translated Edition",
+            },
+        )
+        async with factory() as session, session.begin():
+            session.add(
+                DuplicateLink(gid_a=1001, gid_b=1003, tier="version", kind="visual_dense")
+            )
+
+        await rebuild_series_groups(factory)
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+        serve_duplicates_with(monkeypatch, "content")
+        await rebuild_series_groups(factory)
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2], g[3]}
+
+        serve_duplicates_with(monkeypatch, saved, fallback)
+        await rebuild_series_groups(factory)
+        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+
+
+@pytest.mark.asyncio
+async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
+    serve_duplicates_with(monkeypatch, "content")
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory,
@@ -696,7 +741,8 @@ async def test_a_dispersed_renamed_series_is_reused_when_it_reappears() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_pair_judged_distinct_brings_nobody_into_a_series() -> None:
+async def test_a_pair_judged_distinct_brings_nobody_into_a_series(monkeypatch) -> None:
+    serve_duplicates_with(monkeypatch, "content")
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory,
