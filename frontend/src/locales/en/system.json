@@ -51,7 +51,9 @@
       "metadata": "Metadata sync",
       "archive": "Cold archive",
       "unarchive": "Restore from cold storage",
-      "purge-archived-sources": "Purge archived sources"
+      "purge-archived-sources": "Purge archived sources",
+      "dedup-compute": "Duplicate data computation",
+      "dedup-verify": "Duplicate pre-switch check"
     }
   },
   "welcome": {
