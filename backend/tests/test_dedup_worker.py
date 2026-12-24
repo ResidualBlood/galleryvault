@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from test_dedup_fingerprints import PAGES, Library
 from test_series_plan import throwaway_database
 
@@ -500,6 +500,39 @@ async def test_a_killed_worker_goes_on_where_it_stopped(library) -> None:
 
 
 FAST = "worker.DEDUP_WORKER_DUTY = 1.0\nworker.main([])\n"
+
+
+CUT_THE_LOCK = text(
+    "select pg_terminate_backend(pid, 5000) from pg_locks where locktype = 'advisory' "
+    "and database = (select oid from pg_database where datname = current_database())"
+)
+
+
+async def test_losing_the_lock_connection_stops_the_writes(library) -> None:
+    for number in range(12):
+        await library.add(1200 + number, PAGES[number : number + 3])
+
+    async def count() -> int:
+        async with library.factory() as session:
+            return await session.scalar(select(func.count()).select_from(GalleryFingerprint))
+
+    async def some() -> bool:
+        return await count() >= 2
+
+    process = await spawn(library, SLOW_WORKER)
+    try:
+        await until(some)
+        async with library.factory() as session:
+            assert (await session.execute(CUT_THE_LOCK)).scalars().all() == [True]
+        at_cut = await count()
+        assert await asyncio.wait_for(process.wait(), 60) == 1
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+    commits_already_past_the_check = 1
+    assert await count() <= at_cut + commits_already_past_the_check < 12
 
 
 async def test_a_second_worker_on_the_same_database_gives_up(library) -> None:

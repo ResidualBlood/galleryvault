@@ -21,6 +21,8 @@ from gallery_dedup import make_item, page_key, page_sizes, relate, sampled_pages
 from PIL import Image
 from pydantic import ValidationError
 from sqlalchemy import select, update
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_series_plan import throwaway_database
 
 from galleryvault.app.schemas import SettingsRequest
@@ -437,6 +439,27 @@ async def test_the_old_thumbnail_stays_rejected_on_later_rounds(library) -> None
     os.utime(library.thumb_path(gallery, 2), ns=(later, later))
     await library.refresh()
     assert looks_of(await library.row(gallery))[2] == seeded("regenerated")
+
+
+async def test_an_older_file_put_in_its_place_does_not_take_the_old_thumbnails(library) -> None:
+    gallery = await library.add(640, PAGES[:6])
+    await library.refresh()
+
+    await library.replace(gallery, OTHER[:6])
+    earlier = time.time_ns() - 30 * 24 * 3600 * 1_000_000_000
+    async with library.factory() as session, session.begin():
+        row = await session.get(Gallery, gallery)
+        os.utime(row.storage_path, ns=(earlier, earlier))
+        row.storage_mtime_ns = earlier
+    await library.refresh()
+
+    row = await library.row(gallery)
+    assert looks_of(row) == [0] * 6
+
+    library.thumb_path(gallery, 2).unlink()
+    library.thumb(gallery, 2, OTHER[2])
+    await library.refresh()
+    assert looks_of(await library.row(gallery)) == [0, 0, seeded(OTHER[2]), 0, 0, 0]
 
 
 async def test_repacking_the_same_pages_keeps_the_hashes(library) -> None:
@@ -1287,3 +1310,55 @@ def test_a_page_linking_outside_the_gallery_is_not_read(tmp_path) -> None:
     (folder / "1.jpg").symlink_to(tmp_path / "elsewhere.jpg")
 
     assert fp.read_page_keys(folder, "folder") is None
+
+
+class Severable:
+    def __init__(self, factory) -> None:
+        url = make_url(factory.kw["bind"].url).set(host="127.0.0.1", port=1, query={})
+        self._current = factory
+        self._dead = async_sessionmaker(create_async_engine(url))
+
+    def __call__(self):
+        return self._current()
+
+    def sever(self) -> None:
+        self._current = self._dead
+
+
+async def test_a_database_that_cannot_be_reached_stops_the_refresh(
+    library, monkeypatch, caplog
+) -> None:
+    for gid in (641, 642, 643):
+        await library.add(gid, PAGES[:3])
+    factory = Severable(library.factory)
+    collected, real = [], fp._collect
+
+    def cut_off(*args):
+        collected.append(True)
+        factory.sever()
+        return real(*args)
+
+    monkeypatch.setattr(fp, "_collect", cut_off)
+
+    with pytest.raises(OSError):
+        await fp.refresh_fingerprints(factory, thumbs_root=library.thumbs)
+
+    assert len(collected) == 1
+    assert "Fingerprint failed" not in caplog.messages
+
+
+async def test_a_file_error_stops_only_its_own_gallery(library, monkeypatch) -> None:
+    first = await library.add(644, PAGES[:3])
+    others = [await library.add(gid, PAGES[:3]) for gid in (645, 646)]
+    real = fp._collect
+
+    def denied(source, *args):
+        if source.gallery_id == first:
+            raise PermissionError("made up")
+        return real(source, *args)
+
+    monkeypatch.setattr(fp, "_collect", denied)
+
+    assert await library.refresh() == 2
+    assert await library.row(first) is None
+    assert [await library.row(gallery) is not None for gallery in others] == [True, True]

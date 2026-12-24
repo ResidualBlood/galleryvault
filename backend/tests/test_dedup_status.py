@@ -178,6 +178,17 @@ async def test_look_coverage_under_95_in_a_hundred(ready) -> None:
     assert await blockers(ready) == ["look_coverage_low"]
 
 
+async def test_a_gallery_is_look_complete_at_the_package_share_of_its_pages(ready) -> None:
+    for gid in range(7001, 7007):
+        await change_row(ready, gid, page_count=20, looks_count=19)
+    assert await blockers(ready) == []
+
+    for gid in range(7001, 7007):
+        await change_row(ready, gid, looks_count=18)
+
+    assert await blockers(ready) == ["look_coverage_low"]
+
+
 async def test_look_coverage_ignores_long_and_unreadable_galleries(ready) -> None:
     for gid in range(7001, 7011):
         await change_row(ready, gid, page_count=DENSE_MAX_PAGES + 1, looks_count=0)

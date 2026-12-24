@@ -22,6 +22,7 @@ from gallery_dedup import (
 )
 from sqlalchemy import delete, select, update
 from test_dedup_fingerprints import Library as GalleryFiles
+from test_dedup_fingerprints import Severable
 from test_series_plan import throwaway_database
 
 from galleryvault.db.models import (
@@ -570,6 +571,30 @@ async def test_a_kill_between_the_two_steps_is_made_up_later(library) -> None:
     await links.recompute_cloud(library.factory)
 
     assert await library.relations() == expected(library.books.values(), CLOUD)
+
+
+@pytest.mark.parametrize("step", ["recompute_pending", "recompute_cloud"])
+async def test_a_database_that_cannot_be_reached_stops_the_relations(
+    library, monkeypatch, caplog, step
+) -> None:
+    await library.fill()
+    if step == "recompute_cloud":
+        await links.recompute_pending(library.factory)
+    factory = Severable(library.factory)
+    related, real = [], links._relate_all
+
+    def cut_off(*args):
+        related.append(True)
+        factory.sever()
+        return real(*args)
+
+    monkeypatch.setattr(links, "_relate_all", cut_off)
+
+    with pytest.raises(OSError):
+        await getattr(links, step)(factory)
+
+    assert len(related) == 1
+    assert not [message for message in caplog.messages if message.endswith("elations failed")]
 
 
 async def test_the_cloud_step_runs_only_when_something_it_reads_changed(library) -> None:

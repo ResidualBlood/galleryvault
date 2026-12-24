@@ -7,7 +7,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from gallery_dedup import ALGO_VERSION, AUTHOR_BLOCK_LIMIT, DENSE_MAX_PAGES
+from gallery_dedup import (
+    ALGO_VERSION,
+    AUTHOR_BLOCK_LIMIT,
+    DENSE_COMPLETE,
+    DENSE_MAX_PAGES,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.repositories.dedup_decisions import count_missing_dismissed_pairs
@@ -20,15 +25,16 @@ from .worker import TASK_NAME, state_snapshot
 #: More missing or unreadable galleries than this share points at the storage,
 #: not at a few broken files.
 DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01
-#: Share of the galleries small enough to be compared by look that must have
-#: every look.
 DEDUP_SWITCH_MIN_LOOK_COVERAGE = 0.95
 _HISTORY = 200
 
 
 async def _counts(session: AsyncSession) -> Any:
     return await DedupFingerprintRepository(session).progress(
-        algo=ALGO_VERSION, dense_max_pages=DENSE_MAX_PAGES, folder_types=FOLDER_TYPES
+        algo=ALGO_VERSION,
+        dense_max_pages=DENSE_MAX_PAGES,
+        dense_complete=DENSE_COMPLETE,
+        folder_types=FOLDER_TYPES,
     )
 
 

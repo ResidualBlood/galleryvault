@@ -25,10 +25,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from gallery_dedup import ALGO_VERSION, DENSE_MAX_PAGES
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from gallery_dedup import ALGO_VERSION, DENSE_COMPLETE, DENSE_MAX_PAGES
+from sqlalchemy import event, func, select
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
+from sqlalchemy.util import await_only
 
 from ...config import get_settings
 from ...db.repositories.dedup_decisions import import_dismissed_groups
@@ -206,7 +214,10 @@ class Worker:
         async with self._factory() as session:
             repo = DedupFingerprintRepository(session)
             counts = await repo.progress(
-                algo=ALGO_VERSION, dense_max_pages=DENSE_MAX_PAGES, folder_types=FOLDER_TYPES
+                algo=ALGO_VERSION,
+                dense_max_pages=DENSE_MAX_PAGES,
+                dense_complete=DENSE_COMPLETE,
+                folder_types=FOLDER_TYPES,
             )
             rows, stale = await repo.links_progress()
         return counts, rows, stale
@@ -271,6 +282,20 @@ class Worker:
         await asyncio.sleep(seconds * (1 - self._duty) / self._duty)
 
 
+class LockLost(BaseException):
+    pass
+
+
+def _require_lock_on_commit(engine: AsyncEngine, lock: AsyncConnection) -> None:
+    def require(_: Connection) -> None:
+        try:
+            await_only(lock.execute(select(1)))
+        except Exception as exc:
+            raise LockLost("the lock connection is gone") from exc
+
+    event.listen(engine.sync_engine, "commit", require)
+
+
 def _lower_priority() -> None:
     """Before any thread starts: Linux keeps niceness and IO class per thread."""
     os.nice(DEDUP_WORKER_NICE)
@@ -311,6 +336,7 @@ async def _serve(database_url: str, thumbs_root: Path, parent: int | None) -> No
         if not await lock.scalar(select(func.pg_try_advisory_lock(_LOCK_KEY))):
             logger.error("Another dedup worker is running on this database")
             raise SystemExit(3)
+        _require_lock_on_commit(engine, lock)
         worker = Worker(
             async_sessionmaker(engine, expire_on_commit=False),
             thumbs_root=thumbs_root,
@@ -337,7 +363,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         asyncio.run(
             _serve(settings.database_url, Path(settings.thumbnail_cache_dir), args.parent)
         )
-    except Exception:
+    except (Exception, LockLost):
         logger.exception("Dedup worker crashed")
         raise SystemExit(1) from None
 
