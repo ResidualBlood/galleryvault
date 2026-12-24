@@ -31,7 +31,7 @@ hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`�
 | 下载 | `/downloads` | `frontend/src/views/downloads/DownloadsView.vue` | `GET /api/downloads` |
 | 更新 | `/updates` | `frontend/src/views/updates/UpdatesView.vue` | `GET /api/updates` |
 | 更新（已忽略） | `/updates/ignored` | `frontend/src/views/updates/UpdatesIgnoredView.vue` | `GET /api/updates/ignored` |
-| 查重 | `/duplicates`（布局 `duplicates/components/DuplicatesLayout.vue`） | `frontend/src/views/duplicates/DuplicatesView.vue` | `POST /api/scan`、`GET /api/scan`、`GET /api/scan/duplicates` |
+| 查重 | `/duplicates`（`RouterView` 嵌套） | `frontend/src/views/duplicates/DuplicatesView.vue` | `POST /api/scan`、`GET /api/scan`、`GET /api/scan/duplicates` |
 | 跨 GID 重复 | `/duplicates/cross-gid` | `frontend/src/views/duplicates/CrossGidView.vue` | `GET /api/library/duplicates/cross-gid`、`POST /api/library/duplicates/{decisions,delete}` |
 | 回收站 | `/recycle` | `frontend/src/views/recycle/RecycleView.vue` | `GET /api/galleries/trash`、`GET /api/galleries/expunged` |
 | 完整性 | `/integrity` | `frontend/src/views/integrity/IntegrityView.vue` | `GET /api/galleries/integrity` |
@@ -48,7 +48,7 @@ hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`�
 |---|---|---|
 | 应用壳 / 顶栏 | `frontend/src/components/AppShell.vue`、`components/shell/NavLink.vue` | 全部非沉浸页（阅读器与其设置覆盖层除外） |
 | 抽屉 / 侧轨 / 底栏 | 同一张导航表：`components/shell/navigation.ts`（`navGroups` / `navFixed` / `bottomDestinations`） | 全部非沉浸页 |
-| 维护导航 | `frontend/src/views/updates/components/MaintenanceTabs.vue`（回收站 / 重复副本 / 收藏夹重复 / 跨 GID / 缺页体检 / 归档；`duplicates/components/MaintenanceNav.vue` 为薄封装复用） | 维护类页面 |
+| 维护导航 | `frontend/src/views/updates/components/MaintenanceTabs.vue`（回收站 / 重复副本 / 收藏夹重复 / 跨 GID / 缺页体检 / 归档） | 维护类页面 |
 | 视图切换 | `frontend/src/composables/useViewMode.ts` + `components/gallery/ViewModeToggle.vue`，grid / list / table 按页记忆 | 浏览类列表页 |
 | 页面骨架 | `frontend/src/components/ui/{PageHeader,Toolbar,ToolbarGroup,Pager,SelectionBar}.vue` | 浏览类页面 |
 | 数据视图 | `frontend/src/components/gallery/{GalleryCollection,GalleryCard,GalleryListRow,GalleryTable}.vue` | 列表 / 网格 / 表格 |
@@ -81,26 +81,26 @@ Token 与组件规范不在这里复制：规范正文见
 
 - `getReaderPageMeta`（`src/api/reader.ts`）的路径里两个占位符都叫 `{id}`，不能用同文件的 `fill`：它会把两个都换成同一个值。
 - `waitForCategoryRefresh`（`src/api/tags.ts`）先等一个间隔再查：接口返回时后台任务还没把自己标成运行中，马上查会当成已经完成。
-- `useAppSettings`：要在点击里 `window.open` 的页面，挂载时先调 `ensureAppSettings` 预载，否则可能等请求等过了浏览器的用户手势时限。读到 `null` 表示按默认值处理，不是「设置已关」。保存设置后要调 `resetAppSettingsCache`，否则别的页面还按旧值走。
+- `useAppSettings`：要在点击里 `window.open` 的页面，挂载时先调 `ensureAppSettings` 预载，否则可能等请求等过了浏览器的用户手势时限。读到 `null` 表示按默认值处理，不是「设置已关」。保存设置后（含 `WelcomeView.vue`）要调 `resetAppSettingsCache`，它会递增代际号使在途旧请求不再写回缓存。
 - `maskFromEnabled`（`src/stores/online.ts`）全不选和全选都返回 0：EH 的 `f_cats` 是「禁用哪些分类」的位掩码，0 就是不过滤。
 - `size_min`、`size_max` 在本机库和收藏单夹的 URL、已存搜索里都是 MiB，接口要的是字节，只在 `toGalleryQuery` 和 `buildFavListParams` 里换算。`LibrarySaveBar.vue` 拿到的已经是字节，存之前要换回 MiB，否则套用已存搜索时会再乘一次。
 - `computeGroupSave`（`src/views/settings/save.ts`）只发改过的字段，不要改成整组提交：没改的字段不该被界面上的默认值覆盖。
-- `parity/settings-map.json` 的 `securitySensitiveKeys` 要和后端 `_SECURITY_SENSITIVE_KEYS` 一致，没有检查保证。
+- `parity/settings-map.json` 的 `securitySensitiveKeys` 要和后端 `_SECURITY_SENSITIVE_KEYS` 一致，由 `scripts/check-parity.mjs` 校验。
 - `ARCHIVE_PACK_DIFFERS`（`src/views/downloads/format.ts`）要和后端 `services/cold/orchestrate.py` 的 `ADOPT_REFUSED` 逐字相同，下载页靠整句比对认出这种失败。
 - `CrossGidView.vue` 和 `FavoriteDuplicatesView.vue` 的 `load` 第一次请求带分页参数，因为还不知道后端用哪个引擎。返回的若是标题引擎的一页，要再不带参数取一次全量：标题引擎的筛选在前端做。
-- `addFavoritesBatch`（`src/api/favorites.ts`）每批 25 个、批间停 200 毫秒，用来压低对 EH 的请求频率，别为了提速去掉。`src/stores/favorites.ts` 和批量收藏只按接口返回的 `successful_gids` 改界面状态，不按请求参数先改。
-- `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryThumb.vue` 把封面放进 `src` 前都过了它们，别绕开。
+- `addFavoritesBatch`（`src/api/favorites.ts`）每批 25 个、批间停 200 毫秒，用来压低对 EH 的请求频率，别为了提速去掉；`addGalleriesToFavorites`（`src/api/library.ts`）直接复用它。`src/stores/favorites.ts` 和批量收藏只按接口返回的 `successful_gids` 改界面状态，不按请求参数先改。
+- `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryCard.vue` / `GalleryListRow.vue` / `GalleryTableRow.vue` / `GalleryThumb.vue` / `HistoryRow.vue` / `WelcomeView.vue` / `SeriesView.vue` / `OnlineContinue.vue` 把封面放进 `src` 前都过了它们，别绕开。
 
 ### 列表与虚拟滚动
 
-- `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`GRID_CARD_INFO_HEIGHT` 对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
+- `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`GRID_CARD_INFO_HEIGHT`（按 `GalleryCard.vue` 样式 `8 + 40 + 4 + 16 + 12` 计算为 `80`，待真实浏览器实测核对）对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
 - `VirtualGrid.vue` 的 `chainIfSentinelVisible`：追加一页后哨兵可能仍在 `IntersectionObserver` 的范围内，观察器不会再触发，要靠它接着加载下一页。
 - `VirtualGrid.vue` 的 `lastLayout` 只能在新布局渲染之后更新：切换网格、列表、表格时，要用里面的旧行高和旧列数算出首个可见画廊，再滚回同一画廊。
 - `table-columns.ts` 的 `hideBelow` 比的是表格容器的宽度，不是视口宽度：同样的视口，侧栏展开时能放的列更少。
 - `favoriteToGalleryItem` 给出的 `id` 是 EH 的 gid，不是本地画廊 id：收藏单夹的选择、下载、移动、移除都按 gid 提交。
 - `FAV_TABLE_COLUMNS` 只给标题列 `sortKey`：收藏接口的页数、大小、评分只有降序，遇到不认识的 `order_by` 不报错，直接按 `last_seen_desc` 排。要让别的列也能排，先在后端补升序。
-- 共用卡片的 `posted_at` 不一定是发布时间：收藏单夹放 `first_seen_at`，历史放 `last_read_at`，回收站放 `trashed_at` 或 `updated_at`。
-- `FavListView.vue` 的 `onCollectionClick` 和 `OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，要抢在共用卡片自己的点击之前。前者处理所有收藏条目：卡片链接拼的是 `#/gallery/<gid>`，本地条目要由 `openFavorite` 改用 `gallery_id` 打开，云端条目按 `planFavoriteOpen` 打开。后者把标签追加到当前搜索词，而不是整个替换。
+- 共用卡片的 `posted_at` 不一定是发布时间：收藏单夹在默认/首次收藏排序下放 `first_seen_at`，按 `posted_at_desc` 排序时优先放 `posted_at`（后端未返回时留空，不以 `first_seen_at` 冒充发布时间）；历史放 `last_read_at`，回收站放 `trashed_at` 或 `updated_at`。
+- `FavListView.vue` 的 `linkPropsFor` 为网格、列表、表格行生成真实目标（本地条目指向 `gallery_id` 对应的详情与阅读器，云端条目按 `planFavoriteOpen` 指向在线路由或外链），支持中键、右键新标签与修饰键打开；`onCollectionClick` 绑在捕获阶段，放行修饰键与非左键，仅在云端设置未预载完时拦截补拉或在 `cookieFallback` 时给出提示。`OnlineListView.vue` 的 `onTagClickCapture` 绑在捕获阶段，把标签追加到当前搜索词，而不是整个替换。
 
 ### 导航
 
@@ -119,10 +119,11 @@ Token 与组件规范不在这里复制：规范正文见
 
 ### 阅读器
 
-- `#/reader/:id/:page` 和在线阅读路由的 `page` 都从 0 起数，在线进度接口的 `page` 从 1 起数（`OnlineReaderShell.vue` 的 `sendProgress`、`boot`）。在线路由的 0 另有含义：接着上次的进度，没有进度才从第一页开始。
-- 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源没有 `saveProgress`，两者都没有时 `sendProgress` 会写本地进度接口，而 EH 的 gid 可能和某个本地画廊的 id 相同。
-- `ReaderShell` 按页缓存已解析的图片地址，不会自己重新解析。在线直连翻到地址已过期的页、点重试或换取图方式时，`OnlineReaderShell.vue` 靠 `reloadKey` 加一来换新地址：它既重挂 `ReaderShell`，也让 `source` 重建页面源。`source` 里的 `void reloadKey.value` 不能删，否则重试仍用旧页面源，命中其中的 `blockedPages` 会立刻再失败。
-- `loadImageSize`（`src/reader/sources/online-direct.ts`）在显示前先把图加载一遍：加载失败，或宽高都不超过 `ONLINE_PLACEHOLDER_MAX_EDGE`，就递增 `retry` 重新解析。删掉它，坏节点的图会直接裂开，不会自动换节点。4 是原作者按 H@H 的 509 占位图估的，没有实测。
+- `#/reader/:id/:page` 和在线阅读路由的 `page` 都从 0 起数，在线进度接口的 `page` 从 1 起数（`OnlineReaderShell.vue` 的 `sendProgress`、`boot`）。在线路由的 `0` 默认表示接着上次的进度，无进度才从第 1 页开始；从详情页点第 1 张缩略图（`OnlineThumbGrid.vue` / `OnlineDetailView.vue`）会附带 `?exact=1`，`OnlineReaderView.vue` 据此传 `initialPage = 0` 显式从第 1 页开始，翻离第 0 页后清除 `exact`。
+- 在线阅读必须给 `ReaderShell` 传 `progressSender`。在线页面源（`kind !== "local"`）没有 `saveProgress` 且漏传 `progressSender` 时，`ReaderShell.vue` 的 `sendProgress` 会直接拒绝，禁止回退写本地进度接口（避免 EH gid 撞上本地画廊 id）。
+- `ProgressWriter`（`src/reader/progress.ts`）的 `flushAndDispose` 用于 `ReaderShell.vue` 卸载与重载画廊：若前一笔请求仍在途，会保留最后一笔待发进度并在在途请求结束后立即补发；`saveReaderProgress` / `saveOnlineProgress` 启用 `keepalive` 并在 `pagehide` / `visibilitychange` 触发冲刷。
+- `ReaderShell.vue` 按页缓存已解析的图片地址。在线模式下单页 `retryPage` 会先调 `source.invalidate?.(page)` 并清掉该页缓存后重新解析（`online-direct` 不拼接 `?r=n` 以免破坏 H@H URL 签名）；`OnlineReaderShell.vue` 切换取图方式或整页重试靠 `reloadKey` 加一重挂 `ReaderShell` 并重建页面源，监听 `source` 的清理函数会立即作废被替换的 `current` 实例（`OnlineDirectPageSource.dispose` 同时唤醒并拒绝排队中的 `waiters`）。`source` 里的 `void reloadKey.value` 不能删。
+- `loadImageSize`（`src/reader/sources/online-direct.ts`）在显示前先把图加载一遍：加载失败，或宽高都不超过 `ONLINE_PLACEHOLDER_MAX_EDGE`（4px），就递增 `retry` 重新解析。后端只能在解析阶段按 URL 后缀拦截 `/509.gif`、`/509s.gif`，直连模式下后端不代下图片，保留 4px 阈值作为 H@H 节点返回 1×1 等极小占位或坏图时的直连兜底换节点机制。
 
 ## 交付门槛
 

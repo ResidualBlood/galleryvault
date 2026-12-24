@@ -57,6 +57,7 @@ test("G-04 通知面板 @parity", async ({ app }) => {
   if (hasUnread) {
     await panel.getByRole("button", { name: /全部已读|mark.*read|标记.*已读/i }).first().click();
     await expect(badge).toHaveCount(0);
+    annotateUnverified("notifications API has no mark-unread endpoint; read state is not reverted");
   } else {
     annotateUnverified("no unread notifications existed; mark-read transition not exercised");
   }
@@ -75,12 +76,16 @@ test("G-05 全局控制（暂停 / 恢复 / 扫描 / 清理入口） @parity", a
   await expect(page.getByTestId("global-controls")).toBeVisible();
 
   const initial = await app.api.get<{ paused: boolean }>("/api/pause");
-  const first = page.getByTestId(initial.paused ? "global-resume" : "global-pause");
-  await first.click();
-  const flipped = initial.paused ? "global-pause" : "global-resume";
-  await expect(page.getByTestId(flipped)).toBeVisible();
-  await page.getByTestId(flipped).click();
-  await expect(page.getByTestId(initial.paused ? "global-resume" : "global-pause")).toBeVisible();
+  try {
+    const first = page.getByTestId(initial.paused ? "global-resume" : "global-pause");
+    await first.click();
+    const flipped = initial.paused ? "global-pause" : "global-resume";
+    await expect(page.getByTestId(flipped)).toBeVisible();
+    await page.getByTestId(flipped).click();
+    await expect(page.getByTestId(initial.paused ? "global-resume" : "global-pause")).toBeVisible();
+  } finally {
+    await app.api.post("/api/pause", { paused: initial.paused }).catch(() => undefined);
+  }
 
   await expect(page.getByTestId("global-scan")).toBeVisible();
   await page.getByTestId("global-purge").click();

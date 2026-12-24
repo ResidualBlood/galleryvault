@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import BadgeStrip, { type GalleryBadge } from "./BadgeStrip.vue";
 import GalleryListRow from "./GalleryListRow.vue";
@@ -14,6 +14,7 @@ import Icon from "@/components/icons/Icon.vue";
 import IconButton from "@/components/ui/IconButton.vue";
 import Sheet from "@/components/ui/Sheet.vue";
 import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { coverSrc as sanitizeCoverSrc, safeHref } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 
 ensureCollectionMessages();
@@ -29,6 +30,9 @@ const props = withDefaults(
     selectable?: boolean;
     selected?: boolean;
     tagSource?: TagSource;
+    detailTo?: RouteLocationRaw | null;
+    externalHref?: string | null;
+    readerTo?: RouteLocationRaw | null;
   }>(),
   {
     variant: "grid",
@@ -39,6 +43,9 @@ const props = withDefaults(
     selectable: false,
     selected: false,
     tagSource: undefined,
+    detailTo: undefined,
+    externalHref: null,
+    readerTo: undefined,
   },
 );
 
@@ -112,14 +119,7 @@ const isHotTier = computed(
     props.item.storage_tier === "hot",
 );
 
-const coverSrc = computed(() => {
-  const value = props.item.cover_url?.trim() ?? "";
-  if (!value) return "";
-  if (value.includes("\\")) return "";
-  return /^(data:image\/(png|jpeg|gif|webp);base64,|https?:\/\/|\/(?!\/))/i.test(value)
-    ? value
-    : "";
-});
+const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
 
 const uploader = computed(() => props.item.uploader?.trim() ?? "");
 const sizeText = computed(() => formatBytes(props.item.file_size));
@@ -162,7 +162,14 @@ const tags = computed<TagLike[]>(() => props.item.tags ?? []);
 const tagCount = computed(() => props.item.tag_count ?? tags.value.length);
 const hasTags = computed(() => tagCount.value > 0);
 
-const detailTo = computed(() => {
+const resolvedExternalHref = computed(() => {
+  if (!props.externalHref) return "";
+  const safe = safeHref(props.externalHref);
+  return safe === "#" ? "" : safe;
+});
+
+const detailTo = computed<RouteLocationRaw>(() => {
+  if (props.detailTo) return props.detailTo;
   if (props.source === "online" && props.item.gid && props.item.token) {
     return {
       name: "online-detail",
@@ -172,9 +179,15 @@ const detailTo = computed(() => {
   return { name: "gallery", params: { id: props.item.id } };
 });
 
-const canQuickRead = computed(() => props.source === "local" && props.item.id > 0);
+const resolvedReaderTo = computed<RouteLocationRaw | null>(() => {
+  if (props.readerTo !== undefined) return props.readerTo;
+  if (props.source === "local" && props.item.id > 0) {
+    return `/reader/${props.item.id}/${readerPageIndex.value}`;
+  }
+  return null;
+});
 
-const readerTo = computed(() => `/reader/${props.item.id}/${readerPageIndex.value}`);
+const canQuickRead = computed(() => resolvedReaderTo.value !== null);
 
 const ariaLabel = computed(
   () => `${props.item.title} (${categoryLabel.value}, ${props.item.page_count}P)`,
@@ -270,6 +283,8 @@ onBeforeUnmount(clearPress);
       :selectable="selectable"
       :selected="selected"
       :tag-source="tagSource"
+      :detail-to="props.detailTo"
+      :external-href="props.externalHref"
       @open="$emit('open', item)"
       @select="(id, next) => emit('select', id, next)"
     >
@@ -294,7 +309,17 @@ onBeforeUnmount(clearPress);
     @pointercancel="clearPress"
     @pointerleave="clearPress"
   >
+    <a
+      v-if="resolvedExternalHref"
+      class="gallery-card__link"
+      :href="resolvedExternalHref"
+      target="_blank"
+      rel="noopener noreferrer"
+      :aria-label="ariaLabel"
+      @click="onCardClick"
+    />
     <RouterLink
+      v-else
       class="gallery-card__link"
       :to="detailTo"
       :aria-label="ariaLabel"
@@ -374,9 +399,9 @@ onBeforeUnmount(clearPress);
           data-testid="card-quickbar"
         >
           <RouterLink
-            v-if="canQuickRead"
+            v-if="canQuickRead && resolvedReaderTo"
             class="gallery-card__quick-read"
-            :to="readerTo"
+            :to="resolvedReaderTo"
             :title="t('collection.grid.readNow')"
             :aria-label="`${t('collection.grid.readNow')} ${item.title}`"
             data-testid="card-quick-read"

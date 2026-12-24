@@ -2,6 +2,7 @@ import { fetchSettings, type AppSettings } from "@/api/settings";
 
 let cached: AppSettings | null = null;
 let pending: Promise<AppSettings | null> | null = null;
+let generation = 0;
 
 export function peekAppSettings(): AppSettings | null {
   return cached;
@@ -10,19 +11,22 @@ export function peekAppSettings(): AppSettings | null {
 export function ensureAppSettings(force = false): Promise<AppSettings | null> {
   if (!force && cached) return Promise.resolve(cached);
   if (pending) return pending;
-  pending = fetchSettings()
+  const token = generation;
+  const request = fetchSettings()
     .then((value) => {
-      cached = value;
+      if (token === generation) cached = value;
       return value;
     })
-    .catch(() => cached)
+    .catch(() => (token === generation ? cached : null))
     .finally(() => {
-      pending = null;
+      if (pending === request) pending = null;
     });
-  return pending;
+  pending = request;
+  return request;
 }
 
 export function resetAppSettingsCache(): void {
+  generation += 1;
   cached = null;
   pending = null;
 }

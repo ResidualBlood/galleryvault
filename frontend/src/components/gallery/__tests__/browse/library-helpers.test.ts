@@ -49,11 +49,11 @@ describe("virtual grid column math", () => {
 
   it("derives card width and row height from the column count", () => {
     expect(computeColumnWidth(390, 2, 12)).toBe(189);
-    expect(computeColumnWidth(390, 2, 12) * (4 / 3) + 76 + 12).toBeCloseTo(
+    expect(computeColumnWidth(390, 2, 12) * (4 / 3) + 80 + 12).toBeCloseTo(
       computeRowHeight(390, 2, 12),
       5,
     );
-    expect(computeRowHeight(390, 2, 12)).toBe(340);
+    expect(computeRowHeight(390, 2, 12)).toBe(344);
   });
 });
 

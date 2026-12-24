@@ -22,6 +22,7 @@ import { useViewMode } from "@/composables/useViewMode";
 import { ApiError } from "@/api/client";
 import { apiErrorCode } from "@/api/errors";
 import { downloadGalleryOriginal, redownloadGallery } from "@/api/gallery";
+import { coverSrc } from "@/views/updates/url";
 import {
   addSeriesCloudItems,
   createSeries,
@@ -884,9 +885,9 @@ async function downloadSelection(original: boolean): Promise<void> {
               @update:model-value="toggleCandidate(candidate.gid, $event)"
             />
             <img
-              v-if="candidate.thumb"
+              v-if="coverSrc(candidate.thumb)"
               class="candidate__thumb"
-              :src="candidate.thumb"
+              :src="coverSrc(candidate.thumb)"
               alt=""
               loading="lazy"
             />

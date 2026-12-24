@@ -23,11 +23,11 @@ Cover and both titles, category / uploader / posted / pages / size / rating, the
 
 - A newer version is announced with a jump link; when the gallery is already in the local library, “Open local copy” is shown.
 - “Open on official page” opens `{site}/g/{gid}/{token}/` in a new tab using the browser's own EH session.
-- Thumbnails lazy-load per preview page; clicking one starts at that page.
+- Thumbnails lazy-load per preview page; clicking one starts at that page (clicking the first thumbnail appends `?exact=1` so it does not jump to stored progress).
 
 ## Reader and the two image channels
 
-The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “resume the stored online progress”.
+The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` resumes stored online progress by default, while `?exact=1` explicitly starts from page 1.
 
 | Mode | Image path | Server cost | When to use |
 | :--- | :--- | :--- | :--- |

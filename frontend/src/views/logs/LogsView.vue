@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -58,13 +58,22 @@ const finishedFilter = ref<FinishedFilter>("all");
 const finishedPage = ref(1);
 const hiddenFinished = ref<string[]>([]);
 const listEl = ref<HTMLElement | null>(null);
-const tabsHost = ref<HTMLElement | null>(null);
 let activityTimer: number | null = null;
 let systemTimer: number | null = null;
 
 const tabs = computed(() => [
-  { value: "activity", label: t("system.logs.tabActivity"), icon: "history" as const },
-  { value: "system", label: t("system.logs.tabSystem"), icon: "logs" as const },
+  {
+    value: "activity",
+    label: t("system.logs.tabActivity"),
+    icon: "history" as const,
+    testid: "logs-tab-activity",
+  },
+  {
+    value: "system",
+    label: t("system.logs.tabSystem"),
+    icon: "logs" as const,
+    testid: "logs-tab-system",
+  },
 ]);
 
 const levelOptions = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"].map((value) => ({
@@ -270,14 +279,6 @@ function entryContext(entry: { context?: Record<string, unknown> | null }): stri
   }
 }
 
-function tagTabs(): void {
-  const buttons = tabsHost.value?.querySelectorAll<HTMLElement>("[data-tab-value]");
-  buttons?.forEach((button) => {
-    const value = button.dataset.tabValue;
-    if (value) button.dataset.testid = `logs-tab-${value}`;
-  });
-}
-
 watch(tab, (value) => {
   if (value === "system") void loadSystem();
   else void loadActivity();
@@ -292,14 +293,11 @@ watch([minLevel, search], () => {
 });
 
 onMounted(() => {
-  tagTabs();
   void loadActivity();
   void loadSystem();
   scheduleActivity();
   scheduleSystem();
 });
-
-onUpdated(tagTabs);
 
 onBeforeUnmount(() => {
   if (activityTimer !== null) window.clearInterval(activityTimer);
@@ -315,15 +313,13 @@ onBeforeUnmount(() => {
       testid="logs-header"
     />
 
-    <div ref="tabsHost">
-      <Tabs
-        :items="tabs"
-        :model-value="tab"
-        :label="t('system.logs.title')"
-        testid="logs-tabs"
-        @update:model-value="selectTab"
-      />
-    </div>
+    <Tabs
+      :items="tabs"
+      :model-value="tab"
+      :label="t('system.logs.title')"
+      testid="logs-tabs"
+      @update:model-value="selectTab"
+    />
 
     <section v-if="tab === 'activity'" class="logs__panel" data-testid="logs-activity">
       <Toolbar testid="logs-activity-toolbar" size="sm">

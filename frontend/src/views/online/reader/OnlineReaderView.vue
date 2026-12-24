@@ -18,9 +18,17 @@ const gid = computed(() => {
 
 const token = computed(() => param("token"));
 
+const exactPage = computed(() => {
+  const raw = route.query.exact;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value === "1" || value === "true";
+});
+
 const initialPage = computed<number | null>(() => {
   const value = Number.parseInt(param("page"), 10);
-  return Number.isFinite(value) && value > 0 ? value : null;
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value === 0) return exactPage.value ? 0 : null;
+  return value;
 });
 
 function openDetail(): void {
@@ -37,10 +45,12 @@ function openDetail(): void {
 function onPageChange(page: number): void {
   if (!gid.value || !token.value) return;
   const nextPage = Number.isFinite(page) ? Math.max(0, Math.trunc(page)) : 0;
+  const query = { ...route.query };
+  if (nextPage > 0) delete query.exact;
   void router.replace({
     name: "online-reader",
     params: { gid: gid.value, token: token.value, page: nextPage },
-    query: route.query,
+    query,
   });
 }
 

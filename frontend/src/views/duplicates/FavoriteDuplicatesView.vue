@@ -22,7 +22,7 @@ import DedupDeleteResultDialog from "./components/DedupDeleteResultDialog.vue";
 import DuplicateBadge from "./components/DuplicateBadge.vue";
 import DuplicateCopyRow from "./components/DuplicateCopyRow.vue";
 import DuplicateGroupCard from "./components/DuplicateGroupCard.vue";
-import MaintenanceNav from "./components/MaintenanceNav.vue";
+import MaintenanceTabs from "@/views/updates/components/MaintenanceTabs.vue";
 import {
   buildDeleteTarget,
   describeContentUnfavOutcome,
@@ -749,7 +749,7 @@ onMounted(() => {
       </template>
     </PageHeader>
 
-    <MaintenanceNav />
+    <MaintenanceTabs />
 
     <Toolbar class="favdup__actions" testid="dupfav-toolbar">
       <ToolbarGroup v-if="isContentEngine">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
 import Chip from "@/components/ui/Chip.vue";
@@ -21,12 +21,14 @@ import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
 import ArchiveDialog from "@/components/system/ArchiveDialog.vue";
 import GalleryCard from "@/components/gallery/GalleryCard.vue";
 import GalleryCollection from "@/components/gallery/GalleryCollection.vue";
+import GalleryTableRow from "@/components/gallery/GalleryTableRow.vue";
 import ViewModeToggle from "@/components/gallery/ViewModeToggle.vue";
 import { PAGE_SIZES, clampPageSize } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 import { ensureAppSettings, peekAppSettings } from "@/composables/useAppSettings";
 import { useViewMode } from "@/composables/useViewMode";
+import type { AppSettings } from "@/api/settings";
 import {
   checkFavoriteCategory,
   downloadSelectedFavorites,
@@ -82,21 +84,26 @@ const loadingMore = ref(false);
 const error = ref("");
 const categories = ref<FavoriteCategory[]>([]);
 const selected = ref<number[]>([]);
-const sentinel = ref<HTMLElement | null>(null);
+const appSettings = ref<AppSettings | null>(peekAppSettings());
 const dialog = ref<"" | "move" | "remove" | "archive">("");
 const moveTarget = ref("");
 const busy = ref(false);
 const checking = ref(false);
 let requestSeq = 0;
-let observer: IntersectionObserver | null = null;
 
 const folderTitle = computed(() => {
   const folder = categories.value.find((item) => item.favcat === favcat.value);
   return favoriteFolderTitle(folder?.name, favcat.value, t);
 });
 
+const favoriteByGid = computed(
+  () => new Map(favoriteItems.value.map((item) => [item.gid, item])),
+);
+
 const galleryItems = computed<GalleryItem[]>(() =>
-  favoriteItems.value.map(favoriteToGalleryItem),
+  favoriteItems.value.map((item) =>
+    favoriteToGalleryItem(item, filters.value.order_by),
+  ),
 );
 
 const categoryOptions = computed(() => [
@@ -371,23 +378,89 @@ function badgesFor(item: GalleryItem) {
   return favoriteBadges(item, t);
 }
 
-function onCollectionClick(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null;
-  const link = target?.closest<HTMLElement>(
-    ".gallery-card__link, .gallery-list-row__link, .gallery-table-row__link",
+interface FavoriteLinkProps {
+  detailTo: RouteLocationRaw | null;
+  externalHref: string | null;
+  readerTo: RouteLocationRaw | null;
+}
+
+function linkPropsFor(item: GalleryItem): FavoriteLinkProps {
+  const source = favoriteByGid.value.get(item.id);
+  if (!source) return { detailTo: null, externalHref: null, readerTo: null };
+  const plan = planFavoriteOpen(source, appSettings.value);
+  if (plan.target.kind === "local") {
+    return {
+      detailTo: {
+        name: "gallery",
+        params: { id: plan.target.id },
+        query: withFrom({}),
+      },
+      externalHref: null,
+      readerTo: { name: "reader", params: { id: plan.target.id, page: 0 } },
+    };
+  }
+  if (plan.target.kind === "online") {
+    return {
+      detailTo: {
+        name: "online-detail",
+        params: { gid: plan.target.gid, token: plan.target.token },
+      },
+      externalHref: null,
+      readerTo: {
+        name: "online-reader",
+        params: { gid: plan.target.gid, token: plan.target.token, page: 0 },
+      },
+    };
+  }
+  return {
+    detailTo: null,
+    externalHref: plan.target.url,
+    readerTo: null,
+  };
+}
+
+function isModifiedClick(event: MouseEvent): boolean {
+  return (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
   );
+}
+
+function onCollectionClick(event: MouseEvent): void {
+  if (isModifiedClick(event)) return;
+  const target = event.target as HTMLElement | null;
+  const quickRead = target?.closest<HTMLElement>(".gallery-card__quick-read");
+  const link =
+    quickRead ??
+    target?.closest<HTMLElement>(
+      ".gallery-card__link, .gallery-list-row__link, .gallery-table-row__link",
+    );
   if (!link) return;
   const host = link.closest<HTMLElement>("[data-id]");
   const id = Number.parseInt(host?.dataset.id ?? "", 10);
-  const source = favoriteItems.value.find((item) => item.gid === id);
-  if (!source) return;
-  event.preventDefault();
-  event.stopPropagation();
-  void openFavorite(source);
+  const source = favoriteByGid.value.get(id);
+  if (!source || source.gallery_id) return;
+
+  if (appSettings.value === null) {
+    event.preventDefault();
+    event.stopPropagation();
+    void openFavorite(source, Boolean(quickRead));
+    return;
+  }
+
+  const plan = planFavoriteOpen(source, appSettings.value);
+  if (plan.cookieFallback) ui.info(t("favorites.list.cloudOpenNeedsCookies"));
 }
 
-async function openFavorite(item: FavoriteItem): Promise<void> {
+async function openFavorite(item: FavoriteItem, read = false): Promise<void> {
   if (item.gallery_id) {
+    if (read) {
+      void router.push({ name: "reader", params: { id: item.gallery_id, page: 0 } });
+      return;
+    }
     void router.push({
       name: "gallery",
       params: { id: item.gallery_id },
@@ -395,13 +468,21 @@ async function openFavorite(item: FavoriteItem): Promise<void> {
     });
     return;
   }
-  const settings = peekAppSettings() ?? (await ensureAppSettings());
-  const plan = planFavoriteOpen(item, settings);
+  const latest = peekAppSettings() ?? (await ensureAppSettings());
+  appSettings.value = latest;
+  const plan = planFavoriteOpen(item, latest);
   if (plan.target.kind === "online") {
-    void router.push({
-      name: "online-detail",
-      params: { gid: plan.target.gid, token: plan.target.token },
-    });
+    void router.push(
+      read
+        ? {
+            name: "online-reader",
+            params: { gid: plan.target.gid, token: plan.target.token, page: 0 },
+          }
+        : {
+            name: "online-detail",
+            params: { gid: plan.target.gid, token: plan.target.token },
+          },
+    );
     return;
   }
   if (plan.cookieFallback) ui.info(t("favorites.list.cloudOpenNeedsCookies"));
@@ -532,19 +613,6 @@ async function confirmArchive(payload: {
   await queueSelected(payload.quality, true);
 }
 
-function bindObserver(): void {
-  if (typeof IntersectionObserver === "undefined") return;
-  observer?.disconnect();
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-    },
-    { rootMargin: "900px 0px" },
-  );
-  if (sentinel.value) observer.observe(sentinel.value);
-}
-
-watch(sentinel, () => bindObserver());
 watch(
   () => route.query,
   () => syncFromRoute(),
@@ -552,18 +620,18 @@ watch(
 );
 
 onMounted(async () => {
-  void ensureAppSettings(true);
+  void ensureAppSettings(true).then((value) => {
+    appSettings.value = value;
+  });
   try {
     categories.value = await fetchFavoriteCategories();
   } catch {
     /* Folder names are cosmetic; the list still works. */
   }
-  bindObserver();
 });
 
 onBeforeUnmount(() => {
   requestSeq += 1;
-  observer?.disconnect();
 });
 </script>
 
@@ -831,6 +899,21 @@ onBeforeUnmount(() => {
             :variant="view.mode.value === 'list' ? 'list' : 'grid'"
             :badges="badgesFor(item)"
             tag-source="favorites"
+            :detail-to="linkPropsFor(item).detailTo"
+            :external-href="linkPropsFor(item).externalHref"
+            :reader-to="linkPropsFor(item).readerTo"
+            selectable
+            :selected="selected.includes(item.id)"
+            @select="toggleSelected"
+          />
+        </template>
+        <template #row="{ item, columns }">
+          <GalleryTableRow
+            :item="item"
+            :columns="columns"
+            tag-source="favorites"
+            :detail-to="linkPropsFor(item).detailTo"
+            :external-href="linkPropsFor(item).externalHref"
             selectable
             :selected="selected.includes(item.id)"
             @select="toggleSelected"
@@ -845,8 +928,6 @@ onBeforeUnmount(() => {
         testid="favlist-empty"
       />
     </div>
-
-    <div ref="sentinel" class="favlist__sentinel" aria-hidden="true" />
 
     <Pager
       :page="filters.page"
@@ -972,10 +1053,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--gv-space-4);
   min-width: 0;
-}
-
-.favlist__sentinel {
-  height: var(--gv-space-1);
 }
 
 @media (max-width: 599px) {

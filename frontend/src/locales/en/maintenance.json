@@ -234,6 +234,7 @@
       "subtitle": "Different gids in the library (including cloud favorites) that look like the same work.",
       "refresh": "Refresh",
       "recompute": "Recompute",
+      "recomputePending": "Recomputation is still running in the background; click Refresh shortly.",
       "hint": "Not computed yet. Scan the library first or press Recompute.",
       "none": "No cross-GID duplicates found.",
       "noFav": "None of the selected items are favorited.",

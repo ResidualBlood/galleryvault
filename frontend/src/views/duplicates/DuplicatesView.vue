@@ -15,7 +15,7 @@ import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
 import DuplicateBadge from "./components/DuplicateBadge.vue";
 import DuplicateCopyRow from "./components/DuplicateCopyRow.vue";
 import DuplicateGroupCard from "./components/DuplicateGroupCard.vue";
-import MaintenanceNav from "./components/MaintenanceNav.vue";
+import MaintenanceTabs from "@/views/updates/components/MaintenanceTabs.vue";
 import {
   duplicateThumbPath,
   fetchLibraryDuplicates,
@@ -405,7 +405,7 @@ onMounted(load);
       testid="duplicates-header"
     />
 
-    <MaintenanceNav />
+    <MaintenanceTabs />
 
     <Toolbar class="dup__actions" testid="duplicates-toolbar">
       <ToolbarGroup end>

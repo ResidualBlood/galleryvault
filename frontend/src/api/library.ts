@@ -6,7 +6,7 @@ import {
   galleryThumbEp,
   randomGalleryEp,
 } from "./galleries";
-import { addFavoritesEp } from "./favorites";
+import { addFavoritesBatch } from "./favorites";
 
 export const listsEp = ep("GET", "/api/lists");
 export const createListEp = ep("POST", "/api/lists");
@@ -351,31 +351,11 @@ export async function addGalleriesToFavorites(
   targetFavcat: number,
   signal?: AbortSignal,
 ): Promise<FavoriteAddBatchResult> {
-  const chunkSize = 25;
-  const failed: number[] = [];
-  const successful: number[] = [];
-  let localAdded = 0;
-  let cloudOk = true;
-  for (let index = 0; index < items.length; index += chunkSize) {
-    const chunk = items.slice(index, index + chunkSize);
-    const data = await request<{
-      cloud_ok?: boolean;
-      cloud_failed?: number[];
-      successful_gids?: number[];
-      local_added?: number;
-    }>(addFavoritesEp, {
-      body: { items: chunk, target_favcat: targetFavcat },
-      signal,
-    });
-    cloudOk = cloudOk && Boolean(data?.cloud_ok);
-    if (Array.isArray(data?.cloud_failed)) failed.push(...data.cloud_failed);
-    if (Array.isArray(data?.successful_gids)) successful.push(...data.successful_gids);
-    localAdded += Number(data?.local_added) || 0;
-  }
+  const result = await addFavoritesBatch(items, targetFavcat, {}, signal);
   return {
-    cloud_ok: cloudOk,
-    cloud_failed: failed,
-    successful_gids: successful,
-    local_added: localAdded,
+    cloud_ok: result.cloud_ok,
+    cloud_failed: result.cloud_failed,
+    successful_gids: result.successful_gids,
+    local_added: result.local_added ?? 0,
   };
 }

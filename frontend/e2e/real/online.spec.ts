@@ -131,12 +131,17 @@ test("N-02 在线阅读直连：后端图片请求 0 / 五模式 / 进度与继�
     if (/\/api\/eh\/galleries\/\d+\/[^/]+\/pages\/\d+\/resolve$/.test(path)) resolveRequests += 1;
   });
 
+  const originalMode = await page.evaluate(() =>
+    localStorage.getItem("gv_online_image_mode"),
+  );
+
   try {
-    await page.addInitScript(() =>
+    await page.evaluate(() =>
       localStorage.setItem("gv_online_image_mode", "direct"),
     );
     await page.goto(`/#/online/g/${item.gid}/${item.token}/read/1`);
     await expect(page.getByTestId("online-reader")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("online-reader")).toHaveAttribute("data-mode", "direct");
     await expect(page.getByTestId("reader-shell")).toBeVisible({ timeout: 30_000 });
 
     const blocked = page.getByTestId("online-reader-blocked");
@@ -190,9 +195,20 @@ test("N-02 在线阅读直连：后端图片请求 0 / 五模式 / 进度与继�
       );
     }
   } finally {
+    await page
+      .evaluate((previous) => {
+        if (previous === null) localStorage.removeItem("gv_online_image_mode");
+        else localStorage.setItem("gv_online_image_mode", previous);
+      }, originalMode)
+      .catch(() => undefined);
     const restore = originalProgress
       ? { page: Math.max(1, originalProgress.page ?? 1), total_pages: originalProgress.total_pages }
       : { page: 1 };
+    if (!originalProgress) {
+      annotateUnverified(
+        "online progress API has no DELETE endpoint; sample keeps a page=1 entry after cleanup",
+      );
+    }
     await app.api.put(progressPath, restore).catch(() => undefined);
   }
   await app.shot("N-02", { fullPage: false });

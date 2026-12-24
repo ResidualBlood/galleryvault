@@ -13,13 +13,13 @@ import {
   galleryEp,
   galleryFavoriteEp,
   galleryProgressEp,
-  galleryThumbEp,
   patchGalleryLocalEp,
   redownloadGalleryEp,
   archiveGalleryEp,
   unarchiveGalleryEp,
 } from "./galleries";
 import { favoriteNoteEp } from "./favorites";
+export { galleryThumbUrl } from "./library";
 
 export interface GalleryTag {
   namespace: string;
@@ -86,10 +86,6 @@ function withId<M extends HttpMethod>(endpoint: Endpoint<M>, id: number): Endpoi
   };
 }
 
-export function galleryThumbUrl(galleryId: number, index: number): string {
-  return `/api/galleries/${galleryId}/thumb/${index}`;
-}
-
 export function getGallery(
   id: number,
   options: GalleryRequestOptions = {},
@@ -124,12 +120,6 @@ export interface GalleryLocalResult {
   local_rating?: number | null;
   local_note?: string | null;
   tags?: GalleryTag[];
-}
-
-export function galleryThumbPath(galleryId: number, index: number): string {
-  return galleryThumbEp.path
-    .replace("{id}", String(galleryId))
-    .replace("{id}", String(index));
 }
 
 export function getGalleryFavorite(

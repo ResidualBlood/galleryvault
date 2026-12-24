@@ -13,7 +13,7 @@ export const MAX_INFINITE_ERRORS = 5;
 
 export const GRID_MIN_CARD_WIDTH = 152;
 export const GRID_GAP = 12;
-export const GRID_CARD_INFO_HEIGHT = 76;
+export const GRID_CARD_INFO_HEIGHT = 80;
 
 export const LIST_ROW_HEIGHT = 152;
 export const LIST_ROW_HEIGHT_COMPACT = 132;

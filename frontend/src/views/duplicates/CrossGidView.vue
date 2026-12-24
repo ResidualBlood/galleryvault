@@ -23,7 +23,7 @@ import DedupDeleteResultDialog from "./components/DedupDeleteResultDialog.vue";
 import DuplicateBadge from "./components/DuplicateBadge.vue";
 import DuplicateCopyRow from "./components/DuplicateCopyRow.vue";
 import DuplicateGroupCard from "./components/DuplicateGroupCard.vue";
-import MaintenanceNav from "./components/MaintenanceNav.vue";
+import MaintenanceTabs from "@/views/updates/components/MaintenanceTabs.vue";
 import {
   buildDeleteTarget,
   describeContentUnfavOutcome,
@@ -471,12 +471,19 @@ async function recompute(): Promise<void> {
   busy.value = true;
   error.value = "";
   const before = signature(response.value);
+  let updated = false;
   try {
     await refreshCrossGidDuplicates();
     for (let index = 0; index < 6; index += 1) {
       await delay(900);
       await load();
-      if (signature(response.value) !== before) break;
+      if (signature(response.value) !== before) {
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      ui.info(t("maintenance.duplicates.cross.recomputePending"));
     }
     selected.value = [];
     void router.push({ name: "duplicates-cross-gid" });
@@ -882,8 +889,6 @@ onMounted(() => {
   searchDraft.value = searchQuery.value;
   void load();
 });
-
-void contentItemTitle;
 </script>
 
 <template>
@@ -900,7 +905,7 @@ void contentItemTitle;
       testid="dupxgid-header"
     />
 
-    <MaintenanceNav />
+    <MaintenanceTabs />
 
     <Toolbar class="xgid__actions" testid="dupxgid-toolbar">
       <ToolbarGroup v-if="isContentEngine">

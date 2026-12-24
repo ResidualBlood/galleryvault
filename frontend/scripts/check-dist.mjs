@@ -65,7 +65,7 @@ const XHR_EXTERNAL_RE = /\.open\s*\(\s*["'][A-Z]+["']\s*,\s*["'`](?:https?:)?\/\
 const USERSCRIPT_EXEMPT = new Set(["galleryvault-companion.user.js"]);
 
 let scanned = 0;
-for (const file of [...scriptFiles, ...files.filter((f) => f.endsWith(".mjs"))]) {
+for (const file of scriptFiles) {
   if (!existsSync(file) || !statSync(file).isFile()) continue;
   const source = readFileSync(file, "utf8");
   scanned += 1;

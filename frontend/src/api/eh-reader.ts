@@ -172,7 +172,7 @@ export async function saveOnlineProgress(
   if (input.thumb) body.thumb = input.thumb;
   const data = await request<OnlineProgress>(
     { method: onlineSaveProgressEp.method, path: onlineGalleryPath(gid, token, "/progress") },
-    { ...options, body },
+    { keepalive: true, ...options, body },
   );
   return data ?? null;
 }

@@ -1,6 +1,7 @@
 import type { IconName } from "@/components/icons/registry";
 
 export interface NavDestination {
+  id: string;
   to: string;
   labelKey: string;
   icon: IconName;
@@ -53,24 +54,28 @@ export const navGroups: NavGroup[] = [
     headingKey: "app.nav.primary",
     items: [
       {
+        id: "browse",
         to: "/browse",
         labelKey: "app.nav.browse",
         icon: "browse",
         matchRoutes: ["browse"],
       },
       {
+        id: "online",
         to: "/online",
         labelKey: "app.nav.online",
         icon: "online",
         matchRoutes: ["online", "online-detail"],
       },
       {
+        id: "library",
         to: "/library",
         labelKey: "app.nav.library",
         icon: "library",
         matchRoutes: ["library", "gallery"],
       },
       {
+        id: "favorites",
         to: "/favorites",
         labelKey: "app.nav.favorites",
         icon: "favorites",
@@ -78,6 +83,7 @@ export const navGroups: NavGroup[] = [
         excludePathPrefix: "/duplicates",
       },
       {
+        id: "downloads",
         to: "/downloads",
         labelKey: "app.nav.downloads",
         icon: "downloads",
@@ -90,18 +96,21 @@ export const navGroups: NavGroup[] = [
     headingKey: "app.nav.explore",
     items: [
       {
+        id: "series",
         to: "/series",
         labelKey: "app.nav.series",
         icon: "series",
         matchRoutes: ["series"],
       },
       {
+        id: "tags",
         to: "/tags",
         labelKey: "app.nav.tags",
         icon: "tags",
         matchRoutes: ["tags"],
       },
       {
+        id: "history",
         to: "/history",
         labelKey: "app.nav.history",
         icon: "history",
@@ -114,12 +123,14 @@ export const navGroups: NavGroup[] = [
     headingKey: "app.nav.manage",
     items: [
       {
+        id: "updates",
         to: "/updates",
         labelKey: "app.nav.updates",
         icon: "updates",
         matchRoutes: ["updates", "updates-ignored"],
       },
       {
+        id: "maintenance",
         to: "/duplicates",
         labelKey: "app.nav.maintenance",
         icon: "maintenance",
@@ -139,12 +150,14 @@ export const navGroups: NavGroup[] = [
 
 export const navFixed: NavDestination[] = [
   {
+    id: "settings",
     to: "/settings",
     labelKey: "app.nav.settings",
     icon: "settings",
     matchRoutes: ["settings"],
   },
   {
+    id: "logs",
     to: "/logs",
     labelKey: "app.nav.logs",
     icon: "logs",
@@ -159,12 +172,17 @@ export const navDestinations: NavDestination[] = [
 
 export const navScrollable: NavDestination[] = navGroups.flatMap((group) => group.items);
 
-export const bottomDestinations: NavDestination[] = [
-  navGroups[0].items[0],
-  navGroups[0].items[1],
-  navGroups[0].items[2],
-  navGroups[0].items[4],
-];
+const BOTTOM_DESTINATION_IDS = ["browse", "online", "library", "downloads"] as const;
+
+function requireDestination(id: string): NavDestination {
+  const found = navDestinations.find((item) => item.id === id);
+  if (!found) throw new Error(`Missing nav destination: ${id}`);
+  return found;
+}
+
+export const bottomDestinations: NavDestination[] = BOTTOM_DESTINATION_IDS.map(
+  requireDestination,
+);
 
 export interface RouteMatchTarget {
   name?: string | symbol | null;

@@ -1,3 +1,4 @@
+import { restoreCrossGidDuplicateEp } from "../../src/api/duplicates";
 import { annotateUnverified, expect, test } from "./support";
 
 test("V-14 收藏查重：状态 / 扫描 / 忽略 / 移除入口 @parity", async ({ app }) => {
@@ -66,23 +67,39 @@ test("V-15 重复组与跨 gid 重复 @parity", async ({ app }) => {
   if (await dismiss.isVisible().catch(() => false)) {
     const dismissId = await dismiss.getAttribute("data-testid");
     const groupId = dismissId?.replace("dupxgid-dismiss-", "") ?? "";
+    const numericId = Number.parseInt(groupId, 10);
     const card = page.locator('[data-testid^="dupxgid-group-"]').first();
     const cardId = await card.getAttribute("data-testid");
-    await dismiss.click();
-    if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(0, { timeout: 20_000 });
+    let dismissed = false;
+    let restored = false;
+    try {
+      await dismiss.click();
+      dismissed = true;
+      if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(0, { timeout: 20_000 });
 
-    await page
-      .getByTestId("dupxgid-status")
-      .locator('[data-segmented-value="dismissed"]')
-      .click();
-    const restore = page.getByTestId(`dupxgid-restore-${groupId}`);
-    await expect(restore).toBeVisible({ timeout: 20_000 });
-    await restore.click();
-    await page
-      .getByTestId("dupxgid-status")
-      .locator('[data-segmented-value="open"]')
-      .click();
-    if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(1, { timeout: 20_000 });
+      await page
+        .getByTestId("dupxgid-status")
+        .locator('[data-segmented-value="dismissed"]')
+        .click();
+      const restore = page.getByTestId(`dupxgid-restore-${groupId}`);
+      await expect(restore).toBeVisible({ timeout: 20_000 });
+      await restore.click();
+      restored = true;
+      await page
+        .getByTestId("dupxgid-status")
+        .locator('[data-segmented-value="open"]')
+        .click();
+      if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(1, { timeout: 20_000 });
+    } finally {
+      if (dismissed && !restored && Number.isInteger(numericId) && numericId > 0) {
+        await app.api
+          .post(
+            restoreCrossGidDuplicateEp.path.replace("{id}", String(numericId)),
+            {},
+          )
+          .catch(() => undefined);
+      }
+    }
   } else {
     annotateUnverified("cross-gid groups are empty; dismiss/restore cannot be exercised");
   }

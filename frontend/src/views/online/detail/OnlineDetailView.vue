@@ -143,6 +143,7 @@ function openPage(page: number): void {
   void router.push({
     name: "online-reader",
     params: { gid: item.gid, token: item.token, page },
+    ...(page === 0 ? { query: { exact: "1" } } : {}),
   });
 }
 

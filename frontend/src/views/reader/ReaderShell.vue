@@ -140,6 +140,9 @@ function sendProgress(payload: PageProgress): Promise<unknown> {
   if (props.progressSender) return props.progressSender(payload);
   const current = source.value;
   if (current.saveProgress) return current.saveProgress(payload);
+  if (current.kind !== "local") {
+    return Promise.reject(new Error(`Missing progressSender for ${current.kind} source`));
+  }
   return saveReaderProgress(props.galleryId, payload);
 }
 
@@ -209,7 +212,7 @@ async function loadGallery(): Promise<void> {
     retryNonce.value = {};
     resolving.clear();
 
-    progress?.dispose();
+    progress?.flushAndDispose();
     progress = new ProgressWriter({ send: sendProgress });
     preloader?.dispose();
     preloader = new PreloadPool({
@@ -242,6 +245,7 @@ function baseUrlFor(page: number): string | null {
 function urlFor(page: number): string | null {
   const base = baseUrlFor(page);
   if (!base) return null;
+  if (source.value.kind === "online-direct") return base;
   const nonce = retryNonce.value[page];
   if (!nonce) return base;
   return `${base}${base.includes("?") ? "&" : "?"}r=${nonce}`;
@@ -309,6 +313,14 @@ function retryPage(page: number): void {
     ...retryNonce.value,
     [page]: (retryNonce.value[page] ?? 0) + 1,
   };
+  if (source.value.kind !== "local") {
+    source.value.invalidate?.(page);
+    if (page in urls.value) {
+      const next = { ...urls.value };
+      delete next[page];
+      urls.value = next;
+    }
+  }
   failedVersion.value += 1;
   void ensurePage(page);
 }
@@ -892,6 +904,10 @@ function onVisibility(): void {
   if (document.visibilityState === "hidden") progress?.flushNow();
 }
 
+function onPageHide(): void {
+  progress?.flushNow();
+}
+
 function onResize(): void {
   if (mode.value === "webtoon") {
     void nextTick(() => webtoonRef.value?.scrollToPage(currentPage.value));
@@ -903,6 +919,7 @@ onMounted(() => {
   void loadGallery();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", onResize);
+  window.addEventListener("pagehide", onPageHide);
   document.addEventListener("visibilitychange", onVisibility);
 });
 
@@ -910,12 +927,12 @@ onBeforeUnmount(() => {
   mounted = false;
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("pagehide", onPageHide);
   document.removeEventListener("visibilitychange", onVisibility);
   clearHideTimer();
   stopSlideshow();
   cancelPendingTap();
-  progress?.flushNow();
-  progress?.dispose();
+  progress?.flushAndDispose();
   preloader?.dispose();
 });
 
