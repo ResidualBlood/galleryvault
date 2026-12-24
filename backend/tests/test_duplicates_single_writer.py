@@ -1,17 +1,3 @@
-"""T5.2: every duplicate scanner writes ``duplicate_groups`` and nothing else.
-
-RED targets from PLAN-backend-hardening Batch 5:
-
-* the cross-gid scan persists its groups through
-  ``DuplicateGroupRepository.sync('cross_gid', ...)`` (T5.3 removed the
-  process-local ``app_state.cross_gid_duplicates`` snapshot entirely);
-* the favorites duplicate scan persists through
-  ``DuplicateGroupRepository.sync('favorites', ...)`` while
-  ``tm.duplicates_state`` keeps progress only;
-* ``POST /api/library/duplicates/cross-gid/refresh`` answers 202 without
-  waiting for the scan and returns 409 while one is already running.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -166,7 +152,6 @@ async def test_favorites_scan_persists_groups_not_state(monkeypatch):
 
     class _Repo(_FakeFavoritesRepo):
         async def all_items(self):
-            # (favcat, gid, token, title, url, gallery_id, ...)
             return [(1, 1001, "tok", "[Alice] Book", "", 10, 1000)]
 
         async def gallery_titles_by_gid(self, gids):

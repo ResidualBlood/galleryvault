@@ -288,14 +288,12 @@ async def test_cross_gid_get_serializes_persisted_group(monkeypatch):
     assert "legacy_keys" not in group
     assert len(group["items"]) == 2
 
-    # Local item
     local_it = group["items"][0]
     assert local_it["gallery_id"] == 101
     assert "display_title" in local_it
     assert local_it["favorited"] is False
     assert "legacy_keys" not in local_it
 
-    # Cloud item
     cloud_it = group["items"][1]
     assert cloud_it["gallery_id"] is None
     assert cloud_it["url"] == "https://exhentai.org/g/222/token"
@@ -303,7 +301,6 @@ async def test_cross_gid_get_serializes_persisted_group(monkeypatch):
     assert "display_title" in cloud_it
     assert "legacy_keys" not in cloud_it
 
-    # Verify the persisted payload was not mutated
     assert "legacy_keys" in items[0]
 
 
@@ -394,8 +391,6 @@ def test_cross_gid_routes_are_limited_to_dismiss_and_restore():
 
 
 def _duplicates_client(monkeypatch, calls, *, groups=None):
-    """Bare FastAPI app exposing only the duplicates router (HTTP-level tests)."""
-
     class FakeSession:
         pass
 
@@ -431,7 +426,6 @@ def test_duplicate_status_route_open_and_dismissed(monkeypatch):
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"status": "open"}
 
-        # Legacy routes must keep working until B5 collapses them.
         resp = client.post("/api/scan/duplicates/12345/dismiss")
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"status": "dismissed"}
@@ -456,7 +450,6 @@ def test_duplicate_status_route_rejects_unknown(monkeypatch):
         assert resp.status_code == 422, resp.text
         assert calls == []
 
-        # /resolve must not be shadowed by the {gid}/{status} route.
         resp = client.post(
             "/api/scan/duplicates/12345/resolve",
             json={"path": "/lib/copy", "delete_others": False},
@@ -465,11 +458,8 @@ def test_duplicate_status_route_rejects_unknown(monkeypatch):
         assert resp.json()["detail"] == "duplicate group not found"
 
 
-# -- content engine lists (spec §8.1, §8.3) -------------------------------------
-
 REFRESH = f"{CROSS}/refresh"
 
-#: One pair for each shape a group can take.
 MIXED = (
     Book(10, pages("a", 12)),
     Book(11, pages("a", 12)),
@@ -524,7 +514,6 @@ async def test_content_groups_have_the_contract_shape(api) -> None:
     )
     assert body["count"] == body["total_groups"] == 5
     assert body["counts"] == {"deletable": 2, "version": 1, "review": 2}
-    # deletable, then version, then review with the stronger evidence first
     assert [group["tier"] for group in body["groups"]] == [
         "deletable",
         "deletable",
@@ -600,7 +589,6 @@ async def test_content_items_carry_their_tags(api, monkeypatch) -> None:
 
     contained = {31: [("artist", "made up hand")], 30: []}
     assert tags(await api.get(CROSS)) == contained
-    # one query for the whole page
     assert asked == [sorted([api.ids[30], api.ids[31]])]
 
     favourites = await api.get(f"{FAVORITES}/status")
@@ -618,7 +606,6 @@ async def test_content_groups_filter_search_and_page(api) -> None:
     review = await api.get(CROSS, tier="review")
     assert [group["kind"] for group in review["groups"]] == ["size_match", "title"]
     assert review["total_groups"] == 2
-    # the totals per tier do not follow the filter
     assert review["counts"] == {"deletable": 2, "version": 1, "review": 2}
 
     second = await api.get(CROSS, tier="review", page=2, page_size=1)
@@ -684,7 +671,6 @@ async def test_row_actions_are_refused_under_the_content_engine(api, action) -> 
 
 
 async def scan_marker(api) -> None:
-    """Rows written by hand have no scan behind them."""
     async with api.factory() as session, session.begin():
         session.add(
             TaskRun(
@@ -725,8 +711,6 @@ async def test_the_deletion_suggestion_shows_only_under_the_content_engine(
 
     assert body["groups"][0]["suggestion"] == expected
 
-
-# -- resolving same-gid copies (spec §8.6, §13.4) --------------------------------
 
 RESOLVE = "/api/scan/duplicates/7/resolve"
 _REAL_SCAN_COPY = duplicates._scan_copy
@@ -809,7 +793,6 @@ async def test_resolve_asks_before_deleting_pages_the_keeper_lacks(api, copies, 
     refused = await api.post(RESOLVE, _request(keep), status=409)
 
     assert refused["detail"]["code"] == "not_contained"
-    # an unreadable copy lacks everything it says it has
     assert refused["detail"]["copies"] == [
         {"path": str(other), "missing_pages": 2},
         {"path": str(broken), "missing_pages": 3},
@@ -851,15 +834,10 @@ def _folder(path: Path, *pages: str) -> Path:
 
 
 def _contents(path: Path) -> list[bytes]:
-    """The pages of a copy; raises when one of them can no longer be read."""
     if path.is_dir():
         return [p.read_bytes() for p in sorted(path.iterdir()) if not p.is_dir()]
     with zipfile.ZipFile(path) as archive:
         return [archive.read(name) for name in archive.namelist()]
-
-
-# Each returns (the copy to keep, a copy whose deletion would harm it or cannot be
-# told apart from it).
 
 
 def _symlinked_pages(root: Path) -> tuple[Path, Path]:
@@ -1004,7 +982,6 @@ async def test_resolve_waits_for_the_delete_lock_and_gives_up(
     holder = asyncio.create_task(another_deletion())
     await held.wait()
     try:
-        # the application turns this into 409 ``delete_busy``
         with pytest.raises(LocalDeleteBusy):
             await api.post(RESOLVE, _request(keep))
     finally:
@@ -1230,8 +1207,6 @@ async def test_resolve_is_not_stopped_by_the_sidecar_ingest_writes_into_the_keep
     assert not other.exists()
 
 
-# -- engine status and check (spec §8.2) ----------------------------------------
-
 ENGINE = "/api/library/duplicates/engine"
 VERIFY = "/api/library/duplicates/verify"
 
@@ -1291,7 +1266,6 @@ async def test_the_engine_status_has_the_contract_shape(api, monkeypatch) -> Non
 
 
 async def _checked(api) -> dict:
-    """The ``verify`` object once the check started just now has ended."""
     async with asyncio.timeout(20):
         while (found := (await api.get(ENGINE))["verify"])["status"] == "running":
             await asyncio.sleep(0.05)
@@ -1315,7 +1289,6 @@ async def test_a_started_check_runs_and_reports(api) -> None:
 
 
 async def test_a_check_fails_when_a_deletable_pair_cannot_be_read(api) -> None:
-    # the made-up galleries have no files behind them
     await api.fill(books=(Book(10, pages("a", 12)), Book(11, pages("a", 12))), clouds=())
     await api.settle()
     api.use("content")

@@ -1,22 +1,3 @@
-"""T5.3: every duplicate read/write path goes through ``duplicate_groups``.
-
-RED targets from PLAN-backend-hardening Batch 5:
-
-* ``POST /api/library/duplicates/cross-gid/{id}/dismiss|restore`` and
-  ``GET .../cross-gid?status=dismissed`` exist and map to ``kind='cross_gid'``
-  rows (baseline: no such routes, 404);
-* a favorites ignore no longer hides a cross-GID group (the three kinds are
-  independent, Q10-b);
-* a dismissed same-gid group survives the group disappearing from a scan
-  (``present=false`` rows stay readable);
-* the favorites status/ignored endpoints read the ``kind='favorites'`` rows
-  instead of ``favorite_duplicate_ignores`` / ``tm.duplicates_state``.
-
-The fakes below stand in for the DB layer only: they keep ``DuplicateGroup``
-objects in a list and honour the repository methods the routers call.  The
-reconciliation rules themselves are covered by ``test_duplicate_groups_repo.py``.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -215,9 +196,6 @@ def _cross_gid_group(key: str = "alice|work") -> list[dict]:
     ]
 
 
-# ---------------------------------------------------------------- cross-gid
-
-
 def test_cross_gid_dismiss_restore_roundtrip(monkeypatch):
     store = _Store([_row(group_id=7, kind="cross_gid", key="alice|work", items=_cross_gid_group())])
 
@@ -259,7 +237,6 @@ def test_cross_gid_dismiss_restore_roundtrip(monkeypatch):
 
 
 def test_cross_gid_dismissed_group_survives_disappearing(monkeypatch):
-    """A dismissed group whose latest scan no longer contains it stays restorable."""
     store = _Store(
         [
             _row(
@@ -311,9 +288,6 @@ def test_cross_gid_refresh_returns_current_table_view(monkeypatch):
         assert res.json()["count"] == 1
 
 
-# --------------------------------------------------------------- favorites
-
-
 def test_favorites_ignore_does_not_hide_cross_gid(monkeypatch):
     store = _Store(
         [
@@ -339,12 +313,10 @@ def test_favorites_ignore_does_not_hide_cross_gid(monkeypatch):
         assert res.status_code == 200, res.text
         assert res.json() == {"ok": True, "key": "bob|title"}
 
-        # Favorites dismissal is its own kind: the cross-GID page is untouched.
         res = client.get("/api/library/duplicates/cross-gid")
         assert res.status_code == 200, res.text
         assert [g["key"] for g in res.json()["groups"]] == ["alice|work"]
 
-        # ... and the favorites page hides it, with the ignored list showing it.
         res = client.get("/api/favorites/duplicates/status")
         assert res.status_code == 200, res.text
         assert res.json()["groups"] == []
@@ -425,9 +397,6 @@ def test_favorites_ignore_requires_key(monkeypatch):
     with _client(monkeypatch, _Store()) as client:
         res = client.post("/api/favorites/duplicates/ignore", json={"key": "  "})
         assert res.status_code == 422, res.text
-
-
-# ----------------------------------------------------------------- same-gid
 
 
 def test_same_gid_dismiss_survives_group_disappearance(monkeypatch):

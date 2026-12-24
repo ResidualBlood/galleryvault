@@ -1,13 +1,3 @@
-"""Characterisation tests for the download attempt helpers (T9.1b).
-
-The extracted helpers must keep the retry/pause semantics of the inline
-``_run_download_inner`` body:
-
-* when over the challenge budget the task is failed, not parked for a retry;
-* a cancelled attempt must not consume the retry budget;
-* the archive-fallback flag is propagated to the persisted row.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -142,11 +132,6 @@ def test_archive_fallback_flag_propagates() -> None:
 
 @pytest.mark.asyncio
 async def test_over_budget_does_not_arm_pause_retry(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Over budget fails the task instead of parking it in the pause/retry state.
-
-    ``pause`` here is the per-task pending/retry state; the global 302 pause is
-    still triggered afterwards, matching the D6 branch order.
-    """
     row = _Row(retry_count=2, max_retries=5)
     monkeypatch.setattr(attempt, "_MAX_CHALLENGE_PAUSES", 1)
     monkeypatch.setattr(attempt, "_trigger_challenge_pause", _async_noop)

@@ -1,11 +1,3 @@
-"""F1: scheduled favorites skip must not hide version-replacement galleries.
-
-A folder whose cloud count is unchanged can still contain a brand-new gid when
-an old gallery was replaced by a re-upload under the same title.  These tests
-cover the first-page probe, the persisted 15-day full-check deadline, the
-skip-path update detection and the update matcher itself.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -29,8 +21,6 @@ FAVCAT = 3
 
 
 class _Store:
-    """Stand-in for the ``app_config.favorites_full_check`` JSON row."""
-
     def __init__(self) -> None:
         self.times: dict[int, datetime] = {}
         self.checked: list[tuple[int, bool]] = []
@@ -136,7 +126,6 @@ async def _run(
 async def test_same_count_with_unknown_first_page_gid_runs_full_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """4285259 replaced 4269190: count is unchanged, but the probe sees a new gid."""
     store = _Store()
     store.times[FAVCAT] = datetime.now(UTC)
     await _run(monkeypatch, store, probe=[0, 1, 2, 3, 4285259])
@@ -229,14 +218,11 @@ async def test_timestamp_persists_in_app_config_and_survives_restart(
     assert FULL_CHECK_CONFIG_KEY in stored.rows
     assert stored.rows[FULL_CHECK_CONFIG_KEY].value == {"7": stamp.isoformat()}
 
-    # A new repository instance only sees the persisted row (process restart).
     reloaded = await FavoritesRepository(stored).full_check_times()  # type: ignore[arg-type]
     assert reloaded == {7: stamp}
     stored.rows[FULL_CHECK_CONFIG_KEY].value["broken"] = "not-a-date"
     assert await FavoritesRepository(stored).full_check_times() == {7: stamp}  # type: ignore[arg-type]
 
-    # Behaviourally: the timestamp written by a full run makes the next
-    # scheduled run skip even after the in-memory caches/task state reset.
     store = _Store()
     await _run(monkeypatch, store, probe=range(10))
     assert store.checks == [FAVCAT]
@@ -248,11 +234,6 @@ async def test_timestamp_persists_in_app_config_and_survives_restart(
     await _run(monkeypatch, store2, probe=range(10))
     assert store2.checks == []
     assert store2.probes == [1]
-
-
-# --------------------------------------------------------------------------
-# Update detection matches old/new gids sharing a title
-# --------------------------------------------------------------------------
 
 
 class _Res:
@@ -318,11 +299,6 @@ async def test_new_version_gid_is_matched_as_gallery_update(
     assert entry["new_gid"] == 4285259
     assert entry["new_token"] == "newtok"
     assert entry["favcat"] == 0
-
-
-# --------------------------------------------------------------------------
-# Single-page probe reuses EhClient's parser without walking the cursor
-# --------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

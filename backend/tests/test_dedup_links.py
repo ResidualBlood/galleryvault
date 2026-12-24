@@ -1,9 +1,3 @@
-"""Relations computed from the fingerprint table (docs/specs/dedup-series.md §5.3).
-
-Every gallery and page here is made up.  Each test runs in a throwaway database
-and skips when none is reachable; the container acceptance requires 0 skipped.
-"""
-
 import logging
 import random
 import uuid
@@ -45,11 +39,8 @@ from galleryvault.db.repositories.dedup_links import (
 )
 from galleryvault.services.dedup import fingerprints, links, views
 
-# -- made-up galleries -------------------------------------------------------
-
 
 def pattern(name: str) -> int:
-    """A usable 256-bit page hash that differs widely between names."""
     state = zlib.crc32(name.encode()) * 2654435761 + 1
     value = 0
     for _ in range(256):
@@ -59,7 +50,6 @@ def pattern(name: str) -> int:
 
 
 def size_of(label: str) -> int:
-    """Labels that differ only after ``~`` are different pages of the same size."""
     return 1000 + zlib.crc32(f"size-{label.split('~')[0]}".encode()) % 900_000
 
 
@@ -70,9 +60,7 @@ def pages(prefix: str, count: int, start: int = 0) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Book:
     gid: int
-    #: byte identity of each page
     content: tuple[str, ...] = ()
-    #: visual identity of each page; ``None`` = as the bytes
     look: tuple[str, ...] | None = None
     title: str = ""
     authors: tuple[str, ...] = ()
@@ -133,43 +121,30 @@ def items_of(books, clouds=()):
 
 
 def expected(books, clouds=()):
-    """What the package finds when it holds everything in memory."""
     return find_duplicates(items_of(books, clouds))[0]
 
 
-#: One case per source of §3.7 and per tier, plus pairs that must not show up.
 BOOKS = [
-    # same bytes
     Book(100, pages("a", 12)),
     Book(101, pages("a", 12), favorited=True),
-    # one wholly inside the other
     Book(110, pages("b", 8), authors=("kite",)),
     Book(111, pages("b", 30), authors=("kite",)),
-    # most pages shared
     Book(120, pages("c", 20)),
     Book(121, (*pages("c", 19), "c-other")),
-    # a side without checksums: page sizes nominate
     Book(130, pages("d", 10)),
     Book(131, pages("d", 10), look=pages("d-unseen", 10), exact=False),
-    # both have checksums and the same sizes: not nominated by size
     Book(132, pages("e", 10)),
     Book(133, tuple(f"{page}~other" for page in pages("e", 10))),
-    # re-encoded: nothing but the looks agree
     Book(140, pages("f", 14)),
     Book(141, pages("f-reencoded", 14), look=pages("f", 14)),
-    # a chapter in the middle of a compilation: only the author block reaches it
     Book(150, pages("g-book", 60), authors=("heron",)),
     Book(151, pages("g-single", 16), look=pages("g-book", 16, start=30), authors=("heron",)),
-    # a declared version chain
     Book(160, pages("h", 9)),
     Book(161, pages("h-new", 9), parent=160),
-    # title only, nothing to compare
     Book(170, title="The Lantern Keeper Chronicle"),
     Book(171, title="The Lantern Keeper Chronicle [Digital]"),
-    # same title, authors that conflict
     Book(180, title="Winter Orchard Sketchbook", authors=("finch",)),
     Book(181, title="Winter Orchard Sketchbook", authors=("swift",)),
-    # unrelated
     Book(190, pages("i", 11)),
     Book(191, pages("j", 25), authors=("kite",)),
 ]
@@ -182,20 +157,15 @@ CLOUD = [
 ]
 
 
-# -- the database side -------------------------------------------------------
-
-
 class Library:
     def __init__(self, engine, factory) -> None:
         self.engine = engine
         self.factory = factory
-        #: gid -> galleries.id
         self.ids: dict[int, int] = {}
         self.books: dict[int, Book] = {}
         self.clouds: dict[int, Cloud] = {}
 
     async def put(self, book: Book) -> int:
-        """Add a gallery or change it, and write its fingerprint as §5.2 would."""
         async with self.factory() as session, session.begin():
             gallery_id = self.ids.get(book.gid)
             if gallery_id is None:
@@ -260,7 +230,6 @@ class Library:
         self.clouds[entry.gid] = entry
 
     async def drop(self, gid: int) -> None:
-        """What §5.2 does to a gallery that stopped being valid."""
         async with self.factory() as session, session.begin():
             await session.execute(delete(Gallery).where(Gallery.id == self.ids.pop(gid)))
             await session.execute(
@@ -277,7 +246,6 @@ class Library:
             await self.put(book)
 
     async def settle(self) -> int:
-        """One round of §5.1 steps 2 to 4."""
         await links.refresh_common_looks(self.factory)
         done = await links.recompute_pending(self.factory)
         await links.recompute_cloud(self.factory)
@@ -290,8 +258,6 @@ class Library:
             return [tuple(row) for row in await session.execute(stmt)]
 
     async def relations(self) -> list[Link]:
-        """Every stored relation, whichever page would show it."""
-
         def ratio(value: float | None) -> float | None:
             return None if value is None else round(value, 4)
 
@@ -327,12 +293,6 @@ def by_pair(found) -> dict[tuple[int, int], str]:
     return {(x.a, x.b): x.kind for x in found}
 
 
-# -- candidates and the whole set --------------------------------------------
-
-
-#: Both directions of the asymmetric sources: a parenthesised title is found by a
-#: main title but not by another parenthesised one, and the side without
-#: checksums may have either gid.
 NOMINATION_CASES = [
     Book(200, title="Moon Garden Stories"),
     Book(201, title="Copper Kettle Diaries (Moon Garden Stories)"),
@@ -356,12 +316,11 @@ async def test_the_database_nominates_what_the_package_nominates(library) -> Non
                 title_lookup=title_tokens(own.title, own.title_jpn, gid).lookup,
                 chain_gids={g for g, root in chains.items() if root == chains.get(gid)} - {gid},
             )
-            # Each gallery on its own: recomputing one side must find the pair.
             neighbours = {a + b - gid for a, b in wanted if gid in (a, b)}
             assert {row.gid for row in rows} == neighbours, gid
 
-    assert (130, 131) in wanted and (134, 135) in wanted  # by size: a side has no checksums
-    assert (132, 133) not in wanted  # by size: both have them
+    assert (130, 131) in wanted and (134, 135) in wanted
+    assert (132, 133) not in wanted
     assert (150, 151) in wanted and (180, 181) not in wanted
     assert {(200, 201), (200, 202)} <= wanted and (201, 202) not in wanted
 
@@ -387,8 +346,6 @@ async def test_a_full_computation_matches_the_package_in_memory(library) -> None
 
 
 async def test_checksums_left_in_an_inexact_row_are_not_read(library) -> None:
-    # Without exact keys only the size half of a page key is evidence (§4.1);
-    # the other half is what §5.2 keeps to compare against later.
     books = [Book(gid, pages(f"k{gid}-", 10), title="Paper Boat Almanac") for gid in (200, 201)]
     await library.fill(books=books, clouds=())
     async with library.factory() as session, session.begin():
@@ -400,7 +357,6 @@ async def test_checksums_left_in_an_inexact_row_are_not_read(library) -> None:
                     page_keys=[page_key(zlib.crc32(label.encode()), 0) for label in book.content],
                     keys_exact=False,
                     size_pairs=[],
-                    # One page without a look, so the sampled pages decide.
                     looks=book.looks[:-32] + bytes(32),
                     looks_count=9,
                 )
@@ -438,13 +394,11 @@ async def test_changes_taken_back_leave_the_rows_of_a_full_computation(library) 
     full = await library.rows()
     originals = dict(library.books)
 
-    # updated in place
     for gid in (101, 111, 141, 151, 170):
         book = originals[gid]
         await library.put(replace(book, content=book.content[:-3], title="Renamed For A While"))
     await library.settle()
     assert await library.rows() != full
-    # deleted (or trashed, or expunged: §5.2 drops the row for each) and back
     for gid in (100, 110, 161):
         await library.drop(gid)
     await library.settle()
@@ -455,9 +409,6 @@ async def test_changes_taken_back_leave_the_rows_of_a_full_computation(library) 
     await library.settle()
 
     assert await library.rows() == full
-
-
-# -- decisions ---------------------------------------------------------------
 
 
 async def test_an_ignored_pair_stays_ignored_and_a_newcomer_only_adds_its_own(library) -> None:
@@ -478,10 +429,7 @@ async def test_an_ignored_pair_stays_ignored_and_a_newcomer_only_adds_its_own(li
     shown = {(x.a, x.b) for group in groups for x in group.links}
     assert (100, 101) not in shown
     assert any(102 in group.members for group in groups)
-    assert decided == ["distinct"]  # a recompute never writes decisions
-
-
-# -- data changing while it is computed --------------------------------------
+    assert decided == ["distinct"]
 
 
 @pytest.mark.parametrize("victim", [100, 101], ids=["the_gallery_computed", "a_candidate"])
@@ -497,7 +445,7 @@ async def test_a_gallery_changed_mid_computation_is_computed_again(
         if own.gid == 100 and changes:
             book = changes.pop()
             library.books[victim] = book
-            await library.store(book)  # what was just read is out of date now
+            await library.store(book)
         return rows
 
     monkeypatch.setattr(DedupLinkRepository, "candidates", candidates_then_change)
@@ -536,9 +484,6 @@ async def test_relations_of_vanished_galleries_are_dropped(library) -> None:
     assert await library.rows() == []
 
 
-# -- the author block limit --------------------------------------------------
-
-
 async def test_crossing_the_author_limit_both_ways_equals_a_full_computation(
     library, monkeypatch
 ) -> None:
@@ -554,7 +499,6 @@ async def test_crossing_the_author_limit_both_ways_equals_a_full_computation(
     await library.put(third)
     await fingerprints._sync_skipped_authors(library.factory)
     await library.settle()
-    # only the author block reaches this pair, and it is over the limit now
     assert await library.relations() == expected([*two, third]) == []
 
     await library.drop(152)
@@ -562,9 +506,6 @@ async def test_crossing_the_author_limit_both_ways_equals_a_full_computation(
     await library.settle()
     assert await library.relations() == expected(two)
     assert by_pair(await library.relations())[150, 151] == "part_look"
-
-
-# -- cloud-only favourites ---------------------------------------------------
 
 
 async def test_writing_relations_clears_the_cloud_digest(library) -> None:
@@ -582,7 +523,7 @@ async def test_a_kill_between_the_two_steps_is_made_up_later(library) -> None:
     await library.fill()
     await library.settle()
     await library.put(replace(library.books[170], title="The Lantern Keeper Returns"))
-    await links.recompute_pending(library.factory)  # killed here
+    await links.recompute_pending(library.factory)
 
     await links.recompute_cloud(library.factory)
 
@@ -631,7 +572,6 @@ async def test_a_version_chain_arriving_late_links_the_cloud_item(library) -> No
     await library.settle()
     assert await library.rows() == []
 
-    # same gid, same title, and no chain it could have changed: only its own
     await library.cloud(Cloud(910, "Nothing Alike At All", parent=190))
     await links.recompute_cloud(library.factory)
 
@@ -666,9 +606,6 @@ async def test_an_incomplete_cloud_step_runs_again(library, monkeypatch, interru
 
     assert await links.recompute_cloud(library.factory) == len(CLOUD)
     assert await library.relations() == expected(BOOKS, CLOUD)
-
-
-# -- running as a worker -----------------------------------------------------
 
 
 async def test_a_limit_counts_done_galleries_and_the_next_call_resumes(library) -> None:
@@ -717,7 +654,6 @@ async def test_no_connection_is_held_while_pairs_are_compared(library, monkeypat
 
 
 async def test_recomputing_relations_leaves_the_evidence_timestamp(library) -> None:
-    # §5.2 compares updated_at with thumbnail times and the error retry interval.
     await library.fill(books=BOOKS[:2], clouds=())
     stamps = select(GalleryFingerprint.updated_at).order_by(GalleryFingerprint.gallery_id)
     async with library.factory() as session:
@@ -911,8 +847,6 @@ async def test_pages_are_counted_again_only_when_what_they_are_counted_from_chan
     assert counted == [0]
 
 
-# -- recycled and restored, through all three steps --------------------------
-
 TWIN_TITLE = "Glass Harbour Annual"
 TWINS = (10, 11)
 IDENTICAL = [(10, 11, "deletable", "identical")]
@@ -926,7 +860,6 @@ async def files(tmp_path):
 
 
 async def favourite_twins(files) -> int:
-    """Two favourited copies of one work, on disk; returns the row of gid 11."""
     content = [f"twin{index}" for index in range(8)]
     ids = [await files.add(gid, content, title=TWIN_TITLE) for gid in TWINS]
     async with files.factory() as session, session.begin():
@@ -969,7 +902,6 @@ async def rebuilt(files) -> list[tuple]:
 async def test_a_favourite_recycled_mid_round_keeps_its_title_relation(files, state) -> None:
     copy = await favourite_twins(files)
     await files.refresh()
-    # Recycled after the fingerprint step: its row is only dropped next round.
     await flag(files, copy, **{state: True})
     await relation_steps(files.factory)
     await whole_round(files)

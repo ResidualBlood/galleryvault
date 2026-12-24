@@ -1,12 +1,3 @@
-"""T6.2: DB connection-level timeouts, worker pool settings, pool-exhaustion mapping.
-
-DB-free: the engines are captured by monkeypatching ``create_async_engine`` so
-the forwarded ``connect_args``/pool kwargs can be asserted without PostgreSQL.
-The real server GUC values are covered by ``test_db_timeouts_pg.py``.
-
-Defaults (decision Q9): API 30000/5000/60000 ms, worker 0/10000/300000 ms.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -36,8 +27,6 @@ WORKER_SERVER_SETTINGS = {
 
 class _FakeEngine:
     def __init__(self) -> None:
-        # ``create_database`` only probes ``sync_engine.pool``; None means
-        # "no pool listeners", which is all these tests need.
         self.sync_engine = SimpleNamespace(pool=None)
 
 
@@ -109,7 +98,6 @@ def test_timeouts_are_overridable_from_env(monkeypatch: pytest.MonkeyPatch) -> N
         "lock_timeout": "800",
         "idle_in_transaction_session_timeout": "12000",
     }
-    # The pool knobs are forwarded independently of the GUCs.
     assert calls[0][1]["pool_size"] == 30
     assert calls[1][1]["pool_size"] == 5
 
@@ -165,7 +153,5 @@ def test_integrity_error_keeps_409_mapping() -> None:
 
 
 def test_unrelated_timeout_error_is_not_pool_exhaustion() -> None:
-    # asyncio timeouts are not SQLAlchemy pool timeouts and must keep the
-    # generic outage mapping.
     http = db_error(TimeoutError("operation timed out"))
     assert http.detail == "Database is unavailable"

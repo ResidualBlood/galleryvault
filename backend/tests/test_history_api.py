@@ -1,5 +1,3 @@
-"""Tests for history and reading progress clear API endpoints."""
-
 from __future__ import annotations
 
 from collections.abc import Generator
@@ -38,7 +36,6 @@ def auth_client() -> Generator[TestClient, None, None]:
 
 
 def test_clear_endpoints_require_auth() -> None:
-    """Endpoints require authentication before processing."""
     client = TestClient(app)
     resp_hist = client.delete("/api/history")
     assert resp_hist.status_code == 401
@@ -56,7 +53,6 @@ def test_clear_history_requires_confirm(auth_client: TestClient, query_param: st
 
 
 def test_clear_history_success(auth_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """DELETE /api/history?confirm=true returns 204 and clears history."""
     mock_clear = AsyncMock(return_value=None)
     monkeypatch.setattr(GalleryRepository, "clear_history", mock_clear)
 
@@ -74,7 +70,6 @@ def test_clear_progress_requires_confirm(auth_client: TestClient, query_param: s
 
 
 def test_clear_progress_success(auth_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """DELETE /api/galleries/progress?confirm=true returns 204 and clears progress."""
     mock_clear = AsyncMock(return_value=None)
     monkeypatch.setattr(GalleryRepository, "clear_progress", mock_clear)
 

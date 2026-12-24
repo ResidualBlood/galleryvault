@@ -1,13 +1,3 @@
-"""B2/T2.2: ingest failures are retryable, visible and observable.
-
-Regression target: after T2.1 an ingest failure leaves ``failed +
-ingest_status='failed'`` with the payload and target directory intact, but there
-was no retry entry point (a retry redownloaded everything), no notification and
-no task-ledger record. These tests pin the retry rule (files on disk -> re-run
-ingest only, files gone -> normal re-download), the shared repository method
-used by the API, ``retry-all`` and the Telegram bot, and the failure notice.
-"""
-
 from __future__ import annotations
 
 import asyncio

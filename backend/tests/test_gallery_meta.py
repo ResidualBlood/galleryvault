@@ -1,5 +1,3 @@
-"""Tests for image metadata extraction and duration parsing."""
-
 from __future__ import annotations
 
 import io
@@ -94,7 +92,6 @@ def test_fast_parse_gif_duration_stream_pointer_restored() -> None:
 
 
 def test_fast_parse_gif_duration_centisecond_rules() -> None:
-    # delay <= 1 fallback to 100ms
     data = _build_gif([{"delay_cs": 0}, {"delay_cs": 1}, {"delay_cs": 3}])
     stream = io.BytesIO(data)
     duration = _fast_parse_gif_duration(stream)
@@ -102,7 +99,6 @@ def test_fast_parse_gif_duration_centisecond_rules() -> None:
 
 
 def test_fast_parse_gif_duration_missing_gce() -> None:
-    # Frame 1 has GCE delay 5 (50ms), Frame 2 has no GCE (defaults to 100ms)
     data = _build_gif([{"has_gce": True, "delay_cs": 5}, {"has_gce": False}])
     stream = io.BytesIO(data)
     duration = _fast_parse_gif_duration(stream)
@@ -118,7 +114,6 @@ def test_fast_parse_gif_duration_single_frame_is_none() -> None:
 
 
 def test_fast_parse_gif_duration_capped_120s() -> None:
-    # 2 frames with 70,000ms each = 140,000ms total -> capped at 120,000ms
     data = _build_gif([{"delay_cs": 7000}, {"delay_cs": 7000}])
     stream = io.BytesIO(data)
     duration = _fast_parse_gif_duration(stream)
@@ -130,9 +125,9 @@ def test_fast_parse_gif_duration_corrupted_and_truncated() -> None:
         b"NOT_A_GIF",
         b"GIF89",
         b"GIF89a\x01\x00",
-        b"GIF89a\x01\x00\x01\x00\x80\x00\x00",  # GCT flag but no GCT
-        _build_gif([{"delay_cs": 10}], has_trailer=False)[:15],  # Truncated in frame
-        b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x99\x99\x99",  # Garbage block intro
+        b"GIF89a\x01\x00\x01\x00\x80\x00\x00",
+        _build_gif([{"delay_cs": 10}], has_trailer=False)[:15],
+        b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x99\x99\x99",
     ]
     for case in cases:
         stream = io.BytesIO(b"abc" + case)
@@ -143,14 +138,13 @@ def test_fast_parse_gif_duration_corrupted_and_truncated() -> None:
 
 
 def test_fast_parse_gif_block_limit() -> None:
-    # 构造 10,000 个扩展块后紧跟 2 帧正常动图帧
     valid_gif = _build_gif([{"delay_cs": 10}, {"delay_cs": 10}])
     header_lsd = valid_gif[:19]
     frames_and_trailer = valid_gif[19:]
 
     buf = bytearray(header_lsd)
     for _ in range(10000):
-        buf.extend(b"\x21\xfe\x01A\x00")  # Comment extension subblock
+        buf.extend(b"\x21\xfe\x01A\x00")
     buf.extend(frames_and_trailer)
 
     stream = io.BytesIO(buf)
@@ -158,7 +152,6 @@ def test_fast_parse_gif_block_limit() -> None:
     assert res is None
     assert stream.tell() == 0
 
-    # 对照：少量扩展块不触发上限截断，正常返回 200ms
     buf_ok = bytearray(header_lsd)
     for _ in range(10):
         buf_ok.extend(b"\x21\xfe\x01A\x00")
@@ -177,18 +170,15 @@ def test_skip_subblocks_seek_support() -> None:
             self.seek_calls += 1
             return super().seek(offset, whence)
 
-    # 1. 验证通过 seek 零拷贝跳过数据
     data = b"\x05HELLO\x03BYE\x00"
     stream = TrackingStream(data)
     assert _skip_subblocks(stream) is True
     assert stream.seek_calls >= 2
     assert stream.tell() == len(data)
 
-    # 2. 验证 subblocks 超过 100,000 上限时主动返回 False
     infinite_subblocks = b"\x01A" * 100050 + b"\x00"
     assert _skip_subblocks(io.BytesIO(infinite_subblocks)) is False
 
-    # 3. 验证 0x00 填充字节被平滑跳过且后续帧正常解析
     valid_gif = _build_gif([{"delay_cs": 10}, {"delay_cs": 10}])
     padded_gif = bytearray(valid_gif[:19])
     padded_gif.extend(b"\x00\x00\x00")
@@ -235,11 +225,9 @@ def test_inspect_image_meta_gif() -> None:
 
 
 def test_inspect_image_meta_static_gif() -> None:
-    # Single frame GIF is not animated
     gif_bytes = _build_gif([{"delay_cs": 10}])
     stream = io.BytesIO(gif_bytes)
     res = _inspect_image_meta(stream)
-    # Pillow opens single frame GIF -> is_animated False
     assert res["animated"] is False
     assert res["duration_ms"] == 0
 

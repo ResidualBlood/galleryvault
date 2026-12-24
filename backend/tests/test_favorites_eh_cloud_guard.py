@@ -1,11 +1,3 @@
-"""Regression tests for the favorites/ExHentai dual-state write path.
-
-Covers: HTTP-200-but-logged-out favorites responses, quota classification,
-router-side "cloud failed gid never touches local state", FavoriteService
-success/failure inversion, note ordering, is_configured(), create_task
-retirement references, and the favorites worker skip-branch transaction.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -41,11 +33,6 @@ def _client(handler: Any) -> EhClient:
     return EhClient(
         Settings(exhentai_base_url="https://exhentai.org"), client=http_client
     )
-
-
-# ---------------------------------------------------------------------------
-# EhClient: favorites write response validation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -130,11 +117,6 @@ async def test_favorites_write_http_500_raises_eh_client_error() -> None:
     assert not isinstance(move_exc.value, httpx.HTTPStatusError)
 
 
-# ---------------------------------------------------------------------------
-# EhClient: quota classification / retry-after
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_http_429_maps_to_quota_error_with_retry_after() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -170,7 +152,7 @@ async def test_http_509_maps_to_quota_error_with_default_backoff() -> None:
 async def test_request_wraps_httpx_status_error() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         response = httpx.Response(500, text="boom", request=request)
-        response.raise_for_status()  # raises httpx.HTTPStatusError inside the transport
+        response.raise_for_status()
 
     client = _client(handler)
     try:
@@ -179,11 +161,6 @@ async def test_request_wraps_httpx_status_error() -> None:
     finally:
         await client.aclose()
     assert not isinstance(exc_info.value, httpx.HTTPStatusError)
-
-
-# ---------------------------------------------------------------------------
-# Router: cloud failure must not touch local state
-# ---------------------------------------------------------------------------
 
 
 class _DummySession:
@@ -337,11 +314,6 @@ async def test_router_move_partial_failure_only_updates_successful_gids(
     assert moved == [([100], 3)]
 
 
-# ---------------------------------------------------------------------------
-# FavoriteService: failure/success inversion, cloud-first note, is_configured
-# ---------------------------------------------------------------------------
-
-
 class _FakeUow:
     def __init__(self, repo: Any) -> None:
         self.favorites = repo
@@ -467,11 +439,6 @@ def test_is_configured_checks_real_settings_field() -> None:
     assert empty.is_configured() is False
 
 
-# ---------------------------------------------------------------------------
-# EhClientManager: retirement task keeps a strong reference
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_retire_client_keeps_task_reference_until_closed() -> None:
     closed = asyncio.Event()
@@ -491,14 +458,7 @@ async def test_retire_client_keeps_task_reference_until_closed() -> None:
     assert manager._retire_tasks == set()
 
 
-# ---------------------------------------------------------------------------
-# Favorites worker: skip branch must not nest session.begin()
-# ---------------------------------------------------------------------------
-
-
 class _AutobeginSession:
-    """Session that raises like SQLAlchemy when begin() nests after a read."""
-
     def __init__(self, repo: Any) -> None:
         self._repo = repo
         self.in_tx = False
@@ -608,19 +568,10 @@ async def test_favorites_skip_branch_does_not_nest_transaction(
         app_state.eh_client = orig_client
 
     assert checked == [(1, True)]
-    # The skip path opens a fresh session (the read session already left its
-    # autobegun transaction); what matters is no nested begin ever happened.
     assert all(session.begin_calls <= 1 for session in sessions)
 
 
-# ---------------------------------------------------------------------------
-# Router: the client_context adapter must not swallow caller TypeError
-# ---------------------------------------------------------------------------
-
-
 class _NoSettingsManager:
-    """Mirrors the real ``EhClientManager.client_context(self)`` signature."""
-
     def __init__(self, client: Any) -> None:
         self.client = client
         self.calls = 0

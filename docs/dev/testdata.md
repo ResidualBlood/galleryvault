@@ -19,8 +19,10 @@
 
 - 数据库连不上时，迁移测试（`test_alembic_00*`）和名字带 `_pg` 的测试会跳过而不是失败。本机全绿不代表它们跑过，看输出里的 skipped 数和 `-rs` 列出的原因。
 - `conftest.py` 的 `_fast_asyncio_sleep` 让下载相关模块里的 `asyncio.sleep`，以及非测试文件里 1 秒以上的 `asyncio.sleep` 立即返回。测退避或超时的时长时，要断言传入的秒数，不能量实际耗时。
+- 测试库如果和正在运行的测试后端共用，后端的入库循环会抢先认领 `ingest_status='pending'` 的行。`test_download_ingest_pg.py` 因此先写别的状态，调用入库循环前一刻才改成 `pending`。
 - 响应快照：`CONTRACT_GOLDEN_UPDATE=1` 跑 `test_response_shapes.py` 会重写 `golden/` 里的响应结构；`route_resolution.json` 没有这个开关，用 `test_route_resolution.py` 的 `collect_route_resolution()` 的结果手工更新。
 - `backend/tests/e2e/` 会登录并改写它连上的后端（设置、阅读进度、收藏），所以默认跳过，设了 `E2E_PASSWORD` 或 `E2E_BASE_URL` 才跑，在 CI 里还要 `RUN_E2E=1`。不要对着生产跑。
+- `test_eh_risk_control.py` 的 `BAN` 是真实封禁页的原文，取自 EhPanda 仓库的 `Parser/Other/IPBanned.html`，不要为了好看改写。
 
 ## 约定
 

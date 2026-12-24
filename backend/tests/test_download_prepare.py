@@ -1,5 +1,3 @@
-"""Title resolve, replacement-chain parse, and follow-mode helpers."""
-
 from __future__ import annotations
 
 from galleryvault.services.downloader import (

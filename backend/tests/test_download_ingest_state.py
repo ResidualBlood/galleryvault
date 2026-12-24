@@ -1,12 +1,3 @@
-"""B2/T2.1: download success must mean "already in the library".
-
-The downloader only records ``downloading + ingest_status='pending'`` once the
-files are on disk; the DB-driven ingest pump writes ``success``/``done`` after
-a real import, or ``failed``/``failed`` when the import raises. These tests use
-fake sessions (no database) and assert the state machine, the notification
-ordering and the restart-safe payload.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -55,8 +46,6 @@ class _Result:
 
 
 class _PumpSession:
-    """Applies UPDATE params to the in-memory row (real repository statements)."""
-
     def __init__(self, row: _Row) -> None:
         self.row = row
 
@@ -201,8 +190,6 @@ async def test_fresh_download_notifies_ok_not_updated(monkeypatch, tmp_path: Pat
         sql = str(stmt)
         if "download_tasks" in sql:
             return await original_scalar(stmt)
-        # After the import the gallery exists; a post-ingest lookup would
-        # wrongly report "updated" for every fresh download.
         if state["ingested"] and "gallery_updates" not in sql:
             return SimpleNamespace(gid=999)
         return None
@@ -267,7 +254,6 @@ async def test_replaced_from_gid_notifies_updated(monkeypatch, tmp_path: Path) -
     )
     monkeypatch.setattr(attempt, "DownloadRepository", DownloadRepository)
 
-    # The replacement chain gid is carried in the payload for the notification.
     assert row.ingest_payload["notify_old_gid"] == 111
 
     async def _ingest(_result: object, *, strict: bool = False) -> None:
@@ -295,7 +281,6 @@ async def test_no_scanner_is_ingest_failure(monkeypatch, tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_pending_ingest_survives_restart(monkeypatch) -> None:
-    # A previous process died after the files landed: the row is the only state.
     payload = {"gid": 999, "title": "Test", "path": "/tmp/999-Test", "pages": 1}
     row = _Row(ingest_status="pending", ingest_payload=payload)
     app_state.session_factory = lambda: _PumpSession(row)

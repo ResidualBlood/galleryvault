@@ -1,9 +1,3 @@
-"""What the user ignored stays ignored, in any order of events (spec §7).
-
-Every gallery here is made up; the title scan and the relations are the real
-ones.  Each test runs in a throwaway database and skips when none is reachable.
-"""
-
 from datetime import datetime
 from itertools import combinations
 
@@ -57,9 +51,6 @@ def group_body(api_gids, *, key="version:10") -> dict:
     return {"group_key": key, "scope": "library", "member_count": len(api_gids)}
 
 
-# -- round trips (§10 assertion 11) ---------------------------------------------
-
-
 async def test_ignored_under_title_stays_ignored_under_content(api) -> None:
     await library(api, 10, 11, 12)
     await scan(api)
@@ -79,7 +70,6 @@ async def test_ignored_under_content_is_ignored_after_switching_back(api) -> Non
 
     await api.post(DECISIONS, {"verdict": "distinct", **group_body([10, 11, 12])})
 
-    # the old row follows at once, without a scan
     assert await api.old_rows() == [([10, 11, 12], "dismissed")]
     api.use("title")
     assert await api.cross() == []
@@ -134,9 +124,6 @@ async def test_the_title_scan_does_not_rewrite_rows_under_the_content_engine(api
     assert await api.old_rows() == [([10, 11], "open")]
 
 
-# -- old dismissals that have no decision yet (§10 assertion 20) -------------
-
-
 @pytest.mark.parametrize("new_member", [False, True])
 async def test_a_scan_that_runs_before_the_import_keeps_the_dismissal(api, new_member) -> None:
     await library(api, *((10, 11, 12) if new_member else (10, 11)))
@@ -145,7 +132,6 @@ async def test_a_scan_that_runs_before_the_import_keeps_the_dismissal(api, new_m
     await scan(api)
 
     assert await verdicts(api) == pairs(10, 11)
-    # The made-up key matches no scanned group, so the old row stays as it was.
     rows = [([10, 11], "dismissed")] + ([([10, 11, 12], "open")] if new_member else [])
     assert await api.old_rows() == rows
     api.use("content")
@@ -169,7 +155,6 @@ async def test_a_favourite_dismissal_counts_for_the_library_group(api) -> None:
 
 
 async def dismissed_by_old_code_then_grown(api) -> None:
-    """The scanned row itself, dismissed with no decisions, about to be rewritten."""
     await library(api, 10, 11)
     await scan(api)
     async with api.factory() as session, session.begin():
@@ -216,7 +201,6 @@ async def test_the_favourites_scan_keeps_dismissals_the_same_way(api, monkeypatc
 
 
 async def test_the_favourites_scan_writes_its_groups_into_the_jsonb_column(api) -> None:
-    """The package hands ``first_seen_at`` over as a ``datetime``, which is not JSON."""
     await library(api, 10, 11, favorited=True)
 
     await favorite_duplicates.run_duplicates_scan()
@@ -229,9 +213,6 @@ async def test_the_favourites_scan_writes_its_groups_into_the_jsonb_column(api) 
         )
     seen = [datetime.fromisoformat(item["first_seen_at"]) for item in row.payload["items"]]
     assert len(seen) == 2
-
-
-# -- partial restore, new galleries, new versions --------------------------------
 
 
 async def test_restoring_part_of_a_group_leaves_the_rest_ignored(api) -> None:
@@ -270,7 +251,6 @@ async def test_a_new_gallery_brings_only_new_pairs(api) -> None:
 
 
 async def replace_gallery(api, old: int, new: int) -> None:
-    """What a version update does: a new row and gid, the user's data moved over."""
     await api.put(versions(new)[0])
     async with api.factory() as session, session.begin():
         await transfer_user_data(session, api.ids[old], api.ids[new], old, new)

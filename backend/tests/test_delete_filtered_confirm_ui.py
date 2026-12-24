@@ -1,11 +1,3 @@
-"""Structured 409 contract for the filtered-delete confirmation guard.
-
-The frontend (``frontend/src/views/library/manage/LibraryManageBar.vue``) recognises a large delete by
-``detail.code == "CONFIRM_REQUIRED"`` and resends the same payload with
-``confirm=true`` and ``match_count=<matched>``.  These tests pin that contract
-plus the other 409 paths that must keep their plain-string detail.
-"""
-
 import pytest
 from fastapi.encoders import jsonable_encoder
 
@@ -14,8 +6,6 @@ from galleryvault.db.models import Gallery
 
 
 class _StubRequest:
-    """Minimal ``Request`` stand-in exposing only the JSON guard fields."""
-
     def __init__(self, payload: dict | None = None):
         self._payload = payload or {}
 
@@ -112,7 +102,7 @@ async def test_large_delete_returns_structured_confirm_required(monkeypatch, _de
 
     exc = excinfo.value
     assert exc.status_code == 409
-    body = jsonable_encoder(exc.detail)  # must serialise into the JSON response
+    body = jsonable_encoder(exc.detail)
     assert body["code"] == "CONFIRM_REQUIRED"
     assert body["matched"] == 250
     assert body["threshold"] == 200

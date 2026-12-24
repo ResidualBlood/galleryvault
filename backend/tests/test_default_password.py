@@ -1,12 +1,3 @@
-"""Regression: built-in default password only unlocks a pristine install.
-
-Fresh deployments have neither ``auth_password_hash`` nor ``auth_password``;
-the documented default must only be accepted by the interactive ``/login``
-form so onboarding can reach ``#/welcome`` and change it.  Basic Auth must
-never expose the default, and once a password is configured the default stops
-working everywhere.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -57,7 +48,6 @@ def test_default_login_works_before_password_is_configured(
     assert response.status_code == 303
     assert response.headers["location"] == "/"
     assert "galleryvault_session" in response.headers.get("set-cookie", "")
-    # The onboarding flow still demands a password change.
     assert unconfigured_client.get("/api/auth/session").json()["must_change_password"] is True
 
 

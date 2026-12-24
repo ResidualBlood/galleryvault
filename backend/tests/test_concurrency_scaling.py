@@ -20,38 +20,29 @@ from galleryvault.services.tag_sync_worker import (
 
 @pytest.mark.asyncio
 async def test_adjust_download_concurrency_scaling():
-    # Reset tasks
     for t in worker.pool.tasks:
         t.cancel()
     worker.pool.tasks.clear()
 
-    # Scale to 2
     adjust_download_concurrency(2)
     assert len(worker.pool.tasks) == 2
     tasks_initial = list(worker.pool.tasks)
 
-    # Scale up to 4
     adjust_download_concurrency(4)
     assert len(worker.pool.tasks) == 4
-    # The first 2 tasks should still be the initial tasks
     assert worker.pool.tasks[0] == tasks_initial[0]
     assert worker.pool.tasks[1] == tasks_initial[1]
 
-    # Scale down to 1
     adjust_download_concurrency(1)
     assert worker.pool.target == 1
-    # Cooperative drain: tasks are NOT forcibly cancelled immediately
     assert not tasks_initial[1].cancelled()
 
-    # Yield loop so cooperatively draining tasks wake up, exit, and remove themselves
     await asyncio.sleep(0.05)
     assert len(worker.pool.tasks) == 1
-    # Drained task exited normally without being cancelled
     assert tasks_initial[1].done()
     assert not tasks_initial[1].cancelled()
     assert tasks_initial[1].exception() is None
 
-    # Cleanup
     for t in worker.pool.tasks:
         t.cancel()
     worker.pool.tasks.clear()
@@ -63,30 +54,23 @@ async def test_adjust_tag_sync_concurrency_scaling():
         t.cancel()
     tag_sync_worker._worker_tasks.clear()
 
-    # Scale to 2
     adjust_tag_sync_concurrency(2)
     assert len(tag_sync_worker._worker_tasks) == 2
     tasks_initial = list(tag_sync_worker._worker_tasks)
 
-    # Scale up to 3
     adjust_tag_sync_concurrency(3)
     assert len(tag_sync_worker._worker_tasks) == 3
 
-    # Scale down to 1
     adjust_tag_sync_concurrency(1)
     assert tag_sync_worker._target_tag_sync_concurrency == 1
-    # Cooperative drain: tasks are NOT forcibly cancelled immediately
     assert not tasks_initial[1].cancelled()
 
-    # Yield loop so cooperatively draining tasks wake up, exit, and remove themselves
     await asyncio.sleep(0.05)
     assert len(tag_sync_worker._worker_tasks) == 1
-    # Drained task exited normally without being cancelled
     assert tasks_initial[1].done()
     assert not tasks_initial[1].cancelled()
     assert tasks_initial[1].exception() is None
 
-    # Cleanup
     for t in tag_sync_worker._worker_tasks:
         t.cancel()
     tag_sync_worker._worker_tasks.clear()
@@ -124,7 +108,6 @@ async def test_refresh_services_triggers_concurrency_adjustment(monkeypatch: pyt
     monkeypatch.setattr(settings_service, "FavoritesService", lambda *a, **k: object())
     monkeypatch.setattr(settings_service, "FavoriteDownloadQueue", lambda: object())
 
-    # Case 1: background worker tasks are not active -> no adjustment called
     app_state.extra["download_worker_task"] = None
     app_state.extra["tag_sync_worker_task"] = None
 
@@ -132,7 +115,6 @@ async def test_refresh_services_triggers_concurrency_adjustment(monkeypatch: pyt
     assert dl_adjusted == []
     assert ts_adjusted == []
 
-    # Case 2: background worker tasks are active -> adjustments called with settings values
     mock_dl_task = MagicMock()
     mock_dl_task.done.return_value = False
     mock_ts_task = MagicMock()

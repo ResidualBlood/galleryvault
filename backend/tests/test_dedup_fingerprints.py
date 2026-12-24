@@ -1,9 +1,3 @@
-"""Gallery fingerprints (docs/specs/dedup-series.md §5.2) against real files and PostgreSQL.
-
-Every test runs in a throwaway database and skips when none is reachable; the
-container acceptance requires 0 skipped.
-"""
-
 import asyncio
 import io
 import logging
@@ -40,11 +34,8 @@ from galleryvault.db.models import (
 )
 from galleryvault.services.dedup import fingerprints as fp
 
-# -- made-up files -----------------------------------------------------------
-
 
 def pattern(seed: int) -> int:
-    """A usable 256-bit hash that differs widely between seeds."""
     value = 0
     state = seed * 2654435761 + 1
     for _ in range(256):
@@ -54,7 +45,6 @@ def pattern(seed: int) -> int:
 
 
 def thumbnail(bits: int) -> bytes:
-    """A 17x16 grey image whose row gradients spell ``bits`` (lossless, identity resize)."""
     pixels = bytearray()
     for row in range(16):
         level = 128
@@ -73,8 +63,6 @@ def page_bytes(label: str) -> bytes:
 
 
 class Library:
-    """Galleries on disk, their rows and their cached thumbnails."""
-
     def __init__(self, factory, root: Path) -> None:
         self.factory = factory
         self.root = root
@@ -156,12 +144,10 @@ class Library:
         path.write_bytes(thumbnail(bits))
 
     async def replace(self, gallery_id: int, pages: list[str]) -> None:
-        """Put other bytes at the gallery's path, as a rescan would record them."""
         async with self.factory() as session, session.begin():
             row = await session.get(Gallery, gallery_id)
             path = Path(row.storage_path)
             names = self._write(path, pages, row.storage_type)
-            # Coarse file times: stay clearly after the thumbnails already written.
             later = time.time_ns() + 2_000_000_000
             os.utime(path, ns=(later, later))
             row.storage_signature = f"sig-{uuid.uuid4().hex}"
@@ -175,7 +161,6 @@ class Library:
             session.add_all(self._rows(gallery_id, path, names, pages, row.storage_type))
 
     async def refresh(self, **kwargs) -> int:
-        # Let the coarse filesystem clock move past files the test just wrote.
         await asyncio.sleep(0.02)
         return await fp.refresh_fingerprints(self.factory, thumbs_root=self.thumbs, **kwargs)
 
@@ -186,14 +171,11 @@ class Library:
     async def row(self, gallery_id: int) -> GalleryFingerprint | None:
         async with self.factory() as session:
             row = await session.get(GalleryFingerprint, gallery_id)
-        # gallery-dedup reads any other length as evidence missing.
         assert row is None or len(row.page_keys) == row.page_count
-        # A look that was not taken is zero, so the count is the non-zero slots.
         assert row is None or row.looks_count == sum(1 for bits in looks_of(row) if bits)
         return row
 
     async def drop_pages(self, gallery_id: int, positions: set[int]) -> None:
-        """Delete pages of a folder and record it as a scan would; the rest keep their files."""
         async with self.factory() as session, session.begin():
             row = await session.get(Gallery, gallery_id)
             folder = Path(row.storage_path)
@@ -215,12 +197,10 @@ class Library:
                 record.page_index = index
                 await session.flush()
             row.page_count = len(kept)
-        # Coarse file times: stay clearly after the thumbnails already written.
         later = time.time_ns() + 2_000_000_000
         os.utime(folder, ns=(later, later))
 
     async def relation(self, first: int, second: int, title: str = ""):
-        """What the package concludes from the two stored fingerprints."""
         items = []
         for gallery_id in (first, second):
             row = await self.row(gallery_id)
@@ -228,7 +208,6 @@ class Library:
         return relate(*items)
 
     async def rescan_folder(self, gallery_id: int, pages: list[str], touched: set[int]) -> None:
-        """Rewrite the ``touched`` pages of a folder and record it as a scan would."""
         later = time.time_ns() + 2_000_000_000
         async with self.factory() as session, session.begin():
             row = await session.get(Gallery, gallery_id)
@@ -324,9 +303,6 @@ def evidence(row: GalleryFingerprint) -> dict:
 PAGES = [f"page-{n}" for n in range(20)]
 
 
-# -- one gallery -------------------------------------------------------------
-
-
 async def test_archive_evidence_comes_from_the_listing_and_the_thumbnails(library) -> None:
     title = "[Made Circle (Some Author)] A Long Enough Made Up Title"
     gallery = await library.add(501, PAGES, title=title, artists=("Tagged One",))
@@ -387,18 +363,18 @@ async def test_a_missing_thumbnail_leaves_zeros_and_is_picked_up_later(library) 
 
 async def test_markers_empty_files_and_plain_pages_do_not_recompute_forever(library) -> None:
     gallery = await library.add(505, PAGES[:4], thumbs=False)
-    library.thumb(gallery, 0, 0)  # a plain page: hash 0, but seen
+    library.thumb(gallery, 0, 0)
     library.thumb_path(gallery, 1).with_suffix(".failed").write_bytes(b"x")
     library.thumb_path(gallery, 2).write_bytes(b"")
     library.thumb_path(gallery, 3).write_bytes(b"not an image")
 
     assert await library.refresh() == 1
     row = await library.row(gallery)
-    assert looks_of(row) == [1, 0, 0, 0]  # seen and plain is not the same as not seen
+    assert looks_of(row) == [1, 0, 0, 0]
 
     assert await library.refresh() == 0
     library.thumb_path(gallery, 2).with_suffix(".failed").write_bytes(b"y")
-    assert await library.refresh() == 0  # the directory changed, but no thumbnail did
+    assert await library.refresh() == 0
 
 
 async def test_a_plain_page_counts_towards_completeness_and_bumps_the_revision(library) -> None:
@@ -410,9 +386,6 @@ async def test_a_plain_page_counts_towards_completeness_and_bumps_the_revision(l
 
     row = await library.row(gallery)
     assert (row.looks_count, row.revision) == (1, 2)
-
-
-# -- replaced and repacked files ----------------------------------------------
 
 
 async def test_a_replaced_page_does_not_take_the_old_thumbnail(library) -> None:
@@ -437,7 +410,7 @@ async def test_the_old_thumbnail_stays_rejected_on_later_rounds(library) -> None
     await library.replace(gallery, [*PAGES[:2], "a different page altogether", *PAGES[3:6]])
     await library.refresh()
 
-    library.thumb(gallery, 5, PAGES[5])  # another page appears: the directory is re-read
+    library.thumb(gallery, 5, PAGES[5])
     await library.refresh()
 
     row = await library.row(gallery)
@@ -488,7 +461,6 @@ async def test_repacking_the_same_pages_keeps_the_hashes(library) -> None:
 
 
 async def test_a_folder_whose_signature_alone_changed_loses_no_look(library) -> None:
-    # A cold archive records a signature the scanner computes differently.
     gallery = await library.add(527, PAGES[:6], storage_type="folder", thumbs=False)
     for index in range(4):
         library.thumb(gallery, index, PAGES[index])
@@ -528,9 +500,6 @@ async def test_a_new_algorithm_version_collects_a_complete_gallery_again(
     assert await library.refresh() == 0
 
 
-# -- what the title, tags, favourites and chains say ---------------------------
-
-
 async def test_metadata_changes_bump_the_revision(library) -> None:
     gallery = await library.add(511, PAGES[:3])
     await library.refresh()
@@ -546,7 +515,7 @@ async def test_metadata_changes_bump_the_revision(library) -> None:
     await library.change(gallery, title="Another Made Up Title Entirely")
     assert await library.refresh() == 1
 
-    await library.change(gallery, gid=9511)  # a version update swaps the gid in place
+    await library.change(gallery, gid=9511)
     assert await library.refresh() == 1
     assert (await library.row(gallery)).revision == 5
     assert await library.refresh() == 0
@@ -554,9 +523,6 @@ async def test_metadata_changes_bump_the_revision(library) -> None:
 
 def test_version_chains_are_named_after_their_smallest_gid() -> None:
     assert fp.version_chains([(30, 20), (20, 10), (7, 8)]) == {30: 10, 20: 10, 10: 10, 7: 7, 8: 7}
-
-
-# -- validity ------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("flag", ["trashed", "expunged"])
@@ -585,9 +551,6 @@ async def test_an_inactive_gallery_loses_its_row_and_links_and_comes_back(librar
     assert evidence(await library.row(gallery)) == evidence(before)
 
 
-# -- errors --------------------------------------------------------------------
-
-
 async def test_a_missing_file_is_retried_after_the_interval(library) -> None:
     gallery = await library.add(515, PAGES[:5])
     path = library.root / "515.cbz"
@@ -598,10 +561,10 @@ async def test_a_missing_file_is_retried_after_the_interval(library) -> None:
     row = await library.row(gallery)
     assert (row.error, row.keys_exact, row.page_count, row.revision) == ("missing", False, 5, 1)
     assert row.page_keys == sizes_of(*PAGES[:5])
-    assert row.looks_count == row.page_count  # complete, so only the error makes it stale
+    assert row.looks_count == row.page_count
 
     hidden.rename(path)
-    assert await library.refresh() == 0  # inside the retry interval
+    assert await library.refresh() == 0
 
     await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
     assert await library.refresh() == 1
@@ -622,14 +585,14 @@ async def test_a_damaged_complete_gallery_keeps_its_evidence_and_is_retried(libr
     row = await library.row(gallery)
     assert (row.error, row.source_sig, row.keys_exact) == ("unreadable", "sig-damaged", False)
     assert page_sizes(row.page_keys) == sizes_of(*PAGES[:5])
-    assert row.looks_count == 0  # nothing proves the old looks belong to this file
+    assert row.looks_count == 0
 
     library._write(library.root / "516.cbz", PAGES[:5], "cbz")
     await library.age(gallery, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
     assert await library.refresh() == 1
     row = await library.row(gallery)
     assert (row.error, row.page_keys) == (None, before.page_keys)
-    assert (row.looks, row.looks_count) == (before.looks, 5)  # the same pages after all
+    assert (row.looks, row.looks_count) == (before.looks, 5)
 
 
 async def test_a_page_list_that_changed_while_unreadable_claims_no_checksums(library) -> None:
@@ -754,9 +717,6 @@ async def test_a_look_that_runs_out_of_memory_fails_its_own_gallery_only(
     assert caplog.records
 
 
-# -- folders -------------------------------------------------------------------
-
-
 async def test_a_folder_starts_with_sizes_and_gets_checksums(library) -> None:
     gallery = await library.add(520, PAGES[:5], storage_type="folder")
     await library.refresh()
@@ -771,7 +731,6 @@ async def test_a_folder_starts_with_sizes_and_gets_checksums(library) -> None:
     assert await library.fill() == 0
     assert await library.refresh() == 0
 
-    # Re-reading thumbnails later must not fall back to sizes.
     library.thumb_path(gallery, 0).unlink()
     library.thumb(gallery, 0, PAGES[0])
     await library.change(gallery, title="Another Made Up Title Entirely")
@@ -839,7 +798,6 @@ async def test_an_unreadable_folder_does_not_block_the_queue(library) -> None:
     assert (await library.row(healthy)).keys_exact is True
     assert await library.fill(limit=1) == 0
 
-    # Retrying is the queue's job: it is what bounds how many originals are read.
     revision = (await library.row(broken)).revision
     await library.age(broken, timedelta(seconds=fp.DEDUP_ERROR_RETRY_SECONDS + 1))
     assert await library.refresh() == 0
@@ -869,21 +827,19 @@ async def test_unpacking_an_archive_into_a_folder_keeps_the_hashes(library) -> N
         for page in await session.scalars(
             select(GalleryPage).where(GalleryPage.gallery_id == gallery)
         ):
-            page.manifest = {"size": 0, "mtime_ns": later}  # as a cold restore writes it
+            page.manifest = {"size": 0, "mtime_ns": later}
     await library.refresh()
 
     row = await library.row(gallery)
     assert (row.keys_exact, page_sizes(row.page_keys)) == (False, sizes_of(*PAGES[:5]))
-    assert row.looks_count == 0  # the files are newer than every thumbnail
+    assert row.looks_count == 0
 
     await library.fill()
     row = await library.row(gallery)
     assert (row.page_keys, row.looks) == (before.page_keys, before.looks)
 
 
-# -- evidence never outlives the files it was read from -------------------------
-
-OTHER = [f"PAGE-{n}" for n in range(20)]  # other content, the same sizes
+OTHER = [f"PAGE-{n}" for n in range(20)]
 
 
 def not_deletable(link) -> bool:
@@ -899,7 +855,7 @@ async def test_checksums_from_before_a_failed_read_are_not_trusted_again(library
 
     await library.rescan_folder(gallery, OTHER, set(range(6)))
     folder, away = library.root / "601", library.root / "601-away"
-    folder.rename(away)  # the mount drops out for one round
+    folder.rename(away)
     await library.refresh()
     assert not_deletable(await library.relation(twin, gallery))
 
@@ -920,7 +876,7 @@ async def test_a_page_the_scan_has_not_seen_takes_the_checksums_away(
     twin = await library.add(602, PAGES[:6])
     gallery = await library.add(603, PAGES[:6], storage_type=storage_type)
     path = library.root / ("603.cbz" if storage_type == "cbz" else "603")
-    library._write(path, PAGES[:7], storage_type)  # a seventh page, not rescanned
+    library._write(path, PAGES[:7], storage_type)
 
     await library.refresh()
     await library.fill()
@@ -935,7 +891,7 @@ async def test_a_new_algorithm_version_reads_the_folder_again(library, monkeypat
     gallery = await library.add(605, PAGES[:6], storage_type="folder")
     await library.refresh()
     await library.fill()
-    (library.root / "605" / "000.jpg").write_bytes(page_bytes(OTHER[0]))  # silently
+    (library.root / "605" / "000.jpg").write_bytes(page_bytes(OTHER[0]))
     read = []
     real = fp._file_key
     monkeypatch.setattr(fp, "_file_key", lambda *args: read.append(args) or real(*args))
@@ -948,7 +904,7 @@ async def test_a_new_algorithm_version_reads_the_folder_again(library, monkeypat
     row = await library.row(gallery)
     assert len(read) == 6
     assert (row.algo, row.page_keys) == (fp.ALGO_VERSION, keys_of(OTHER[0], *PAGES[1:6]))
-    assert (looks_of(row)[0], row.looks_count) == (0, 5)  # the changed page lost its look
+    assert (looks_of(row)[0], row.looks_count) == (0, 5)
     assert not_deletable(await library.relation(twin, gallery))
 
 
@@ -999,7 +955,7 @@ async def test_one_unlistable_thumbnail_directory_does_not_stop_the_rest(
         row = await library.row(later_on)
         assert (row.keys_exact, row.looks_count) == (True, 0)
 
-    await library.refresh()  # readable again: nothing was written off
+    await library.refresh()
     assert (await library.row(broken)).looks_count == 2
     assert (await library.row(later_on)).looks_count == 4
 
@@ -1025,7 +981,7 @@ async def test_failed_folders_are_retried_only_through_the_queue(library, monkey
     await library.refresh()
     assert read == []
     assert await library.fill(limit=1) == 1
-    assert len(read) == 3  # one folder's pages, not everything that had failed
+    assert len(read) == 3
 
 
 async def test_a_rejected_plain_thumbnail_stays_rejected(library) -> None:
@@ -1069,10 +1025,10 @@ async def test_a_cold_restored_folder_gets_its_looks_back_with_the_checksums(lib
     await library.fill()
     before = await library.row(gallery)
 
-    await library.rescan_folder(gallery, PAGES, set(range(6)))  # same bytes, new file times
+    await library.rescan_folder(gallery, PAGES, set(range(6)))
     await library.refresh()
     await library.change(gallery, title="Another Made Up Title Entirely")
-    await library.refresh()  # an unrelated round in between forgets nothing
+    await library.refresh()
     assert (await library.row(gallery)).looks_count == 0
     await library.fill()
 
@@ -1190,9 +1146,9 @@ async def test_old_checksums_above_the_sizes_do_not_hide_a_title_match(library) 
     second = await library.add(629, OTHER[:6], storage_type="folder", title=title)
     async with library.factory() as session, session.begin():
         for page in await session.scalars(select(GalleryPage)):
-            page.manifest = {**page.manifest, "size": 0}  # as a cold restore records it
+            page.manifest = {**page.manifest, "size": 0}
     for gallery in (first, second):
-        library.thumb_path(gallery, 5).unlink()  # incomplete looks: the files are read again
+        library.thumb_path(gallery, 5).unlink()
     await library.refresh()
     await library.fill()
     for gid in (628, 629):
@@ -1208,9 +1164,6 @@ async def test_old_checksums_above_the_sizes_do_not_hide_a_title_match(library) 
     link = await library.relation(first, second, title=title)
 
     assert link is not None and (link.tier, link.kind) == ("review", "title")
-
-
-# -- author block limit ---------------------------------------------------------
 
 
 async def test_an_author_over_the_limit_is_skipped_for_everyone(
@@ -1231,7 +1184,6 @@ async def test_an_author_over_the_limit_is_skipped_for_everyone(
     assert [rows[i].author_skipped for i in (first, second, third)] == [["busy"]] * 3
     for gallery in (first, second):
         assert rows[gallery].revision == before[gallery].revision + 1
-        # The counter update is not a check of the evidence.
         assert rows[gallery].updated_at == before[gallery].updated_at
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
     assert await library.refresh() == 0
@@ -1241,9 +1193,6 @@ async def test_an_author_over_the_limit_is_skipped_for_everyone(
     fallen = await library.rows()
     assert [row.author_skipped for row in fallen.values()] == [[], []]
     assert fallen[first].revision == rows[first].revision + 1
-
-
-# -- interruption ----------------------------------------------------------------
 
 
 async def test_an_interrupted_run_resumes_and_ends_like_a_whole_one(
@@ -1285,9 +1234,6 @@ async def test_limit_bounds_one_call(library) -> None:
     assert [await library.refresh(limit=2) for _ in range(3)] == [2, 1, 0]
 
 
-# -- the store interface -----------------------------------------------------------
-
-
 async def test_store_fingerprint_reports_whether_relations_are_stale(library) -> None:
     gallery = await library.add(550, PAGES[:2], thumbs=False)
     given = fp.FingerprintInput(
@@ -1314,9 +1260,6 @@ async def test_store_fingerprint_reports_whether_relations_are_stale(library) ->
     assert (row.author_keys, row.revision) == (["amy", "zed"], 1)
 
 
-# -- settings ----------------------------------------------------------------------
-
-
 def test_the_two_settings_exist_and_validate_their_values() -> None:
     assert Settings().dedup_worker_enabled is False
     assert Settings().dedup_engine == "title"
@@ -1336,8 +1279,6 @@ def test_saved_settings_reach_the_public_view() -> None:
     public = settings_public()
     assert (public["dedup_worker_enabled"], public["dedup_engine"]) == (True, "content")
 
-
-# -- reading a gallery as it is now ---------------------------------------------
 
 MEMBERS = {
     "10.jpg": "ten",
@@ -1401,7 +1342,6 @@ def test_nothing_readable_means_no_page_keys(tmp_path) -> None:
 
 
 def test_a_directory_without_checksums_proves_nothing(tmp_path) -> None:
-    # AES-encrypted members carry CRC 0: pages of equal size must not look equal.
     path = write_zip(tmp_path / "sealed.cbz", {"1.jpg": "one", "2.jpg": "two"})
     data = bytearray(path.read_bytes())
     start = data.find(b"PK\x01\x02")

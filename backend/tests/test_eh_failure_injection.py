@@ -1,13 +1,3 @@
-"""Failure injection for the split EhClient session/feature modules.
-
-Pins two invariants that the composition split must not weaken:
-
-* an upstream ``httpx`` transport failure inside ``_get`` still surfaces as
-  ``EhClientError`` and returns the page budget;
-* a mid-stream image timeout surfaces as ``EhClientError``, writes no file and
-  returns the image budget, leaving ``_stream_count`` at zero.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

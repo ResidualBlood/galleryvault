@@ -1,12 +1,3 @@
-"""Batch 14: online reading progress/history for galleries not in the library.
-
-The online reader keeps its page counter on the browser side, so these
-endpoints only persist it keyed by ExHentai ``gid``. The contract under test is
-the §3.3 one: ``GET`` 404 before the first save, ``PUT`` then ``GET`` consistent,
-the same never-backwards page rule as the local reader, newest-first paginated
-history, ``page < 1`` rejected with 422, and no page-image URL ever stored.
-"""
-
 from __future__ import annotations
 
 import time
@@ -44,8 +35,6 @@ def _progress_url(gid: int = GID, token: str = TOKEN) -> str:
 
 
 class _AsyncSessionShim:
-    """Async facade over a sync SQLite session (no aiosqlite in the suite)."""
-
     def __init__(self, session: Session) -> None:
         self.session = session
 
@@ -137,7 +126,6 @@ def test_page_never_moves_backwards(api: Any) -> None:
     after = client.get(_progress_url()).json()
     assert after["page"] == 10
     assert after["total_pages"] == 30
-    # A stale write must not refresh the history timestamp either.
     assert after["updated_at"] == advanced["updated_at"]
 
 
@@ -151,7 +139,6 @@ def test_equal_page_refreshes_position_in_history(api: Any) -> None:
     first = client.get("/api/eh/history").json()
     assert [item["gid"] for item in first["items"]] == [other_gid, GID]
 
-    # Re-opening the first gallery at the same page is a refresh, not a stale write.
     time.sleep(0.005)
     client.put(_progress_url(), json={"page": 4})
     refreshed = client.get("/api/eh/history").json()
@@ -225,7 +212,6 @@ def test_resolved_image_urls_are_never_stored(api: Any) -> None:
     assert RESOLVED_IMAGE not in stored_values
     assert not any("url" in column.name for column in OnlineReadingProgress.__table__.columns)
 
-    # Even smuggled through ``thumb`` a resolved page-image host is rejected.
     rejected = client.put(_progress_url(), json={"page": 2, "thumb": RESOLVED_IMAGE})
     assert rejected.status_code == 422
     assert session.get(OnlineReadingProgress, GID).thumb is None
@@ -240,12 +226,7 @@ def test_token_mismatch_is_404(api: Any) -> None:
     assert response.status_code == 404
 
 
-# --- repository-level contract --------------------------------------------
-
-
 class _MemorySession:
-    """Fake session with only ``get``/``add``/``flush`` (read-modify-write path)."""
-
     def __init__(self) -> None:
         self.rows: dict[int, OnlineReadingProgress] = {}
 

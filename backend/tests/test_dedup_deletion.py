@@ -1,9 +1,3 @@
-"""Deleting a duplicate and keeping another (docs/specs/dedup-series.md §8.5, §13).
-
-Assertions 13 and 25.  Every gallery deleted or refused here is made of files the
-test wrote under ``tmp_path``; every refusal checks that they are still there.
-"""
-
 # ruff: noqa: F811 - fixtures imported from test_local_delete_lock
 
 from __future__ import annotations
@@ -18,7 +12,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from test_dedup_copies import add_comment, zip64
-from test_local_delete_lock import (  # noqa: F401 - fixtures
+from test_local_delete_lock import (  # noqa: F401
     _Cloud,
     _terminate_lock_holder,
     _try_in_other_task,
@@ -61,7 +55,6 @@ async def run(world, *pairs, remove_favorite: bool = False) -> list:
 
 
 async def pair(world, pages=PAGES, keeper_pages=PAGES, **keeper_fields):
-    """(V, K): V's pages are all in K unless the caller says otherwise."""
     doomed = await world.gallery(list(pages))
     keeper = await world.gallery(list(keeper_pages), **keeper_fields)
     return doomed, keeper
@@ -93,7 +86,6 @@ async def change_row(world, gallery, **values) -> None:
 
 
 def during_review(monkeypatch, action) -> None:
-    """Run ``action`` once, right after the doomed copy has been read."""
     real = deletion.read_copy
     loop = asyncio.get_running_loop()
     done: list[bool] = []
@@ -110,7 +102,6 @@ def during_review(monkeypatch, action) -> None:
 
 @contextlib.asynccontextmanager
 async def recorded_copy(world, gallery, second: Path):
-    """The scanner's record that ``gallery``'s gid also lives at ``second``."""
     key = str(gallery.gid)
     async with world.factory() as session, session.begin():
         session.add(
@@ -131,9 +122,6 @@ async def recorded_copy(world, gallery, second: Path):
             await session.execute(delete(DuplicateGroup).where(DuplicateGroup.group_key == key))
 
 
-# --- the plain case --------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", ["cbz", "folder"])
 async def test_deletes_the_contained_copy_and_nothing_else(world, kind) -> None:
     doomed = await world.gallery(PAGES[:2], kind=kind)
@@ -143,9 +131,6 @@ async def test_deletes_the_contained_copy_and_nothing_else(world, kind) -> None:
     assert outcome([result]) == [("deleted", None)]
     await assert_deleted(world, doomed)
     await assert_kept(world, keeper)
-
-
-# --- what was shown is no longer true (assertion 13) ------------------------
 
 
 async def test_keeper_removed_since_it_was_shown(world) -> None:
@@ -258,7 +243,6 @@ def test_a_note_is_already_there_only_line_for_line(mine, theirs, merged) -> Non
 
 async def test_other_same_gid_copies_block_the_deletion(world, monkeypatch) -> None:
     doomed, keeper = await pair(world)
-    # Refused up front: a keeper can take minutes to read.
     monkeypatch.setattr(deletion, "read_copy", lambda *_, **__: pytest.fail("files were read"))
     second = world.write("second-copy", PAGES, "cbz")
     async with recorded_copy(world, doomed, second):
@@ -307,9 +291,6 @@ async def test_only_five_extra_files_are_named(world) -> None:
     assert result.detail == {"files": [f"note{i}.txt" for i in range(5)]}
 
 
-# --- changes while the review is running -----------------------------------
-
-
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
@@ -354,7 +335,6 @@ async def test_copy_recorded_during_the_review_blocks_the_deletion(world, monkey
 
 
 async def test_only_the_reviewed_copy_is_deleted(world, monkeypatch) -> None:
-    # A copy recorded after the last check was never compared with the keeper.
     doomed, keeper = await pair(world)
     second = world.write("unreviewed-copy", PAGES, "cbz")
     real = local_deletion.delete_galleries_local
@@ -397,9 +377,6 @@ async def test_change_after_the_cloud_removal_stops_the_delete(world, monkeypatc
         ("failed", "delete_failed")
     ]
     await assert_kept(world, doomed)
-
-
-# --- several at once (13.2, 13.3) ------------------------------------------
 
 
 async def test_each_item_gets_its_own_result_and_a_keeper_is_read_once(
@@ -519,9 +496,6 @@ async def test_lost_lock_stops_before_the_cloud_is_touched(world, monkeypatch) -
     await assert_kept(world, doomed, keeper)
 
 
-# --- the cloud ---------------------------------------------------------------
-
-
 async def _favorite(world, gallery) -> None:
     async with world.factory() as session, session.begin():
         session.add(
@@ -568,13 +542,8 @@ async def test_failed_cloud_removal_leaves_everything(world, monkeypatch, how) -
     assert await _is_favorite(world, doomed)
 
 
-# --- user data (13.5, assertion 25) ----------------------------------------
-
-
 @pytest.fixture
 async def shelf(world):
-    """Lists, series and tags made for one test, removed afterwards."""
-
     class Shelf:
         def __init__(self) -> None:
             self.lists: list[int] = []
@@ -763,7 +732,6 @@ async def test_failed_transfer_keeps_the_doomed_copy_and_moves_nothing(
     def broken(*_args, **_kwargs):
         raise RuntimeError("tag statement failed")
 
-    # Fails after the list statement has already run in the same transaction.
     monkeypatch.setattr(deletion.dedup_transfer, "local_tags_transfer_stmt", broken)
     assert outcome(await run(world, (doomed, keeper))) == [("failed", "transfer_failed")]
     await assert_kept(world, doomed, keeper)
@@ -773,7 +741,6 @@ async def test_failed_transfer_keeps_the_doomed_copy_and_moves_nothing(
 
 @pytest.fixture
 def read_only(world):
-    """A library in which nothing can be removed, as after a permission or disk fault."""
     yield world.library.chmod
     world.library.chmod(0o700)
 
@@ -852,16 +819,12 @@ async def test_a_copy_that_is_confirmed_gone_no_longer_blocks(
     (world.library / "mount-point").mkdir()
     second = {
         "gone": world.library / "removed.cbz",
-        # An unmounted disk leaves an empty mount point and reports "not found" too.
         "unmounted": world.library / "mount-point" / "shelf" / "copy.cbz",
         "outside": tmp_path / "not-a-root" / "copy.cbz",
     }[where]
     async with recorded_copy(world, doomed, second):
         expected = ("rejected", "has_copies") if blocks else ("deleted", None)
         assert outcome(await run(world, (doomed, keeper))) == [expected]
-
-
-# --- the route ---------------------------------------------------------------
 
 
 async def _post(body: dict) -> httpx.Response:

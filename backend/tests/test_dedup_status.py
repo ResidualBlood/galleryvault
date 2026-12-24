@@ -1,9 +1,3 @@
-"""Progress, switch conditions and the check before switching (spec §7.2, §8.2).
-
-Each test runs in a throwaway database and skips when none is reachable; the
-container acceptance requires 0 skipped.
-"""
-
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
@@ -40,7 +34,6 @@ async def library(tmp_path):
 
 
 async def seed(library, count: int = 1, *, start: int = 1, **columns) -> None:
-    """Galleries with a finished fingerprint row each, without any file."""
     async with library.factory() as session, session.begin():
         for number in range(start, start + count):
             gallery = Gallery(
@@ -122,9 +115,6 @@ async def ready(library):
     return library
 
 
-# -- blockers -------------------------------------------------------------------
-
-
 async def test_worker_disabled(ready) -> None:
     assert await blockers(ready, worker_enabled=False) == ["worker_disabled"]
 
@@ -172,7 +162,6 @@ async def test_relations_from_other_rules_are_stale(ready, left) -> None:
 
 async def test_errors_high_is_more_than_one_in_a_hundred(ready) -> None:
     await change_row(ready, 7001, error="missing")
-    # Neither is a sign of broken storage.
     await change_row(ready, 7002, error="no_pages")
     await change_row(ready, 7003, error="unscanned")
     assert await blockers(ready) == []
@@ -290,14 +279,10 @@ async def test_a_relation_computed_after_the_check_asks_for_another(library) -> 
 async def test_a_relation_written_while_the_check_ran_is_not_covered(library) -> None:
     await seed(library, 2)
     await add_link(library, computed_at=datetime.now(UTC) - timedelta(seconds=5))
-    # The check finished later but read the relations before this one existed.
     earlier = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     await checked(library, links_through=earlier)
 
     assert await blockers(library) == ["verify_missing"]
-
-
-# -- the status report ----------------------------------------------------------
 
 
 async def test_the_report_has_the_documented_shape(library) -> None:
@@ -405,11 +390,7 @@ async def test_a_skipped_author_is_reported_and_logged(library, monkeypatch, cap
     assert any("block limit" in record.getMessage() for record in caplog.records)
 
 
-# -- the check before switching ---------------------------------------------------
-
-
 async def computed_pair(library) -> None:
-    """7202 holds every page of 7201, so 7201 is deletable."""
     await library.add(7201, PAGES[:6], title="Invented Alpha Story")
     await library.add(7202, PAGES[:9], title="Invented Beta Story")
     await run_worker(library)
@@ -449,7 +430,7 @@ async def test_a_keeper_that_changed_fails_the_check(library, damage) -> None:
     if damage == "removed":
         keeper.unlink()
     else:
-        library._write(keeper, PAGES[10:19], "cbz")  # not rescanned
+        library._write(keeper, PAGES[10:19], "cbz")
 
     assert not await check(library)
 
@@ -559,9 +540,6 @@ async def test_when_a_check_is_refused(library) -> None:
             await coroutine
 
 
-# -- changing the settings --------------------------------------------------------
-
-
 @pytest.fixture
 def current(monkeypatch):
     """The running settings, restored afterwards; returns a setter."""
@@ -615,7 +593,6 @@ async def test_nothing_of_a_refused_save_is_written(library, current) -> None:
 
 
 async def test_the_content_engine_is_switched_on_once_ready(ready, current) -> None:
-    # Enabling the worker in the same request counts.
     await save(ready, dedup_engine="content", dedup_worker_enabled=True)
 
     assert app_state.settings.dedup_engine == "content"
@@ -627,7 +604,6 @@ async def test_the_worker_stays_on_under_the_content_engine(library, current) ->
     detail = await refused(library, dedup_worker_enabled=False)
 
     assert detail["code"] == "dedup_worker_required"
-    # Saving the whole form again asks nothing of an engine already in use.
     await save(library, dedup_engine="content", dedup_worker_enabled=True)
 
 

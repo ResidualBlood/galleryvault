@@ -1,9 +1,3 @@
-"""Pair decisions, the import of old dismissals and the status of old groups.
-
-docs/specs/dedup-series.md §6.1 and §7.3.  Made-up gids; each test runs in a
-throwaway database and skips when none is reachable.
-"""
-
 from itertools import combinations
 
 import pytest
@@ -51,9 +45,6 @@ async def status_of(factory, group_id) -> str:
         return (await session.get(DuplicateGroup, group_id)).status
 
 
-# -- writing and revoking ----------------------------------------------------
-
-
 async def test_the_same_decision_again_writes_nothing(factory) -> None:
     pairs = [(2, 1), (1, 2), (1, 3)]
 
@@ -91,9 +82,6 @@ async def test_a_gid_cannot_be_judged_against_itself(factory) -> None:
     assert await decisions(factory) == {}
 
 
-# -- importing old dismissals ------------------------------------------------
-
-
 async def test_import_fills_only_the_missing_pairs_of_dismissed_groups(factory) -> None:
     await group(factory, "a", [1, 2, 3])
     await group(factory, "b", [3, 4], kind="favorites")
@@ -101,7 +89,7 @@ async def test_import_fills_only_the_missing_pairs_of_dismissed_groups(factory) 
     await group(factory, "d", [7, 8], kind="same_gid")
     async with factory() as session, session.begin():
         session.add(DuplicateDecision(gid_a=1, gid_b=2, verdict="same", source="user"))
-    assert await run(factory, repo.count_missing_dismissed_pairs) == 4  # (1, 2) says "same"
+    assert await run(factory, repo.count_missing_dismissed_pairs) == 4
 
     assert await run(factory, repo.import_dismissed_groups) == 3
     assert await run(factory, repo.import_dismissed_groups) == 0
@@ -117,7 +105,7 @@ async def test_import_fills_only_the_missing_pairs_of_dismissed_groups(factory) 
 
 
 async def test_import_handles_a_group_larger_than_one_statement(factory) -> None:
-    members = range(100, 140)  # 780 pairs
+    members = range(100, 140)
     await group(factory, "big", members)
 
     assert await run(factory, repo.count_missing_dismissed_pairs) == 780
@@ -128,7 +116,7 @@ async def test_import_handles_a_group_larger_than_one_statement(factory) -> None
 async def test_an_import_that_fails_half_way_leaves_nothing_and_can_be_retried(
     factory, monkeypatch
 ) -> None:
-    group_id = await group(factory, "big", range(100, 140))  # two statements
+    group_id = await group(factory, "big", range(100, 140))
     real, batches = repo._rows, []
 
     def fail_on_the_second(*args):
@@ -150,8 +138,6 @@ async def test_an_import_that_fails_half_way_leaves_nothing_and_can_be_retried(
 
 @pytest.mark.parametrize("call", ["write", "revoke"])
 async def test_an_unimported_dismissal_survives_a_decision_inside_its_group(factory, call) -> None:
-    # Rows dismissed by old code have no decisions until the next import; deriving
-    # their status without it would reopen them for good.
     group_id = await group(factory, "old", [1, 2, 3])
 
     async with factory() as session, session.begin():
@@ -164,9 +150,6 @@ async def test_an_unimported_dismissal_survives_a_decision_inside_its_group(fact
     stored = await decisions(factory)
     assert stored[1, 3] == stored[2, 3] == ("distinct", "migrated")
     assert await status_of(factory, group_id) == "open"
-
-
-# -- the status of old groups ------------------------------------------------
 
 
 async def test_status_follows_the_decisions_on_every_pair(factory) -> None:

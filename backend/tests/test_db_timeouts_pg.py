@@ -1,12 +1,3 @@
-"""T6.2: real PostgreSQL applies the configured connection-level timeouts.
-
-Each test builds the production engines through ``create_database`` /
-``create_worker_database`` and asks PostgreSQL for the effective GUCs, so a
-regression in ``connect_args`` shows up here even when the DB-free test still
-passes.  Skipped on the host (no PostgreSQL), required (0 skipped) in the test
-container.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -24,7 +15,6 @@ async def _show(engine, name: str) -> str:
 
 
 async def _probe(engine) -> None:
-    """Skip the whole test when PostgreSQL is unreachable (host runs)."""
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
@@ -50,7 +40,6 @@ async def test_worker_engine_effective_timeouts() -> None:
     engine, _ = create_worker_database(Settings())
     await _probe(engine)
     try:
-        # 0 = disabled: long queued scans/integrity passes are the worker's job.
         assert await _show(engine, "statement_timeout") == "0"
         assert await _show(engine, "lock_timeout") == "10s"
         assert await _show(engine, "idle_in_transaction_session_timeout") == "5min"

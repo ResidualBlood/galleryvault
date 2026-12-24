@@ -1,18 +1,3 @@
-"""Regression tests: favorites remove/move must lease the real EhClientManager.
-
-The production manager exposes ``client_context()`` without a ``settings``
-parameter, while ``services.favorites_mutations.remove_favorites`` /
-``move_favorites`` call ``client_context(settings=settings)``.  Before the fix,
-``POST /api/favorites/remove`` handed the raw manager to the service, so the
-call raised ``TypeError`` and every gid landed in ``cloud_failed`` (observed as
-``cloud favorite removal failed [error='TypeError']`` in real EH testing).
-
-These tests deliberately use the real ``EhClientManager`` (not a lenient mock
-whose ``client_context`` accepts ``settings``), because the lenient mock is what
-hid the signature mismatch.  They pin the dual-write rule: only cloud-confirmed
-gids may be updated locally.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -53,17 +38,10 @@ def _quiet_task_manager(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _strict_manager(client: Any) -> EhClientManager:
-    """A real manager whose leased client is the supplied stand-in.
-
-    ``EhClientManager.client_context()`` takes no ``settings`` argument, which is
-    exactly the contract the router has to satisfy.
-    """
     return EhClientManager(client_getter=lambda: client)
 
 
 def test_real_manager_client_context_rejects_settings_kwarg() -> None:
-    """Document the contract that made the old router path fail with TypeError."""
-
     manager = _strict_manager(object())
     with pytest.raises(TypeError):
         manager.client_context(settings=object())
@@ -82,7 +60,7 @@ async def test_router_remove_with_real_manager_updates_local_for_confirmed_gids(
     class Client:
         async def remove_favorites(self, gids: list[int]) -> list[int]:
             cloud_calls.append(list(gids))
-            return [200]  # 200 failed in the cloud, 100 confirmed
+            return [200]
 
     class Repo:
         def __init__(self, session: Any) -> None:

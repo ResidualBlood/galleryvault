@@ -1,8 +1,3 @@
-"""B2/T2.1: real-PostgreSQL ingest pump state machine.
-
-Requires the test PostgreSQL; skipped on the host where it is unreachable.
-"""
-
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,14 +14,6 @@ from galleryvault.services.download import ingest_pump as dw
 
 
 async def _arm(factory, *task_ids: int) -> None:
-    """Flip rows to ``pending`` immediately before the pump call.
-
-    This database is shared with the running test backend, whose ingest pump
-    polls every couple of seconds.  A row left ``pending`` during setup can be
-    claimed by that foreign pump first (it marks it failed with its own scanner
-    error).  Arming at the last moment keeps the claim deterministic without
-    weakening any assertion.
-    """
     async with factory() as session, session.begin():
         await session.execute(
             update(DownloadTask)
@@ -96,8 +83,6 @@ async def test_ingest_pump_failure_and_restart_resume(tmp_path: Path, monkeypatc
         notified.append((kind, title, detail))
 
     monkeypatch.setattr(dw, "record_download_notification", _record)
-    # The ledger is covered by the host test; keep this DB test free of a
-    # second AppConfig writer racing other pytest workers.
     monkeypatch.setattr(dw, "_record_ingest_history", lambda *a, **k: None)
     class _FailingIngest:
         def __init__(self, _session):
@@ -127,8 +112,6 @@ async def test_ingest_pump_failure_and_restart_resume(tmp_path: Path, monkeypatc
             session.add(fail_row)
             await session.flush()
             fail_id = fail_row.id
-            # Second row seeds the restart case: a fresh pump instance must pick
-            # it up from the database, not from process memory.
             ok_row = DownloadTask(
                 gid=gid_ok,
                 token="tok",
@@ -156,7 +139,6 @@ async def test_ingest_pump_failure_and_restart_resume(tmp_path: Path, monkeypatc
             assert fail_state.ingest_payload is not None, "retry needs the payload"
             assert notified == [], "a failed ingest must not send an ok notification"
 
-        # Rebuilt pump (new session + real success path) resumes the other row.
         monkeypatch.setattr(dw, "GalleryIngestService", _OkIngest)
         await _arm(factory, ok_id)
         assert await dw.run_pending_ingest_once() is True
@@ -171,8 +153,6 @@ async def test_ingest_pump_failure_and_restart_resume(tmp_path: Path, monkeypatc
             assert ok_state.finished_at is not None
         assert notified and notified[0][0] == "ok"
 
-        # T2.2: the failed ingest still has its directory -> the retry endpoint
-        # puts the row back into the pump without touching the downloader.
         execute_calls: list[object] = []
 
         async def _execute(*args: object, **_kwargs: object) -> None:

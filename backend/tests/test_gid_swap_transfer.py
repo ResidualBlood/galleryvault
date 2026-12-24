@@ -1,14 +1,3 @@
-"""T3.1: a gid swap must carry user data over before the old row is deleted.
-
-``finalize_gallery_update`` replaces an old gallery row with the re-uploaded
-version.  Every user-owned child table hangs off ``galleries.id`` with
-``ON DELETE CASCADE``, so deleting the old row used to wipe reading progress,
-history, list membership, series membership and exclusions.  These DB-free tests
-pin the ordering (transfer inside the same transaction, before ``delete``), the
-``page_count`` precondition, and the PostgreSQL dialect SQL that makes the
-transfer clamp + ``GREATEST`` ordering-independent.
-"""
-
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -63,8 +52,6 @@ def _galleries(*, new_page_count: int | None = 5, new_storage_path: str | None =
 
 
 class _FakeSession:
-    """Minimal async session recording the order of side effects."""
-
     def __init__(self, *, old_gallery, new_gallery, update_row):
         self.old_gallery = old_gallery
         self.new_gallery = new_gallery
@@ -165,8 +152,6 @@ async def test_finalize_postpones_when_new_gallery_has_no_pages(monkeypatch):
 
 
 class _PgDialectSession:
-    """Session stub whose bind reports the PostgreSQL dialect (compilation only)."""
-
     def get_bind(self):
         return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
 
@@ -226,7 +211,6 @@ def test_transfer_sql_series_prefers_manual_source():
 
     assert "INSERT INTO series_items" in sql
     assert "ON CONFLICT (gallery_id) DO UPDATE" in sql
-    # Only an existing ``auto`` row may be overwritten, and only by a ``manual`` one.
     assert "WHERE series_items.source" in sql
     assert "excluded.source" in sql
 
@@ -261,8 +245,6 @@ def test_transfer_sql_online_progress_merges_and_deletes():
 
 @pytest.mark.asyncio
 async def test_transfer_user_data_is_a_noop_for_missing_old_rows():
-    """A transfer on galleries without child rows must not issue any SQL."""
-
     class _EmptySession:
         def __init__(self):
             self.executed: list[object] = []

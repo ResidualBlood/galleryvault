@@ -1,10 +1,3 @@
-"""Tests for the shared local-deletion helper (delete_galleries_local).
-
-Covers multi-copy collection, directory vs. single-file (CBZ) deletion,
-partial-failure keeping the DB row, and ``duplicate_groups`` cleanup after a
-full multi-copy delete.
-"""
-
 from pathlib import Path
 
 import pytest
@@ -17,8 +10,6 @@ from galleryvault.services.deletion import delete_galleries_local, delete_local_
 
 
 class _StubRequest:
-    """Minimal ``Request`` stand-in exposing only the JSON guard fields."""
-
     def __init__(self, payload: dict | None = None):
         self._payload = payload or {}
 
@@ -27,8 +18,6 @@ class _StubRequest:
 
 
 def _session_factory(gallery_rows, dup_rows):
-    """Build an in-memory session recording deletes against simple dict maps."""
-
     class _Result:
         def __init__(self, rows):
             self._rows = rows
@@ -206,8 +195,8 @@ async def test_delete_partial_failure_keeps_db_row(tmp_path, monkeypatch):
         session, [gallery], delete_files=True, delete_all_copies=True
     )
 
-    assert not ok.exists() and bad.exists()  # successful copy gone, failed copy kept
-    assert results[0]["db_removed"] is False  # row kept: not everything was deleted
+    assert not ok.exists() and bad.exists()
+    assert results[0]["db_removed"] is False
     assert bad in [Path(p) for p in results[0]["failed_paths"]]
     assert session.deleted_galleries == []
     assert gallery.storage_path == str(bad)
@@ -227,7 +216,6 @@ async def test_delete_files_false_only_removes_db_row(tmp_path):
     )
 
     assert copy.exists()
-    # Now soft-deletes to recycle bin (trashed) instead of hard delete
     assert results[0]["db_removed"] is False
     assert results[0]["trashed"] is True
     assert results[0]["failed_paths"] == []
@@ -236,7 +224,6 @@ async def test_delete_files_false_only_removes_db_row(tmp_path):
 
 
 def test_chunked_splits_into_batches():
-    """_chunked must keep every ``in_`` query under the asyncpg 32767 limit."""
     from galleryvault.db.repository import _chunked
 
     assert _chunked([]) == []
@@ -248,7 +235,6 @@ def test_chunked_splits_into_batches():
 
 
 async def _capture_in_sizes(session, statement, collector):
-    """Run a scalars/execute against a no-op session and record ``in_`` sizes."""
     import re
 
     from sqlalchemy.dialects import postgresql
@@ -328,7 +314,7 @@ async def test_favorite_items_detail_by_gids_chunks_in_queries():
     result = await original(repo, list(range(1200)))
     assert result == {}
     assert in_sizes and max(in_sizes) <= 500
-    assert len(in_sizes) >= 3  # 1200 gids -> 3 chunks; tag query gated by local rows
+    assert len(in_sizes) >= 3
 
 
 @pytest.mark.asyncio
@@ -422,7 +408,7 @@ async def test_delete_filtered_pages_and_chunks(monkeypatch):
         )
         assert result["matched"] == 1200
         assert result["deleted"] == 1200
-        assert len(page_calls) == 3  # 1200 rows / 500 per page
+        assert len(page_calls) == 3
         assert deleted_batches == [500, 500, 200]
     finally:
         app_state.session_factory = orig_factory
@@ -497,7 +483,6 @@ async def test_delete_filtered_with_q_and_read_status(monkeypatch):
             pass
 
         async def list_page(self, page, page_size, q, tags, *args, **kwargs):
-            # q should be the keyword remainder after tag extraction, not the raw q
             captured["q"] = q
             captured["tags"] = tags
             captured["exclude_tags"] = kwargs.get("exclude_tags", ())
@@ -526,7 +511,6 @@ async def test_delete_filtered_with_q_and_read_status(monkeypatch):
     monkeypatch.setattr(galleries_module, "delete_galleries_local", fake_delete)
 
     try:
-        # q contains a free-form title token and an exclude tag via minus prefix
         body = FilteredDeleteRequest(
             q="Archive -female:lolicon",
             tags="artist:test",
@@ -541,9 +525,7 @@ async def test_delete_filtered_with_q_and_read_status(monkeypatch):
         result = await delete_galleries_filtered(body, _StubRequest())
         assert result["matched"] == 2
         assert result["deleted"] == 2
-        # q resolver must have stripped the tag token, leaving only the title keyword
         assert captured["q"] == "Archive"
-        # include tag from tags + title q, exclude tag from minus prefix
         assert ("artist", "test") in captured["tags"]
         assert ("female", "lolicon") in captured["exclude_tags"]
         assert captured["read_status"] == "unread"

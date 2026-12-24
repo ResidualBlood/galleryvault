@@ -1,9 +1,3 @@
-"""Pair decisions through the API (docs/specs/dedup-series.md §8.4, §8.6).
-
-Every gallery here is made up.  Each test runs in a throwaway database and skips
-when none is reachable.
-"""
-
 from itertools import combinations, pairwise
 
 import pytest
@@ -36,7 +30,6 @@ TITLE = "The Lantern Keeper Chronicle"
 
 
 def versions(*gids: int, title: str = TITLE, favorited: bool = False) -> list[Book]:
-    """Books that differ from each other in one page: every pair is a version."""
     return [
         Book(gid, (*pages("a", 19), f"own-{gid}"), title=title, favorited=favorited)
         for gid in gids
@@ -81,7 +74,6 @@ class Api(Library):
         return response.json()
 
     async def cross(self, status: str = "open", scope_url: str = CROSS, **params) -> list[list[int]]:
-        """Member gids of every listed group, keeper first then by gid."""
         body = await self.get(scope_url, status=status, **params)
         return [sorted(item["gid"] for item in group["items"]) for group in body["groups"]]
 
@@ -114,7 +106,6 @@ class Api(Library):
             return [(list(row.member_gids), row.status) for row in rows]
 
     async def linked_crowd(self, count: int) -> list[int]:
-        """A version group of ``count`` galleries, written as relations directly."""
         gids = list(range(1000, 1000 + count))
         async with self.factory() as session, session.begin():
             session.add_all(
@@ -149,7 +140,6 @@ class Api(Library):
 @pytest.fixture
 async def api(monkeypatch):
     async with throwaway_database() as (engine, factory):
-        # The default task manager records runs through the app's own database.
         monkeypatch.setattr(app_state, "task_manager", TaskManager(session_factory=factory))
         library = Api(engine, factory, monkeypatch)
         async with library.http:
@@ -160,9 +150,6 @@ async def ready(api, *books) -> None:
     await api.fill(books=books, clouds=())
     await api.settle()
     api.use("content")
-
-
-# -- by gids -------------------------------------------------------------------
 
 
 async def test_the_same_decision_again_writes_nothing(api) -> None:
@@ -183,7 +170,6 @@ async def test_the_opposite_decision_overwrites_and_becomes_the_users(api) -> No
 
     assert result == {"verdict": "same", "pairs": 1, "written": 1}
     assert await api.decisions() == {(10, 11): ("same", "user")}
-    # the old group follows the decisions
     assert await api.old_rows() == [([10, 11], "open")]
 
 
@@ -225,7 +211,6 @@ async def test_revoking_by_gids_brings_the_pair_back(api) -> None:
 
     assert await api.post(REVOKE, {"gids": [11, 10]}) == {"pairs": 1, "removed": 1}
     assert await api.post(REVOKE, {"gids": [11, 10]}) == {"pairs": 1, "removed": 0}
-    # gids nobody knows are not checked when taking decisions back
     assert await api.post(REVOKE, {"gids": [7, 8]}) == {"pairs": 1, "removed": 0}
     assert await api.cross() == [[10, 11]]
 
@@ -267,9 +252,6 @@ async def test_a_gid_that_is_neither_local_nor_favourite_is_refused(api) -> None
     assert await api.decisions() == {}
 
 
-# -- by group key --------------------------------------------------------------
-
-
 async def test_a_group_of_more_than_a_hundred_is_ignored_and_restored_whole(api) -> None:
     gids = await api.linked_crowd(102)
     api.use("content")
@@ -284,11 +266,9 @@ async def test_a_group_of_more_than_a_hundred_is_ignored_and_restored_whole(api)
 
     result = await api.post(DECISIONS, {"verdict": "distinct", **group, "member_count": 102})
     assert result == {"verdict": "distinct", "pairs": pairs, "written": pairs}
-    # every pair of members, linked or not
     assert len(await api.decisions()) == pairs
     assert await api.cross() == []
 
-    # it is now one dismissed group made of the pairs that have a relation
     assert await api.cross("dismissed") == [gids]
     changed = await api.post(REVOKE, {**group, "member_count": 101}, status=409)
     assert changed["detail"]["code"] == "group_changed"
@@ -321,14 +301,10 @@ async def test_a_group_key_needs_the_content_engine(api) -> None:
     assert await api.decisions() == {}
 
 
-# -- favourites (§8.6) ---------------------------------------------------------
-
-
 async def test_favourite_ignore_and_restore_under_the_content_engine(api) -> None:
     await ready(api, *versions(10, 11, 12, favorited=True))
     ignore = f"{FAVORITES}/ignore"
 
-    # without gids the group is expanded by its key
     assert await api.post(ignore, {"key": "version:10"}) == {"ok": True, "key": "version:10"}
     assert len(await api.decisions()) == 3
     (entry,) = await api.get(f"{FAVORITES}/ignored")
@@ -340,7 +316,6 @@ async def test_favourite_ignore_and_restore_under_the_content_engine(api) -> Non
     assert response.json() == {"ok": True, "key": "version:10"}
     assert await api.decisions() == {}
 
-    # with gids exactly those pairs are written
     await api.post(ignore, {"key": "version:10", "gids": [10, 11]})
     assert await api.decisions() == {(10, 11): ("distinct", "user")}
     assert (await api.post(f"{FAVORITES}/unignore?key=version:10"))["ok"] is True

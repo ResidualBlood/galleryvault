@@ -1,5 +1,3 @@
-"""Tests for expunged gallery listing and redownload by GID (PLAN T10)."""
-
 from __future__ import annotations
 
 import pytest
@@ -78,10 +76,6 @@ async def test_redownload_expunged_empty_ids_raises_422() -> None:
 
 @pytest.mark.asyncio
 async def test_redownload_expunged_counts_skips_and_queues(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 1: valid with gid + token
-    # 2: has gid but no token -> skipped_no_token
-    # 3: has no gid -> skipped_no_gid
-    # 4: not in DB -> skipped_no_gid
     fake_galleries = {
         1: FakeGallery(id=1, gid=1001, token="tok1001", title="G1"),
         2: FakeGallery(id=2, gid=1002, token=None, title="G2"),
@@ -101,7 +95,6 @@ async def test_redownload_expunged_counts_skips_and_queues(monkeypatch: pytest.M
 
     monkeypatch.setattr(galleries, "get_session", fake_get_session)
 
-    # Mock prepare_galleries and _create_from_prepared
     async def fake_prepare(pairs: list[tuple[int, str]]) -> list[PreparedGallery]:
         return [PreparedGallery(gid=gid, token=token, title="Prepared") for gid, token in pairs]
 
@@ -119,8 +112,8 @@ async def test_redownload_expunged_counts_skips_and_queues(monkeypatch: pytest.M
 
     assert result == {
         "queued": 1,
-        "skipped_no_gid": 2,  # id 3 (gid=None) and id 4 (not in DB)
-        "skipped_no_token": 1,  # id 2 (token=None)
+        "skipped_no_gid": 2,
+        "skipped_no_token": 1,
     }
     assert len(created_calls) == 1
     assert created_calls[0] == (1001, "tok1001")

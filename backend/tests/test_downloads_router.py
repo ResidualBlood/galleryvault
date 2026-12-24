@@ -62,14 +62,12 @@ async def test_download_repository_create_numeric_fallback():
 
 
 def test_resolve_display_title_unescapes_and_strips_prefix():
-    # Japanese mode by default
     res = resolve_display_title(
         title="3969839-English &lt;Title&gt;",
         title_jpn="3969839-Japanese &amp; &lt;Title&gt;",
     )
     assert res == "Japanese & <Title>"
 
-    # Fallback to English when jpn empty
     res_en = resolve_display_title(
         title="4119033-NFFA&lt; Ai generated &gt;",
         title_jpn="",
@@ -200,18 +198,15 @@ async def test_download_repository_progress_archive_fallback():
 
     repo = DownloadRepository(FakeSession())
 
-    # Update progress without archive_fallback -> remains False
     await repo.progress(1, 2, 10)
     assert fake_row.current_page == 2
     assert fake_row.total_pages == 10
     assert fake_row.archive_fallback is False
 
-    # Update progress with archive_fallback=True -> updates to True
     await repo.progress(1, 3, 10, archive_fallback=True)
     assert fake_row.current_page == 3
     assert fake_row.archive_fallback is True
 
-    # Update progress with archive_fallback=None -> keeps True
     await repo.progress(1, 4, 10, archive_fallback=None)
     assert fake_row.current_page == 4
     assert fake_row.archive_fallback is True
@@ -297,10 +292,6 @@ async def test_download_repository_retry_all():
             return self._rows
 
     executed = []
-    # 模拟 candidates: (tid, gid, status)
-    # gid 1001: tid 2 (failed, 更早), tid 1 (pending, 正在退避) -> 应选 tid 1
-    # gid 1002: tid 3 (failed) -> 应选 tid 3
-    # gid 1003: tid 4 (cancelled) -> 应选 tid 4
     candidates = [
         (4, 1003, "cancelled"),
         (3, 1002, "failed"),
@@ -320,7 +311,6 @@ async def test_download_repository_retry_all():
     assert retried == [1, 3, 4]
     assert len(executed) == 2
 
-    # 验证 update 语句中字段全部重置为健康初始状态
     update_stmt = executed[1]
     values_by_name = {col.name: getattr(val, "value", val) for col, val in update_stmt._values.items()}
     assert values_by_name["status"] == "pending"
@@ -335,7 +325,6 @@ async def test_download_repository_retry_all():
 async def test_download_repository_retry_all_state_reset():
     from datetime import UTC, datetime, timedelta
 
-    # 包含 pending (带未来 retry_at), failed, cancelled
     tasks = {
         1: DownloadTask(
             id=1,
@@ -385,9 +374,7 @@ async def test_download_repository_retry_all_state_reset():
         async def execute(self, stmt):
             self.executed.append(stmt)
             if len(self.executed) == 1:
-                # SELECT 候选
                 return FakeResult([(t.id, t.gid, t.status) for t in tasks.values()])
-            # UPDATE 模拟应用到 tasks
             for k, val in stmt._values.items():
                 col_name = k.name
                 val_raw = getattr(val, "value", val)
@@ -539,7 +526,6 @@ async def test_downloads_repo_retry_all_respects_statuses_filter():
         async def execute(self, stmt):
             executed.append(stmt)
             if len(executed) == 1:
-                # Only failed row returned for statuses=["failed"]
                 return FakeResult([(51, 5001, "failed", None, None)])
             return FakeResult([])
 

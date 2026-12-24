@@ -1,11 +1,3 @@
-"""T3.1: real-PostgreSQL proof that a gid swap carries user data over.
-
-Requires the test PostgreSQL; skipped on the host where it is unreachable.  The
-disposable-copy test would physically delete gallery files, so this test uses a
-row-level finalize with an empty ``storage_path`` (no files to remove) and
-verifies every user-owned table afterwards.
-"""
-
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -60,7 +52,6 @@ def _gallery(gid: int, *, page_count: int, token: str, title: str) -> Gallery:
         token=token,
         title=title,
         storage_type="folder",
-        # Falsy on purpose: finalize then has no physical copy to delete.
         storage_path="",
         path_hash=f"t31-{uuid.uuid4().hex}",
         storage_signature="sig",
@@ -76,7 +67,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
         old_gid = 8_400_000 + uuid.uuid4().int % 100_000
         new_gid = old_gid + 200_000
 
-        # The finalize log writes AppConfig/task history; keep the test DB clean.
         monkeypatch.setattr(updates_finalize, "record_gallery_update_log", lambda *a, **k: None)
 
         monkeypatch.setattr(app_state, "session_factory", factory)
@@ -133,8 +123,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
             session.add_all([old_series, auto_series])
             await session.flush()
             session.add(SeriesItem(series_id=old_series.id, gallery_id=old_id, source="manual"))
-            # The new gallery already has an auto assignment in another series:
-            # the old manual one must win.
             session.add(SeriesItem(series_id=auto_series.id, gallery_id=new_id, source="auto"))
             session.add(SeriesExclusion(gallery_id=old_id))
 
@@ -158,13 +146,10 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
         assert reason is None
 
         async with factory() as session:
-            # Old version gone, new one kept.
             assert await session.get(Gallery, old_id) is None
             assert await session.get(Gallery, new_id) is not None
-            # GalleryUpdate row cascades away with the old gallery.
             assert await session.get(GalleryUpdate, update_id) is None
 
-            # reading_progress: clamped 7 -> 4, total follows the new version.
             assert await session.get(ReadingProgress, old_id) is None
             progress = await session.get(ReadingProgress, new_id)
             assert (progress.current_page, progress.total_pages) == (
@@ -210,7 +195,6 @@ async def test_finalize_transfers_user_data_to_new_gid(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_removal_follows_the_new_gid() -> None:
-    """docs/specs/dedup-series.md §6.2: removal records are keyed by gid."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
@@ -220,7 +204,6 @@ async def test_a_removal_follows_the_new_gid() -> None:
         async with factory() as session, session.begin():
             await SeriesRepository(session).remove_items(series_id, [g[3]])
 
-        # The third volume is replaced by a newer upload under a new gid.
         new = (await add_galleries(factory, {4: "[Alpha] Quiet Harbor 3"}))[4]
         async with factory() as session, session.begin():
             moved = await GalleryRepository(session).transfer_user_data(
@@ -234,7 +217,6 @@ async def test_a_removal_follows_the_new_gid() -> None:
 
 
 async def _new_version(factory, old_id: int, old_gid: int, new_id: int, new_gid: int):
-    """What finalize does to the database: transfer, then drop the old row."""
     async with factory() as session, session.begin():
         moved = await GalleryRepository(session).transfer_user_data(
             old_id, new_id, old_gid, new_gid
@@ -245,7 +227,6 @@ async def _new_version(factory, old_id: int, old_gid: int, new_id: int, new_gid:
 
 @pytest.mark.asyncio
 async def test_a_deleted_series_stays_deleted_after_new_versions() -> None:
-    """docs/specs/dedup-series.md §6.2: tombstones learn the new gids."""
     async with throwaway_database() as (_, factory):
         titles = {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         g = await add_galleries(factory, titles)
@@ -253,7 +234,6 @@ async def test_a_deleted_series_stays_deleted_after_new_versions() -> None:
         series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
         assert (await call(factory, delete_series, series_id))["tombstoned"] is True
 
-        # Both volumes are replaced by newer uploads: no old gid is left.
         new = await add_galleries(factory, {3: titles[1], 4: titles[2]})
         for old, newer in ((1, 3), (2, 4)):
             moved = await _new_version(
@@ -269,17 +249,16 @@ async def test_a_deleted_series_stays_deleted_after_new_versions() -> None:
 
 @pytest.mark.asyncio
 async def test_duplicate_decisions_follow_the_new_gid() -> None:
-    """docs/specs/dedup-series.md §6.1: what was judged holds for the new version."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Unrelated Work {n}" for n in (1, 3)}
         )
         before = {
-            (900, 1001): ("same", "migrated"),  # the other gid stays the smaller one
+            (900, 1001): ("same", "migrated"),
             (1001, 1005): ("distinct", "user"),
             (1001, 1007): ("distinct", "user"),
-            (1001, 1003): ("distinct", "user"),  # would pair the new gid with itself
-            (1003, 1007): ("same", "user"),  # already decided for the new gid
+            (1001, 1003): ("distinct", "user"),
+            (1003, 1007): ("same", "user"),
         }
         async with factory() as session, session.begin():
             session.add_all(
@@ -303,7 +282,6 @@ async def test_duplicate_decisions_follow_the_new_gid() -> None:
 
 @pytest.mark.asyncio
 async def test_a_dismissal_not_imported_yet_follows_the_new_gid() -> None:
-    """docs/specs/dedup-series.md §7.3: a group ignored by old code has no decisions yet."""
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
             factory, {n: f"[Alpha] Unrelated Work {n}" for n in (1, 3)}
@@ -324,7 +302,6 @@ async def test_a_dismissal_not_imported_yet_follows_the_new_gid() -> None:
                 (d.gid_a, d.gid_b): (d.verdict, d.source)
                 for d in await session.scalars(select(DuplicateDecision))
             }
-        # Only the groups holding the old gid are imported.
         assert after == {
             (1001, 1005): ("distinct", "migrated"),
             (1003, 1005): ("distinct", "migrated"),
@@ -333,7 +310,6 @@ async def test_a_dismissal_not_imported_yet_follows_the_new_gid() -> None:
 
 @pytest.mark.asyncio
 async def test_a_cloud_removal_follows_the_new_gid() -> None:
-    """docs/specs/dedup-series.md §6.2: removed in the cloud, downloaded, updated."""
     async with throwaway_database() as (_, factory):
         titles = {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         g = await add_galleries(factory, titles)

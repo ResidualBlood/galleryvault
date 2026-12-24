@@ -1,8 +1,3 @@
-"""Reading copies before one is deleted (docs/specs/dedup-series.md §3.4, §13).
-
-Every file read or compared here is created by the test under ``tmp_path``.
-"""
-
 from __future__ import annotations
 
 import os
@@ -57,7 +52,6 @@ def folder(path: Path, pages: list[bytes], extra: dict[str, bytes] | None = None
 
 
 def damage(path: Path, content: bytes) -> None:
-    """Flip one stored byte so the data no longer matches the central directory."""
     raw = bytearray(path.read_bytes())
     at = raw.index(content)
     raw[at] ^= 0xFF
@@ -77,9 +71,6 @@ def unproven(keeper: Path, doomed: Path) -> int:
     gone = read_copy(doomed, _type(doomed), keeper=False)
     assert kept is not None and gone is not None
     return missing_from(kept, gone)
-
-
-# --- the scan's suggestion (assertion 7) ---------------------------------
 
 
 def test_identical_copies_keep_the_first_one_passed(tmp_path: Path) -> None:
@@ -114,9 +105,7 @@ def test_no_suggestion_when_each_copy_has_something_of_its_own(tmp_path: Path, o
 def test_no_suggestion_without_checksums(tmp_path: Path) -> None:
     whole = cbz(tmp_path / "a.cbz", PAGES)
     none = {"keep_path": None, "redundant_paths": [], "reason": "no_checksums"}
-    # Folder copies are not read by the scan.
     assert suggestion(whole, folder(tmp_path / "dir", PAGES)) == none
-    # An empty page has no checksum, so nothing can be said about it.
     assert suggestion(whole, cbz(tmp_path / "b.cbz", [*PAGES[:2], b""])) == none
     broken = tmp_path / "c.cbz"
     broken.write_bytes(b"not a zip")
@@ -133,9 +122,6 @@ def test_no_suggestion_for_two_names_of_one_file(tmp_path: Path) -> None:
     assert suggestion(real, linked)["keep_path"] is None
 
 
-# --- what deleting a copy would destroy ----------------------------------
-
-
 def test_contained_copy_is_proven(tmp_path: Path) -> None:
     keeper = cbz(tmp_path / "k.cbz", PAGES)
     assert unproven(keeper, cbz(tmp_path / "v.cbz", PAGES[:2])) == 0
@@ -146,7 +132,6 @@ def test_contained_copy_is_proven(tmp_path: Path) -> None:
 def test_missing_and_unknown_pages_are_counted(tmp_path: Path) -> None:
     keeper = cbz(tmp_path / "k.cbz", PAGES[:2])
     assert unproven(keeper, cbz(tmp_path / "v.cbz", [*PAGES, b"fourth"])) == 2
-    # A page without a checksum is 0 and ``contains`` never accepts it.
     assert unproven(keeper, cbz(tmp_path / "w.cbz", [PAGES[0], b""])) >= 1
     assert unproven(cbz(tmp_path / "x.cbz", [*PAGES, b""]), keeper) >= 1
 
@@ -167,7 +152,6 @@ def test_anything_else_the_deletion_would_take_must_be_in_the_keeper(
 
 
 def test_files_below_a_folder_copy_are_never_proven(tmp_path: Path) -> None:
-    # Folder galleries are flat: a subdirectory is something else, maybe another gallery.
     keeper = folder(tmp_path / "k", PAGES, {"sub/001.jpg": PAGES[0]})
     doomed = folder(tmp_path / "v", PAGES, {"sub/001.jpg": PAGES[0]})
     assert unproven(keeper, doomed) == 1
@@ -187,7 +171,6 @@ OWN = {
 
 
 def comic(old: str, new: str) -> bytes:
-    """The project's ComicInfo.xml with one edit a person or another tool might make."""
     text = OWN["ComicInfo.xml"].decode()
     assert old in text
     return text.replace(old, new, 1).encode()
@@ -254,7 +237,7 @@ def test_every_other_file_must_be_in_the_keeper(tmp_path: Path, build, name, con
     keeper = cbz(tmp_path / "k.cbz", PAGES)
     doomed = build(tmp_path / ("v.cbz" if build is cbz else "v"), PAGES, {name: content})
     assert unproven(keeper, doomed) == 1
-    if build is cbz or "/" not in name:  # below a folder copy nothing is ever proven
+    if build is cbz or "/" not in name:
         assert unproven(cbz(tmp_path / "k2.cbz", PAGES, {name: content}), doomed) == 0
 
 
@@ -284,14 +267,12 @@ def test_members_sharing_a_name_make_a_copy_unreadable(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("storage_type", ["rar", "cbr", "7z", "pdf"])
 def test_other_formats_are_never_read(tmp_path: Path, storage_type) -> None:
-    # Even with something readable behind the name.
     pages = folder(tmp_path / "v", PAGES)
     assert read_copy(pages, storage_type, keeper=False) is None
     assert read_copy(pages, storage_type, keeper=True) is None
 
 
 def add_comment(path: Path, where: str, comment: bytes = b"made-up words") -> Path:
-    """Rewrite ``path`` with a comment on the archive (``""``) or on the member ``where``."""
     with zipfile.ZipFile(path) as old:
         entries = [(info, old.read(info)) for info in old.infolist()]
     with zipfile.ZipFile(path, "w") as new:
@@ -309,7 +290,6 @@ def test_zip_comments_must_be_in_the_keeper_at_the_same_place(tmp_path: Path, wh
     doomed = add_comment(cbz(tmp_path / "v.cbz", PAGES, {"a.txt": b"mine"}), where)
     keeper = cbz(tmp_path / "k.cbz", PAGES, {"a.txt": b"mine"})
     gone = read_copy(doomed, "cbz", keeper=False)
-    # Named ahead of the files, so a long list cannot push it out of sight.
     assert unaccounted_files(read_copy(folder(tmp_path / "f", PAGES), "folder", keeper=True), gone) == (
         "压缩包注释",
         "a.txt",
@@ -321,7 +301,6 @@ def test_zip_comments_must_be_in_the_keeper_at_the_same_place(tmp_path: Path, wh
 
 
 def zip64(path: Path) -> Path:
-    """A small archive with the ZIP64 end records that only a very large one needs."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
         return cbz(path, PAGES)
@@ -333,7 +312,6 @@ def test_zip64_is_refused_as_too_large(tmp_path: Path) -> None:
         assert archive.testzip() is None and len(archive.namelist()) == 3
     assert unsupported(path, "cbz") == "压缩包过大，暂不支持"
     assert unsupported(cbz(tmp_path / "k.cbz", PAGES), "cbz") is None
-    # Whatever cannot be opened is left for the read to report.
     assert unsupported(tmp_path, "cbz") is None
     assert read_copy(path, "cbz", keeper=False) is None
     assert read_copy(path, "cbz", keeper=True) is None
@@ -344,12 +322,11 @@ def appended(raw: bytes) -> bytes:
 
 
 def miscounted(raw: bytes) -> bytes:
-    at = raw.rindex(b"PK\x05\x06") + 10  # total number of entries
+    at = raw.rindex(b"PK\x05\x06") + 10
     return raw[:at] + bytes([raw[at] + 1]) + raw[at + 1 :]
 
 
 def cut_after_an_inner_zip(raw: bytes) -> bytes:
-    """A truncated download that happens to end with the end record of a stored zip."""
     return raw[: raw.index(b"PK\x05\x06") + 22]
 
 
@@ -359,7 +336,7 @@ def test_a_zip_not_accounted_for_by_its_directory_is_unreadable(tmp_path: Path, 
     path = cbz(tmp_path / "v.cbz", PAGES, {"inner.zip": inner})
     assert read_copy(path, "cbz", keeper=False) is not None
     path.write_bytes(spoil(path.read_bytes()))
-    with zipfile.ZipFile(path) as archive:  # zipfile itself takes it
+    with zipfile.ZipFile(path) as archive:
         assert archive.namelist()
     assert read_copy(path, "cbz", keeper=False) is None
 
@@ -368,7 +345,6 @@ def test_a_keeper_that_fails_verification_is_unreadable(tmp_path: Path) -> None:
     path = cbz(tmp_path / "k.cbz", PAGES)
     assert read_copy(path, "cbz", keeper=True) is not None
     damage(path, PAGES[1])
-    # The directory still reads fine: only reading the data finds the damage.
     assert read_copy(path, "cbz", keeper=False) is not None
     assert read_copy(path, "cbz", keeper=True) is None
 
@@ -435,9 +411,6 @@ def test_review_of_same_gid_copies(tmp_path: Path) -> None:
     assert not review_copies((keep, "cbz"), [(inside, "cbz")]).keeper_readable
 
 
-# --- through the scan and the stored group -------------------------------
-
-
 def _copy(path: Path, gid: int, size: int = 0, current: bool = False) -> Copy:
     return Copy(path=path, gid=gid, storage_type=_type(path), file_size=size, is_current=current)
 
@@ -460,7 +433,6 @@ def test_identical_copies_suggest_keeping_the_policy_winner(tmp_path: Path) -> N
     a, b = cbz(tmp_path / "a.cbz", PAGES), cbz(tmp_path / "b.cbz", PAGES)
     by_policy = resolve_group(7, [_copy(a, 7, size=1), _copy(b, 7, size=9)], "prefer_larger")
     assert by_policy.record()["suggestion"]["keep_path"] == str(b)
-    # Nobody wins under "manual": the order is the path order.
     manual = resolve_group(7, [_copy(b, 7), _copy(a, 7)], "manual")
     assert manual.winner is None
     assert manual.record()["suggestion"]["keep_path"] == str(a)
@@ -483,7 +455,6 @@ async def test_suggestion_is_stored_with_the_group_and_listed(tmp_path: Path) ->
             await repo.sync_duplicates([record])
             (group,) = [g for g in await repo.list_duplicates() if g["gid"] == gid]
             assert group["suggestion"] == record["suggestion"]
-            # Never committed: syncing reconciles every group of the kind.
             await session.rollback()
     finally:
         await engine.dispose()

@@ -1,9 +1,3 @@
-"""Groups read from relations and decisions (docs/specs/dedup-series.md §6.1, §8.3).
-
-Every gallery here is made up; each test runs in a throwaway database and skips
-when none is reachable.
-"""
-
 import pytest
 from sqlalchemy import delete, update
 from test_dedup_links import Book, Cloud, Library, pages
@@ -37,7 +31,6 @@ async def links(library, scope) -> list[tuple[int, int]]:
 
 
 async def set_flag(library, gid, **flags) -> None:
-    """Trash or expunge without a worker round: the rows are still there."""
     async with library.factory() as session, session.begin():
         await session.execute(update(Gallery).where(Gallery.gid == gid).values(**flags))
 
@@ -76,8 +69,6 @@ async def test_a_gallery_gone_since_the_last_round_is_not_shown(library, flag) -
     await set_flag(library, 21, **{flag: True})
 
     assert await links(library, "library") == []
-    # 11 is still a favourite, but what was read from its file no longer holds;
-    # a title match says nothing about a file and stays.
     assert await links(library, "favorites") == [(20, 21)]
 
 
@@ -111,7 +102,6 @@ async def test_a_same_decision_only_counts_inside_the_scope(library) -> None:
 
 
 async def test_distinct_pairs_leave_open_and_appear_in_dismissed(library) -> None:
-    # three versions of one work: each differs from the others in one page
     await library.fill(
         books=[Book(gid, (*pages("a", 19), f"own-{gid}")) for gid in (10, 11, 12)],
         clouds=(),
@@ -119,7 +109,6 @@ async def test_distinct_pairs_leave_open_and_appear_in_dismissed(library) -> Non
     await library.settle()
     await decide(library, (10, 11), "distinct")
     await decide(library, (10, 12), "distinct")
-    # a decision about a pair without any relation shows nothing
     await decide(library, (10, 999), "distinct")
 
     assert await groups(library) == [[11, 12]]
@@ -144,11 +133,10 @@ async def test_same_raises_a_review_pair_and_keeps_its_evidence(library) -> None
         (stored,) = await views.load_links(session, scope="library")
         assert await views.load_decisions(session) == {(10, 11): "same"}
     assert (before.tier, group.tier, group.kind) == ("review", "version", "manual")
-    assert stored == before  # the stored relation is what was computed
+    assert stored == before
 
 
 async def test_ratios_come_back_as_the_package_wrote_them(library) -> None:
-    # 1/3, 1/7 and the like do not survive a REAL column unrounded.
     await library.fill(
         books=[Book(10, pages("a", 30)), Book(11, (*pages("a", 27), *pages("b", 43)))],
         clouds=(),
@@ -161,8 +149,6 @@ async def test_ratios_come_back_as_the_package_wrote_them(library) -> None:
 
 
 async def test_a_gallery_is_valid_the_way_fingerprinting_sees_it(library) -> None:
-    # expunged is nullable; a row the fingerprint round accepts must not be read
-    # as a cloud-only favourite or hidden from the library page.
     await library.fill(
         books=[
             Book(10, pages("a", 9), favorited=True),

@@ -1,13 +1,3 @@
-"""Real-PostgreSQL regression tests for DownloadRepository.retry_all(statuses=...).
-
-Verifies that scoped retry-all (`statuses=["failed"]`) skips any gid that
-already has an active (`pending` or `downloading`) row, avoiding collisions
-with the partial unique index ``idx_download_tasks_active_gid`` that would
-otherwise roll back the entire batch with IntegrityError / HTTP 409.
-Runs inside an outer rolled-back transaction so real Postgres constraints are
-enforced without mutating existing test database rows.
-"""
-
 import uuid
 
 import pytest
@@ -133,7 +123,6 @@ async def test_retry_all_scoped_failed_skips_gid_with_existing_pending_pg():
                 assert by_id[independent_failed.id].error_message is None
                 assert by_id[cancelled_row.id].status == "cancelled"
 
-                # Legacy retry_all(statuses=None) path also respects active gid uniqueness.
                 all_retried = await repo.retry_all(statuses=None)
                 await session.flush()
                 assert existing_pending.id in all_retried

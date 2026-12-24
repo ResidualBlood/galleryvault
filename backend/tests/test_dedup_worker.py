@@ -1,10 +1,3 @@
-"""The dedup worker and its supervisor (docs/specs/dedup-series.md §5.1, §5.5).
-
-Real files, real PostgreSQL and, for the restart cases, a real subprocess.
-Each test runs in a throwaway database and skips when none is reachable; the
-container acceptance requires 0 skipped.
-"""
-
 import asyncio
 import json
 import logging
@@ -47,7 +40,6 @@ async def library(tmp_path):
         yield library
 
 
-#: columns that say when and how often, not what was found
 VOLATILE = ("updated_at", "looks_checked_at", "revision", "links_revision")
 
 
@@ -66,7 +58,6 @@ def make_worker(library, clock=None, **kwargs) -> worker.Worker:
 
 
 async def settle(library, subject=None) -> worker.Worker:
-    """Run rounds until there is nothing left to do."""
     subject = subject or make_worker(library)
     await asyncio.sleep(0.02)
     for _ in range(20):
@@ -82,7 +73,6 @@ def cloud_favorite() -> FavoriteItem:
 
 
 async def two_books(library) -> tuple[int, int]:
-    """1002 holds every page of 1001."""
     return (
         await library.add(1001, PAGES[:6], title="Invented Alpha Story"),
         await library.add(1002, PAGES[:9], title="Invented Beta Story"),
@@ -110,8 +100,6 @@ async def runs(library) -> list[TaskRun]:
 
 
 class Calls:
-    """How often each of the expensive steps ran."""
-
     def __init__(self, monkeypatch) -> None:
         self.count: dict[str, int] = {}
         for name in (
@@ -129,9 +117,6 @@ class Calls:
             return await real(*args, **kwargs)
 
         return run
-
-
-# -- one round ----------------------------------------------------------------
 
 
 async def test_a_round_fingerprints_relates_and_records_the_run(library) -> None:
@@ -341,7 +326,7 @@ async def test_a_kill_between_relations_and_the_cloud_step_is_made_up(library) -
     async with library.factory() as session, session.begin():
         await session.execute(delete(DuplicateLink))
         await links.mark_all_stale(session)
-    await links.recompute_pending(library.factory)  # killed here
+    await links.recompute_pending(library.factory)
     await settle(library)
 
     assert await link_rows(library) == reference
@@ -394,8 +379,6 @@ async def test_the_worker_stops_between_galleries_when_told(library) -> None:
     async with library.factory() as session:
         assert await session.scalar(select(func.count()).select_from(GalleryFingerprint)) == 1
 
-
-# -- the real subprocess ------------------------------------------------------
 
 SLOW_WORKER = """
 import asyncio
@@ -472,7 +455,6 @@ async def test_a_killed_worker_goes_on_where_it_stopped(library) -> None:
         second.kill()
         await second.wait()
 
-    # What had been computed was not computed again.
     assert (await fingerprint_rows(library, "links_revision"))[:done_before] == before
     resumed = await fingerprint_rows(library, *VOLATILE)
     stored = await link_rows(library)
@@ -536,9 +518,6 @@ async def test_a_second_worker_on_the_same_database_gives_up(library) -> None:
     finally:
         first.kill()
         await first.wait()
-
-
-# -- the supervisor in the backend --------------------------------------------
 
 
 @pytest.fixture
