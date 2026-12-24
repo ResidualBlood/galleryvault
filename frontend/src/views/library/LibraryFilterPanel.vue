@@ -1,18 +1,4 @@
 <script setup lang="ts">
-/**
- * Local-library filter panel (DESIGN.md C19, audit LB-01 / LB-02 / LB-04 / LB-06).
- *
- * Desktop renders it as an inline, collapsible panel below the toolbar; below
- * 600px the page puts the same component inside a Sheet. Every field is a
- * `Field` plus a shared control in an equal-width grid, so the four selects can
- * no longer end at four different x positions and no row mixes 32px buttons with
- * 48px fields.
- *
- * Inputs are bound to the model directly (no local copy): the page owns the
- * object, pushes the URL on `commit` and derives the request from it. `commit`
- * fires on `change` for text/number/date fields, so typing does not refetch on
- * every keystroke.
- */
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -141,7 +127,6 @@ function commit(): void {
   emit("commit");
 }
 
-/** Deleting the list currently used as the filter resets it to "all". */
 function clearListFilter(): void {
   patch({ listId: "" });
   emit("commit");

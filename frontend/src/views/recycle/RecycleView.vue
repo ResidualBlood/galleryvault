@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * Recycle bin (PLAN polish §P5/P7, batch 23).
- *
- * The page keeps the two existing sources (`trash` / `expunged`) and the
- * restore / purge / redownload flows, but every row is now rendered by the
- * shared `GalleryCollection` + `GalleryCard` — the same component the library
- * uses — so the grid and list views, tag chips and selection control cannot
- * drift apart again. View mode is remembered per page (`recycle`) and falls
- * back to the list on narrow screens.
- */
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -63,7 +53,6 @@ const compactAtBoot =
   window.matchMedia("(max-width: 599px)").matches;
 const view = useViewMode("recycle", {
   allowed: ["grid", "list"] as const,
-  // 390 opens as a list; wider screens keep the library's grid default.
   fallback: compactAtBoot ? "list" : "grid",
 });
 
@@ -529,8 +518,6 @@ watch(
   margin: 0 auto;
 }
 
-/* The virtual grid positions its direct children; the wrapper keeps the
-   page-level row test hook while the shared card stays the visible surface. */
 .recycle__cell {
   display: block;
   min-width: 0;

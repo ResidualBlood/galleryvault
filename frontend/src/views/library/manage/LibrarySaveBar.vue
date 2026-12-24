@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * Saved-search + list creation row for the library filter panel.
- *
- * It was extracted from the old always-visible management block (audit LB-02 /
- * LB-04): the row only exists while the filter panel is open, every control is
- * one control-ladder step (lg / 40), and the apply / delete pair became a text
- * button plus an icon button so the row no longer mixes 32px and 48px boxes.
- *
- * Business behaviour is unchanged: the saved query stores the same
- * `GET /api/galleries` parameters (sizes are written back in MB), applying a
- * saved search navigates to `library` with its query, and creating a list
- * notifies the page so list filters / targets refresh.
- */
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -89,9 +76,6 @@ async function submitSaveSearch(): Promise<void> {
   error.value = "";
   try {
     const query = buildGalleryQuery(props.query);
-    // The list store holds API bytes; the library route (and legacy saved
-    // searches) use MB, so convert before persisting to avoid double scaling
-    // when the saved search is applied again.
     for (const key of ["size_min", "size_max"] as const) {
       const bytes = Number(query[key]);
       if (query[key] && Number.isFinite(bytes)) {

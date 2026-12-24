@@ -271,7 +271,6 @@ defineExpose({ refresh });
         <span>{{ fallbackMessage }}</span>
       </p>
 
-      <!-- Worker subprocess crash summary -->
       <p
         v-if="workerCrashMessage"
         class="dedup-panel__crash"
@@ -282,7 +281,6 @@ defineExpose({ refresh });
         <span>{{ workerCrashMessage }}</span>
       </p>
 
-      <!-- Backfill progress -->
       <div class="dedup-panel__block" data-testid="dedup-engine-progress">
         <div class="dedup-panel__block-head">
           <span class="dedup-panel__block-title">{{ t("settings.dedup.progressTitle") }}</span>
@@ -314,7 +312,6 @@ defineExpose({ refresh });
         </ul>
       </div>
 
-      <!-- Plain-language switch blockers -->
       <div
         v-if="status.blockers.length"
         class="dedup-panel__blockers"
@@ -335,7 +332,6 @@ defineExpose({ refresh });
         </ul>
       </div>
 
-      <!-- Verification result -->
       <div class="dedup-panel__block" data-testid="dedup-engine-verify-box">
         <div class="dedup-panel__block-head">
           <span class="dedup-panel__block-title">{{ t("settings.dedup.verifyTitle") }}</span>
@@ -369,7 +365,6 @@ defineExpose({ refresh });
         </p>
       </div>
 
-      <!-- Skipped authors -->
       <div
         v-if="status.nomination.skipped_authors.length"
         class="dedup-panel__block"

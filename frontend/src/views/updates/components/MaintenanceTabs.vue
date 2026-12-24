@@ -34,7 +34,6 @@ const activeTab = computed(() => {
   return ROUTE_TO_TAB[String(route.name ?? "")] ?? "";
 });
 
-/** Destinations are resolved once so the shared Tabs component can render links. */
 const tabs = computed<TabItem[]>(() =>
   [
     { key: "recycle", name: "recycle", fallback: "/recycle", label: t("maintenance.shared.tabs.recycle") },

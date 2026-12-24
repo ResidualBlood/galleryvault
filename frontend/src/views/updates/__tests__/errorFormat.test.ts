@@ -40,12 +40,10 @@ describe("UpdatesView error localization", () => {
     expect(fin.tone).toBe("error");
     expect(fin.summary).toContain("入库收尾失败");
 
-    // GID containing 404/429/509 must NOT falsely match HTTP status codes.
     const gidDigits = formatUpdateError("unexpected error for gid 140429509", t);
     expect(gidDigits.tone).toBe("error");
     expect(gidDigits.summary).toBe("更新处理失败");
 
-    // Genuine HTTP 404 / 429 / 509 errors still match.
     expect(formatUpdateError("HTTP 404 Not Found", t).summary).toContain("不可访问");
     expect(formatUpdateError("status=429 too many requests", t).summary).toContain("限流");
     expect(formatUpdateError("error 509 bandwidth limit", t).summary).toContain("限流");

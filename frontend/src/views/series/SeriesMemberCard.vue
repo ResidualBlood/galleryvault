@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Series member card.
- *
- * Members render through the shared GalleryCard so the grid / list views match
- * the rest of the product (audit SR-04 / SR-05): title step, two-line clamp,
- * 2px selection ring, 44px translucent selection corner and the hover tag
- * overlay all come from GalleryCard. Only the series-specific fields are
- * mapped here: source badge (local / cloud) and the category label.
- */
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import GalleryCard from "@/components/gallery/GalleryCard.vue";

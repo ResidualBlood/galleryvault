@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * "Continue reading online" strip for the home page.
- *
- * Data comes from `GET /api/eh/history` (online progress only; the backend
- * never stores resolved image URLs). Rendered as a self-contained section so
- * the home view can drop it in without owning any state; the route table and
- * the home view are outside this batch's scope.
- */
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import Skeleton from "@/components/ui/Skeleton.vue";

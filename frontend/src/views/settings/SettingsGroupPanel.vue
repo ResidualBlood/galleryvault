@@ -37,7 +37,6 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const CUSTOM_ACTION_KINDS = new Set(["change-password", "api-token"]);
-/** One filled action per group; everything else is outlined or text. */
 const PRIMARY_ACTION_IDS = new Set(["gen-thumbs", "sync-all-tags"]);
 const DANGER_ACTION_IDS = new Set(["purge-sources", "logout"]);
 
@@ -135,7 +134,6 @@ function fieldValue(field: SettingField): unknown {
   gap: var(--gv-space-1);
 }
 
-/* Group title outranks the 16px row titles by weight and colour (ST00-03, ST11-04). */
 .group__title {
   margin: 0;
   font: var(--gv-type-title-medium);
@@ -193,7 +191,6 @@ function fieldValue(field: SettingField): unknown {
   align-items: center;
 }
 
-/* Links keep the md control height so the action row reads as one tier (ST05-01/08-01/09-01/13-01). */
 .group__link {
   display: inline-flex;
   align-items: center;
@@ -217,7 +214,6 @@ function fieldValue(field: SettingField): unknown {
 }
 
 @media (max-width: 839px) {
-  /* Stacked layout has no baseline to share, so descriptions may wrap. */
   .group__description {
     overflow: visible;
     white-space: normal;

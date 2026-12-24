@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * Tag-aware search field shared by browse and the local library.
- *
- * It is the shared `Input` control (one control-ladder step, no hand-written
- * field chrome) plus a suggestions popover. The popover is a listbox of
- * `Button`s, so keyboard / hover states come from the design system rather than
- * ad-hoc background rules.
- *
- * The inner input is owned by `Input`, which does not forward listeners to it;
- * key handling therefore sits on the wrapper and reads the bubbled keydown.
- */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -138,7 +127,6 @@ function onKeydown(event: KeyboardEvent): void {
       choose(suggestions.value[activeIndex.value]);
       return;
     }
-    // `Input` prevents the native Enter submit; keep the form working here.
     const form = (event.target as HTMLElement | null)?.closest("form");
     if (form) {
       event.preventDefault();

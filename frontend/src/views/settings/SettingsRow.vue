@@ -18,7 +18,6 @@ const props = withDefaults(
     configured?: boolean;
     display?: string;
     tone?: SettingTone;
-    /** Extra line for a value derived from another field (ST08-02). */
     derived?: string;
     disabled?: boolean;
   }>(),
@@ -99,7 +98,6 @@ function update(value: unknown): void {
   emit("update:value", value);
 }
 
-/** Unit suffixes live on the control, never inside the row title (ST02-03/06-02/09-03). */
 const UNITS: Record<string, string> = {
   gv_page_size: "settings.unit.items",
   gv_slideshow_interval: "settings.unit.seconds",
@@ -121,7 +119,6 @@ const unit = computed(() => {
   return key ? t(key) : "";
 });
 
-/** Machine-facing keys are helpers, never row titles (ST03-01). */
 const INTERNAL_KEY_FIELDS = new Set([
   "ipb_member_id",
   "ipb_pass_hash",
@@ -138,7 +135,6 @@ const INTERNAL_KEY_FIELDS = new Set([
 ]);
 const showInternalKey = computed(() => INTERNAL_KEY_FIELDS.has(props.field.key));
 
-/** Example formats for ID / proxy fields (ST10-03). */
 const PLACEHOLDERS: Record<string, string> = {
   telegram_chat_ids: "-100123456789",
   telegram_allowed_user_ids: "123456789",
@@ -147,7 +143,6 @@ const PLACEHOLDERS: Record<string, string> = {
 };
 const placeholder = computed(() => PLACEHOLDERS[props.field.key] ?? "");
 
-/** Machine IDs and proxy URLs read better in a monospace face. */
 const MONO_FIELDS = new Set([
   "telegram_chat_ids",
   "telegram_allowed_user_ids",
@@ -178,7 +173,6 @@ const readonlyText = computed(() => {
   return String(value);
 });
 
-/** Paths / URLs get a monospace, copyable, left-aligned value (ST12-02, ST13-04). */
 const pathValue = computed(
   () =>
     props.field.key === "integration_opds_url" ||
@@ -396,7 +390,6 @@ const copyLabel = computed(() => {
   border-bottom: 1px solid var(--gv-color-outline-variant);
 }
 
-/* Centre the title's first line on the control's centre line (ST01-03/02-02/03-05). */
 .row__text {
   display: flex;
   flex-direction: column;

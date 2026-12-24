@@ -46,7 +46,6 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const { t, te } = useI18n();
 
-/** UP-08: "all" first, one meaning per label ("有更新" = the active bucket). */
 const STATES: UpdateState[] = ["all", "active", "pending", "downloading", "failed"];
 
 const items = ref<GalleryUpdate[]>([]);
@@ -94,7 +93,6 @@ const lastScan = computed(() =>
       })
     : t("maintenance.updates.status.never"),
 );
-/** Legacy previews the newer gid (data-new-gid) for each selected update. */
 const archiveGids = computed(() =>
   items.value
     .filter((item) => selected.value.includes(item.id))
@@ -107,7 +105,6 @@ const stateOptions = computed<SegmentedOption[]>(() =>
     label: t(`maintenance.updates.state.${value}`),
   })),
 );
-/** Keep the user's saved page size as a valid option, sorted ascending. */
 const pageSizeChoices = computed(() => {
   const values = new Set<number>([settings.pageSize, 24, 48, 96]);
   return [...values].filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
@@ -150,7 +147,6 @@ function showNewTitle(item: GalleryUpdate): boolean {
   return Boolean(item.new_title && item.new_title !== item.title);
 }
 
-/** Shared success banner for bulk and single-row update calls. */
 function updateMessage(result: UpdateRunResult, fallback: number): string {
   let text = t("maintenance.updates.message.updated", { n: result.started ?? fallback });
   if (result.skipped) {
@@ -312,7 +308,6 @@ async function retryOne(item: GalleryUpdate): Promise<void> {
   }
 }
 
-/** Explicit per-row confirmation for a title-only N→1 match. */
 async function forceUpdateOne(item: GalleryUpdate): Promise<void> {
   try {
     const result = await runUpdates([item.id], { force: true });

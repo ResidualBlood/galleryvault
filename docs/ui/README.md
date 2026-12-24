@@ -108,7 +108,7 @@ Token 与组件规范不在这里复制：规范正文见
 
 ### 输入框
 
-- `Input.vue` 拦掉了回车的默认提交，只发 `enter` 事件；放进 `<form>` 时要监听 `enter` 自己提交。它不发 `keydown` 事件，`TagSuggest.vue` 因此在外层监听冒泡上来的按键。
+- `Input.vue` 拦掉了回车的默认提交，改发 `enter` 事件；放进 `<form>` 时要监听 `enter` 自己提交。它不发 `keydown` 事件，`TagSuggest.vue` 因此在外层监听冒泡上来的按键。
 
 ### 阅读器
 

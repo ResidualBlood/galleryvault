@@ -168,8 +168,6 @@ function toggleShowAll(): void {
   });
 }
 
-// Paging must not clear the selection: users pick members across pages before
-// running batch actions. Leaving the route destroys this component anyway.
 watch(
   () => route.query,
   () => {
@@ -185,8 +183,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   controller?.abort();
 });
-
-/* ------------------------------------------------------------ create/rename */
 
 const nameDialogOpen = ref(false);
 const nameDialogMode = ref<"create" | "rename">("create");
@@ -233,8 +229,6 @@ async function submitName(): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------------------ rebuild */
-
 async function rebuild(): Promise<void> {
   if (busy.value) return;
   busy.value = true;
@@ -265,8 +259,6 @@ async function rebuild(): Promise<void> {
   }
 }
 
-/* --------------------------------------------------------------- delete series */
-
 const deleteOpen = ref(false);
 const deleteTarget = ref<SeriesGroup | null>(null);
 const isDeletingAutoSeries = computed(() => Boolean(deleteTarget.value?.match_key));
@@ -293,8 +285,6 @@ async function confirmDelete(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ---------------------------------------------------------------- tombstones */
 
 const tombstones = ref<SeriesTombstone[]>([]);
 const tombstonesOpen = ref(false);
@@ -339,8 +329,6 @@ async function revokeTombstone(item: SeriesTombstone): Promise<void> {
     revokingTombstoneId.value = null;
   }
 }
-
-/* ----------------------------------------------------------------- add items */
 
 const addOpen = ref(false);
 const addTargetId = ref<number | null>(null);
@@ -415,8 +403,6 @@ async function submitAdd(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* -------------------------------------------------------------- remove items */
 
 const removeOpen = ref(false);
 const removeTargetId = ref<number | null>(null);
@@ -502,8 +488,6 @@ async function submitManualRemove(): Promise<void> {
   }
   await removeItems(target, local, cloud);
 }
-
-/* ---------------------------------------------------------------- downloads */
 
 async function downloadSelection(original: boolean): Promise<void> {
   if (busy.value) return;
@@ -745,7 +729,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       />
     </div>
 
-    <!-- create / rename -->
     <Dialog
       :open="nameDialogOpen"
       :title="nameDialogMode === 'create' ? t('seriesPage.createTitle') : t('seriesPage.renameTitle')"
@@ -777,7 +760,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       </template>
     </Dialog>
 
-    <!-- delete -->
     <Dialog
       :open="deleteOpen"
       :title="t('seriesPage.delete')"
@@ -805,7 +787,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       </template>
     </Dialog>
 
-    <!-- deleted auto series (tombstones) -->
     <Dialog
       :open="tombstonesOpen"
       :title="t('seriesPage.tombstonesTitle')"
@@ -862,7 +843,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       </template>
     </Dialog>
 
-    <!-- add items -->
     <Dialog
       :open="addOpen"
       :title="t('seriesPage.addTitle')"
@@ -926,7 +906,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       </template>
     </Dialog>
 
-    <!-- remove selected confirmation -->
     <Dialog
       :open="removeConfirmOpen"
       :title="t('seriesPage.removeTitle')"
@@ -953,7 +932,6 @@ async function downloadSelection(original: boolean): Promise<void> {
       </template>
     </Dialog>
 
-    <!-- manual remove -->
     <Dialog
       :open="removeOpen"
       :title="t('seriesPage.removeTitle')"

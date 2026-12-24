@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Online browse page (DESIGN C19, audit OL-01 … OL-13).
- *
- * PageHeader → one Toolbar row (search, filled search, filter, view toggle) →
- * a single-height filter row (list type + rating + category chips) → the
- * collection in grid / list / table, remembered per page. The list is the
- * default view. Tag clicks append an ExHentai exact query (`ns:"name$"`) to the
- * search box instead of issuing a second EH request.
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -92,8 +83,6 @@ const term = ref("");
 const filtersOpen = ref(true);
 const skeletonCount = 6;
 
-/* --------------------------------------------------------------- tag width */
-
 const tagMax = ref(4);
 let media: MediaQueryList | null = null;
 
@@ -101,8 +90,6 @@ function syncCompact(event?: MediaQueryListEvent): void {
   const compact = event ? event.matches : Boolean(media?.matches);
   tagMax.value = compact ? 3 : 4;
 }
-
-/* ---------------------------------------------------------- batch selection */
 
 const selected = ref<number[]>([]);
 const batchBusy = ref(false);
@@ -120,8 +107,6 @@ const favoriteOptions = computed(() => {
     label: folder.name ? `${folder.name} #${folder.favcat}` : `#${folder.favcat}`,
   }));
 });
-
-/* -------------------------------------------------------------- filter model */
 
 const listOptions = computed<Array<{ value: OnlineListType; label: string }>>(() => [
   { value: "search", label: t("online.list.search") },
@@ -174,8 +159,6 @@ function categoryLabel(name: OnlineCategory): string {
   return t(`online.categories.${name}`);
 }
 
-/* --------------------------------------------------------------- card model */
-
 const cards = computed<GalleryItem[]>(() =>
   store.items.map((item) => {
     const favorite = favorites.entries[item.gid];
@@ -199,8 +182,6 @@ const cards = computed<GalleryItem[]>(() =>
       posted_at: normalizePosted(item.posted),
       file_size: null,
       rating: item.rating ?? null,
-      // Store state wins so favourites / downloads stay in sync across the
-      // card, detail and reader without a list refetch.
       favorite: favorite ? favorite.favorited : Boolean(item.favorited),
       favorite_category: favorite ? favorite.favcat : (item.favcat ?? null),
       in_library: download ? download.inLibrary : Boolean(item.in_library),
@@ -210,7 +191,6 @@ const cards = computed<GalleryItem[]>(() =>
   }),
 );
 
-/** Table rows already have separate columns; drop language from their chips. */
 const collectionItems = computed<GalleryItem[]>(() => {
   if (view.mode.value !== "table") return cards.value;
   return cards.value.map((card) => {
@@ -246,8 +226,6 @@ function selectedCards(): GalleryItem[] {
   return cards.value.filter((card) => card.gid !== null && chosen.has(card.gid) && card.token);
 }
 
-/* ------------------------------------------------------------------- tags */
-
 function tagFromChip(chip: HTMLElement): TagLike | null {
   const label = chip.getAttribute("aria-label") ?? chip.getAttribute("title") ?? "";
   const marker = label.lastIndexOf("：");
@@ -263,11 +241,6 @@ function onTagSelect(tag: TagLike): void {
   apply({ q: next });
 }
 
-/**
- * Grid cards and table rows are shared collection components whose tag chips
- * navigate with a replaced `q`. Capture the click before their handler so the
- * page keeps the "append" contract for all three views.
- */
 function onTagClickCapture(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
@@ -280,15 +253,12 @@ function onTagClickCapture(event: MouseEvent): void {
   onTagSelect(tag);
 }
 
-/* --------------------------------------------------------------- navigation */
-
 function routeFilters(): OnlineFilters {
   const fromQuery = parseFiltersFromQuery(route.query);
   const base = hasFilterQuery(route.query) ? DEFAULT_ONLINE_FILTERS : loadOnlineDefaults();
   return normalizeFilters({ ...base, ...fromQuery });
 }
 
-/** Replay cursor/date-jump state encoded in the URL (all optional). */
 function routeCursor(next: OnlineFilters): OnlineCursorState {
   const query = route.query;
   const raw = (key: string): string => {
@@ -330,7 +300,6 @@ function assignFilters(next: OnlineFilters): void {
   term.value = next.q;
 }
 
-/** Current page cursor encoded for replay (toplist uses `page=1..200`). */
 function cursorQuery(): Record<string, string> {
   const out: Record<string, string> = {};
   if (filters.list === "toplist") {
@@ -447,8 +416,6 @@ function selectAllCats(): void {
   apply({ category: 0 });
 }
 
-/* --------------------------------------------------------------- batch ops */
-
 async function batchDownload(): Promise<void> {
   if (batchBusy.value) return;
   const picked = selectedCards();
@@ -522,7 +489,6 @@ async function submitBatchFavorite(): Promise<void> {
       })),
       target,
     );
-    // Cloud-first: only gids confirmed by the backend update the heart state.
     for (const gid of result.successful_gids) {
       favorites.applyFavorite(gid, target);
     }
@@ -540,8 +506,6 @@ async function submitBatchFavorite(): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------------------ watchers */
-
 watch(
   () => route.query,
   () => {
@@ -552,7 +516,6 @@ watch(
   { immediate: true, deep: true },
 );
 
-// Filter/list changes start a new selection scope (legacy `selectionScopeChanged`).
 watch(
   () => store.currentKey,
   (key, previous) => {
@@ -914,7 +877,6 @@ onBeforeUnmount(() => {
   font: var(--gv-type-body-medium);
 }
 
-/* Category chips keep the per-category colour from --gv-cat-* (DESIGN C05). */
 .online__filters :deep(.chip--selected) {
   border-color: transparent;
   background: var(--chip-bg, var(--gv-color-secondary-container));

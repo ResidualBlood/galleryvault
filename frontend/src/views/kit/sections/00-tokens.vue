@@ -1,8 +1,4 @@
 <script setup lang="ts">
-/**
- * Tokens section: the control ladder and the tag namespace palette. Kept
- * dependency-free so the kit renders without any backend data.
- */
 interface SizeRow {
   label: string;
   token: string;
@@ -220,7 +216,6 @@ const namespaces = [
   border-radius: var(--gv-radius-full);
 }
 
-/* Compact: one control row per line, labels stay above the bar. */
 @media (max-width: 599.98px) {
   .tokens__row {
     grid-template-columns: minmax(0, 1fr);

@@ -74,7 +74,6 @@ const headerCount = computed(() =>
   namespace.value || q.value.trim() ? total.value : facetTotal.value || total.value,
 );
 
-/** Facet counts decide the namespace order; items decide the page content. */
 const groups = computed(() => {
   const order = Object.entries(facets.value)
     .sort((a, b) => b[1] - a[1])
@@ -250,7 +249,6 @@ async function reload(): Promise<void> {
       ui.error(status.last_error);
       return;
     }
-    // Polling hit its safety timeout: keep the data as-is instead of claiming success.
     if (status.running) return;
     await loadFacets();
     await load();
@@ -280,11 +278,6 @@ async function syncAll(): Promise<void> {
   }
 }
 
-/**
- * Backfill the 大分类 of galleries still parked in `other`. The endpoint only
- * accepts the job (202), so the button stays in "refreshing" until
- * `category_refresh_running` flips back to false.
- */
 async function refreshCategories(): Promise<void> {
   if (categoryBusy.value || categoryPolling.value) return;
   categoryBusy.value = true;
@@ -312,7 +305,6 @@ async function refreshCategories(): Promise<void> {
       ui.error(status.last_error);
       return;
     }
-    // Polling hit its safety timeout: the job is still running in the backend.
     if (status.category_refresh_running) return;
     ui.success(
       t("tagsPage.categoryDone", { count: status.category_refreshed ?? 0 }),

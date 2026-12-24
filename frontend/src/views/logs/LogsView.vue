@@ -100,7 +100,6 @@ function statusLabel(task: { status?: string }): string {
   return t(`system.logs.taskStatus.${statusOf(task)}`);
 }
 
-/** Translated task label; unknown background task names stay verbatim. */
 function taskName(task: { task?: string }): string {
   const key = `system.logs.taskNames.${task.task ?? ""}`;
   return task.task && te(key) ? t(key) : (task.task ?? "");
@@ -271,11 +270,6 @@ function entryContext(entry: { context?: Record<string, unknown> | null }): stri
   }
 }
 
-/**
- * The shared Tabs component has no per-item test id, while the parity suite
- * clicks `logs-tab-activity` / `logs-tab-system`. Tag the rendered tab buttons
- * once they exist instead of adding a second, hand-written tab strip.
- */
 function tagTabs(): void {
   const buttons = tabsHost.value?.querySelectorAll<HTMLElement>("[data-tab-value]");
   buttons?.forEach((button) => {
@@ -629,8 +623,6 @@ onBeforeUnmount(() => {
   background: var(--gv-color-surface-container);
 }
 
-/* LG2-01: the finished log is windowed — 50 rows per page stay inside this
- * scroll container so a long task history never stretches the document. */
 .logs__tasks--scroll {
   max-height: 56vh;
   overflow-y: auto;
@@ -904,8 +896,6 @@ onBeforeUnmount(() => {
     gap: var(--gv-space-4);
   }
 
-  /* Keep finished rows at 40px on a phone: status, name and time share one
-   * line so 50 rows still read as a dense log. */
   .logs__task:not(.logs__task--running) {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "status name meta";

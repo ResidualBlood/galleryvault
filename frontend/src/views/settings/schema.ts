@@ -69,14 +69,12 @@ interface SettingsMap {
 
 const map = rawMap as unknown as SettingsMap;
 
-/** The 13 groups from PLAN §4.2, ordered as in the plan table. */
 export const SETTINGS_GROUPS: readonly SettingGroup[] = [...map.groups].sort(
   (a, b) => a.order - b.order,
 );
 
 export const NOT_EXPOSED_KEYS: readonly string[] = map.notExposed;
 
-/** Backend `_SECURITY_SENSITIVE_KEYS` (routers/settings.py:73). */
 export const SECURITY_SENSITIVE_KEYS: readonly string[] = map.securitySensitiveKeys;
 
 export const ALL_FIELDS: readonly SettingField[] = SETTINGS_GROUPS.flatMap(
@@ -95,7 +93,6 @@ export function fieldsForGroup(id: string): readonly SettingField[] {
   return groupById(id)?.fields ?? [];
 }
 
-/** Server-persisted (`user_settings`) fields only; LS/readonly/env never POST. */
 export function serverFields(group: SettingGroup): SettingField[] {
   return group.fields.filter(
     (field) => field.storage === "us" && field.endpoint !== "pause",
@@ -106,7 +103,6 @@ export function isSecuritySensitive(field: SettingField): boolean {
   return Boolean(field.security) || SECURITY_SENSITIVE_KEYS.includes(field.key);
 }
 
-/** Flat rows used by the top search; `titleKey` keeps the result group visible. */
 export interface SettingSearchHit {
   group: SettingGroup;
   field: SettingField;

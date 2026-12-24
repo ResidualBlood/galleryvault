@@ -7,10 +7,6 @@ export interface LocalizedUpdateError {
 
 type Translator = (key: string, params?: Record<string, unknown>) => string;
 
-/**
- * Map raw backend English error/status strings from gallery update detection
- * and finalization into user-facing localized summaries and next-step guidance.
- */
 export function formatUpdateError(rawMessage: string, t: Translator): LocalizedUpdateError {
   const raw = rawMessage.trim();
   if (/^waiting\s+for\s+ingest\b/i.test(raw)) {

@@ -114,7 +114,6 @@ const dedupPanelRef = ref<InstanceType<typeof DedupEnginePanel> | null>(null);
 
 const groupIds = new Set(groups.map((group) => group.id));
 
-/** `#/settings/:group?` is the single source of truth for the open group (ST00-07). */
 const routeGroup = computed(() => {
   const raw = route.params.group;
   const value = Array.isArray(raw) ? raw[0] : raw;
@@ -212,7 +211,6 @@ const dirtyGroups = computed(() =>
 const dirtyCount = computed(() =>
   dirtyGroups.value.reduce((total, group) => total + (plans.value[group.id]?.changedKeys.length ?? 0), 0),
 );
-/** With no group in the route the bar saves the only dirty group, if there is exactly one. */
 const saveBarPlan = computed<GroupSavePlan | undefined>(() => {
   if (isGroupPage.value) return activePlan.value;
   return dirtyGroups.value.length === 1 ? plans.value[dirtyGroups.value[0].id] : activePlan.value;
@@ -265,8 +263,6 @@ function translationText(status: TagSearchStatus | undefined): string {
   } else {
     text = t("settings.status.unknown");
   }
-  // The backend exposes the last successful update as `last` (fallback:
-  // `completed_at`); ST09-04 renders it next to the entry count.
   const stamp = formatStamp(status.last ?? status.completed_at);
   return stamp ? t("settings.status.updatedSuffix", { text, time: stamp }) : text;
 }
@@ -292,7 +288,6 @@ const display = computed<Record<string, string>>(() => {
   return out;
 });
 
-/** Values derived from another field, rendered as a secondary help line (ST08-02). */
 const derived = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {};
   const root = String(server.value.cold_storage_root ?? "").trim();
@@ -300,7 +295,6 @@ const derived = computed<Record<string, string>>(() => {
   return out;
 });
 
-/** Semantic colour for every read-only value slot (ST03-04, ST10-02, ST11-06). */
 const tones = computed<Record<string, SettingTone>>(() => {
   const thumbs = aux.thumbnail_status as ThumbsStatus | undefined;
   const translation = aux.translation_status as TagSearchStatus | undefined;
@@ -472,8 +466,6 @@ async function submitPlan(plan: GroupSavePlan, password = ""): Promise<void> {
   confirmBusy.value = Boolean(password);
   try {
     await saveSettings(plan.payload, password);
-    // Other views read preferences (e.g. `favorites_cloud_open`) from a shared
-    // cache; a save must not leave them acting on the previous value.
     resetAppSettingsCache();
     confirmOpen.value = false;
     pendingPlan.value = null;
@@ -545,10 +537,6 @@ function securityKeys(plan: GroupSavePlan | null): string {
     .join(", ");
 }
 
-/**
- * The reload endpoint only acknowledges the spawn now; watch the status
- * endpoint until the background download finishes, then refresh the panel.
- */
 function pollTranslationUpdate(): void {
   translationPoll?.abort();
   const controller = new AbortController();
@@ -560,7 +548,6 @@ function pollTranslationUpdate(): void {
         ui.error(status.last_error);
         return;
       }
-      // Polling hit its safety timeout: keep the panel as-is instead of claiming success.
       if (status.running) return;
       ui.success(t("settings.action.forceUpdateTranslationDone"));
       await loadAux();
@@ -962,7 +949,6 @@ defineExpose({ plans });
   background: var(--gv-color-surface-container-low);
 }
 
-/* Same 24px title line + 16px sub line as the group header, so both panes share a baseline (ST00-01). */
 .settings__nav-head {
   display: flex;
   flex-direction: column;
@@ -1049,7 +1035,6 @@ defineExpose({ plans });
   font: var(--gv-type-body-small);
 }
 
-/* Fixed above the mobile nav bar and never under it (ST01-05). */
 .settings__savebar {
   position: fixed;
   right: var(--gv-space-4);

@@ -39,8 +39,6 @@ const emit = defineEmits<{
   slideshow: [];
 }>();
 
-/** Two reading orders are visually identical to their single-page twin, so the
- *  registry reuses the same glyph and the label carries the distinction. */
 const MODE_ICONS: Record<ReaderMode, IconName> = {
   ltr: "forward",
   rtl: "back",
@@ -324,8 +322,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 599.98px) {
-  /* Five segments have to share 334px: the icons step aside and the row wraps
-     into a 3-column grid so no label has to be truncated. */
   .reader-settings__segmented {
     grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));

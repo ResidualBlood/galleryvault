@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Online reader body (`online-direct` main path, `online-proxy` per device).
- *
- * ReaderShell owns modes, gestures and the paginated/webtoon rendering; this
- * component only supplies the PageSource, online progress, the persistent
- * action strip, the quota notice and the blocked-page fallbacks. It is router
- * agnostic so the E2E harness can mount it without the route table.
- */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ReaderShell from "@/views/reader/ReaderShell.vue";
 import Button from "@/components/ui/Button.vue";
@@ -46,7 +38,6 @@ const props = withDefaults(
   defineProps<{
     gid: number;
     token: string;
-    /** Explicit start page (0-based). Null/undefined resumes stored progress. */
     initialPage?: number | null;
   }>(),
   { initialPage: null },
@@ -77,8 +68,6 @@ const failure = ref<"image_failed" | "placeholder" | null>(null);
 const failurePage = ref<number | null>(null);
 
 const source = computed<PageSource>(() => {
-  // `reloadKey` is a dependency so switching mode/retrying rebuilds the source
-  // and drops every cached (possibly dead) URL.
   void reloadKey.value;
   return createOnlinePageSource({
     mode: mode.value,
@@ -122,8 +111,6 @@ const modeOptions = computed(() => [
 function onModeChange(value: string): void {
   setMode(value === "proxy" ? "proxy" : "direct");
 }
-
-/* ------------------------------------------------------------------ loading */
 
 async function readStoredProgress() {
   if (typeof props.initialPage === "number") return null;
@@ -177,8 +164,6 @@ async function boot(): Promise<void> {
   }
 }
 
-/* -------------------------------------------------------------------- events */
-
 function handleSourceEvent(event: OnlineSourceEvent): void {
   if (event.type === "quota") {
     quotaNotice.value = true;
@@ -217,12 +202,6 @@ async function loadQuota(): Promise<void> {
   }
 }
 
-/* ---------------------------------------------------------------- navigation */
-
-/**
- * ReaderShell owns the progress writer; this sender is the only sink for
- * online reading. It never touches `/api/galleries/{id}/progress`.
- */
 function sendProgress(payload: PageProgress): Promise<unknown> {
   return saveOnlineProgress(props.gid, props.token, {
     page: payload.current_page + 1,
@@ -237,9 +216,6 @@ function onPageChange(page: number): void {
   emit("pageChange", page);
 
   const current = source.value;
-  // ReaderShell caches a resolved URL per page. When that URL is past
-  // `expires_at`, remounting is the only way to force a fresh resolve without
-  // touching the shell; it resumes on the same page.
   if (
     current instanceof OnlineDirectPageSource &&
     !current.isThrottled &&
@@ -506,8 +482,6 @@ void boot();
   text-align: center;
 }
 
-/* Rendered through ReaderShell's bottom-bar slot, so the strip appears and
-   hides with the bars instead of floating over the page forever (OR-05). */
 .online-reader__actions {
   display: flex;
   align-items: center;
@@ -524,8 +498,6 @@ void boot();
   align-items: center;
 }
 
-/* The shared segmented control sits on the chip step (32); this strip is a
-   control-lg row, so lift the segments to the same step. */
 .online-reader__mode :deep(.segmented__item) {
   height: var(--gv-size-control-lg);
 }

@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Rename / delete row for local gallery lists.
- *
- * `POST /api/lists` already had a creation entry in `LibrarySaveBar`; the
- * PATCH/DELETE endpoints are kept by PLAN Q4, so this is their only UI.
- * Deleting the list that currently filters the page clears that filter through
- * the `cleared` event (the parent owns the query state).
- */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -19,7 +11,6 @@ import { useUiStore } from "@/stores/ui";
 
 const props = defineProps<{
   lists: GalleryList[];
-  /** Filter value currently applied by the page (stringified list id). */
   activeId?: string;
 }>();
 
@@ -59,8 +50,6 @@ function message(cause: unknown): string {
   return String(cause);
 }
 
-/* -------------------------------------------------------------- rename list */
-
 const renameOpen = ref(false);
 const renameValue = ref("");
 
@@ -88,8 +77,6 @@ async function submitRename(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* -------------------------------------------------------------- delete list */
 
 const deleteOpen = ref(false);
 

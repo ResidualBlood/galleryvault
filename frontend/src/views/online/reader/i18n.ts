@@ -3,10 +3,6 @@ import { i18n } from "@/i18n";
 import zhOnlineReader from "@/locales/zh/online-reader.json";
 import enOnlineReader from "@/locales/en/online-reader.json";
 
-/**
- * Online reader copy lives in its own namespace (`onlineReader.*`) so this
- * batch never has to touch the scaffold i18n entry point.
- */
 let registered = false;
 
 export function ensureOnlineReaderMessages(): void {

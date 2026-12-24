@@ -56,7 +56,6 @@ const favouritesBusy = ref(false);
 const recent = ref<GalleryItem[]>([]);
 const recentLoading = ref(false);
 
-/** Same category badge semantics as GalleryCard (fixed EH category colours). */
 const CATEGORY_KEYS: Record<string, string> = {
   doujinshi: "catDoujinshi",
   manga: "catManga",

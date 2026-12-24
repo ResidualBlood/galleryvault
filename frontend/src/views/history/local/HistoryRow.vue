@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * History list row.
- *
- * History entries have no tags and no cover payload, so the generic
- * GalleryListRow would print an author / size / rating / favourite line full of
- * placeholders. This row keeps exactly the history fields (audit HS-05): a
- * placeholder cover with the category colour, a single-line title, a 4px
- * progress bar with `current / total`, the last-read time and the
- * continue-reading / reset actions.
- */
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";

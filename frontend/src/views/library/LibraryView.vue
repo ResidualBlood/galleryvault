@@ -1,18 +1,4 @@
 <script setup lang="ts">
-/**
- * Local library (DESIGN.md C19).
- *
- * Page skeleton: PageHeader → one-line Toolbar (tag-aware search, search,
- * FilterButton with the active-condition count, sort, view switch) → active
- * filter chips → collapsible filter panel (Sheet below 600px) → SelectionBar
- * (only with a selection) → GalleryCollection.
- *
- * The whole filter state lives in one `LibraryFilters` object (`./filters.ts`)
- * that is the single source for the URL query, the request parameters and the
- * chip row. Tag clicks on a card / row / table cell are handled by the shared
- * collection components with `useTagNavigation("local")`, which appends to
- * `tags=` and pins `tag_mode=and` (idempotent).
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -90,7 +76,6 @@ const tagDisplays = ref(new Map<string, TagLike>());
 
 const galleryQuery = computed<GalleryListQuery>(() => withRouteTagMode(toGalleryQuery(filters.value)));
 
-/** The URL's `tag_mode` / `tag_match` are part of the effective query. */
 function withRouteTagMode(query: GalleryListQuery): GalleryListQuery {
   const mode = firstQuery(route.query.tag_mode);
   const match = firstQuery(route.query.tag_match);
@@ -103,12 +88,6 @@ function withRouteTagMode(query: GalleryListQuery): GalleryListQuery {
 const activeCount = computed(() => activeFilterCount(filters.value));
 const totalLabel = computed(() => t("library.page.totalBooks", { n: store.total }));
 
-/**
- * Library table columns: the shared set minus the low-value date / progress /
- * status cells, so the tag column (3 + N) still fits at 1280 with the drawer
- * open. Selection, cover, title, category, tags, pages, size, rating, actions
- * stay; the grid and list views keep showing dates and progress.
- */
 const tableColumns = LOCAL_TABLE_COLUMNS.filter(
   (column) => !["posted", "progress", "status"].includes(column.key),
 );
@@ -233,7 +212,6 @@ const tagLookup = computed(() => {
 interface ConditionChip {
   key: string;
   label: string;
-  /** Raw `namespace:name` for tag chips (used by e2e and the tooltip). */
   tag?: string;
   condition: FilterCondition;
 }
@@ -310,13 +288,11 @@ function onSelectionChange(id: number, next: boolean): void {
   selection.toggle(id, next);
 }
 
-/** Re-read the page from the server so deleted rows and totals stay honest. */
 function onRemoved(): void {
   selection.clear();
   void store.reload();
 }
 
-/** Reflect cloud-confirmed favourites on the visible cards. */
 function onFavorited(gids: number[]): void {
   const added = new Set(gids);
   for (const item of store.items) {
@@ -334,7 +310,6 @@ function pushFilters(next: LibraryFilters, extra: Record<string, string> = {}): 
   void router.push({ name: "library", query });
 }
 
-/** Panel patches stay local; the URL is pushed on `commit` (change / select). */
 function onFiltersChange(next: LibraryFilters): void {
   filters.value = next;
 }
@@ -645,7 +620,6 @@ onBeforeUnmount(() => {
     />
 
     <template v-else-if="!store.items.length">
-      <!-- C18: an empty table keeps its header (only the table view). -->
       <GalleryCollection
         v-if="viewMode === 'table'"
         :items="[]"
@@ -807,8 +781,6 @@ onBeforeUnmount(() => {
     width: auto;
   }
 
-  /* Let the action group wrap on its own line instead of overflowing; the
-     Toolbar itself only wraps whole items (audit LB-01 / toolbar at 390). */
   .library__search-form :deep([data-gv-toolbar-group]) {
     flex: 1 1 100%;
     width: 100%;
@@ -816,7 +788,6 @@ onBeforeUnmount(() => {
     margin-inline-start: 0;
   }
 
-  /* The view switch gets its own trailing line instead of a lonely first cell. */
   .library__search-form :deep(.view-mode-toggle) {
     margin-inline-start: auto;
   }

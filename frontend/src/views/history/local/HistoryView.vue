@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Reading history.
- *
- * The page is a three-view collection (list by default, table and grid
- * available) built on the shared GalleryCollection. History rows carry no
- * tags: the list / table only show title, progress, last-read time, pages and
- * the continue-reading action (audit HS-05, PLAN §P5).
- */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";

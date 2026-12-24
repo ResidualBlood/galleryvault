@@ -1,12 +1,3 @@
-/**
- * Adapter between `/api/galleries/integrity` and the shared collection surface
- * (PLAN polish §P5 / C18).
- *
- * Integrity rows have no uploader / posted date; the mismatch text is the one
- * piece of information the page is about, so it becomes the list sub-line and
- * the source of the status badge. Everything else stays empty rather than
- * being invented.
- */
 import type { GalleryItem } from "@/api/library";
 import type { IntegrityGallery } from "@/api/integrity";
 

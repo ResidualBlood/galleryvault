@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Route-level wrapper for `#/online/g/:gid/:token/read/:page`.
- *
- * The route table is owned by the scaffold/controller and this batch must not
- * edit it, so the wrapper is deliberately thin: it adapts route params,
- * mirrors page turns back into the hash with `replace` (same behaviour as the
- * local reader) and forwards navigation events. `OnlineReaderShell` holds all
- * reader logic and can be mounted without a router for E2E.
- */
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import OnlineReaderShell from "./OnlineReaderShell.vue";
@@ -27,10 +18,6 @@ const gid = computed(() => {
 
 const token = computed(() => param("token"));
 
-/**
- * `0` in the URL means "no explicit page": resume the stored online progress.
- * A page > 0 (thumbnail / deep link) wins over the stored progress.
- */
 const initialPage = computed<number | null>(() => {
   const value = Number.parseInt(param("page"), 10);
   return Number.isFinite(value) && value > 0 ? value : null;
@@ -57,8 +44,6 @@ function onPageChange(page: number): void {
   });
 }
 
-/* Favorite / download are owned by GalleryActions (fe-quick-actions) inside the
-   shell; the route wrapper only adapts params, progress and navigation. */
 </script>
 
 <template>

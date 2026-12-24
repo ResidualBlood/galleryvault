@@ -4,10 +4,6 @@ import enSettings from "@/locales/en/settings.json";
 
 let registered = false;
 
-/**
- * The settings view owns its messages (same pattern as views/library).
- * The scaffold i18n entry point is outside this batch's scope.
- */
 export function ensureSettingsMessages(): void {
   if (registered) return;
   registered = true;

@@ -125,13 +125,6 @@ function validate(field: SettingField, effective: unknown): FieldError | null {
   return null;
 }
 
-/**
- * Diff one group against the baseline fetched from the server.
- *
- * Only this group's server-backed fields are emitted; untouched fields (and
- * fields the UI cannot read) are never sent, which is what keeps the legacy
- * "write every fallback value back" bug (inv-settings.md §I P3) from returning.
- */
 export function computeGroupSave(
   group: SettingGroup,
   draft: Record<string, unknown>,
@@ -177,14 +170,12 @@ export function computeGroupSave(
   };
 }
 
-/** A security-sensitive change needs the current password before it is sent. */
 export function canSubmit(plan: GroupSavePlan, confirmed: boolean): boolean {
   if (plan.errors.length > 0) return false;
   if (plan.changedKeys.length === 0) return false;
   return confirmed || !plan.requiresConfirmation;
 }
 
-/** Baseline (control-form) values for every field of a group. */
 export function buildBaseline(
   group: SettingGroup,
   server: Record<string, unknown>,

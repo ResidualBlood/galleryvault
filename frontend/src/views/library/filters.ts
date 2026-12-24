@@ -1,16 +1,3 @@
-/**
- * Local-library filter model (DESIGN.md C19, polish audit LB-02/LB-06).
- *
- * The page keeps one `LibraryFilters` object; every control patches it and the
- * URL is derived from it, so the query string and the visible state can never
- * drift apart. Nothing here touches the network or i18n: the view maps the
- * condition descriptors to translated chip labels, the store maps the object
- * to `GET /api/galleries` parameters.
- *
- * Size inputs stay in MB (as the legacy library form did) and are converted to
- * bytes only in `toGalleryQuery`. `page_size` is not a filter: it is carried in
- * the URL for deep links but never counted as an active condition.
- */
 import { clampPageSize, type GalleryListQuery } from "@/stores/library";
 import { libraryTagQuery, type TagLike } from "@/components/tags/tag-utils";
 
@@ -31,7 +18,6 @@ export interface LibraryFilters {
   imageQuality: string;
   minLocalRating: string;
   listId: string;
-  /** Storage tier filter (T4.2): "", "hot" or "cold". */
   storageTier: string;
   pageSize: number;
 }
@@ -61,13 +47,11 @@ export function defaultFilters(pageSize = 24): LibraryFilters {
   };
 }
 
-/** Only the two storage tiers are accepted by `GET /api/galleries`. */
 export function storageTierFromQuery(value: unknown): string {
   const tier = firstQuery(value);
   return tier === "hot" || tier === "cold" ? tier : "";
 }
 
-/** First value of a route query entry (arrays collapse to their first item). */
 export function firstQuery(value: unknown): string {
   if (Array.isArray(value)) return value[0] ?? "";
   return value === null || value === undefined ? "" : String(value);
@@ -83,7 +67,6 @@ export function filtersFromQuery(
     category: firstQuery(query.category),
     readStatus: firstQuery(query.read_status),
     orderBy: firstQuery(query.order_by) || DEFAULT_ORDER_BY,
-    // `min_pages` / `max_pages` are the legacy aliases kept for old bookmarks.
     pageMin: firstQuery(query.page_min) || firstQuery(query.min_pages),
     pageMax: firstQuery(query.page_max) || firstQuery(query.max_pages),
     minRating: firstQuery(query.min_rating),
@@ -100,12 +83,6 @@ export function filtersFromQuery(
   };
 }
 
-/**
- * Route query derived from the filters.
- *
- * `extra` carries parameters that are not filters but must survive a push
- * (`tag_mode`, `tag_match`); explicit filters win when both sides set a key.
- */
 export function filtersToUrlQuery(
   filters: LibraryFilters,
   extra: Record<string, string> = {},
@@ -149,13 +126,11 @@ function floatValue(value: string): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-/** Legacy size inputs are MB; the list endpoint expects bytes. */
 function megabytes(value: string): number | undefined {
   const mb = floatValue(value);
   return mb === undefined ? undefined : Math.round(mb * 1048576);
 }
 
-/** `GET /api/galleries` parameters for the current filters. */
 export function toGalleryQuery(filters: LibraryFilters): GalleryListQuery {
   return {
     q: filters.term.trim(),
@@ -202,11 +177,9 @@ export type FilterConditionKind =
 
 export interface FilterCondition {
   kind: FilterConditionKind;
-  /** Raw value from the filters (tag token, category key, number, date…). */
   value: string;
 }
 
-/** Comma separated `tags=` value split into trimmed, non-empty tokens. */
 export function splitTagTokens(tags: string): string[] {
   return tags
     .split(",")
@@ -214,10 +187,6 @@ export function splitTagTokens(tags: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Every active filter, in the same order the chip row renders them. Sorting and
- * the page size are deliberately absent: they are view settings, not conditions.
- */
 export function activeConditions(filters: LibraryFilters): FilterCondition[] {
   const out: FilterCondition[] = [];
   const push = (kind: FilterConditionKind, value: string): void => {
@@ -245,16 +214,10 @@ export function activeConditions(filters: LibraryFilters): FilterCondition[] {
   return out;
 }
 
-/** FilterButton badge value: exactly the number of rendered condition chips. */
 export function activeFilterCount(filters: LibraryFilters): number {
   return activeConditions(filters).length;
 }
 
-/**
- * True when a panel-only field is active. These are the filters that used to
- * sit behind "more filters"; the panel auto-opens for them after a deep link so
- * a bookmarked query is never silently applied (audit gaps: URL → visible state).
- */
 export function hasAdvancedFilters(filters: LibraryFilters): boolean {
   return Boolean(
     filters.pageMin ||
@@ -272,13 +235,11 @@ export function hasAdvancedFilters(filters: LibraryFilters): boolean {
   );
 }
 
-/** Language filter currently expressed inside `tags=`. */
 export function languageFromTags(tags: string): string {
   const hit = splitTagTokens(tags).find((token) => token.startsWith("language:"));
   return hit ? hit.slice("language:".length) : "";
 }
 
-/** Replace the single `language:*` token, keeping every other condition. */
 export function withLanguageTag(tags: string, value: string): string {
   const rest = splitTagTokens(tags).filter(
     (token) => !token.startsWith("language:") && !token.startsWith("-language:"),
@@ -287,19 +248,12 @@ export function withLanguageTag(tags: string, value: string): string {
   return rest.join(",");
 }
 
-/** Remove one token from the comma separated filter (idempotent). */
 export function removeTagToken(tags: string, token: string): string {
   return splitTagTokens(tags)
     .filter((entry) => entry !== token)
     .join(",");
 }
 
-/**
- * Append (or exclude) one tag on top of the current route query.
- *
- * Delegates to the shared idempotent helper so the library, favourites and
- * series pages produce the same `tags=` / `tag_mode=and` string.
- */
 export function appendTagCondition(
   current: string | { tags?: unknown } | null | undefined,
   tag: TagLike,
@@ -308,7 +262,6 @@ export function appendTagCondition(
   return libraryTagQuery(current, tag, options);
 }
 
-/** Parse a raw `namespace:name` token back into a chip label input. */
 export function tagTokenToTag(token: string): TagLike {
   const raw = token.startsWith("-") ? token.slice(1) : token;
   const index = raw.indexOf(":");
