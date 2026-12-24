@@ -694,6 +694,9 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 `ready` 是现有指纹里至少有一行算过关系（`links_ever_computed`，与启动检查的 `relations_missing` 同一判断），且 `dedup-compute` 成功结束过；`progress.running` 是此刻有一条在跑。
 `worker` 是子进程的状态（只在后端内存里，后端重启即清零）：`alive` 是否在跑，`failures` 连续异常退出的次数，
 `last_error` 最近一次退出的原因，`retry_at` 下次重启的时间（ISO 8601，没有待重启时为 null）。
+`last_error` 和运行记录里的失败原因在写入、返回前都经线上的脱敏函数 `mask_sensitive`（`redaction.py`）处理：工作进程退出原因在 `worker._forward`，核对任务在 `verify.run_verify`，
+运行记录的 `last_error`、`reason` 两列是脱敏类型 `RedactedText`；子进程自己的日志由 `configure_logging` 的格式化器脱敏，没经过它的输出（解释器直接打印的报错）由后端转发时脱敏。
+查重的五张新表没有存错误文本的列，`gallery_fingerprints.error` 只存固定代码（`missing`、`unreadable`、`unscanned`）。
 `progress.galleries` 是有效本地画廊数；`look_complete` 是页数大于 0 且有外观的页达到 `DENSE_COMPLETE` 的画廊数（与 7.2 同一口径）；`errors` 是有 `error` 的画廊数，`errors_retrying` 是其中 `missing`、`unreadable` 的
 （会定时重试，也是 `errors_high` 看的数）。`imported` 现场算：没有缺决定的 `dismissed` 旧组即 true。
 

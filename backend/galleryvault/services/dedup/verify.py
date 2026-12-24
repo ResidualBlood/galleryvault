@@ -24,6 +24,7 @@ from ...db.repositories.dedup_decisions import (
 from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from ...logging import log_extra
+from ...redaction import mask_sensitive
 from .fingerprints import read_page_keys
 from .views import load_groups, load_links
 
@@ -68,7 +69,7 @@ async def run_verify(session_factory: SessionFactory, *, run_id: str) -> bool:
         logger.exception("Dedup check failed to run")
         async with session_factory() as session, session.begin():
             await TaskRunRepository(session).finish(
-                TASK_NAME, "failed", str(exc) or type(exc).__name__, run_id=run_id
+                TASK_NAME, "failed", mask_sensitive(str(exc) or type(exc).__name__), run_id=run_id
             )
         return False
     failed, missing = payload["deletable_failed"], payload["dismissed_pairs_missing"]

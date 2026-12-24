@@ -44,6 +44,7 @@ from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.dedup_links import DedupLinkRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from ...logging import configure_logging, log_extra
+from ...redaction import mask_sensitive
 from .fingerprints import (
     _RETRIED_ERRORS,
     DEDUP_ERROR_RETRY_SECONDS,
@@ -400,13 +401,13 @@ def _forward(line: str) -> str | None:
         name, message = data.pop("logger"), data.pop("message")
     except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("Dedup worker output", extra=log_extra(line=line))
-        return line
+        return mask_sensitive(line)
     data.pop("time", None)
     logging.getLogger(name).log(level, message, extra=log_extra(**data))
     if level < logging.ERROR:
         return None
     cause = str(data.get("exception") or "").strip().rsplit("\n", 1)[-1]
-    return f"{message}: {cause}" if cause else message
+    return mask_sensitive(f"{message}: {cause}" if cause else message)
 
 
 async def _drain(stream: asyncio.StreamReader, errors: list[str]) -> None:

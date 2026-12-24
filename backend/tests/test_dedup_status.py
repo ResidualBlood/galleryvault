@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi import HTTPException
 from gallery_dedup import ALGO_VERSION, DENSE_MAX_PAGES
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from test_dedup_fingerprints import PAGES, Library
 from test_series_plan import throwaway_database
 
@@ -479,6 +479,25 @@ async def test_a_check_that_breaks_is_recorded_as_failed(library, monkeypatch) -
     async with library.factory() as session:
         run = await session.scalar(select(TaskRun).where(TaskRun.name == verify.TASK_NAME))
     assert (run.status, run.last_error) == ("failed", "made-up failure")
+
+
+async def test_a_broken_check_stores_no_credentials(library, monkeypatch) -> None:
+    await computed_pair(library)
+    password = "fakeProxyPass42"
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError(f"proxy socks5://someone:{password}@127.0.0.1:1080 refused")
+
+    monkeypatch.setattr(verify, "load_links", broken)
+
+    assert not await check(library)
+
+    async with library.factory() as session:
+        stored = await session.scalar(
+            text("select last_error || ' ' || reason from task_runs where name = :name"),
+            {"name": verify.TASK_NAME},
+        )
+    assert "refused" in stored and password not in stored
 
 
 async def test_when_a_check_is_refused(library) -> None:

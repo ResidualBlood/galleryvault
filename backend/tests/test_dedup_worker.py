@@ -34,6 +34,7 @@ from galleryvault.db.models import (
     TaskRun,
 )
 from galleryvault.db.repositories.dedup_links import CLOUD_SIG_KEY
+from galleryvault.logging import configure_logging, get_recent_logs
 from galleryvault.services.dedup import fingerprints as fp
 from galleryvault.services.dedup import links, views, worker
 
@@ -715,6 +716,87 @@ async def test_the_process_logs_are_logged_by_the_backend(library, state, caplog
     assert record.name == "galleryvault.services.dedup.made_up"
     assert record.context["gallery_id"] == 7
     assert state.last_error == "Made-up failure: ValueError: broken (exit code 1)"
+
+
+PROXY_PASSWORD = "fakeProxyPass42"
+PROXY_URL = f"socks5://someone:{PROXY_PASSWORD}@127.0.0.1:1080"
+COOKIE_VALUE = "0123456789abcdef0123456789abcdef"
+LEAKS = (PROXY_PASSWORD, COOKIE_VALUE)
+
+_LOGGED_BY_THE_WORKER = f"""
+import logging
+from galleryvault.logging import configure_logging, log_extra
+configure_logging("INFO", as_json=True)
+try:
+    raise RuntimeError("proxy {PROXY_URL} refused")
+except RuntimeError:
+    logging.getLogger("galleryvault.services.dedup.made_up").exception(
+        "Made-up failure ipb_pass_hash={COOKIE_VALUE}", extra=log_extra(proxy="{PROXY_URL}")
+    )
+raise SystemExit(1)
+"""
+_JSON_LINE_PAST_THE_LOGGING = json.dumps(
+    {
+        "level": "ERROR",
+        "logger": "galleryvault.services.dedup.made_up",
+        "message": f"Made-up failure ipb_pass_hash={COOKIE_VALUE}",
+        "proxy": PROXY_URL,
+        "exception": f"Traceback...\nRuntimeError: proxy {PROXY_URL} refused",
+    }
+)
+_INTERPRETER_ERROR_LINE = f"RuntimeError: proxy {PROXY_URL} refused ipb_pass_hash={COOKIE_VALUE}"
+
+
+@pytest.mark.parametrize(
+    ("script", "masked_by_the_worker"),
+    [
+        (_LOGGED_BY_THE_WORKER, True),
+        (f"print({_JSON_LINE_PAST_THE_LOGGING!r}); raise SystemExit(1)", False),
+        (f"import sys; sys.stderr.write({_INTERPRETER_ERROR_LINE!r} + chr(10)); raise SystemExit(1)", False),
+    ],
+    ids=["logged", "raw-json", "raw-text"],
+)
+async def test_credentials_in_the_process_output_reach_no_log_state_or_row(
+    library, state, restore_logging, capsys, tmp_path, monkeypatch, script, masked_by_the_worker
+) -> None:
+    log_file = tmp_path / "app.log"
+    configure_logging("INFO", log_file=log_file)
+    received: list[str] = []
+    forward = worker._forward
+
+    def recorded(line: str) -> str | None:
+        received.append(line)
+        return forward(line)
+
+    monkeypatch.setattr(worker, "_forward", recorded)
+    task = asyncio.create_task(
+        worker.supervise(lambda: True, library.factory, command=python(script), tick=0.02)
+    )
+
+    async def recorded_run() -> bool:
+        return bool(await runs(library))
+
+    await until(recorded_run)
+    await stop(task)
+
+    assert received and state.failures == 1
+    if masked_by_the_worker:
+        assert not [leak for leak in LEAKS if leak in "\n".join(received)]
+    async with library.factory() as session:
+        stored = await session.scalar(
+            text("select last_error || ' ' || reason from task_runs where name = :name"),
+            {"name": worker.TASK_NAME},
+        )
+    sinks = {
+        "status page": state.last_error,
+        "task run row": stored,
+        "stdout": capsys.readouterr().out,
+        "log file": log_file.read_text(encoding="utf-8"),
+        "recent logs": json.dumps(get_recent_logs(min_level="DEBUG", limit=500), default=str),
+    }
+    assert "refused" in state.last_error and "refused" in stored
+    assert "Made-up failure" in sinks["log file"] or "refused" in sinks["log file"]
+    assert not [(name, leak) for name, value in sinks.items() for leak in LEAKS if leak in value]
 
 
 async def test_the_real_command_runs_the_worker(library, state, monkeypatch, caplog) -> None:
