@@ -229,7 +229,7 @@ class _HttpAccessFilter(logging.Filter):
 
 _default_formatter = logging.Formatter()
 _LOG_LINE_RE = re.compile(
-    r"^(?P<time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\s]*)\s+(?P<level>[A-Z]+)\s+(?P<logger>[^:]+):\s+(?P<message>.*)$"
+    r"^(?P<time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\s]*)\s+(?P<level>[A-Z]+)\s+(?=[^\s:])(?P<logger>[^:]+):\s+(?P<message>.*)$"
 )
 _EXC_TYPE_RE = re.compile(
     r"^(?:[a-zA-Z0-9_\.]+\.)?(?P<type>[A-Za-z0-9_]*(?:Error|Exception|Warning)):"

@@ -43,7 +43,7 @@
 | 下载/限流响应 `Retry-After` | 仅登录限流接线（`app/routers/auth.py`） |
 | 阅读器全屏跳页浮层、webtoon 虚拟化、pointerup 翻页 | `frontend/src/views/reader/` 未见实现 |
 | `ThumbnailError: unsupported image format` 卡缩略图 | 成因未复现 |
-| 噪声 token（`[Digital]`、`[完全版]`）未剔除 | gallery-dedup 噪声表与 `services/series.py` `_NOISE_BRACKETS_RE` 均未含 |
+| 噪声 token（`[Digital]`、`[完全版]`）未剔除 | gallery-dedup 噪声表与 `services/series.py` `_NOISE_WORD_RE` 均未含 |
 | 前端产品项：评论/评分、在线进度并入本机、原图在线阅读与 MPV、SSE/WebSocket 进度、离线阅读、伴侣脚本移动端 | 均未实现 |
 
 已决定不做：查重 `parent_gid` 链方案；翻页 `COUNT(*) OVER()`（见 `docs/decisions/legacy-decisions.md`）。
