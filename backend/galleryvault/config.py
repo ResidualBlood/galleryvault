@@ -140,7 +140,9 @@ class Settings(BaseSettings):
     dedup_worker_enabled: bool = False
     dedup_engine: str = "title"
     global_paused: bool = False
-    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
+    model_config = SettingsConfigDict(
+        extra="ignore", case_sensitive=False, hide_input_in_errors=True
+    )
 
     @field_validator("library_roots", mode="before")
     @classmethod

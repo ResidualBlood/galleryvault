@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from ...logging import (
     get_log_level,
     get_log_root,
     get_recent_logs,
+    iter_redacted_file,
     log_extra,
     mask_sensitive,
     set_log_level,
@@ -31,6 +32,7 @@ from ...logging import (
 from ...secrets import encrypt, encrypt_json, encryption_enabled, is_encrypted
 from ...services.dedup.status import switch_blockers
 from ...services.eh_client import probe_cookie_health
+from ...services.http_client import check_proxy, proxy_usable
 from ...services.settings_service import (
     SettingsService,
     is_public_site,
@@ -362,6 +364,7 @@ async def _save_settings(
     for proxy_key in ("http_proxy", "socks5_proxy"):
         if values.get(proxy_key) == "":
             values[proxy_key] = None
+        check_proxy(values.get(proxy_key))
     if "favorites" in values:
         favorites = values.pop("favorites")
 
@@ -492,7 +495,16 @@ async def _save_settings(
 
     # Runtime (in-memory) settings only change once the database write succeeded,
     # so a failed save cannot make the running app diverge from disk state.
+    recovering_proxy = not proxy_usable(get_current_settings())
     update_runtime_settings(runtime_values)
+    if recovering_proxy:
+        cleared = {
+            key: None
+            for key in ("http_proxy", "socks5_proxy")
+            if key in runtime_values and runtime_values[key] is None
+        }
+        app_state.settings = get_current_settings().model_copy(update=cleared)
+        sync_state()
     if "dedup_engine" in runtime_values:
         app_state.settings = get_current_settings().with_dedup_fallback(())
         sync_state()
@@ -595,10 +607,10 @@ def system_logs_download() -> Response:
         if not resolved.exists() or not resolved.is_file():
             raise HTTPException(status_code=404, detail="Log file not found")
 
-        return FileResponse(
-            str(resolved),
+        return StreamingResponse(
+            iter_redacted_file(resolved),
             media_type="text/plain; charset=utf-8",
-            filename=download_filename,
+            headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
         )
 
     recent = get_recent_logs(min_level="DEBUG", limit=2000)

@@ -16,6 +16,7 @@ from ..db.repositories.task_runs import (
     RUNNING,
     TaskRunRepository,
 )
+from ..redaction import mask_sensitive
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -119,6 +120,9 @@ class TaskTracker:
         self.manager = manager
 
     def update(self, **kwargs: Any) -> None:
+        for key in ("last_error", "reason"):
+            if key in kwargs:
+                kwargs[key] = mask_sensitive(kwargs[key])
         self.state.update(kwargs)
         if self.manager is not None:
             self.manager._maybe_persist_progress(self.task_name, self.state)
@@ -761,7 +765,7 @@ class TaskManager:
             raise
         except Exception as exc:
             status = "failed"
-            reason = state.get("last_error") or f"{type(exc).__name__}: {exc}"
+            reason = mask_sensitive(state.get("last_error") or f"{type(exc).__name__}: {exc}")
             state["last_error"] = str(reason)
             raise
         finally:
@@ -852,7 +856,7 @@ class TaskManager:
             "started_at": started_at,
             "completed_at": completed_at,
             "status": status,
-            "reason": reason,
+            "reason": mask_sensitive(reason),
             "done": done,
             "total": total,
         }

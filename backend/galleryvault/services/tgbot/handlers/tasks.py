@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from galleryvault.app.dependencies import get_task_manager
+from galleryvault.redaction import mask_sensitive
 from galleryvault.services.messages import (
     bot_kill_result,
     bot_kill_usage,
@@ -65,7 +66,7 @@ async def cmd_kill(ctx: BotContext) -> None:
             )
         )
     except Exception as exc:  # noqa: BLE001
-        await ctx.reply_text(bot_text(ctx.lang, "bot_kill_failed", detail=esc(exc)))
+        await ctx.reply_text(bot_text(ctx.lang, "bot_kill_failed", detail=esc(mask_sensitive(str(exc)))))
 
 
 @router.callback(r"^tasks:(.*)$")

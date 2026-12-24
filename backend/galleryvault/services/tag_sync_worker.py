@@ -17,6 +17,7 @@ from ..config import get_settings
 from ..db.models import Gallery
 from ..db.repository import BackgroundJobsRepository, GalleryRepository
 from ..logging import bind_log_context, log_extra
+from ..redaction import mask_sensitive
 from .eh_client import (
     EhBannedError,
     EhClientError,
@@ -25,6 +26,7 @@ from .eh_client import (
     eh_cooldown,
 )
 from .eh_metadata import refresh_gdata
+from .http_client import proxied_client, proxy_usable
 from .tag_sync import TagSyncService
 from .tag_translation import load_translations, merge_translation_data
 
@@ -206,8 +208,7 @@ async def translation_download_url(client: httpx.AsyncClient) -> str:
 
 async def fetch_translation_db() -> Any:
     settings = app_state.settings or get_settings()
-    proxy = settings.socks5_proxy or settings.http_proxy
-    async with httpx.AsyncClient(timeout=30, proxy=proxy, follow_redirects=True) as client:
+    async with proxied_client(settings, timeout=30, follow_redirects=True) as client:
         url = await translation_download_url(client)
         response = await client.get(url)
         response.raise_for_status()
@@ -254,7 +255,7 @@ async def translation_update_loop() -> None:
             raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("tag translation loop error", extra={"error": str(exc)})
-            translation_state["last_error"] = str(exc)
+            translation_state["last_error"] = mask_sensitive(str(exc))
         deadline = asyncio.get_event_loop().time() + minutes * 60
         while asyncio.get_event_loop().time() < deadline:
             await asyncio.sleep(min(1, max(0.1, deadline - asyncio.get_event_loop().time())))
@@ -612,6 +613,9 @@ async def _tag_sync_worker() -> None:
             tm.clear_cancelled("tag-sync")
             _sync_context["last_activity"] = _time.monotonic()
             await asyncio.sleep(1)
+            continue
+        if not proxy_usable(app_state.settings or get_settings()):
+            await asyncio.sleep(5)
             continue
         claimed = await claim_jobs(JOB_TAG_SYNC, 1)
         if not claimed:

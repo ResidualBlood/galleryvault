@@ -26,6 +26,7 @@ from ...db.repository import (
 from ...fsutil import write_atomic
 from ...logging import log_extra
 from ...metadata.sidecar import normalize_tags
+from ...redaction import mask_sensitive
 from ...scanners.base import CATEGORIES
 from ...services import favorites as favorites_service
 from ...services.deletion import delete_galleries_local
@@ -532,7 +533,7 @@ async def archives_preview(
             info = await client.fetch_archive_info(int(gid_fetch), str(token))
         except (EhClientError, GalleryGoneError) as exc:
             items.append(
-                {"gid": gid_fetch, "title": title, "error": str(exc)}
+                {"gid": gid_fetch, "title": title, "error": mask_sensitive(str(exc))}
             )
             continue
         items.append(

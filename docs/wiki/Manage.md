@@ -80,7 +80,7 @@
 2. **系统运行时日志（System Logs）**：查看后端服务运行时的实时诊断日志（内存环形缓冲区，启动时只回填日志文件尾部若干行，不会整读历史大文件）：
    - **动态调级**：可在线切换全局日志级别（`DEBUG` / `INFO` / `WARNING` / `ERROR`），无需重启容器；
    - **实时筛选与搜索**：支持按最低日志级别（`INFO+` / `WARN+` / `ERROR+`）筛选与文本关键字快速检索；搜索或级别变更只发起一次请求，过期响应不会覆盖当前结果；
-   - **异常堆栈与上下文**：错误自动展示可展开的 Traceback 堆栈，并带请求 ID、Worker 协程上下文（`gid` / `task_id`）与敏感凭据自动脱敏（`ipb_*` Cookie、Telegram Token、密钥等安全遮蔽）；
+   - **异常堆栈与上下文**：错误自动展示可展开的 Traceback 堆栈，并带请求 ID、Worker 协程上下文（`gid` / `task_id`）与敏感凭据自动脱敏（`ipb_*` Cookie、Telegram Token、代理账号密码、API Token、密钥等安全遮蔽；容器输出、本页与导出文件一致）；
    - **导出日志**：工具栏「导出日志」下载 `galleryvault.log`（环形缓冲 + 落盘轮转文件，`GET /api/system/logs/download`，仅当前日志根内文件），便于把诊断归档发出；
    - **噪音过滤**：httpx 成功请求（2xx/3xx，含 Telegram `getUpdates` 30s 长轮询）不进入本页；4xx/5xx 与业务 WARNING/ERROR（如 bot 轮询失败、通知发送失败）仍保留。
 

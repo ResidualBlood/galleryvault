@@ -8,6 +8,8 @@ import httpx
 
 from ..config import Settings, get_settings
 from ..logging import log_extra
+from ..redaction import mask_sensitive
+from .http_client import proxied_client
 from .messages import (
     archive_batch_result,
     archive_fail,
@@ -33,9 +35,7 @@ class TelegramNotifier:
         self.settings = settings or get_settings()
         self._owned = client is None and bool(self.settings.telegram_bot_token)
         self.client = client or (
-            httpx.AsyncClient(
-                timeout=httpx.Timeout(45.0), proxy=self.settings.socks5_proxy or self.settings.http_proxy
-            )
+            proxied_client(self.settings, timeout=httpx.Timeout(45.0))
             if self._owned
             else None
         )
@@ -85,6 +85,7 @@ class TelegramNotifier:
         """
         from .notifications import notify_download
 
+        detail = mask_sensitive(detail)
         notify_download(kind, title, detail)
         token = self.settings.telegram_bot_token
         if not token or self.settings.telegram_notify_level == "off":
@@ -147,6 +148,7 @@ class TelegramNotifier:
         - immediate: sent immediately
         - summary: buffered, flushed when idle or cap reached
         """
+        detail = mask_sensitive(detail)
         if ring:
             from .notifications import notify_archive
 
@@ -245,13 +247,7 @@ class TelegramNotifier:
     def _get_client(self, call_timeout: httpx.Timeout) -> tuple[httpx.AsyncClient, bool]:
         if self.client is not None:
             return self.client, True
-        return (
-            httpx.AsyncClient(
-                timeout=call_timeout,
-                proxy=self.settings.socks5_proxy or self.settings.http_proxy,
-            ),
-            False,
-        )
+        return proxied_client(self.settings, timeout=call_timeout), False
 
     async def send_message(
         self,

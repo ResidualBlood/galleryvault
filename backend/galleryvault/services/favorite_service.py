@@ -7,6 +7,7 @@ from ..app.core.uow import UnitOfWork
 from ..app.dependencies import BatchOperationResult
 from ..app.exceptions import NotFoundError
 from ..db.models import FavoritesMonitor
+from ..redaction import mask_sensitive
 from .base_service import BaseService
 
 
@@ -83,7 +84,7 @@ class FavoriteService(BaseService):
                         errors.append("EhClient cannot move favorites")
             except Exception as exc:  # noqa: BLE001
                 self.logger.warning("Cloud move_favorites failed: %s", exc)
-                errors.append(f"Cloud synchronization failed: {exc}")
+                errors.append(mask_sensitive(f"Cloud synchronization failed: {exc}"))
                 successful_gids = []
         else:
             successful_gids = valid_gids
@@ -153,7 +154,7 @@ class FavoriteService(BaseService):
                         errors.append("EhClient cannot remove favorites")
             except Exception as exc:  # noqa: BLE001
                 self.logger.warning("Cloud remove_favorites failed: %s", exc)
-                errors.append(f"Cloud synchronization failed: {exc}")
+                errors.append(mask_sensitive(f"Cloud synchronization failed: {exc}"))
                 successful_gids = []
         else:
             successful_gids = valid_gids

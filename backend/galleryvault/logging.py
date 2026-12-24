@@ -10,10 +10,13 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
+
+from .redaction import mask_sensitive
 
 # Per-request correlation id (set by the request_id middleware, available to
 # every log line emitted while a request is in flight).
@@ -24,37 +27,6 @@ _request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 # Correlation context for background workers / tasks (e.g. task_id, gid, job_type).
 _log_context_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "gv_log_context", default=None
-)
-
-_SENSITIVE_KEYS = {
-    "password",
-    "current",
-    "auth_secret",
-    "encryption_key",
-    "secret",
-    "token",
-    "bot_token",
-    "ipb_pass_hash",
-    "ipb_member_id",
-    "igneous",
-    "star",
-    "api_key",
-    "authorization",
-    "refresh_token",
-    "cookie",
-    "set-cookie",
-    "access_token",
-    "client_secret",
-    "auth_code",
-}
-
-_COOKIE_PATTERN = re.compile(
-    r"(?i)\b(ipb_pass_hash|ipb_member_id|igneous|star)=([^;\s&]+)"
-)
-_TELEGRAM_TOKEN_PATTERN = re.compile(r"\b\d{8,11}:[A-Za-z0-9_-]{30,}\b")
-_BEARER_PATTERN = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9_\-\.]{16,}\b")
-_URL_PARAM_PATTERN = re.compile(
-    r"(?i)\b((?:[a-z0-9_]+_)?(?:token|secret|password|key|auth_code))=([^;&'\"\s#]+)"
 )
 
 _MAX_LOG_LENGTH = 10 * 1024  # 10KB
@@ -119,27 +91,6 @@ def bind_log_context(**kwargs: Any):
         reset_log_context(token)
 
 
-def mask_sensitive(value: Any) -> Any:
-    """Recursively mask known sensitive keys and credential patterns."""
-    if isinstance(value, str):
-        masked = _COOKIE_PATTERN.sub(r"\1=***", value)
-        masked = _TELEGRAM_TOKEN_PATTERN.sub(r"***:TOKEN***", masked)
-        masked = _BEARER_PATTERN.sub(r"\1***", masked)
-        return _URL_PARAM_PATTERN.sub(r"\1=***", masked)
-    if isinstance(value, dict):
-        sanitized: dict[str, Any] = {}
-        for k, v in value.items():
-            if str(k).lower() in _SENSITIVE_KEYS:
-                sanitized[k] = "***" if v is not None else None
-            else:
-                sanitized[k] = mask_sensitive(v)
-        return sanitized
-    if isinstance(value, (list, tuple)):
-        masked_list = [mask_sensitive(item) for item in value]
-        return type(value)(masked_list) if isinstance(value, tuple) else masked_list
-    return value
-
-
 def _extract_record_context(record: logging.LogRecord) -> dict[str, Any]:
     context: dict[str, Any] = dict(_log_context_var.get() or {})
     direct_context = getattr(record, "context", None)
@@ -149,6 +100,25 @@ def _extract_record_context(record: logging.LogRecord) -> dict[str, Any]:
         if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_"):
             context[key] = val
     return mask_sensitive(context)
+
+
+def _redacted_exception(
+    record: logging.LogRecord, formatter: logging.Formatter
+) -> str | None:
+    if record.exc_info and not record.exc_text:
+        record.exc_text = formatter.formatException(record.exc_info)
+    if record.exc_text:
+        record.exc_text = mask_sensitive(record.exc_text)
+    return record.exc_text
+
+
+class _RedactingFormatter(logging.Formatter):
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def format(self, record: logging.LogRecord) -> str:
+        return mask_sensitive(self.inner.format(record))
 
 
 class _Formatter(logging.Formatter):
@@ -168,17 +138,13 @@ class _Formatter(logging.Formatter):
 
         rid = _request_id_var.get() or context.get("request_id")
 
-        formatted_exc: str | None = None
-        if record.exc_info:
-            if not record.exc_text:
-                record.exc_text = self.formatException(record.exc_info)
-            formatted_exc = record.exc_text
-            if formatted_exc and len(formatted_exc) > _MAX_LOG_LENGTH:
-                formatted_exc = formatted_exc[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
+        formatted_exc = _redacted_exception(record, self)
+        if formatted_exc and len(formatted_exc) > _MAX_LOG_LENGTH:
+            formatted_exc = formatted_exc[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
 
         formatted_stack: str | None = None
         if record.stack_info:
-            formatted_stack = self.formatStack(record.stack_info)
+            formatted_stack = mask_sensitive(self.formatStack(record.stack_info))
             if formatted_stack and len(formatted_stack) > _MAX_LOG_LENGTH:
                 formatted_stack = formatted_stack[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
 
@@ -399,6 +365,12 @@ def _read_tail_lines(path: Path, limit: int) -> list[str]:
     return lines[-limit:]
 
 
+def iter_redacted_file(path: Path) -> Iterator[str]:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        while lines := fh.readlines(_HYDRATE_CHUNK_BYTES):
+            yield mask_sensitive("".join(lines))
+
+
 class RingBufferHandler(logging.Handler):
     """Stores the latest N formatted log entries in memory for diagnostic retrieval."""
 
@@ -437,7 +409,7 @@ class RingBufferHandler(logging.Handler):
             return
 
         recent_lines = all_lines[-max_lines:]
-        parsed = _parse_log_lines(recent_lines)
+        parsed = _parse_log_lines([mask_sensitive(line) for line in recent_lines])
 
         with self._lock:
             if not self.buffer:
@@ -448,14 +420,10 @@ class RingBufferHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            formatted_exc: str | None = None
+            formatted_exc = _redacted_exception(record, _default_formatter)
             exc_type: str | None = None
-            if record.exc_info:
-                if not record.exc_text:
-                    record.exc_text = _default_formatter.formatException(record.exc_info)
-                formatted_exc = record.exc_text
-                if record.exc_info[0]:
-                    exc_type = record.exc_info[0].__name__
+            if record.exc_info and record.exc_info[0]:
+                exc_type = record.exc_info[0].__name__
 
             context = _extract_record_context(record)
             rid = _request_id_var.get() or context.pop("request_id", None)
@@ -564,6 +532,16 @@ def set_log_level(level: str) -> str:
     return lvl
 
 
+def _report_handler_failure(handler: logging.Handler, record: logging.LogRecord) -> None:
+    error = sys.exc_info()[0]
+    with contextlib.suppress(Exception):
+        sys.stderr.write(
+            f"Logging failed: level={record.levelname} logger={record.name} "
+            f"at={record.filename}:{record.lineno} "
+            f"error={error.__name__ if error else 'unknown'}\n"
+        )
+
+
 def configure_logging(
     level: str = "INFO",
     as_json: bool = False,
@@ -573,6 +551,7 @@ def configure_logging(
     log_backup_count: int = 3,
 ) -> None:
     global _current_log_file, _current_log_root
+    logging.Handler.handleError = _report_handler_failure
     env_json = os.getenv("GALLERYVAULT_LOG_FORMAT", "").strip().lower() == "json"
     effective_as_json = as_json or env_json
 
@@ -625,6 +604,11 @@ def configure_logging(
     # handler's filter. Attach the filter to the logger as well so /healthz
     # heartbeats are silenced regardless of which handler uvicorn uses.
     logging.getLogger("uvicorn.access").addFilter(access_filter)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            if not isinstance(handler.formatter, _RedactingFormatter):
+                inner = handler.formatter or logging.Formatter()
+                handler.setFormatter(_RedactingFormatter(inner))
 
 
 def log_extra(**context: Any) -> dict[str, Any]:
