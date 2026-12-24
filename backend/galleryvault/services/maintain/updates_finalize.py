@@ -152,6 +152,7 @@ async def _refusal(
 
 
 _BUSY_HINT = "Another deletion is running; run the update again"
+_BUSY_RETRY_HINT = "Another deletion is running; this update will be retried"
 
 
 async def finalize_gallery_update(row: Any) -> str | None:
@@ -172,8 +173,11 @@ async def finalize_gallery_update(row: Any) -> str | None:
             if update_row is None or update_row.status == "ignored":
                 return WITHDRAWN_REASON
             status = update_row.status
-            update_row.error_message = _BUSY_HINT
-            update_row.updated_at = datetime.now(UTC)
+            if update_row.confirmed_at is not None:
+                update_row.error_message = (
+                    _BUSY_RETRY_HINT if status == "downloading" else _BUSY_HINT
+                )
+                update_row.updated_at = datetime.now(UTC)
         if status == "downloading":
             raise
         return _BUSY_HINT

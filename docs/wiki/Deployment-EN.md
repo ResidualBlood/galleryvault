@@ -279,12 +279,28 @@ Alembic schema migrations execute automatically during backend container initial
 
 To roll back to an older image when database migrations lie between the two versions, prefer restoring a database backup taken on the target version. Alternatively downgrade the database with the newer image before switching back (the image's default entrypoint upgrades first, so override it):
 
+The revision depends on the version you are going back to:
+
+| Going back to | Downgrade to |
+|---|---|
+| v1.14.0 (latest release) | `0046_task_runs` |
+| a `dev` image from before the content-dedup migration `0048_dedup_content` | `0047_update_confirmed_at` |
+| v1.13.5 | `0041_backfill_gallery_uploader` |
+
+For any other version ask its own image; the line marked `(head)` is the revision. Versions too old to have migration scripts need a backup taken on that version:
+
 ```bash
-docker compose stop backend
-docker compose run --rm --entrypoint alembic backend downgrade <revision of the old version>
+docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-For example, rolling back from 1.14.0 to v1.13.5 uses `0041_backfill_gallery_uploader`; older versions need a backup taken on that version. To go back from a release with `0047_update_confirmed_at` to the one before it, downgrade to `0046_task_runs` first, otherwise the older image fails to start on the unknown revision. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
+If the database has the content-dedup migration, export your manual data **before** downgrading, or duplicate decisions, series edits and hand-added members are lost. Follow the upgrade notes in the [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/dev/CHANGELOG.md). Without that migration, downgrade directly:
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <revision from the table>
+```
+
+Without the downgrade the older image fails to start on the unknown revision. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
 
 ---
 

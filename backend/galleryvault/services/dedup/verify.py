@@ -14,7 +14,15 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
-from gallery_dedup import DELETABLE, REVIEW, VERSION, contains
+from gallery_dedup import (
+    ALGO_VERSION,
+    DELETABLE,
+    DENSE_COMPLETE,
+    DENSE_MAX_PAGES,
+    REVIEW,
+    VERSION,
+    contains,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...db.repositories.dedup_decisions import (
@@ -25,17 +33,31 @@ from ...db.repositories.dedup_fingerprints import DedupFingerprintRepository
 from ...db.repositories.task_runs import TaskRunRepository
 from ...logging import log_extra
 from ...redaction import mask_sensitive
-from .fingerprints import read_page_keys
+from .fingerprints import FOLDER_TYPES, read_page_keys
 from .views import load_groups, load_links
 
 logger = logging.getLogger(__name__)
 
 TASK_NAME = "dedup-verify"
+DEDUP_SWITCH_MAX_ERROR_RATIO = 0.01
 _HEARTBEAT_SECONDS = 2
 #: Two requests arriving together must not both find no check running.
 _starting = asyncio.Lock()
 
 SessionFactory = async_sessionmaker[AsyncSession]
+
+
+async def gallery_counts(session: AsyncSession) -> Any:
+    return await DedupFingerprintRepository(session).progress(
+        algo=ALGO_VERSION,
+        dense_max_pages=DENSE_MAX_PAGES,
+        dense_complete=DENSE_COMPLETE,
+        folder_types=FOLDER_TYPES,
+    )
+
+
+def errors_high(counts: Any) -> bool:
+    return counts.errors_retrying > counts.galleries * DEDUP_SWITCH_MAX_ERROR_RATIO
 
 
 async def start_verify(
@@ -73,8 +95,11 @@ async def run_verify(session_factory: SessionFactory, *, run_id: str) -> bool:
             )
         return False
     failed, missing = payload["deletable_failed"], payload["dismissed_pairs_missing"]
-    passed = not failed and not missing
+    unreadable = payload["unreadable_over_limit"]
+    passed = not (failed or missing or unreadable)
     reason = "" if passed else f"{failed} deletable pairs, {missing} dismissed pairs failed"
+    if unreadable:
+        reason += f", {unreadable} galleries unreadable"
     async with session_factory() as session, session.begin():
         await TaskRunRepository(session).finish(
             TASK_NAME,
@@ -113,6 +138,7 @@ async def _check(session_factory: SessionFactory, run_id: str) -> dict[str, Any]
         counts = await repo.link_counts()
         dismissed = await repo.dismissed_groups()
         missing = await count_missing_dismissed_pairs(session)
+        galleries = await gallery_counts(session)
         groups = {
             scope: Counter(
                 group.tier for group in await load_groups(session, scope=scope, status="open")
@@ -149,6 +175,7 @@ async def _check(session_factory: SessionFactory, run_id: str) -> dict[str, Any]
         "deletable_failed": failed,
         "dismissed_groups": dismissed,
         "dismissed_pairs_missing": missing,
+        "unreadable_over_limit": galleries.errors_retrying if errors_high(galleries) else 0,
         "links": tiers,
         "by_kind": dict(kinds),
         "groups": {scope: dict(found) for scope, found in groups.items()},

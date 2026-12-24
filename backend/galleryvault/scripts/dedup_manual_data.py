@@ -5,11 +5,12 @@
     python -m galleryvault.scripts.dedup_manual_data import < decisions.json
 
 Downgrading past the content dedup migration drops pair decisions, series
-removals, deleted-series records and which cloud members were added by hand.
-``import`` also removes the automatic series the old release rebuilt although
-they had been deleted, unless the user touched them there; ``--dry-run`` only
-reports.  Run everything with the backend stopped, ``import`` right after the
-upgrade.
+removals, deleted-series records and which cloud members were added by hand,
+and the old release's series rebuild forgets members added by hand.  ``import``
+writes them back where the series is provably the same one and lists the rest;
+it deletes no series, and only names the deleted ones the old release built
+again.  ``--dry-run`` only reports.  Run everything with the backend stopped,
+``import`` right after the upgrade.
 """
 
 from __future__ import annotations
@@ -19,10 +20,11 @@ import asyncio
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -34,6 +36,7 @@ from ..db.models import (
     Series,
     SeriesCloudExclusion,
     SeriesCloudItem,
+    SeriesExclusion,
     SeriesItem,
     SeriesItemRemoval,
     SeriesTombstone,
@@ -43,6 +46,14 @@ from ..services.series import blocked_by_tombstone
 
 FORMAT = 1
 _PAIR_KINDS = ("cross_gid", "favorites")
+_TABLES = (
+    "decisions",
+    "removals",
+    "tombstones",
+    "cloud_items",
+    "manual_items",
+    "cloud_exclusions",
+)
 
 
 async def export_manual_data(session: AsyncSession) -> dict[str, Any]:
@@ -56,12 +67,17 @@ async def export_manual_data(session: AsyncSession) -> dict[str, Any]:
         ]
 
     series = Series.__table__
+    automatic = series.c.match_key.is_not(None)
+
+    def of_a_series(table: Any) -> Any:
+        return (
+            select(table, series.c.match_key, series.c.name).join(series).where(automatic)
+        )
+
     return {
         "format": FORMAT,
         "decisions": await rows(select(DuplicateDecision.__table__)),
-        "removals": await rows(
-            select(SeriesItemRemoval.__table__, series.c.match_key).join(series)
-        ),
+        "removals": await rows(of_a_series(SeriesItemRemoval.__table__)),
         "tombstones": await rows(
             select(
                 SeriesTombstone.match_key,
@@ -69,10 +85,25 @@ async def export_manual_data(session: AsyncSession) -> dict[str, Any]:
                 SeriesTombstone.deleted_at,
             )
         ),
-        "cloud_items": await rows(
-            select(SeriesCloudItem.__table__, series.c.match_key).join(series)
+        "cloud_items": await rows(of_a_series(SeriesCloudItem.__table__)),
+        "cloud_exclusions": await rows(of_a_series(SeriesCloudExclusion.__table__)),
+        "manual_items": await rows(
+            select(
+                SeriesItem.series_id,
+                series.c.match_key,
+                series.c.name,
+                Gallery.gid,
+                Gallery.path_hash,
+                Gallery.title,
+            )
+            .join(series)
+            .join(Gallery, Gallery.id == SeriesItem.gallery_id)
+            .where(SeriesItem.source == "manual", automatic)
         ),
-        "auto_series": [sorted(gids) for gids in (await _auto_series_gids(session)).values()],
+        "series_members": {
+            str(series_id): sorted(gids)
+            for series_id, gids in (await _auto_series_gids(session)).items()
+        },
     }
 
 
@@ -94,60 +125,32 @@ async def _auto_series_gids(session: AsyncSession) -> dict[int, set[int]]:
     return found
 
 
-async def _drop_series_brought_back(
+async def _series_brought_back(
     session: AsyncSession, before: list[set[int]]
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    repo = SeriesRepository(session)
+) -> list[dict[str, Any]]:
     tombstones = [
-        (t.match_key, frozenset(t.member_gids)) for t in await repo.list_tombstones()
+        (t.match_key, frozenset(t.member_gids))
+        for t in await SeriesRepository(session).list_tombstones()
     ]
-    removed_from = {series_id for series_id, _ in await repo.get_removals()}
-    added_to = set(
+    sizes = Counter(
         await session.scalars(
-            select(SeriesItem.series_id).where(SeriesItem.source == "manual")
+            select(SeriesItem.series_id).union_all(select(SeriesCloudItem.series_id))
         )
     )
-    cloud_added: dict[int, set[int]] = {}
-    for series_id, gid in await session.execute(
-        select(SeriesCloudItem.series_id, SeriesCloudItem.gid).where(
-            SeriesCloudItem.source == "manual"
-        )
-    ):
-        cloud_added.setdefault(series_id, set()).add(gid)
     members = await _auto_series_gids(session)
     automatic = await session.execute(
-        select(Series.id, Series.match_key, Series.name, Series.name_manual)
+        select(Series.id, Series.match_key, Series.name)
         .where(Series.match_key.is_not(None))
         .order_by(Series.id)
     )
-
-    dropped: list[dict[str, Any]] = []
-    kept: list[dict[str, Any]] = []
-    for series_id, match_key, name, name_manual in automatic.all():
+    found = []
+    for series_id, match_key, name in automatic:
         gids = members.get(series_id, set())
-        hits = [
-            tombstone
-            for tombstone in tombstones
-            if blocked_by_tombstone(match_key, gids, [tombstone])
-        ]
-        if not hits:
-            continue
-        deleted_gids = frozenset().union(*(gone for _, gone in hits))
-        traces = {
-            "renamed": name_manual,
-            "hand_added": series_id in added_to
-            or bool(cloud_added.get(series_id, set()) - deleted_gids),
-            "members_removed": series_id in removed_from,
-            "existed_at_export": any(2 * len(gids & old) > len(gids) for old in before),
-        }
-        reasons = [reason for reason, found in traces.items() if found]
-        row = {"id": series_id, "name": name, "match_key": match_key, "gids": sorted(gids)}
-        if reasons:
-            kept.append(row | {"reasons": reasons})
-        else:
-            dropped.append(row)
-            await session.execute(delete(Series).where(Series.id == series_id))
-    return dropped, kept
+        if blocked_by_tombstone(match_key, gids, tombstones) and not any(
+            2 * len(gids & old) > len(gids) for old in before
+        ):
+            found.append({"id": series_id, "name": name, "members": sizes[series_id]})
+    return found
 
 
 async def run_import(
@@ -168,31 +171,7 @@ async def import_manual_data(session: AsyncSession, data: dict[str, Any]) -> dic
     def skip(table: str, reason: str, row: dict[str, Any]) -> None:
         skipped.append({"table": table, "reason": reason, "row": row})
 
-    found = (await session.execute(select(Series.id, Series.match_key))).all()
-    ids = {series_id for series_id, _ in found}
-    by_key = {key: series_id for series_id, key in found if key}
-
-    def current_series_id(row: dict[str, Any]) -> int | None:
-        same_id = row["series_id"] if row["series_id"] in ids else None
-        return by_key.get(row["match_key"], same_id)
-
     await _import_decisions(session, data["decisions"], restored, skip)
-
-    for row in data["removals"]:
-        series_id = current_series_id(row)
-        if series_id is None:
-            skip("removals", "series_gone", row)
-            continue
-        await session.execute(
-            insert(SeriesItemRemoval)
-            .values(
-                series_id=series_id,
-                gid=row["gid"],
-                removed_at=datetime.fromisoformat(row["removed_at"]),
-            )
-            .on_conflict_do_nothing()
-        )
-        restored["removals"] += 1
 
     for row in data["tombstones"]:
         values = {**row, "deleted_at": datetime.fromisoformat(row["deleted_at"])}
@@ -203,50 +182,141 @@ async def import_manual_data(session: AsyncSession, data: dict[str, Any]) -> dic
             await session.execute(insert(SeriesTombstone).values(**values))
         restored["tombstones"] += 1
 
+    members = {int(key): set(gids) for key, gids in data.get("series_members", {}).items()}
+    series_refusal = await _series_check(session, members)
+
+    def of_the_same_series(table: str) -> Iterator[dict[str, Any]]:
+        for row in data.get(table, []):
+            if row["match_key"] is None:
+                continue
+            if reason := series_refusal(row):
+                skip(table, reason, row)
+            else:
+                yield row
+
+    for row in of_the_same_series("removals"):
+        await session.execute(
+            insert(SeriesItemRemoval)
+            .values(
+                series_id=row["series_id"],
+                gid=row["gid"],
+                removed_at=datetime.fromisoformat(row["removed_at"]),
+            )
+            .on_conflict_do_nothing()
+        )
+        restored["removals"] += 1
+
+    for row in data["cloud_items"]:
+        if row["source"] != "manual" and not series_refusal(row):
+            await session.execute(
+                update(SeriesCloudItem)
+                .filter_by(series_id=row["series_id"], gid=row["gid"])
+                .values(source=row["source"])
+            )
+
     excluded = select(SeriesCloudExclusion.series_id, SeriesCloudExclusion.gid)
     removed = {(row.series_id, row.gid) for row in await session.execute(excluded)}
-    for row in data["cloud_items"]:
-        series_id = current_series_id(row)
-        key = {"series_id": series_id, "gid": row["gid"]}
+    for row in of_the_same_series("cloud_items"):
         if row["source"] != "manual":
-            if series_id is not None:
-                await session.execute(
-                    update(SeriesCloudItem).filter_by(**key).values(source=row["source"])
-                )
             continue
-        if series_id is None:
-            skip("cloud_items", "series_gone", row)
-        elif (series_id, row["gid"]) in removed:
+        if (row["series_id"], row["gid"]) in removed:
             skip("cloud_items", "removed_later", row)
-        else:
-            await session.execute(
-                insert(SeriesCloudItem)
-                .values(**key, source="manual")
-                .on_conflict_do_update(
-                    index_elements=["series_id", "gid"], set_={"source": "manual"}
-                )
+            continue
+        await session.execute(
+            insert(SeriesCloudItem)
+            .values(series_id=row["series_id"], gid=row["gid"], source="manual")
+            .on_conflict_do_update(
+                index_elements=["series_id", "gid"], set_={"source": "manual"}
             )
-            restored["cloud_items"] += 1
+        )
+        restored["cloud_items"] += 1
 
-    before = [set(gids) for gids in data["auto_series"]]
-    dropped, kept = await _drop_series_brought_back(session, before)
+    for row in of_the_same_series("cloud_exclusions"):
+        if await session.get(SeriesCloudItem, (row["series_id"], row["gid"])):
+            skip("cloud_exclusions", "present_again", row)
+            continue
+        await session.execute(
+            insert(SeriesCloudExclusion)
+            .values(
+                series_id=row["series_id"],
+                gid=row["gid"],
+                created_at=datetime.fromisoformat(row["created_at"]),
+            )
+            .on_conflict_do_nothing()
+        )
+        restored["cloud_exclusions"] += 1
+
+    await _import_manual_items(session, of_the_same_series("manual_items"), restored, skip)
+
+    before = [set(gids) for gids in members.values() or data.get("auto_series", [])]
+    returned = await _series_brought_back(session, before)
 
     return {
-        "restored": {
-            name: restored[name]
-            for name in ("decisions", "removals", "tombstones", "cloud_items")
-        },
+        "restored": {name: restored[name] for name in _TABLES},
         "skipped": skipped,
-        "removed_series": dropped,
-        "kept_series": kept,
+        "returned_series": returned,
         "counts": {
             "restored": sum(restored.values()),
             "skipped": len(skipped),
-            "series_removed": len(dropped),
-            "series_kept": len(kept),
-            "kept_by_reason": dict(Counter(r for row in kept for r in row["reasons"])),
+            "returned_series": len(returned),
         },
     }
+
+
+async def _series_check(
+    session: AsyncSession, exported: dict[int, set[int]]
+) -> Callable[[dict[str, Any]], str | None]:
+    keys = dict((await session.execute(select(Series.id, Series.match_key))).all())
+    current = await _auto_series_gids(session)
+
+    def refusal(row: dict[str, Any]) -> str | None:
+        series_id = row["series_id"]
+        if series_id not in keys:
+            return "series_gone"
+        if series_id not in exported:
+            return "unverifiable"
+        before = exported[series_id]
+        kept = before & current.get(series_id, set())
+        if keys[series_id] != row["match_key"] or 2 * len(kept) <= len(before):
+            return "series_changed"
+        return None
+
+    return refusal
+
+
+async def _import_manual_items(
+    session: AsyncSession, rows: Iterator, restored: Counter, skip
+) -> None:
+    removals = await SeriesRepository(session).get_removals()
+    for row in rows:
+        series_id = row["series_id"]
+        same_work = (
+            Gallery.path_hash == row["path_hash"]
+            if row["gid"] is None
+            else Gallery.gid == row["gid"]
+        )
+        gallery_id = await session.scalar(
+            select(Gallery.id).where(same_work, Gallery.trashed.is_(False))
+        )
+        if gallery_id is None:
+            skip("manual_items", "gallery_gone", row)
+            continue
+        if (series_id, row["gid"]) in removals or await session.get(
+            SeriesExclusion, gallery_id
+        ):
+            skip("manual_items", "removed_later", row)
+            continue
+        current = await session.get(SeriesItem, gallery_id)
+        if current and current.source == "manual" and current.series_id != series_id:
+            skip("manual_items", "moved_later", row)
+            continue
+        placed = {"series_id": series_id, "source": "manual"}
+        await session.execute(
+            insert(SeriesItem)
+            .values(gallery_id=gallery_id, **placed)
+            .on_conflict_do_update(index_elements=["gallery_id"], set_=placed)
+        )
+        restored["manual_items"] += 1
 
 
 async def _import_decisions(session: AsyncSession, rows: list, restored: Counter, skip) -> None:

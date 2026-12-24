@@ -48,7 +48,7 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - 点击授权（`confirmed_at`）何时有效、何时清空见下表。
 - `parse_newer_gallery` 只认页面官方提示区块 `#gnd` 内的链接，评论里的链接不算；画廊标记失效时 `eh_metadata` 清空 `newer_gid`。解析结果只用于在线详情页的新版跳转链接。
 - 不做：下载自动跟随官方新版。`fetch_gallery` 与 `fetch_gallery_metadata`（`services/eh/gallery.py`）都不填 `replaced_by`（前者记一条日志并返回所请求画廊的全部页），因此 `raise_if_replaced` 的改下、`prepare_galleries` 的链式解析都不触发，`newer_gid` 不写入。启用前要单独设计：归档任务改下会丢掉旧 gid 已付费的临时目录并重新扣 GP；改下后更新行仍指向旧的 `new_gid`，永远完结不了。
-- 迁移 `0047_update_confirmed_at` 只加可空列，旧代码可读写升级后的库；但旧镜像启动时的 `alembic upgrade head` 不认识该修订号，回退镜像前先用新镜像 `alembic downgrade 0046_task_runs`。降级会丢掉已记录的点击。
+- 迁移 `0047_update_confirmed_at` 只加可空列，旧代码可读写升级后的库；但旧镜像启动时的 `alembic upgrade head` 不认识该修订号，回退镜像前先用新镜像降级到目标版本的 head：v1.14.0 是 `0046_task_runs`（丢掉已记录的点击），带 `0047` 的旧 `dev` 镜像是 `0047_update_confirmed_at`。库里有 `0048_dedup_content` 时先导出人工数据再降级（`CHANGELOG.md`『升级须知』，`dedup-series.md` 7.4）。
 
 | 事件 | `confirmed_at` | 之后新版入库时旧本 | 代码 |
 | :--- | :--- | :--- | :--- |

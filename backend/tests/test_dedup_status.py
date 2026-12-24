@@ -397,10 +397,7 @@ async def computed_pair(library) -> None:
     """7202 holds every page of 7201, so 7201 is deletable."""
     await library.add(7201, PAGES[:6], title="Invented Alpha Story")
     await library.add(7202, PAGES[:9], title="Invented Beta Story")
-    subject = worker.Worker(library.factory, thumbs_root=library.thumbs, duty=1.0)
-    await asyncio.sleep(0.02)
-    while await subject.run_round():
-        pass
+    await run_worker(library)
 
 
 async def start(library, **kwargs) -> tuple[str | None, list]:
@@ -444,6 +441,38 @@ async def test_a_keeper_that_changed_fails_the_check(library, damage) -> None:
     summary = (await report(library))["verify"]
     assert (summary["status"], summary["deletable_failed"]) == ("failed", 1)
     assert await blockers(library) == ["verify_failed"]
+
+
+async def run_worker(library) -> None:
+    subject = worker.Worker(library.factory, thumbs_root=library.thumbs, duty=1.0)
+    await asyncio.sleep(0.02)
+    while await subject.run_round():
+        pass
+
+
+async def test_a_check_fails_when_the_files_cannot_be_read(library) -> None:
+    await library.add(7201, PAGES[:6], title="Invented Alpha Story")
+    await library.add(7202, PAGES[:9], title="Invented Beta Story")
+    for gid in (7201, 7202):
+        (library.root / f"{gid}.cbz").unlink()
+    await run_worker(library)
+
+    assert not await check(library)
+
+    summary = (await report(library))["verify"]
+    assert (summary["status"], summary["deletable_checked"]) == ("failed", 0)
+    assert "verify_failed" in await blockers(library)
+
+
+@pytest.mark.parametrize("unreadable, passes", [(1, True), (2, False)])
+async def test_a_check_tolerates_only_a_few_unreadable_galleries(
+    library, unreadable, passes
+) -> None:
+    await seed(library, 100)
+    for gid in range(7001, 7001 + unreadable):
+        await change_row(library, gid, error="unreadable")
+
+    assert await check(library) is passes
 
 
 async def test_the_check_imports_old_dismissals_first(library) -> None:

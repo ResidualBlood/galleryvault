@@ -11,17 +11,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 升级须知
 
 - 本版包含查重的数据库迁移，后端启动时自动执行。升级前请备份数据库。
-- 回退到上一版不能直接换旧镜像：旧代码不认识新的迁移，后端起不来。在 compose 目录按下面的步骤做；有自动更新工具（如 watchtower）的先停掉。
+- 回退不能直接换旧镜像：旧代码不认识新的迁移，后端起不来。降到哪个修订号取决于要换回哪一版：
+
+  | 要换回的版本 | 降级到 |
+  |---|---|
+  | v1.14.0（最近的发布版） | `0046_task_runs`（另外丢掉版本更新上已记录的「更新选中」点击，之后要重新点） |
+  | 本版之前的 `dev` 镜像 | `0047_update_confirmed_at` |
+
+  不确定时问目标版本的镜像本身，输出里带 `(head)` 的就是它的修订号：
+
+  ```bash
+  docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
+  ```
+
+  `dev` 标签会跟着本版移动，换回 `dev` 镜像要用它的提交号标签或升级前自己打的回滚标签。
+- 回退步骤，在 compose 目录做；有自动更新工具（如 watchtower）的先停掉。
   1. 停后端：`docker compose stop backend`
-  2. 仍用新镜像，导出四项人工数据（查重决定、系列移除记录、已删系列记录、手动加入的云端成员），成功后降级到上一版的最后一个迁移 `0047_update_confirmed_at`。降级会删掉这些数据和查重指纹、关系，并去掉两项查重设置。
+  2. 仍用新镜像，先导出人工数据（查重决定、系列移除记录、已删系列记录、手动加入的系列成员），成功后才降级。`REV` 按上表填。降级会删掉这些数据和查重指纹、关系。
 
      ```bash
+     REV=0046_task_runs
      docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data export > dedup-manual-data.json.new \
        && mv dedup-manual-data.json.new dedup-manual-data.json \
-       && docker compose run --rm --entrypoint alembic backend downgrade 0047_update_confirmed_at
+       && docker compose run --rm --entrypoint alembic backend downgrade "$REV"
      ```
 
-  3. 把 compose 里的镜像标签改回上一版，`docker compose pull backend frontend && docker compose up -d backend frontend`。保留 `dedup-manual-data.json`。
+  3. 把 compose 里的镜像标签改成要换回的版本，`docker compose pull backend frontend && docker compose up -d backend frontend`。保留 `dedup-manual-data.json`。
 - 回退后重新升级，把人工数据导回：
   1. `docker compose stop backend`，把镜像标签改回新版，`docker compose pull backend frontend`
   2. 先升级数据库，再预演，看清会改什么，然后导回，之后才启动。预演不改任何数据：
@@ -37,12 +52,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
      docker compose run --rm -T --entrypoint python backend -m galleryvault.scripts.dedup_manual_data import < dedup-manual-data.json
      ```
 
-     旧版重建系列时会把删过的自动系列重新建出来。导回会把其中没有动过的删掉（只删系列归组，不动画廊和文件），列在 `removed_series`；
-     有人工痕迹的保留，连同原因列在 `kept_series`：改过名（`renamed`）、手动加过成员（`hand_added`）、移除过成员（`members_removed`）、
-     导出时就存在（`existed_at_export`）。要删的话在系列页删一次。`counts` 是各类条数。
-
-     输出里 `restored` 是各项导回的条数，`skipped` 列出没导回的行和原因：回退期间在旧版做过更晚的选择（`dismissed_later`、`removed_later`、`decided_later`），或系列已不存在（`series_gone`）。`skipped` 为空即一条不少。
-  3. `docker compose up -d backend frontend`。查重引擎回到 `title`、工作进程关闭；要用内容引擎需重新打开工作进程、核对后再切换。
+     导回只写能确认对象没变的记录，不删任何系列。输出里：
+     - `restored`：各项自动带回的条数。
+     - `skipped`：没写回的行和原因，需要的话到系列页或查重页手工处理。`series_gone`（原系列已不在）、`series_changed`（原系列的匹配键变了，或导出时的成员只剩一半以下）、`unverifiable`（导出文件没记该系列当时的成员）、`gallery_gone`（画廊已删或在回收站）、`removed_later` / `moved_later` / `present_again`（之后移出过、挪去了别处、又出现在系列里）、`dismissed_later` / `decided_later`（回退期间做过更晚的查重决定）。
+     - `returned_series`：你删过、又被旧版建回来的系列（编号、名称、成员数）。到系列页再删一次即可，删除记录已导回，以后不会再生成。
+  3. `docker compose up -d backend frontend`。查重设置不导回：再升级后用默认的旧方式（`title` 引擎、工作进程关闭），要用内容引擎按设置页提示重新开启任务、核对、切换。
+- 下面几种导回带不回来，请到系列页核对：
+  - 手动成员占一半及以上的系列，旧版重建清掉它们后确认不了是同一个系列，相关记录列在 `skipped`。
+  - 改过名的自动系列，旧版重建聚不出时会变成手工系列：名字保留，自动成员清空，手动成员列在 `skipped`。
+  - 在旧版手动把画廊加进自动系列，之后旧版又重建过：这次添加没有记录。
+  - 只靠手动成员撑着、没改过名的系列，可能被旧版重建整个删掉，需手动重建（记录列为 `series_gone`）。
 
 ## [1.14.0] - 2026-12-23
 
