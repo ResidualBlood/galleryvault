@@ -1117,7 +1117,11 @@ void contentItemTitle;
     <EmptyState
       v-else-if="!response?.ready"
       icon="duplicates"
-      :title="t('maintenance.duplicates.cross.hintTitle')"
+      :title="
+        isContentEngine
+          ? t('maintenance.duplicates.content.hintTitle')
+          : t('maintenance.duplicates.cross.hintTitle')
+      "
       :body="
         isContentEngine
           ? t('maintenance.duplicates.content.hintBody')

@@ -275,6 +275,7 @@
       "searchPlaceholder": "Filter by title…",
       "searchClear": "Clear search",
       "staleNotice": "Duplicate results are still updating in the background; this list may be incomplete. Refresh shortly for the latest data.",
+      "hintTitle": "Relations not computed yet",
       "hintBody": "The background worker is still computing relations for the first time. Press Refresh once it has finished.",
       "scanStarted": "Cloud favourite comparison queued for the next worker cycle.",
       "workerDisabled": "The duplicate worker is disabled. Enable it in Settings first.",

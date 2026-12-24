@@ -156,6 +156,7 @@ describe("CrossGidView under the content engine", () => {
 
     expect(wrapper.find('[data-testid="dupxgid-recompute"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("重新计算");
+    expect(wrapper.text()).not.toContain("尚未跨 GID 查重");
     await wrapper.get('[data-testid="dupxgid-refresh"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(`[data-testid="${action}"]`).text()).toBe("刷新");
