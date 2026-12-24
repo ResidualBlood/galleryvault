@@ -35,6 +35,7 @@ PROXY_ENV_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SOCKS5_PROXY", "NO
 SERVER_WITH_LOOPBACK_ONLY_NETWORK = """
 import sys
 record = open(sys.argv[1], "a", buffering=1)
+allowed = {"127.0.0.1", "::1", "localhost", "None", *sys.argv[3].split(",")}
 def guard(event, args):
     if event == "socket.getaddrinfo":
         host = args[0]
@@ -43,13 +44,26 @@ def guard(event, args):
     else:
         return
     host = host.decode() if isinstance(host, bytes) else str(host)
-    if host not in ("127.0.0.1", "::1", "localhost", sys.argv[3], "None"):
+    if host not in allowed:
         record.write(host + "\\n")
         raise OSError("outbound network is blocked in this test")
 sys.addaudithook(guard)
 import uvicorn
 uvicorn.run("galleryvault.app.main:app", host="127.0.0.1", port=int(sys.argv[2]), loop="asyncio")
 """
+
+
+def _allowed_db_hosts(database_url: str) -> str:
+    host = make_url(database_url).host or "localhost"
+    hosts = {host}
+    try:
+        for info in socket.getaddrinfo(host, None):
+            sockaddr = info[4]
+            if sockaddr and sockaddr[0]:
+                hosts.add(str(sockaddr[0]))
+    except OSError:
+        pass
+    return ",".join(sorted(hosts))
 
 
 def _free_port() -> int:
@@ -177,7 +191,7 @@ def start_server(database_url: str, tmp_path: Path) -> Iterator[Callable[[str], 
                     SERVER_WITH_LOOPBACK_ONLY_NETWORK,
                     str(attempts),
                     str(port),
-                    make_url(database_url).host or "localhost",
+                    _allowed_db_hosts(database_url),
                 ],
                 cwd=BACKEND_DIR,
                 env=env,

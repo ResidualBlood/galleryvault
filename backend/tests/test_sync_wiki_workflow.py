@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import textwrap
 from pathlib import Path
+
+import pytest
 
 WORKFLOW_PATH = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "sync-wiki.yml"
 
@@ -41,6 +44,16 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_sync_wiki_workflow_stages_all_before_cached_diff() -> None:
+    script = _commit_and_push_script()
+    add_pos = script.find("git add -A")
+    diff_pos = script.find("git diff --cached --quiet")
+    assert add_pos != -1
+    assert diff_pos != -1
+    assert add_pos < diff_pos
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git executable not available")
 def test_sync_wiki_workflow_commits_and_pushes_untracked_new_page(tmp_path: Path) -> None:
     origin = tmp_path / "origin.git"
     _git(tmp_path, "init", "--bare", "-b", "master", str(origin))
