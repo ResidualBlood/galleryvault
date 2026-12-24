@@ -255,9 +255,6 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-/* GD-09: both corner badges share one frosted surface and sit on the same
-   baseline (page number bottom-left, "last read" bottom-right), so neither
-   covers the middle of the artwork. */
 .thumb__index,
 .thumb__current {
   position: absolute;

@@ -8,11 +8,6 @@ import { useSettingsStore } from "@/stores/settings";
 const settings = useSettingsStore();
 const { t } = useI18n();
 
-/**
- * SH-01 / LG-01: the theme control used to render ☀ / ◐ / ☾ as text at three
- * different optical sizes. The icon now comes from the shared registry and the
- * current state is carried by the label instead of a glyph.
- */
 const icon = computed<IconName>(() => {
   if (settings.theme === "light") return "theme-light";
   if (settings.theme === "system") return "theme-system";

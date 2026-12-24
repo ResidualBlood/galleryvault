@@ -12,11 +12,6 @@ import { tagLabel, tagRawText, type TagLike } from "./tag-utils";
 import { useTagNavigation, type TagSource } from "./useTagNavigation";
 import "./i18n";
 
-/**
- * Long-press / right-click menu for one tag. Desktop and touch share the same
- * items: copy the raw `ns:name`, filter the local library, search online and
- * exclude the tag. Blocking / subscribing are intentionally out of scope.
- */
 const props = withDefaults(
   defineProps<{
     tag: TagLike;
@@ -35,8 +30,6 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const local = useTagNavigation("local");
 const online = useTagNavigation("online");
-// A menu opened from inside a native modal must live in that dialog's subtree,
-// otherwise the modal makes body inert and the menu becomes unclickable.
 const { host } = useModalHost();
 
 const label = computed(() => tagLabel(props.tag, locale.value));
@@ -55,17 +48,11 @@ function close(): void {
 }
 
 const menuRoot = ref<HTMLElement | null>(null);
-/** Element that opened the menu (the tag chip); restored on Escape / actions. */
 let restoreTarget: HTMLElement | null = null;
 
 const FOCUSABLE_SELECTOR =
   'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-/**
- * Right-click does not always focus the chip and touch long-press usually
- * leaves focus on `<body>`, so fall back to the element under the pointer.
- * Runs before the menu DOM exists, otherwise elementFromPoint would hit the menu.
- */
 function captureRestoreTarget(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   const active = document.activeElement;

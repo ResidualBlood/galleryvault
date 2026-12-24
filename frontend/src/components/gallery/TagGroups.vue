@@ -14,13 +14,8 @@ import {
 import type { TagSource } from "@/components/tags/useTagNavigation";
 import "@/components/tags/i18n";
 
-/**
- * Real EH primary namespaces placed in the left column on desktop; secondary
- * namespaces sit in the right column. Preserves canonical DOM order.
- */
 const PRIMARY_NAMESPACES = new Set(["parody", "character", "group", "artist"]);
 
-/** Canonical detail-page namespace order (legacy gallery view, then extras). */
 const NAMESPACE_ORDER = [
   "parody",
   "character",
@@ -75,8 +70,6 @@ const groups = computed<TagGroupItem[]>(() => {
   const byNamespace = new Map<string, Map<string, GalleryTag>>();
   for (const tag of props.tags ?? []) {
     const namespace = tagNamespace(tag);
-    // DESIGN C07: a namespace without an i18n title is not rendered at all
-    // (no raw key fallback in group headings).
     if (!te(`gallery.namespaces.${namespace}`)) continue;
     let bucket = byNamespace.get(namespace);
     if (!bucket) {
@@ -256,7 +249,6 @@ function onMenu(event: TagMenuEvent): void {
   color: var(--gv-color-on-surface-variant);
 }
 
-/* --gv-bp-medium = 840px: compact 2-column EH namespace layout (left primary, right secondary). */
 @media (min-width: 840px) {
   .tag-groups--two-col {
     display: grid;

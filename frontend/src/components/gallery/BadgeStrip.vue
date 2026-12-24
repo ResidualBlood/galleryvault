@@ -6,7 +6,6 @@ export type BadgeTone = "neutral" | "primary" | "tertiary" | "error" | "success"
 export interface GalleryBadge {
   label: string;
   tone?: BadgeTone;
-  /** For `tone: "category"`, the `--gv-cat-*` token name (without `var()`). */
   colorToken?: string;
   title?: string;
 }
@@ -14,10 +13,8 @@ export interface GalleryBadge {
 const props = withDefaults(
   defineProps<{
     badges?: GalleryBadge[];
-    /** Same-group limit from DESIGN.md C04; extra badges collapse to "+N". */
     max?: number;
     align?: "start" | "end";
-    /** Allow badges to wrap onto a second line inside narrow cards. */
     wrap?: boolean;
   }>(),
   {

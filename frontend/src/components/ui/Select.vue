@@ -22,9 +22,7 @@ const props = withDefaults(
     disabled?: boolean;
     error?: string;
     helper?: string;
-    /** Control ladder step; inherits from the surrounding toolbar by default. */
     size?: ControlSizeProp;
-    /** Accessible name when no visual label is rendered. */
     ariaLabel?: string;
   }>(),
   {

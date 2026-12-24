@@ -1,18 +1,3 @@
-/**
- * Shared tag helpers for every surface that renders a tag.
- *
- * Rules (PLAN frontend-rewrite, polish phase §P6):
- * - the visible chip text is the tag body only; the namespace never becomes a
- *   prefix. `zh` uses the backend `display` translation (falling back to the
- *   raw name), every other locale uses the raw name;
- * - inline rows take the first N after a product priority and skip `language`
- *   (the language already has its own field);
- * - local library filtering appends to the comma-separated `tags=` filter and
- *   always pins `tag_mode=and`;
- * - online searching uses ExHentai's `ns:"name$"` exact syntax. Every helper
- *   is idempotent so repeated clicks cannot duplicate or double-quote a tag.
- */
-
 export interface TagLike {
   namespace?: string | null;
   name: string;
@@ -21,14 +6,12 @@ export interface TagLike {
 
 export type TagTranslator = (key: string) => string;
 
-/** Payload of a long-press / context-menu request (viewport coordinates). */
 export interface TagMenuEvent {
   tag: TagLike;
   x: number;
   y: number;
 }
 
-/** Inline priority from PLAN §P6; `language` is excluded separately. */
 export const INLINE_NAMESPACE_ORDER = [
   "female",
   "male",
@@ -45,36 +28,27 @@ const INLINE_RANK = new Map<string, number>(
   INLINE_NAMESPACE_ORDER.map((namespace, index) => [namespace, index]),
 );
 
-/** Namespace used for tags whose namespace is missing or blank. */
 export function tagNamespace(tag: Pick<TagLike, "namespace">): string {
   const value = typeof tag.namespace === "string" ? tag.namespace.trim() : "";
   return value || "misc";
 }
 
-/** Visible chip body: `display` in Chinese, raw name everywhere else. */
 export function tagLabel(tag: TagLike, locale: string): string {
   const lang = (locale ?? "").toLowerCase();
   if (lang.startsWith("zh") && tag.display) return tag.display;
   return tag.name;
 }
 
-/** Raw `namespace:name` text used for copy, keys and tooltips. */
 export function tagRawText(tag: TagLike): string {
   const namespace = typeof tag.namespace === "string" ? tag.namespace.trim() : "";
   return namespace ? `${namespace}:${tag.name}` : tag.name;
 }
 
-/** Stable de-duplication key for one tag. */
 export function tagKey(tag: TagLike): string {
   const namespace = typeof tag.namespace === "string" ? tag.namespace.trim() : "";
   return namespace ? `${namespace}:${tag.name}` : tag.name;
 }
 
-/**
- * Localised namespace title (`gallery.namespaces.*`). Falls back to the raw
- * namespace so tooltips stay readable, but group rendering checks `te()`
- * separately and hides namespaces without a translation.
- */
 export function namespaceLabel(namespace: string | null | undefined, t: TagTranslator): string {
   const value = typeof namespace === "string" ? namespace.trim() : "";
   const key = `gallery.namespaces.${value || "misc"}`;
@@ -86,10 +60,6 @@ function inlineRank(tag: TagLike): number {
   return INLINE_RANK.get(tagNamespace(tag)) ?? INLINE_NAMESPACE_ORDER.length;
 }
 
-/**
- * Order tags for an inline row and drop `language` tags. The sort is stable:
- * tags with the same rank keep their incoming order (the backend's order).
- */
 export function sortTagsForInline<T extends TagLike>(tags: readonly T[]): T[] {
   return tags
     .filter((tag) => tagNamespace(tag) !== "language")
@@ -122,13 +92,6 @@ function splitFilterTokens(raw: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Append (or exclude) one tag in the local library filter.
- *
- * Accepts either the existing `tags` string or the current route query. The
- * result always carries `tag_mode=and`; repeating the same action is
- * idempotent and flips an existing opposite token instead of duplicating it.
- */
 export function libraryTagQuery(
   current: string | { tags?: unknown } | null | undefined,
   tag: TagLike,
@@ -144,12 +107,6 @@ export function libraryTagQuery(
   return { tags: tokens.join(","), tag_mode: "and" };
 }
 
-/**
- * ExHentai exact tag search. `female` + `big breasts` becomes
- * `female:"big breasts$"`; values without whitespace keep the compact
- * `ns:name$` form. A value that already carries the namespace, quotes or the
- * trailing `$` produces the same normalized output again.
- */
 export function formatEhTagQuery(
   namespace: string | null | undefined,
   name: string,

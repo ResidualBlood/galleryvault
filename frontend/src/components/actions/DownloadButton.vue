@@ -15,12 +15,6 @@ import { ensureActionMessages } from "./messages";
 
 ensureActionMessages();
 
-/**
- * Download control with the quality menu.
- *
- * `card` / `toolbar` render one icon-only button; `detail` renders a split
- * button (icon + label | chevron) sized on the same `lg` step as the read CTA.
- */
 const props = withDefaults(
   defineProps<{
     gid: number;
@@ -197,7 +191,6 @@ function choose(next: DownloadQuality): void {
   position: relative;
 }
 
-/* Split button: square inner edge, divider from the toggle's left border. */
 .dl--detail .dl__main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -221,7 +214,6 @@ function choose(next: DownloadQuality): void {
   padding: 0;
 }
 
-/* Icon-only densities read as a neutral glyph; only the busy state adds colour. */
 .dl--card .dl__main,
 .dl--toolbar .dl__main {
   color: var(--gv-color-on-surface-variant);
@@ -235,9 +227,6 @@ function choose(next: DownloadQuality): void {
   white-space: nowrap;
 }
 
-/* The glyph stays neutral like the favourite heart (C06); only the label and
-   the busy state carry the accent colour. Disabled falls back to the button
-   colour so the layered disabled treatment still applies. */
 .dl__icon {
   color: var(--gv-color-on-surface-variant);
 }

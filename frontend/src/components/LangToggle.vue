@@ -8,11 +8,6 @@ import { useSettingsStore } from "@/stores/settings";
 const settings = useSettingsStore();
 const { t } = useI18n();
 
-/**
- * LG-01: the language control used to be a single CJK character at 14px. A globe
- * icon carries the meaning; the two-letter locale code stays as a readable badge
- * (also what the parity test asserts).
- */
 const badge = computed(() => (settings.lang === "zh" ? "ZH" : "EN"));
 const label = computed(() => `${t("app.actions.language")} (${badge.value})`);
 </script>

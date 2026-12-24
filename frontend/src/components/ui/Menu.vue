@@ -23,7 +23,6 @@ withDefaults(
     items?: MenuItem[];
     label: string;
     icon?: IconName;
-    /** Render the trigger with its text label instead of icon-only. */
     showLabel?: boolean;
     align?: "start" | "end";
     testid?: string;

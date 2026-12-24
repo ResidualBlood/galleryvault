@@ -24,11 +24,8 @@ const props = withDefaults(
     back?: boolean;
     backLabel?: string;
     testid?: string;
-    /** Test hook for the h1 (detail pages keep their legacy title testid). */
     titleTestid?: string;
-    /** Test hook for the subtitle paragraph. */
     subtitleTestid?: string;
-    /** Test hook for the back IconButton. */
     backTestid?: string;
   }>(),
   {

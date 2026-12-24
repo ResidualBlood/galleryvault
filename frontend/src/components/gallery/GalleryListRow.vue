@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * List row for the collection view (DESIGN.md C18, audit BR-07/BR-08).
- *
- * Left cover 96x128 (80x107 below 600px), two title lines, one secondary line
- * (uploader / artist · date · language), inline tags with `+N` (4, or 3 on
- * narrow screens), and a bottom line with category, pages or read progress,
- * rating, size and state icons. Missing values render an em dash so the row
- * never collapses into a hole; the action slot sits at the row end and never
- * overlaps the title (audit LB-08).
- */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";

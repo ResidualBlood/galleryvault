@@ -4,7 +4,6 @@ export interface TabItem {
   label: string;
   icon?: import("@/components/icons/registry").IconName;
   disabled?: boolean;
-  /** Route target. When set the tab renders as a router link. */
   to?: string;
 }
 </script>
@@ -17,7 +16,6 @@ import Icon from "@/components/icons/Icon.vue";
 const props = withDefaults(
   defineProps<{
     items: TabItem[];
-    /** Active value; falls back to `active` for router mode. */
     modelValue?: string;
     active?: string;
     label: string;

@@ -10,18 +10,6 @@ import {
 } from "./tag-utils";
 import "./i18n";
 
-/**
- * Tag row. It shows up to `max` tags by the inline priority, folds the rest
- * into a `+N` chip and reveals every tag when `+N` is activated. `tagCount`
- * wins over the returned array length, so the backend's truncated
- * `tags_limit` payload still reports the real total.
- *
- * `layout="inline"` (default) keeps the legacy single-line row with an
- * absolutely positioned `+N` overlay. `layout="wrap"` fills its container:
- * chips keep their intrinsic width and wrap onto new lines, and `+N` expands
- * the remaining chips in the same flow (so a parent `overflow` cannot clip
- * them), then collapses them again on the next click.
- */
 const props = withDefaults(
   defineProps<{
     tags?: TagLike[];
@@ -72,11 +60,9 @@ const moreLabel = computed(() => `+${hiddenCount.value}`);
 const hasAny = computed(() => total.value > 0);
 
 const allTags = computed(() => {
-  // Overlay keeps language tags too; only inline slots skip them.
   return uniqueTags.value;
 });
 
-/** Chips not already in the inline slots, revealed by `+N` in wrap mode. */
 const remainingTags = computed(() => {
   const shown = new Set(visible.value.map(tagKey));
   return allTags.value.filter((tag) => !shown.has(tagKey(tag)));
@@ -202,7 +188,6 @@ function onMenu(event: TagMenuEvent): void {
   max-width: 100%;
 }
 
-/* Wrap layout: chips keep their intrinsic width and flow onto new lines. */
 .tag-list--wrap {
   display: flex;
   flex-wrap: wrap;

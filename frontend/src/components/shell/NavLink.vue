@@ -17,7 +17,6 @@ const { t } = useI18n();
 const route = useRoute();
 
 const targetTo = computed(() => {
-  // Touch route.path so lastMaintenancePath re-evaluates after navigation.
   void route.path;
   return props.item.resolveTo ? props.item.resolveTo() : props.item.to;
 });
@@ -71,7 +70,6 @@ const active = computed(() => isNavActive(props.item, route));
   color: var(--gv-color-primary-text);
 }
 
-/* DESIGN.md §2.8 / C01: 3px left amber indicator bar on active drawer item. */
 .nav-link--drawer.nav-link--active::before {
   content: "";
   position: absolute;
@@ -98,7 +96,6 @@ const active = computed(() => isNavActive(props.item, route));
   white-space: nowrap;
 }
 
-/* Rail: icon over a small label; the whole pill is the selection container. */
 .nav-link--rail {
   flex-direction: column;
   gap: 2px;
@@ -119,7 +116,6 @@ const active = computed(() => isNavActive(props.item, route));
   text-align: center;
 }
 
-/* Bottom bar: 5 fixed slots with >=44px touch height; indicator pill carries selection. */
 .nav-link--bottom {
   flex: 1;
   flex-direction: column;

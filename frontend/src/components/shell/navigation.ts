@@ -1,31 +1,17 @@
 import type { IconName } from "@/components/icons/registry";
 
-/**
- * Single source of truth for the 12 navigation destinations.
- *
- * The drawer, rail, bottom bar and the mobile sheet all render from this table,
- * so a destination can never be reachable at one breakpoint and missing at
- * another (audit SH-02 / SH-04). Maintenance views (duplicates / recycle /
- * integrity / archive) are consolidated under one Maintenance Center entry
- * while preserving every existing route unchanged.
- */
 export interface NavDestination {
   to: string;
   labelKey: string;
   icon: IconName;
-  /** Route names that keep this destination highlighted. */
   matchRoutes?: readonly string[];
-  /** Optional path prefix that wins over matchRoutes (e.g. `/duplicates/favorites`). */
   matchPathPrefix?: string;
-  /** Path prefix that excludes this destination when another owns the alias. */
   excludePathPrefix?: string;
-  /** Optional dynamic target resolver (e.g. last visited maintenance tab). */
   resolveTo?: () => string;
 }
 
 export interface NavGroup {
   id: "primary" | "explore" | "manage";
-  /** Heading above the group in the drawer / sheet. */
   headingKey?: string;
   items: NavDestination[];
 }
@@ -41,7 +27,6 @@ const MAINTENANCE_PATHS = new Set([
   "/archive",
 ]);
 
-/** Persist the most recently visited maintenance sub-page for one-click return. */
 export function rememberMaintenancePath(path: string): void {
   const clean = path.split(/[?#]/)[0] || "";
   if (!MAINTENANCE_PATHS.has(clean)) return;
@@ -52,7 +37,6 @@ export function rememberMaintenancePath(path: string): void {
   }
 }
 
-/** Return the last visited maintenance sub-page, defaulting to `/duplicates`. */
 export function lastMaintenancePath(): string {
   try {
     const saved = localStorage.getItem(MAINTENANCE_LAST_PATH_KEY);
@@ -153,7 +137,6 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
-/** Pinned at the bottom of the drawer / sheet, never scrolled out of reach. */
 export const navFixed: NavDestination[] = [
   {
     to: "/settings",
@@ -169,24 +152,18 @@ export const navFixed: NavDestination[] = [
   },
 ];
 
-/** All 12 destinations, in the order the navigation renders them. */
 export const navDestinations: NavDestination[] = [
   ...navGroups.flatMap((group) => group.items),
   ...navFixed,
 ];
 
-/** Grouped destinations without the pinned footer (drawer scroll area / rail). */
 export const navScrollable: NavDestination[] = navGroups.flatMap((group) => group.items);
 
-/**
- * Mobile bottom bar: 4 fixed destinations (Browse / Online / Library / Downloads)
- * plus the "More" button rendered by AppShell = 5 fixed touch slots.
- */
 export const bottomDestinations: NavDestination[] = [
-  navGroups[0].items[0], // browse
-  navGroups[0].items[1], // online
-  navGroups[0].items[2], // library
-  navGroups[0].items[4], // downloads
+  navGroups[0].items[0],
+  navGroups[0].items[1],
+  navGroups[0].items[2],
+  navGroups[0].items[4],
 ];
 
 export interface RouteMatchTarget {
@@ -194,7 +171,6 @@ export interface RouteMatchTarget {
   path: string;
 }
 
-/** Determine whether a navigation destination matches the active route. */
 export function isNavActive(item: NavDestination, route: RouteMatchTarget): boolean {
   const path = route.path || "";
   if (item.excludePathPrefix && path.startsWith(item.excludePathPrefix)) {

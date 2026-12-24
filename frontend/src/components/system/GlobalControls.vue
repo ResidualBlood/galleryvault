@@ -168,8 +168,6 @@ onBeforeUnmount(() => {
   gap: var(--gv-space-2);
 }
 
-/* Below 600 there is no room for three labelled buttons on one line: stack them
-   as full-width rows so each row still holds a single control-ladder step. */
 @media (max-width: 599px) {
   .global__row {
     flex-wrap: wrap;

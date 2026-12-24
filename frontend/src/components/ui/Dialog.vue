@@ -40,8 +40,6 @@ watch(
       if (dialog?.open) {
         delete dialog.dataset.gvModal;
         dialog.close();
-        // The element stays mounted for the leave transition; keep the fading
-        // copy out of the accessibility tree so only the new dialog is exposed.
         dialog.setAttribute("aria-hidden", "true");
       }
     }

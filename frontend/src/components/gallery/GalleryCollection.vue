@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Single entry point for a gallery collection (PLAN polish §P5).
- *
- * Pages hand over `items`, the current `mode`, the table columns and the
- * selection / sort state; GalleryCollection renders either the grid/list
- * window or the table window and forwards the `card`, `row` and `actions`
- * slots. New list pages should only touch this component.
- */
 import VirtualGrid from "./VirtualGrid.vue";
 import type { SortState, TableColumn } from "./table-columns";
 import type { ViewMode } from "@/composables/useViewMode";

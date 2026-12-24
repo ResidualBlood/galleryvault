@@ -162,7 +162,6 @@ describe("Toast", () => {
     await nextTick();
     expect(show).toHaveBeenCalledTimes(1);
 
-    // Focus inside the toast must not be blurred by a re-show.
     const close = document.querySelector<HTMLElement>(".toast__close")!;
     const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(close);
     ui.push("Two");

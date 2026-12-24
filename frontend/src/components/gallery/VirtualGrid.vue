@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * Windowed collection surface shared by every browsing page.
- *
- * Three fixed-row-height variants (DESIGN.md C18):
- *   - `grid`  cover cards, row height = column width * 4/3 + 76 + gutter;
- *   - `list`  one row per gallery, `--gv-size-list-row` (132 below 600px);
- *   - `table` one row per gallery, `--gv-size-table-row`, sticky header.
- *
- * Switching variants keeps the first visible gallery anchored: the previous
- * row height / column count are snapshotted after each render, so the pre-flush
- * watcher can convert the current scroll offset into an item index and back.
- * Infinite scroll and the sentinel keep their previous behaviour.
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import GalleryCard from "./GalleryCard.vue";
@@ -42,7 +29,6 @@ const props = withDefaults(
     loading?: boolean;
     hasMore?: boolean;
     error?: string | null;
-    /** Consecutive failed loads, owned by the list store (0..5). */
     failures?: number;
     total?: number;
     variant?: CollectionVariant;
@@ -162,7 +148,6 @@ let observer: IntersectionObserver | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let frame = 0;
 
-/** Last rendered layout, used by the variant switch to keep the anchor. */
 let lastLayout = { rowHeight: 0, columns: 1 };
 
 function measure(): void {
@@ -195,11 +180,6 @@ watch(
   { flush: "post" },
 );
 
-/**
- * Keep the first visible gallery in place across grid / list / table switches.
- * Runs pre-flush, so `lastLayout` still describes the outgoing view while the
- * new template (and its row height) is about to render.
- */
 watch(
   () => props.variant,
   async () => {
@@ -234,11 +214,6 @@ function sentinelInRange(): boolean {
 
 let lastAutoLoadLength = -1;
 
-/**
- * Legacy `startInfinite` keeps pulling pages while the sentinel is in range,
- * because scroll anchoring can keep the sentinel visible after an append.
- * Without this chain the IntersectionObserver never sees a new transition.
- */
 function chainIfSentinelVisible(): void {
   if (props.loading || !props.hasMore || props.error) return;
   if (props.items.length === lastAutoLoadLength) return;

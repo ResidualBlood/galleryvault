@@ -83,7 +83,6 @@ describe("TagList", () => {
     await wrapper.get('[data-testid="tag-more"]').trigger("click");
     expect(chips()).toHaveLength(tags.length);
     expect(wrapper.get('[data-testid="tag-more"]').attributes("aria-expanded")).toBe("true");
-    // The newly revealed chips are direct flow siblings, not panel children.
     expect(wrapper.find('[data-testid="tag-list-panel"]').exists()).toBe(false);
 
     await wrapper.get('[data-testid="tag-more"]').trigger("click");

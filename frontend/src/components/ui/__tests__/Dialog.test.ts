@@ -42,7 +42,6 @@ function rect(left: number, top: number, right: number, bottom: number): DOMRect
   } as DOMRect;
 }
 
-/** The root `<dialog>` spans the viewport; only `.dialog__panel` is the panel. */
 function mockFullViewportRoot(): void {
   vi.spyOn(dialogEl(), "getBoundingClientRect").mockReturnValue(rect(0, 0, 1280, 900));
 }
@@ -99,7 +98,6 @@ describe("Dialog", () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(wrapper.emitted("close")).toHaveLength(1);
-    // The parent owns `open`; the dialog must not close itself.
     expect(dialogEl().open).toBe(true);
 
     wrapper.unmount();
@@ -130,7 +128,6 @@ describe("Dialog", () => {
     await flush();
 
     const dialog = dialogEl();
-    // Regression: the full-viewport root must not make every click "inside".
     mockFullViewportRoot();
     mockPanel();
 
@@ -138,7 +135,6 @@ describe("Dialog", () => {
     dialog.dispatchEvent(new MouseEvent("pointerup", { clientX: 200, clientY: 200 }));
     expect(wrapper.emitted("close")).toBeUndefined();
 
-    // A press inside that releases outside is a selection drag, not a dismiss.
     dialog.dispatchEvent(new MouseEvent("pointerdown", { clientX: 200, clientY: 200 }));
     dialog.dispatchEvent(new MouseEvent("pointerup", { clientX: 10, clientY: 10 }));
     expect(wrapper.emitted("close")).toBeUndefined();
@@ -156,8 +152,6 @@ describe("Dialog", () => {
 
     const dialog = dialogEl();
     mockPanel();
-    // A Teleport-ed menu lives inside the dialog but outside the panel; its
-    // pointer events bubble here and must not be treated as a backdrop press.
     const overlay = document.createElement("button");
     dialog.append(overlay);
     overlay.dispatchEvent(new MouseEvent("pointerdown", { clientX: 10, clientY: 10, bubbles: true }));

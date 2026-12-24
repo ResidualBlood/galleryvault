@@ -37,7 +37,6 @@ async function load(): Promise<void> {
   try {
     health.value = await fetchCookieHealth();
   } catch {
-    // Advisory probe: stay silent so a failing endpoint never breaks the shell.
     health.value = null;
   }
 }
@@ -113,8 +112,6 @@ onMounted(load);
   gap: var(--gv-space-1);
 }
 
-/* SH-07: on 390 the banner used to take 100px (12% of the viewport) with a
-   14px title over 12px body. Keep one line: title + the two 40px actions. */
 @media (max-width: 599px) {
   .cookie-banner {
     gap: var(--gv-space-2);

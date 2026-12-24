@@ -1,16 +1,4 @@
 <script setup lang="ts">
-/**
- * Gallery card for the three collection views.
- *
- * `variant="grid"` renders the 3:4 cover card with adaptive column widths
- * (`GRID_MIN_CARD_WIDTH`): EH fixed category color badge, exceptional hot-tier
- * badge only (never cold-tier spam), bottom non-overlapping pages badge +
- * lightweight frosted quick-action bar (Read, Tag filter sheet, and caller
- * actions slot), two-line title, and clean meta line.
- *
- * Props and slots stay 100% compatible with SeriesMemberCard.vue and all other
- * collection callers.
- */
 import { computed, onBeforeUnmount, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -33,19 +21,13 @@ ensureCollectionMessages();
 const props = withDefaults(
   defineProps<{
     item: GalleryItem;
-    /** `grid` = cover grid, `list` = cover left / info right (legacy API). */
     variant?: "grid" | "list";
     source?: "local" | "online";
-    /** Optional override for the top-right badge strip / list badge row. */
     badges?: GalleryBadge[];
-    /** Hide meta line when the caller already renders it elsewhere. */
     showMeta?: boolean;
-    /** Live favourite state from the shared store, overriding the list payload. */
     favorited?: boolean;
-    /** Render the corner selection control (library batch mode). */
     selectable?: boolean;
     selected?: boolean;
-    /** Where tag clicks go; defaults to the gallery source. */
     tagSource?: TagSource;
   }>(),
   {
@@ -123,7 +105,6 @@ const topBadges = computed<GalleryBadge[]>(() =>
   props.badges && props.badges.length ? props.badges : [categoryBadge.value],
 );
 
-/** Only mark the exceptional hot tier; never spam a "cold" badge on every card. */
 const isHotTier = computed(
   () =>
     !props.badges?.length &&
@@ -204,8 +185,6 @@ const tagSource = computed<TagSource>(
 );
 const tagNavigation = useTagNavigation(tagSource.value);
 
-/* ------------------------------------------------------------ interactions */
-
 const sheetOpen = ref(false);
 const menu = ref<TagMenuEvent | null>(null);
 const suppressClick = ref(false);
@@ -241,7 +220,6 @@ function onCardClick(event: MouseEvent): void {
   event.preventDefault();
 }
 
-/* Touch long-press opens the tag sheet; the following click must not navigate. */
 const LONG_PRESS_MS = 500;
 let pressTimer: ReturnType<typeof setTimeout> | null = null;
 let pressX = 0;
@@ -506,8 +484,6 @@ onBeforeUnmount(clearPress);
   box-shadow: 0 0 0 2px var(--gv-color-primary);
 }
 
-/* Full-card link overlay: interactive corners sit above it with their own
-   pointer-events, so a tag / checkbox / action click never opens the detail page. */
 .gallery-card__link {
   position: absolute;
   inset: 0;
@@ -550,8 +526,6 @@ onBeforeUnmount(clearPress);
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
 }
-
-/* -------------------------------------------------------------- corners */
 
 .gallery-card__corner {
   position: absolute;
@@ -603,7 +577,6 @@ onBeforeUnmount(clearPress);
   pointer-events: none;
 }
 
-/* On selectable cards, the read dot yields to the checkbox on hover/selection. */
 .gallery-card__status--rest {
   position: absolute;
   top: 0;
@@ -638,8 +611,6 @@ onBeforeUnmount(clearPress);
   backdrop-filter: blur(6px);
   white-space: nowrap;
 }
-
-/* ----------------------------------------------------------- cover footer */
 
 .gallery-card__cover-foot {
   position: absolute;
@@ -695,8 +666,6 @@ onBeforeUnmount(clearPress);
   color: var(--gv-color-reader-on-surface);
 }
 
-/* Keep neutral quickbar glyphs high-contrast on the dark frosted scrim in both
-   themes while preserving active/semantic tones and popout menu text colours. */
 .gallery-card__quickbar :deep(.fav__heart:not(.fav__heart--active)),
 .gallery-card__quickbar :deep(.dl__main:not(.dl__main--busy) .dl__icon),
 .gallery-card__quickbar :deep(.dl--card .dl__main:not(.dl__main--busy)),
@@ -781,8 +750,6 @@ onBeforeUnmount(clearPress);
   background: var(--gv-color-primary);
 }
 
-/* ----------------------------------------------------------------- body */
-
 .gallery-card__body {
   display: flex;
   flex: 1;
@@ -806,7 +773,6 @@ onBeforeUnmount(clearPress);
   overflow-wrap: anywhere;
 }
 
-/* BR-07: the author truncates, the size + date stay readable. */
 .gallery-card__meta {
   display: flex;
   align-items: center;

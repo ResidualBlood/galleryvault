@@ -22,8 +22,6 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>();
 
 const compact = ref(false);
-// The panel owns the visible heading; the dialog takes its accessible name
-// from it at both breakpoints (the sheet used to bring its own <h2>).
 const titleId = useId();
 const { host, refresh: refreshHost } = useModalHost();
 const desktop = ref<HTMLDialogElement | null>(null);
@@ -34,9 +32,6 @@ function sync(event?: MediaQueryListEvent): void {
   compact.value = event ? event.matches : Boolean(media?.matches);
 }
 
-// One native dialog for both breakpoints: only its layout changes. Swapping
-// between a Sheet and the desktop dialog while open used to host the new
-// dialog inside the old, soon-to-unmount modal, losing it together with focus.
 watch(
   () => props.open,
   async (open) => {
@@ -66,8 +61,6 @@ function onCancel(event: Event): void {
 
 function outside(event: MouseEvent): boolean {
   const dialog = desktop.value;
-  // Only the dialog itself (backdrop / padding area) counts as outside; a
-  // nested overlay teleported into the dialog stays inside.
   if (!dialog || event.target !== dialog) return false;
   const rect = dialog.getBoundingClientRect();
   return (
@@ -157,7 +150,6 @@ onBeforeUnmount(() => {
   border-radius: var(--gv-radius-xl) var(--gv-radius-xl) 0 0;
 }
 
-/* Decorative only, matching the sheet handle other bottom sheets show. */
 .fav-picker__handle {
   width: 32px;
   height: 4px;

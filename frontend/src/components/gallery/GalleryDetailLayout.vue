@@ -1,15 +1,12 @@
 <script lang="ts">
 import type { IconName } from "@/components/icons/registry";
 
-/** One key/value pair of the detail meta grid. */
 export interface DetailMetaItem {
   label: string;
   value: string;
-  /** Leading icon for the value (ratings use the star glyph). */
   icon?: IconName;
 }
 
-/** Breadcrumb leaf pointing back at where the reader came from. */
 export interface DetailCrumb {
   label: string;
   to?: string;
@@ -26,15 +23,6 @@ import ErrorState from "@/components/ui/ErrorState.vue";
 import Skeleton from "@/components/ui/Skeleton.vue";
 import "@/views/gallery/i18n";
 
-/**
- * Shared skeleton for the local and online gallery detail pages:
- *
- *   nav bar (back + breadcrumb + optional head-actions)
- *   integrated hero card (cover with ambient aura + cover overlay | badges, title/subtitle, actions, 2x4 meta grid)
- *   tag panel (2-column EH namespaces)
- *   thumbnails panel (virtual-scrolled ThumbGrid)
- *   extra (page-specific management section)
- */
 const props = withDefaults(
   defineProps<{
     status?: "loading" | "ready" | "error";
@@ -45,14 +33,12 @@ const props = withDefaults(
     titleTestid?: string;
     subtitleTestid?: string;
     crumbs?: DetailCrumb[];
-    /** Used when the in-app history has no previous entry. */
     backFallback?: string;
     coverUrl?: string;
     coverAlt?: string;
     coverTestid?: string;
     coverFallbackTestid?: string;
     coverFallbackLabel?: string;
-    /** Online covers come from a CDN that must not receive the referrer. */
     coverNoReferrer?: boolean;
     meta?: DetailMetaItem[];
   }>(),
@@ -89,10 +75,6 @@ watch(
   },
 );
 
-/**
- * Desktop column count: up to 4 (2x4 structured grid), stepping down when a
- * count would leave a lone orphan cell on the final row.
- */
 const columns = computed(() => {
   const total = props.meta.length;
   if (total <= 1) return 1;
@@ -316,8 +298,6 @@ function goBack(): void {
   gap: var(--gv-space-4);
 }
 
-/* --------------------------------------------------------------- nav bar */
-
 .detail__nav {
   display: flex;
   flex-wrap: wrap;
@@ -369,8 +349,6 @@ function goBack(): void {
   gap: var(--gv-space-2);
 }
 
-/* ------------------------------------------------------------- hero card */
-
 .detail__hero {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -391,7 +369,6 @@ function goBack(): void {
   position: relative;
 }
 
-/* DESIGN.md §1: subtle ambient glow behind detail cover only. */
 .detail__cover-aura {
   position: absolute;
   inset: var(--gv-space-2);
@@ -510,7 +487,6 @@ function goBack(): void {
   min-width: 0;
 }
 
-/* Structured 2x4 metadata grid inside the hero card. */
 .detail__meta {
   display: grid;
   grid-template-columns: repeat(var(--detail-meta-cols, 4), minmax(0, 1fr));
@@ -565,8 +541,6 @@ function goBack(): void {
   color: var(--gv-color-on-surface-variant);
 }
 
-/* ----------------------------------------------------------- sub-panels */
-
 .detail__panel {
   display: flex;
   flex-direction: column;
@@ -585,7 +559,6 @@ function goBack(): void {
   min-width: 0;
 }
 
-/* --gv-bp-compact = 600px */
 @media (max-width: 599.98px) {
   .detail {
     gap: var(--gv-space-4);

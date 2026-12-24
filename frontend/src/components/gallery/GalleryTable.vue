@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Table shell for the collection view (DESIGN.md C18).
- *
- * The header is sticky below the 56px app topbar and shares one CSS grid
- * template with the virtual body rows. Column visibility is derived from the
- * *container* width, so the table never scrolls horizontally even with the
- * persistent drawer open. Sortable headers emit `sort` with the column and the
- * direction the page should map to `order_by`; `aria-sort` tracks the state.
- */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";

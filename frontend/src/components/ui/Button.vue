@@ -11,20 +11,12 @@ import {
 const props = withDefaults(
   defineProps<{
     variant?: "filled" | "tonal" | "outlined" | "text";
-    /**
-     * `lg` / `md` / `sm` are the control ladder; `xl` is for the login and
-     * welcome single-column forms. `default` inherits the surrounding step and
-     * `compact` is the legacy alias for `sm`.
-     */
     size?: ControlSizeProp;
     type?: "button" | "submit" | "reset";
     disabled?: boolean;
     loading?: boolean;
-    /** Leading icon, rendered from the semantic registry. */
     icon?: IconName;
-    /** Trailing icon, rendered from the semantic registry. */
     iconEnd?: IconName;
-    /** Destructive action: error colour on outlined / text, error container otherwise. */
     danger?: boolean;
   }>(),
   {
@@ -170,12 +162,6 @@ const iconSize = computed(() => controlIconSize(size.value));
   border-color: var(--gv-color-error);
 }
 
-/*
- * Disabled is layered (container 12% / content 38%), never one blanket
- * opacity: the old `.btn:disabled { opacity: .38 }` dropped the label to about
- * 1:1 in the dark theme. Filled uses a stronger content mix so the label keeps
- * >=3:1 against the layered container in the light theme as well.
- */
 .btn:disabled {
   cursor: not-allowed;
 }

@@ -9,15 +9,12 @@ ensureLayoutMessages();
 const props = withDefaults(
   defineProps<{
     page: number;
-    /** Omit (or pass 0) when the backend has no total count. */
     totalPages?: number;
     pageSize?: number;
     pageSizeOptions?: number[];
     disabled?: boolean;
     showJump?: boolean;
-    /** Cursor mode: override the page-number inference for the prev button. */
     hasPrev?: boolean;
-    /** Cursor mode: override the page-number inference for the next button. */
     hasNext?: boolean;
     testid?: string;
   }>(),

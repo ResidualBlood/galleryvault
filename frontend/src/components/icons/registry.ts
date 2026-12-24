@@ -1,17 +1,3 @@
-/**
- * Semantic icon registry.
- *
- * Every icon is imported statically so unplugin-icons can compile it to an
- * inline SVG Vue component at build time. Pages must only reference the
- * semantic names below (`<Icon name="library" />`); nothing outside this
- * directory imports `~icons/` directly. That keeps the icon set swappable and
- * stops ad-hoc glyphs from creeping back into templates.
- *
- * Source: Material Symbols Rounded (Google, Apache-2.0) via
- * `@iconify-json/material-symbols`. Two icons in the set have no `-rounded`
- * variant; the closest same-family icon is used and called out inline.
- */
-
 import BrowseIcon from "~icons/material-symbols/grid-view-rounded";
 import OnlineIcon from "~icons/material-symbols/explore-rounded";
 import LibraryIcon from "~icons/material-symbols/library-books-rounded";
@@ -56,8 +42,6 @@ import ChevronDownIcon from "~icons/material-symbols/keyboard-arrow-down-rounded
 import ChevronUpIcon from "~icons/material-symbols/keyboard-arrow-up-rounded";
 import ChevronLeftIcon from "~icons/material-symbols/chevron-left-rounded";
 import ChevronRightIcon from "~icons/material-symbols/chevron-right-rounded";
-// `casino` has no rounded variant; the outlined glyph is the same family and
-// is the only dice icon in the set.
 import RandomIcon from "~icons/material-symbols/casino";
 import SearchIcon from "~icons/material-symbols/search-rounded";
 import DeleteIcon from "~icons/material-symbols/delete-rounded";
@@ -71,8 +55,6 @@ import SortIcon from "~icons/material-symbols/sort-rounded";
 import SortAscIcon from "~icons/material-symbols/arrow-upward-rounded";
 import SortDescIcon from "~icons/material-symbols/arrow-downward-rounded";
 import FilterIcon from "~icons/material-symbols/filter-list-rounded";
-// `more-vert` / `more-horiz` have no rounded variant; `more` is the same
-// vertical-overflow glyph with rounded corners.
 import MoreIcon from "~icons/material-symbols/more-rounded";
 import CopyIcon from "~icons/material-symbols/content-copy-rounded";
 import ExternalLinkIcon from "~icons/material-symbols/open-in-new-rounded";
@@ -85,14 +67,11 @@ import StatusWarningIcon from "~icons/material-symbols/warning-rounded";
 import StatusErrorIcon from "~icons/material-symbols/error-rounded";
 import StatusInfoIcon from "~icons/material-symbols/info-rounded";
 import StatusBlockedIcon from "~icons/material-symbols/do-not-disturb-on-rounded";
-// `lock` has no rounded variant; a key is the closest rounded same-family
-// glyph for "authentication required".
 import StatusAuthIcon from "~icons/material-symbols/key-rounded";
 import StatusChallengeIcon from "~icons/material-symbols/shield-rounded";
 import AllSelectedIcon from "~icons/material-symbols/done-all-rounded";
 
 export const iconRegistry = {
-  // Navigation / app shell (AppShell.vue glyph table).
   browse: BrowseIcon,
   online: OnlineIcon,
   library: LibraryIcon,
@@ -118,7 +97,6 @@ export const iconRegistry = {
   "theme-dark": ThemeDarkIcon,
   language: LanguageIcon,
 
-  // Reader chrome.
   back: BackIcon,
   forward: ForwardIcon,
   fullscreen: FullscreenIcon,
@@ -129,7 +107,6 @@ export const iconRegistry = {
   pause: PauseIcon,
   "reader-settings": ReaderSettingsIcon,
 
-  // Actions and disclosure.
   close: CloseIcon,
   clear: ClearIcon,
   retry: RetryIcon,
@@ -145,11 +122,9 @@ export const iconRegistry = {
   check: CheckIcon,
   visibility: VisibilityIcon,
 
-  // Collection view switching, sorting and filtering.
   "view-grid": ViewGridIcon,
   "view-list": ViewListIcon,
   "view-table": ViewTableIcon,
-  // Short aliases for the grid / list / table mode names used by page state.
   grid: ViewGridIcon,
   list: ViewListIcon,
   table: ViewTableIcon,
@@ -161,7 +136,6 @@ export const iconRegistry = {
   copy: CopyIcon,
   "external-link": ExternalLinkIcon,
 
-  // Ratings, favorites and status.
   star: StarIcon,
   "star-half": StarHalfIcon,
   "star-empty": StarEmptyIcon,
@@ -179,5 +153,4 @@ export const iconRegistry = {
 
 export type IconName = keyof typeof iconRegistry;
 
-/** Sorted semantic names; the `#/_kit` sample page renders every one. */
 export const iconNames = Object.keys(iconRegistry).sort() as IconName[];

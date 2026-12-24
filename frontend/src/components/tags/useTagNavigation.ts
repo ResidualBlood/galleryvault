@@ -8,17 +8,10 @@ export interface TagNavigationOptions {
 }
 
 export interface TagNavigation {
-  /** Where a click would go, without navigating (used by tests / tooltips). */
   destination: (tag: TagLike, options?: TagNavigationOptions) => RouteLocationRaw;
   navigate: (tag: TagLike, options?: TagNavigationOptions) => Promise<unknown>;
 }
 
-/**
- * Clicking a tag filters the local library (local / favorites / series) or
- * re-runs an online search. Local filters append to the current `tags=` value
- * with `tag_mode=and`; online searches use ExHentai's exact `ns:"name$"`
- * syntax. Both helpers are idempotent, so repeated clicks are harmless.
- */
 export function useTagNavigation(source: TagSource = "local"): TagNavigation {
   const router = useRouter();
   const route = useRoute();

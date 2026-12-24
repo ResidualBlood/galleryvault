@@ -13,14 +13,8 @@ const FOCUSABLE_SELECTOR =
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
-/** Wrapper around the trigger slot; the interactive element lives inside. */
 const trigger = ref<HTMLElement | null>(null);
 const panel = ref<HTMLElement | null>(null);
-/**
- * `menu` while the panel really holds menuitems, otherwise no role: the slot
- * content decides (AppShell popovers are button groups, Menu.vue items are
- * menuitems). Kept as `menu` until the first open to preserve Menu.vue.
- */
 const panelRole = ref<string | undefined>("menu");
 
 function triggerControl(): HTMLElement | null {
@@ -31,7 +25,6 @@ function triggerControl(): HTMLElement | null {
   );
 }
 
-/** aria-expanded / aria-haspopup belong on the element inside the slot. */
 function syncTrigger(): void {
   const el = triggerControl();
   if (!el) return;
@@ -40,7 +33,6 @@ function syncTrigger(): void {
   else el.removeAttribute("aria-haspopup");
 }
 
-/** A slot that renders menuitems keeps role=menu; anything else is a plain group. */
 function syncPanelRole(): void {
   if (!panel.value) return;
   panelRole.value = panel.value.querySelector('[role="menuitem"]') ? "menu" : undefined;

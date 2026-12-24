@@ -9,7 +9,6 @@ const props = withDefaults(
     label?: string;
     id?: string;
     ariaLabel?: string;
-    /** Render the current value next to the track. */
     showValue?: boolean;
   }>(),
   {

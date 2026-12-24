@@ -19,7 +19,6 @@ const props = withDefaults(
     label: string;
     disabled?: boolean;
     testid?: string;
-    /** Control ladder step; the outer frame is exactly that step (40/36/32). */
     size?: ControlSizeProp;
   }>(),
   { disabled: false, testid: "gv-segmented", size: "default" },

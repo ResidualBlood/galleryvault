@@ -29,8 +29,6 @@ import { useAuthStore } from "@/stores/auth";
 import { useDownloadsStore } from "@/stores/downloads";
 import { useUiStore } from "@/stores/ui";
 
-// The shell owns the notification / cookie / global widgets, so it registers
-// their `system` namespace on first mount (views do the same for standalone use).
 ensureSystemMessages();
 
 const route = useRoute();
@@ -40,7 +38,6 @@ const downloads = useDownloadsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
-/** >= 840px keeps the persistent 220px drawer and full desktop topbar. */
 const wide = ref(
   typeof window === "undefined" ? true : window.matchMedia("(min-width: 840px)").matches,
 );
@@ -50,11 +47,6 @@ function onMediaChange(event: MediaQueryListEvent): void {
   wide.value = event.matches;
 }
 
-/**
- * Below 600px (compact / 390px): 52px single-search topbar (menu + search +
- * notifications) and 5-slot bottom bar; GlobalControls + theme/language/logout
- * live in the navigation sheet.
- */
 const compact = ref(
   typeof window === "undefined" ? false : window.matchMedia("(max-width: 599px)").matches,
 );
@@ -74,13 +66,8 @@ let scanTimer: number | null = null;
 
 const isLibraryRoute = computed(() => route.name === "library");
 
-/** Reader routes render their own chrome: no shell bars, no shell padding. */
 const immersive = computed(() => Boolean(route.meta.immersive));
 
-/**
- * G-07: the session probe already reports the cookie state (same source as the
- * legacy shell), so only ask for the detailed health when it is not `ok`.
- */
 const showCookieBanner = computed(() => {
   const state = auth.session?.cookie_health?.state;
   return Boolean(state) && state !== "ok";
@@ -206,7 +193,6 @@ watch(wide, (value) => {
   else drawerOpen.value = true;
 });
 
-// Navigating always closes the mobile sheet and records maintenance sub-pages.
 watch(
   () => route.fullPath,
   () => {
@@ -216,7 +202,6 @@ watch(
   { immediate: true },
 );
 
-// Single-search-bar principle: on /library keep the topbar search bound to route.query.q.
 watch(
   [() => route.name, () => route.query.q],
   ([name, q]) => {
@@ -229,7 +214,6 @@ watch(
   { immediate: true },
 );
 
-// RD-08: the reader is a fixed overlay; the document behind it must not scroll.
 watch(
   immersive,
   (value) => document.documentElement.classList.toggle("gv-shell-immersive", value),
@@ -481,7 +465,6 @@ onBeforeUnmount(() => {
   color: var(--gv-color-on-background);
 }
 
-/* RD-08: immersive routes (readers) own the viewport; nothing behind scrolls. */
 .shell--immersive {
   height: 100vh;
   overflow: hidden;
@@ -619,8 +602,6 @@ onBeforeUnmount(() => {
   color: var(--gv-color-primary-text);
 }
 
-/* ----------------------------------------------------------- tablet rail */
-
 .shell__rail {
   position: sticky;
   top: 0;
@@ -654,8 +635,6 @@ onBeforeUnmount(() => {
   padding: var(--gv-space-2) 0;
   border-top: 1px solid var(--gv-color-outline-variant);
 }
-
-/* -------------------------------------------------------- desktop drawer */
 
 .shell__drawer {
   position: sticky;
@@ -754,8 +733,6 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--gv-color-outline-variant);
 }
 
-/* --------------------------------------------------------------- content */
-
 .shell__content {
   flex: 1;
   width: 100%;
@@ -771,8 +748,6 @@ onBeforeUnmount(() => {
   height: 100vh;
   padding: 0;
 }
-
-/* ------------------------------------------------------------ bottom bar */
 
 .shell__bottom {
   position: fixed;
@@ -816,7 +791,6 @@ onBeforeUnmount(() => {
   font: var(--gv-type-label-small);
 }
 
-/* --gv-bp-compact = 600px */
 @media (min-width: 600px) {
   .shell__topbar {
     height: var(--gv-size-topbar);
@@ -845,7 +819,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* --gv-bp-medium = 840px */
 @media (min-width: 840px) {
   .shell__rail {
     display: none;

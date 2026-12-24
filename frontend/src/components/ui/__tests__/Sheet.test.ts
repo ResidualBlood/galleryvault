@@ -106,12 +106,10 @@ describe("Sheet", () => {
     mockPanelRect(panelEl());
 
     const dialog = rootEl();
-    // Inside the panel: nothing happens.
     dialog.dispatchEvent(new MouseEvent("pointerdown", { clientX: 320, clientY: 700 }));
     dialog.dispatchEvent(new MouseEvent("pointerup", { clientX: 320, clientY: 700 }));
     expect(wrapper.emitted("close")).toBeUndefined();
 
-    // Backdrop press that releases inside the panel is not a dismiss.
     dialog.dispatchEvent(new MouseEvent("pointerdown", { clientX: 320, clientY: 100 }));
     dialog.dispatchEvent(new MouseEvent("pointerup", { clientX: 320, clientY: 700 }));
     expect(wrapper.emitted("close")).toBeUndefined();

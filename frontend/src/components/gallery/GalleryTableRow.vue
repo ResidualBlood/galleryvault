@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * One table row (DESIGN.md C18): 56px high, cells follow the shared column
- * model, tags are inline with `3 + N`, missing values render an em dash.
- * The row itself is a link overlay; tags / selection / actions keep their own
- * pointer events so they never navigate to the detail page.
- */
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";

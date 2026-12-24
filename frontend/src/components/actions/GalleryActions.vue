@@ -1,16 +1,4 @@
 <script setup lang="ts">
-/**
- * Unified read / favorite / download row for local and online galleries.
- *
- * Three densities share the same behavior and store state:
- *   - card    overlay row revealed on card hover (always visible on touch)
- *   - detail  full row for detail pages (read CTA + split favourite/download)
- *   - toolbar compact icons for the online reader top bar
- *
- * The host card supplies `favorited` / `favcat` / download fields; afterwards
- * the favorites/downloads stores are the single source of truth. Long press
- * on the row opens a bottom sheet (mobile quick actions).
- */
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -38,9 +26,7 @@ const props = withDefaults(
     downloadCurrentPage?: number | null;
     downloadTotalPages?: number | null;
     disabled?: boolean;
-    /** Hosts that own their own read CTA (reader toolbar, detail rows) pass false. */
     showRead?: boolean;
-    /** Hosts that render an "in library" status badge in their header can hide the duplicate inline badge. */
     showInLibraryBadge?: boolean;
   }>(),
   {

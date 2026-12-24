@@ -87,6 +87,15 @@ Token 与组件规范不在这里复制：规范正文见
 ### 列表与虚拟滚动
 
 - `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`GRID_CARD_INFO_HEIGHT` 对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
+- `VirtualGrid.vue` 的 `chainIfSentinelVisible`：追加一页后哨兵可能仍在 `IntersectionObserver` 的范围内，观察器不会再触发，要靠它接着加载下一页。
+- `VirtualGrid.vue` 的 `lastLayout` 只能在新布局渲染之后更新：切换网格、列表、表格时，要用里面的旧行高和旧列数算出首个可见画廊，再滚回同一画廊。
+- `table-columns.ts` 的 `hideBelow` 比的是表格容器的宽度，不是视口宽度：同样的视口，侧栏展开时能放的列更少。
+
+### 对话框与浮层
+
+- `FavPicker.vue` 在两种宽度下共用同一个 `<dialog>`，只换样式。打开期间跨断点时若换成另一个组件，对话框和焦点会一起丢（用例在 `frontend/e2e/dialog-review-fixes.spec.ts`）。
+- `Toast.vue` 监听 `ui.toasts` 用 `flush: "pre"`：先显示 popover 宿主，再插入文字，读屏才能播报。
+- `TagMenu.vue` 的 `captureRestoreTarget` 要在 `onBeforeMount` 里调：菜单渲染后，`elementFromPoint` 取到的会是菜单自己，关闭后焦点就回不到原来的标签。
 
 ### 阅读器
 

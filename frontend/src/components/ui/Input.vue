@@ -20,21 +20,14 @@ const props = withDefaults(
     helper?: string;
     disabled?: boolean;
     required?: boolean;
-    /** Control ladder step; inherits from the surrounding toolbar by default. */
     size?: ControlSizeProp;
-    /** Leading icon from the semantic registry. */
     icon?: IconName;
-    /** Show a clear button while the field has a value. */
     clearable?: boolean;
-    /** Accessible name for the clear button (callers translate it). */
     clearLabel?: string;
-    /** Trailing unit slot ("px", "%", "s"). */
     unit?: string;
-    /** Numeric bounds passed through to `<input type="number">`. */
     min?: number;
     max?: number;
     step?: number;
-    /** Accessible name when no visual label is rendered. */
     ariaLabel?: string;
   }>(),
   {
