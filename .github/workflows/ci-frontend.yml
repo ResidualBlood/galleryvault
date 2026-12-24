@@ -36,10 +36,6 @@ jobs:
           if [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -q '^0\+$'; then
             if files=$(git diff --name-only "$BEFORE" "$SHA"); then
               echo "$files"
-              # After the cutover the image is built from frontend/ as a whole.
-              # Paths excluded by frontend/.dockerignore (e2e, docs, scripts,
-              # markdown) cannot change the bundle; parity/settings-map.json is
-              # imported at build time, so it can.
               relevant=false
               while IFS= read -r f; do
                 case "$f" in
@@ -111,11 +107,7 @@ jobs:
         env:
           PYTHONPATH: backend
         run: |
-          # Actions' default shell is `bash -e` (no pipefail): without this the
-          # pipeline would report tee's status and swallow a pytest failure.
           set -o pipefail
-          # A frontend-only edit can call a route the backend does not serve.
-          # The test skips when frontend/src/api is absent; fail instead.
           test -d frontend/src/api
           pytest -q -p no:cacheprovider backend/tests/contract/test_frontend_endpoints_exist.py -rs | tee /tmp/contract-fe.log
           if grep -q "skipped" /tmp/contract-fe.log; then

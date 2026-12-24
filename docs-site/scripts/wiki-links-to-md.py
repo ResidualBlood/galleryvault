@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Restore the `.md` extension on bare wiki page links in generated pages.
-
-docs/wiki is the canonical source for the GitHub wiki, where pages link to each
-other by bare name (`](Library#anchor)`). VitePress resolves links as files, so
-the generated copies under docs-site need the extension back. Only links whose
-target page exists in the output directory are rewritten; external URLs,
-images, and fenced code blocks are left untouched.
-"""
 
 import pathlib
 import re

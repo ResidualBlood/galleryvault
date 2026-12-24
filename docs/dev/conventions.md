@@ -5,6 +5,7 @@
 ## 后端（`backend/`）
 
 - **lint/格式化**：`ruff`（见 `backend/pyproject.toml` 的 `[tool.ruff]`）；测试容器内 `ruff check galleryvault/`。
+- **本地钩子（可选）**：`scripts/hooks/` 里是模板，不自动安装，只带断链检查；在仓库根执行 `cp scripts/hooks/pre-commit.tmpl .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit`，`pre-push` 同理，删掉该文件即卸载。
 - **类型与结构**：`.importlinter` 16 条契约，`test_p2_architecture` 钉死导入边界（领域包之间不得互相 import）。
 - **生产代码禁止引用 `app.main` 除装配外的符号**（AGENTS.md），避免 import 时连带 DB/worker 副作用；AST 守卫 `backend/tests/test_no_main_facade.py`。
 - **错误**：抛 `app/exceptions.py` 里的领域异常，不裸抛 `HTTPException`；错误体 `{detail, code}` 见 [models.md](../api/models.md)。

@@ -16,7 +16,6 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # 0. Deduplicate duplicate path_hash entries in galleries before creating unique index
     statements = [
         """
         CREATE TEMP TABLE _dup_gallery_mapping AS
@@ -200,10 +199,8 @@ def upgrade() -> None:
     for stmt in statements:
         op.execute(stmt)
 
-    # 1. Update idx_galleries_path_hash to UNIQUE
     op.create_index("idx_galleries_path_hash", "galleries", ["path_hash"], unique=True)
 
-    # 2. Add FK for gallery_updates.download_task_id -> download_tasks.id (SET NULL)
     op.create_foreign_key(
         "fk_gallery_updates_download_task_id",
         "gallery_updates",
@@ -213,7 +210,6 @@ def upgrade() -> None:
         ondelete="SET NULL",
     )
 
-    # 3. Add FK for background_jobs.gallery_id -> galleries.id (CASCADE)
     op.create_foreign_key(
         "fk_background_jobs_gallery_id",
         "background_jobs",
@@ -225,12 +221,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # 3. Drop FK for background_jobs.gallery_id
     op.drop_constraint("fk_background_jobs_gallery_id", "background_jobs", type_="foreignkey")
 
-    # 2. Drop FK for gallery_updates.download_task_id
     op.drop_constraint("fk_gallery_updates_download_task_id", "gallery_updates", type_="foreignkey")
 
-    # 1. Restore non-unique idx_galleries_path_hash
     op.drop_index("idx_galleries_path_hash", table_name="galleries")
     op.create_index("idx_galleries_path_hash", "galleries", ["path_hash"], unique=False)

@@ -221,7 +221,6 @@ def upgrade() -> None:
             "source", sa.String(length=16), nullable=False, server_default=sa.text("'auto'")
         ),
     )
-    # Runs before the first rebuild that knows the column (spec §6.2).
     op.execute("UPDATE series_cloud_items SET source = 'manual'")
 
 

@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""
-scripts/repair_cbz_filenames.py
-
-Scans galleries in the database whose storage_path points to cold archive
-(e.g., {cold_root}/cbz/..., {cold_root}/ungid/..., or cold:*), recalculates
-the expected destination path using the updated safe_title and byte-truncation
-rules (Linux 255 bytes / 243 bytes base for .cbz / 247 bytes for dir), and if the filename has
-changed:
-  1. Atomically renames the file/directory on disk (os.replace).
-  2. Updates galleries.storage_path in the database.
-
-Safety:
-  - Defaults to --dry-run mode (no disk modification, no DB commit).
-  - Explicit --execute required to apply changes.
-  - Skips safely if destination path already exists or source is missing.
-"""
 
 from __future__ import annotations
 
@@ -25,7 +9,6 @@ import os
 import sys
 from pathlib import Path
 
-# Add backend directory to sys.path so galleryvault can be imported directly
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPT_DIR.parent
 _BACKEND_DIR = _REPO_ROOT / "backend"
@@ -51,16 +34,10 @@ def parse_cold_storage_info(
     configured_cold_roots: list[Path],
     override_cold_root: Path | None = None,
 ) -> tuple[Path | str, str, bool] | None:
-    """Parse cold storage root, sub-scheme and relative components from storage_path.
-
-    Returns:
-        tuple of (cold_root, partition_relative_or_format, is_prefix_form) or None.
-    """
     raw = storage_path.strip()
     if not raw:
         return None
 
-    # Handle logical prefix form e.g. "cold:cbz/..." or "cold:dir/..."
     if raw.startswith("cold:"):
         inner = raw[5:].lstrip("/")
         parts = inner.split("/")
@@ -70,21 +47,17 @@ def parse_cold_storage_info(
             return "cold", inner, True
         return None
 
-    # Handle absolute or relative filesystem paths
     p = Path(raw)
     parts = p.parts
-    # Pattern: ... / (cbz | ungid | dir) / {hh} / {ii} / {filename}
     if len(parts) >= 4:
         sub_type = parts[-4]
         if sub_type in {"cbz", "ungid", "dir"}:
-            # Validate {hh} and {ii} are 2-char hexadecimal
             hh, ii = parts[-3], parts[-2]
             if len(hh) == 2 and len(ii) == 2:
                 inferred_root = Path(*parts[:-4]) if len(parts) > 4 else Path("/")
                 cold_root = override_cold_root or inferred_root
                 return cold_root, sub_type, False
 
-    # Check if path is under any configured cold root
     for cr in configured_cold_roots:
         try:
             rel = p.relative_to(cr)
@@ -156,10 +129,8 @@ async def repair_cbz_filenames(
             cold_archived_count += 1
             cold_root, _sub_type, is_prefix = cold_info
 
-            # Check if this is a CBZ file or directory
             is_cbz = raw_path.lower().endswith(".cbz") or gallery.storage_type == "cbz"
 
-            # Recalculate destination path with updated rules
             try:
                 computed = compute_cold_path(
                     cold_root
@@ -180,14 +151,12 @@ async def repair_cbz_filenames(
                 continue
 
             if is_prefix and isinstance(cold_root, str) and cold_root == "cold":
-                # Logical prefix form: cold:cbz/hh/ii/name.cbz
                 rel_computed = computed.relative_to(Path("/cold_placeholder"))
                 expected_storage_path = f"cold:{rel_computed}"
             else:
                 expected_storage_path = str(computed)
 
             if expected_storage_path == raw_path:
-                # Already conforms to new rules
                 continue
 
             needs_repair_count += 1
@@ -205,7 +174,6 @@ async def repair_cbz_filenames(
             if not execute:
                 continue
 
-            # In execute mode: perform file check, disk rename, and DB update
             if not old_p.exists():
                 logger.warning(
                     "[SKIP: SOURCE MISSING] Gallery ID %d: source file not found on disk: %s",
@@ -307,7 +275,6 @@ def main() -> None:
 
     settings = get_settings()
     db_url = args.db_url or os.environ.get("DATABASE_URL") or settings.database_url
-    # Ensure async driver if standard postgresql:// provided
     if db_url.startswith("postgresql://"):
         db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 

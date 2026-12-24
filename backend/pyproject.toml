@@ -36,9 +36,6 @@ target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-# Explicit copy of the effective ruff default rule set (ruff 0.17.5) plus the
-# host 0.16 rules that 0.17 dropped, so the gate does not silently change when
-# ruff is upgraded. Generated from `ruff check --show-settings --isolated`.
 select = [
     "ASYNC100",
     "ASYNC105",
@@ -457,7 +454,6 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# App assembly and tests are allowed to import the composed app object.
 "tests/**" = ["TID251"]
 "scripts/export_openapi.py" = ["TID251"]
 "galleryvault/app/main.py" = ["TID251"]

@@ -1,14 +1,3 @@
-"""Export the FastAPI OpenAPI schema to a file, or verify the committed one.
-
-Usage:
-    python scripts/export_openapi.py            # -> docs/openapi.json
-    python scripts/export_openapi.py out.json   # custom path
-    python scripts/export_openapi.py --check    # fail if docs/openapi.json is stale
-
-Run it from the backend repository root. The output can be browsed with any
-OpenAPI viewer (e.g. https://redocly.github.io/redoc/?url=...).
-"""
-
 from __future__ import annotations
 
 import json

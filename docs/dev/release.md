@@ -39,7 +39,7 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 | `sync-wiki.yml` | push 到 `main`/`dev` 且 `docs/wiki/**` 变更 | `rsync --delete` 把 `docs/wiki/` 同步到 wiki 仓 |
 | `sync-docs.yml` | push 到 `main`/`dev` 且 `backend/docs/**` 变更；每 6 小时 cron | 把 `backend/docs/API.md → wiki/API.md`、`DEVELOPMENT.md → wiki/Development.md`、`openapi.json → wiki/openapi.json` |
 | `pages.yml` | main 推送（wiki/docs-site/backend/docs）或每小时 cron | 构建 VitePress `docs-site` |
-| `sync-dockerhub-desc.yml` | — | 同步 Docker Hub 描述 |
+| `sync-dockerhub-desc.yml` | main 推送且 `README.md`、截图、图标等变更；可手动触发 | 同步 Docker Hub 描述。Docker Hub 不解析相对图片路径，先用 `scripts/readme-for-dockerhub.py` 改成绝对地址 |
 
 ## 发布节奏
 
@@ -56,6 +56,8 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 ## 文档同步
 
 - 权威源是 `docs/wiki/`（中英成对）。dev 推送后 `sync-wiki.yml` 用 `rsync --delete` 同步到 wiki 仓，**不要直接改 wiki 仓**。
+- `API.md`、`Development.md`、`openapi.json` 归 `sync-docs.yml`；`sync-wiki.yml` 和 `scripts/sync-wiki.sh` 的 `rsync --delete` 必须排除这三个文件，否则会把它们删掉。
+- `docs-site/scripts/sync-pages.sh` 生成站点页面时会补链接的 `.md` 后缀，并用 `escape-bare-html.py` 转义 `<host>` 这类尖括号（VitePress 会当成 HTML 标签），`docs/wiki/` 里照常写。
 - 本地 wiki clone 可能与远端分叉；一律以 CI 同步结果为准，不手工 push wiki。
 - wiki 图片引用 `raw.githubusercontent.com/.../main/docs/screenshots/...`，新截图要等 `main` 更新后才在 wiki 显示。
 - 往 `main` 推 docs/wiki 改动时提交信息必须带 `[skip ci]`，否则会用旧内容覆盖 wiki。

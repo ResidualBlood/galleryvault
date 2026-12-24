@@ -121,3 +121,10 @@
 ## 日志与指标
 
 - `configure_logging` 把访问日志过滤器直接加到 `uvicorn.access` 记录器上：uvicorn 给它单独配了 handler 且不向上传播，只加在根 handler 上过滤不到健康检查的日志。
+
+## 构建与 CI
+
+- `backend/pyproject.toml` 的 ruff `select` 是把 ruff 0.17.5 的默认规则加上 0.17 去掉的几条 0.16 规则逐条抄出来的，为的是升级 ruff 时闸门不悄悄变。要更新这份清单，看 `ruff check --show-settings --isolated` 的输出。
+- `backend/.importlinter` 的多数契约开着 `allow_indirect_imports`，只查源模块里直接写的 import。间接导入是有的，例如 `db` 会经 `config` 导入 `services`，关掉这个选项，16 条契约里 14 条会失败。
+- `backend/tests/contract/test_frontend_endpoints_exist.py` 要读 `frontend/src/api/*.ts`，目录不在就跳过。所以 `ci-backend.yml` 从仓库根跑 `backend/tests/contract`、有跳过就判失败，并且只改 `frontend/src/api/` 也会触发后端 CI。
+- `entrypoint.sh` 给 uvicorn 的 `--forwarded-allow-ips` 写死为 `172.16.0.0/12` 和 `127.0.0.1`，与 `TRUSTED_PROXIES` 设置无关；改了可信网段，uvicorn 这一层不会跟着变。

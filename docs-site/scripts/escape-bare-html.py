@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Escape bare angle brackets in generated VitePress pages.
-
-The canonical docs use `<host>`, `<gid>`, `<favcat>`, `<host-folder>` … as
-plain text (GitHub wiki renders them literally). VitePress treats `<word>` as
-HTML, so those must be escaped as `\\<word>` — which renders identically.
-Real HTML tags (images, tables) are kept. Fenced code blocks and inline code
-are left untouched.
-"""
 
 import pathlib
 import re

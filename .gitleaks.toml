@@ -1,4 +1,3 @@
-# Gitleaks configuration file
 [extend]
 useDefault = true
 

@@ -127,8 +127,8 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 - **Standards**: Base filenames are constrained to ≤ 243 bytes, and directory names to ≤ 247 bytes. Details in **[Client Compatibility & Metadata Specifications → CBZ / CBR Archives & Specifications](Compatibility-EN#graceful-degradation--fallback)**.
 - **Remediation**: Align legacy archive filenames using the host tool in the repo root (not bundled in backend image):
   ```bash
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --dry-run
+  python scripts/repair_cbz_filenames.py --execute
   ```
   See **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 
@@ -137,10 +137,10 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 - **Remediation**: Use `repair_cold_archives.py` to sanitize names and re-query ExHentai GData to refresh `.galleryvault.json`:
   ```bash
   # Dry-run inspection
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
   # Execute cleanup
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
   ```
   Background context is under **[Backup & Restore → Offline Full Repair & Metadata Sanitization Tools](Backup-EN#offline-full-repair--metadata-sanitization-tools)**; complete options are under **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 

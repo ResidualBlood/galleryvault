@@ -7,11 +7,8 @@ RUN apt-get update \
     && rm -rf /usr/share/doc /usr/share/man /usr/share/locale \
     && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 
-# Base unprivileged user (can be mapped dynamically to PUID/PGID at runtime via entrypoint.sh)
 RUN useradd --uid 10001 --create-home app
 
-# Dependencies first: this layer is cached unless requirements.txt changes,
-# so code-only edits rebuild in seconds instead of re-installing everything.
 COPY requirements.txt ./
 RUN --mount=from=ghcr.io/astral-sh/uv:latest,source=/uv,target=/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
@@ -23,8 +20,6 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY entrypoint.sh /app/entrypoint.sh
 
-# Slim the image: the stdlib ships idle/tk modules this app never uses, and
-# __pycache__ can be dropped (Python regenerates/skips it at runtime).
 RUN --mount=from=ghcr.io/astral-sh/uv:latest,source=/uv,target=/bin/uv \
     uv pip install --system --no-cache --no-deps . \
     && chmod +x /app/entrypoint.sh \

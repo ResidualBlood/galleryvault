@@ -317,39 +317,40 @@ docker compose run --rm --entrypoint alembic backend downgrade <上表的修订�
 ### 1. 冷库与本地目录全量修复 (repair_cold_archives.py)
 - **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，分片批量回查云端官方 GData API 并更新 `.galleryvault.json` 索引文件。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_records` 的路径/键，避免重复记录失配。
 - **参数说明**：
-  - `--archive-dir`：扫描与修复的目标归档或画廊根目录路径；
-  - `--dry-run`：安全演练模式，仅打印拟修改项与元数据计划，不写入磁盘；
-  - `--batch-size`：批量请求 GData 接口的批大小（默认 25）。
+  - 默认只预览（等同 `--dry-run`），不改磁盘和数据库；加 `--execute` 才真正改名并更新数据库；
+  - `--cold-root`：临时指定冷存储根目录，缺省用系统设置里的；
+  - `--no-fix-titles` / `--no-fix-cold` / `--no-fix-local`：分别跳过标题、冷库 CBZ、本地目录的修复；
+  - `--limit`：最多处理多少个画廊；`--db-url`：指定数据库，缺省用 `DATABASE_URL`。
 - **执行方法**：
   - **宿主机执行**（本地开发或宿主 Python 环境）：
     ```bash
     # 演练预览：
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive --dry-run
+    python backend/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # 正式执行：
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive
+    python backend/galleryvault/scripts/repair_cold_archives.py --execute
     ```
   - **Docker 容器内执行**（推荐生产部署方式）：
     ```bash
-    # 演练预览（注意将 /archive 替换为容器内挂载的实际冷存储路径）：
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+    # 演练预览：
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # 正式执行：
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
     ```
 
 ### 2. CBZ 超长文件名 243 字节对齐 (repair_cbz_filenames.py)
-- **功能**：遍历目标目录中的历史 CBZ 文件，按 243 字节文件名限制进行截断对齐，规避文件系统错误。
+- **功能**：找出数据库里位于冷存储的画廊，按现行命名规则（CBZ 文件名主体 243 字节）重算文件名，不一致的改名并更新数据库中的 `storage_path`。目标文件已存在或源文件缺失的跳过。
 - **环境要求**：脚本位于仓库根目录 `scripts/repair_cbz_filenames.py`，**未打包进 Docker 镜像**，须在宿主机直接调用 Python 执行。
 - **参数说明**：
-  - `--target-dir`：待处理的 CBZ 归档目录路径；
-  - `--max-bytes`：字节截断上限（默认 243 字节）；
-  - `--dry-run`：安全演练模式，仅打印拟截断重命名的文件列表。
+  - 默认只预览（等同 `--dry-run`）；加 `--execute` 才真正改名并更新数据库；
+  - `--cold-root`：临时指定冷存储根目录，缺省用系统设置里的；
+  - `--limit`：最多处理多少个画廊；`--db-url`：指定数据库，缺省用 `DATABASE_URL`。
 - **宿主机执行**：
   ```bash
   # 演练预览：
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
+  python scripts/repair_cbz_filenames.py --dry-run
 
   # 正式执行：
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --execute
   ```
