@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import DownloadTask, FavoriteItem, Gallery, GalleryMetadata, GalleryUpdate
@@ -12,6 +12,8 @@ from .base import count_select
 #: i.e. every row except ``ignored``.  Kept separate from the real row statuses
 #: so the filter stays in SQL instead of being applied after pagination.
 ACTIVE_STATE = "active"
+
+USER_UPDATE_SUFFIX = "+update"
 
 
 def _build_list_query(status: str | None):
@@ -242,9 +244,26 @@ class GalleryUpdatesRepository:
             select(DownloadTask.gid, DownloadTask.id).where(
                 DownloadTask.gid.in_(list(dict.fromkeys(int(g) for g in gids))),
                 DownloadTask.status.in_(["pending", "downloading"]),
+                or_(
+                    DownloadTask.mode.is_(None),
+                    ~DownloadTask.mode.endswith(USER_UPDATE_SUFFIX),
+                ),
             )
         )
         return {int(gid): int(task_id) for gid, task_id in rows.all()}
+
+    async def user_confirmed_ids(self, ids: Sequence[int]) -> set[int]:
+        if not ids:
+            return set()
+        rows = await self.session.scalars(
+            select(GalleryUpdate.id)
+            .join(DownloadTask, DownloadTask.id == GalleryUpdate.download_task_id)
+            .where(
+                GalleryUpdate.id.in_(list(ids)),
+                DownloadTask.mode.endswith(USER_UPDATE_SUFFIX),
+            )
+        )
+        return {int(row_id) for row_id in rows.all()}
 
     async def attach_download(self, new_gid: int, task_id: int) -> int:
         result = await self.session.execute(
@@ -347,7 +366,7 @@ class GalleryUpdatesRepository:
                 GalleryUpdate.id.in_(list(ids)),
                 GalleryUpdate.status.in_(["pending", "downloading", "failed"]),
             )
-            .values(status="ignored", updated_at=datetime.now(UTC))
+            .values(status="ignored", download_task_id=None, updated_at=datetime.now(UTC))
         )
         return int(result.rowcount or 0)
 

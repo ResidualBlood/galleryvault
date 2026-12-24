@@ -554,7 +554,7 @@ async def test_run_gallery_updates_enqueues_download(monkeypatch):
         app_state.session_factory = orig_factory
 
     assert result == {"started": 1, "skipped": 0, "skipped_ambiguous": 0}
-    assert created == [(500, "tok", "New version", "favorite", None)]
+    assert created == [(500, "tok", "New version", "favorite+update", None)]
 
 
 async def test_run_gallery_updates_wakes_download_worker(monkeypatch):
@@ -675,7 +675,7 @@ async def test_run_gallery_updates_archives(monkeypatch):
         app_state.session_factory = orig_factory
 
     assert result == {"started": 1, "skipped": 0, "skipped_ambiguous": 0}
-    assert created == [(501, "tok2", "Archive version", "archive", "original")]
+    assert created == [(501, "tok2", "Archive version", "archive+update", "original")]
 
 
 async def test_run_gallery_updates_skips_non_pending(monkeypatch):
@@ -770,8 +770,8 @@ async def test_run_gallery_updates_finalizes_when_already_local(monkeypatch):
         created.append(gid)
         return SimpleNamespace(id=77)
 
-    async def fake_finalize(row):
-        finalized.append((row.id, row.gallery_id))
+    async def fake_finalize(row, *, confirmed_by_user=False):
+        finalized.append((row.id, row.gallery_id, confirmed_by_user))
 
     orig_factory = app_state.session_factory
     app_state.session_factory = lambda: Sess()
@@ -786,7 +786,7 @@ async def test_run_gallery_updates_finalizes_when_already_local(monkeypatch):
 
     assert result == {"started": 1, "skipped": 0, "skipped_ambiguous": 0}
     assert created == []
-    assert finalized == [(4, 12)]
+    assert finalized == [(4, 12, True)]
 
 
 async def test_bulk_update_skips_ambiguous_title_matches(monkeypatch):
@@ -871,6 +871,9 @@ async def test_finalize_updates_for_new_gid_skips_ignored(monkeypatch):
         async def replacement_chain_pairs(self, pairs):
             return {(100, 200), (101, 200)}
 
+        async def user_confirmed_ids(self, ids):
+            return set()
+
     finalized = []
 
     async def fake_finalize(row):
@@ -915,6 +918,9 @@ async def test_finalize_updates_for_new_gid_keeps_ambiguous_pending(monkeypatch)
             return {10: 100, 11: 101}
 
         async def replacement_chain_pairs(self, pairs):
+            return set()
+
+        async def user_confirmed_ids(self, ids):
             return set()
 
         async def mark_ambiguous(self, ids, error):
@@ -1417,6 +1423,9 @@ async def test_finalize_gallery_update_migrates_metadata_and_deletes_old(monkeyp
             if "gallery_updates" in sql:
                 return update_row
             return None
+
+        async def execute(self, stmt):
+            return _Res([(200, 100, None)])
 
         async def scalars(self, stmt):
             class _Rows(list):

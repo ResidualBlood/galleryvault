@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ...app.dependencies import db_error
 from ...app.state import app_state
 from ...db.models import FavoriteItem, Gallery
+from ...db.repositories.updates import USER_UPDATE_SUFFIX
 from ...db.repository import DownloadRepository, GalleryUpdatesRepository
 from ...logging import bind_log_context, log_extra
 from ..download_worker import notify_new_task
@@ -249,7 +250,7 @@ async def run_gallery_updates(
     started = 0
     skipped = 0
     skipped_ambiguous = 0
-    mode = "archive" if archive else "favorite"
+    mode = ("archive" if archive else "favorite") + USER_UPDATE_SUFFIX
     ready: list[Any] = []
     try:
         async with session_cm() as session, session.begin():
@@ -308,5 +309,5 @@ async def run_gallery_updates(
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
     for ref in ready:
-        await finalize_gallery_update(ref)
+        await finalize_gallery_update(ref, confirmed_by_user=True)
     return {"started": started, "skipped": skipped, "skipped_ambiguous": skipped_ambiguous}

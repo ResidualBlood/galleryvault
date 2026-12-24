@@ -56,6 +56,10 @@ class _FakeSession:
             return self.update_row
         return self.new_gallery
 
+    async def execute(self, stmt):
+        link = [(NEW_GID, OLD_GID, None)]
+        return SimpleNamespace(all=lambda: link)
+
     async def scalars(self, stmt):
         class _Rows(list):
             def all(self):

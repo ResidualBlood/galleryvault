@@ -18,7 +18,7 @@ Key capabilities, prerequisites, and core constraints by module. The system cons
 
 ## 2. Versions and dedupe
 
-- **Cloud re-upload detection (Updates)**: Detects new GIDs assigned when galleries are re-uploaded to the cloud. Supports one-click download of the new version with safe deletion of the old local copy upon confirmed completion.
+- **Cloud re-upload detection (Updates)**: Detects new GIDs assigned when galleries are re-uploaded to the cloud. Supports one-click download of the new version with safe deletion of the old local copy upon confirmed completion; a title match alone never deletes the old copy unless you click update.
 - **Cross-GID deduplication clustering**: Clusters and identifies alternate translations, quality variants, and duplicate entries across favorite folders based on gallery attributes, supporting bulk review and cleanup.
 - **Same-GID duplicate cleanup**: When identical galleries reside across multiple mount points or paths, redundant copies can be cleaned based on retention policies (stored item, most pages, largest size, newest import, or manual selection).
 - **Multi-tier title display**: Switches between Japanese original title, English title, and local directory name, decoupled from underlying filesystem folder naming.

@@ -22,6 +22,11 @@ describe("UpdatesView error localization", () => {
     expect(amb.guidance).toContain("仍要更新此条");
     expect(amb.raw).toBe("ambiguous: 2 local galleries match");
 
+    const unconfirmed = formatUpdateError("unconfirmed: title match only, old copy kept", t);
+    expect(unconfirmed.tone).toBe("info");
+    expect(unconfirmed.summary).toBe("仅标题匹配，旧画廊已保留");
+    expect(unconfirmed.guidance).toContain("更新选中");
+
     const parse = formatUpdateError("EhParseError: missing token", t);
     expect(parse.tone).toBe("error");
     expect(parse.summary).toContain("解析失败");

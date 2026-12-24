@@ -30,6 +30,8 @@ FINALIZE_WAIT_LIMIT = 48
 #: Prefix of the ``error_message`` written while a finalize is postponed.
 _WAIT_PREFIX = "waiting for ingest"
 
+UNCONFIRMED_MESSAGE = "unconfirmed: title match only, old copy kept"
+
 #: Storage types whose copies live in the (possibly offline) cold archive.
 _COLD_STORAGE_TYPES = {"cold", "cold_archive"}
 
@@ -116,15 +118,24 @@ def _page_count_pending_reason(new_gallery: Gallery | None) -> str | None:
     return None
 
 
-async def finalize_gallery_update(row: Any) -> str | None:
-    """Finalize one gallery update, replacing the old gallery with the new version.
+async def _replacement_allowed(
+    repo: GalleryUpdatesRepository,
+    old_gid: int | None,
+    new_gid: int | None,
+    update_row: GalleryUpdate | None,
+) -> bool:
+    if new_gid is None:
+        return False
+    if old_gid is not None:
+        pair = (int(old_gid), int(new_gid))
+        if pair in await repo.replacement_chain_pairs([pair]):
+            return True
+    if update_row is None or int(update_row.new_gid) != int(new_gid):
+        return False
+    return bool(await repo.user_confirmed_ids([int(update_row.id)]))
 
-    Returns the reason the finalize was postponed (the update stays
-    ``downloading`` and nothing is deleted), or ``None`` once the old gallery
-    was removed.  A successful download task alone is not enough to finalize:
-    ``download_worker`` marks it ``success`` independently of ingest, so the
-    replacement must already exist locally with its files on disk.
-    """
+
+async def finalize_gallery_update(row: Any, *, confirmed_by_user: bool = False) -> str | None:
     session_cm = app_state.session_factory
     if session_cm is None:
         return None
@@ -168,6 +179,19 @@ async def finalize_gallery_update(row: Any) -> str | None:
                         Gallery.trashed.is_(False),
                     )
                 )
+
+            if not confirmed_by_user and not await _replacement_allowed(
+                uow.updates, old_gid, new_gid, update_row
+            ):
+                if update_row is not None:
+                    update_row.status = "pending"
+                    update_row.error_message = UNCONFIRMED_MESSAGE
+                    update_row.updated_at = datetime.now(UTC)
+                logger.info(
+                    "gallery update left for the user",
+                    extra=log_extra(update_id=update_id, gallery_id=gallery_id, new_gid=new_gid),
+                )
+                return UNCONFIRMED_MESSAGE
 
             pending_reason = _ingest_pending_reason(new_gid, new_gallery)
             if pending_reason is None:
@@ -286,19 +310,17 @@ async def finalize_updates_for_new_gid(new_gid: int) -> int:
         repo = GalleryUpdatesRepository(session)
         rows = await repo.actionable_by_new_gid(int(new_gid))
         if len(rows) > 1:
-            # One re-upload matching several local galleries is the title
-            # N→1 hazard: without an official replace link there is no way to
-            # tell which local copies are really superseded, so nothing may be
-            # auto-deleted.  Park the unchained rows in ``pending`` for the user.
             old_gids = await repo.gallery_gids([r.gallery_id for r in rows])
             chained = await repo.replacement_chain_pairs(
                 [(old_gid, int(new_gid)) for old_gid in old_gids.values()]
             )
+            confirmed = await repo.user_confirmed_ids([int(r.id) for r in rows])
             total = len(rows)
             blocked = [
                 int(r.id)
                 for r in rows
-                if (old_gids.get(int(r.gallery_id)), int(new_gid)) not in chained
+                if int(r.id) not in confirmed
+                and (old_gids.get(int(r.gallery_id)), int(new_gid)) not in chained
             ]
             if blocked:
                 blocked_ids = set(blocked)
@@ -350,7 +372,7 @@ async def gallery_updates_finalize_loop() -> None:
                     continue
                 if task.status == "success":
                     pending_reason = await finalize_gallery_update(row)
-                    if pending_reason is None:
+                    if pending_reason in (None, UNCONFIRMED_MESSAGE):
                         _finalize_wait_counts.pop(row.id, None)
                         continue
                     waits = _finalize_wait_counts.get(row.id, 0) + 1

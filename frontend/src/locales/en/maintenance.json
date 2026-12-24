@@ -109,6 +109,8 @@
       "waitingIngestGuidance": "The new gallery version is being ingested in the background. No manual retry is needed.",
       "ambiguousSummary": "Matched {n} local galleries; cannot auto-replace",
       "ambiguousGuidance": "Verify the old/new GID and title, then click \"Update this row anyway\" or ignore.",
+      "unconfirmedSummary": "Title match only; the old copy was kept",
+      "unconfirmedGuidance": "The same title may be a different work. Check the old/new GID and title, then select this row and click \"Update selected\" (if the new version is already stored, the old copy is removed at once) or ignore it.",
       "parseSummary": "Site page parse failed",
       "parseGuidance": "Check your E-Hentai cookie status and try again.",
       "finalizeSummary": "Finalize step failed (will retry automatically)",

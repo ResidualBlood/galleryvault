@@ -109,6 +109,8 @@
       "waitingIngestGuidance": "新版画廊正在后台入库，完成后将自动衔接更新，无需手动重试。",
       "ambiguousSummary": "匹配到 {n} 本本地画廊，无法自动替换",
       "ambiguousGuidance": "请核对新旧 GID 与标题后点击「仍要更新此条」或忽略。",
+      "unconfirmedSummary": "仅标题匹配，旧画廊已保留",
+      "unconfirmedGuidance": "标题相同不一定是同一作品。请核对新旧 GID 与标题，确认后勾选此条点「更新选中」（新版已入库时会立即删除旧本），或忽略。",
       "parseSummary": "站点页面解析失败",
       "parseGuidance": "请检查 E-Hentai Cookie 状态或稍后重试。",
       "finalizeSummary": "新版入库收尾失败（将自动重试）",

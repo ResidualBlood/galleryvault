@@ -39,6 +39,12 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - **后台 worker**：`app/workers.py` + `services/tasks.py` 的任务管理器；下载/标签同步/收藏检查/缩略图/更新检测等后台任务通过 `app/state.py` 的 `task_manager` 调度。
 - **EH 客户端**：`app/core/eh_client_manager.py` 管理 ExHentai 客户端生命周期；`services/eh/` 实现解析与请求。三套并发预算都在 `services/eh/session.py` 的 `EhSession`（页面 / 图片 / archive 各一，数字见仓根 `AGENTS.md`「限流数字」）；下载解析第一页取 HTML 里的 `showkey`，其余页走 `showpage` API，失败回退 HTML。
 
+### 画廊更新何时可删旧本
+
+- `finalize_gallery_update`（`services/maintain/updates_finalize.py`）是唯一删除旧本的入口：只在 `replacement_chain_pairs` 有官方链接、或用户对该行点过更新时删除；否则该行回到 `pending`，`error_message` 为 `UNCONFIRMED_MESSAGE`。
+- 用户点击记在 `download_tasks.mode` 的 `USER_UPDATE_SUFFIX` 后缀上，由 `run_gallery_updates` 写入。`status` 与 `download_task_id` 自动下载（`attach_download`）也会写，不能当依据；后缀保留 `mode` 原有含义（含 `archive`、前缀 `gallery`）。
+- `active_task_ids_for_gids` 排除用户点出来的任务，避免其他行挂上去后获得同样的删除许可；`mark_ignored` 清掉 `download_task_id`，撤销此前的点击。
+
 ## 后台任务
 
 `app/lifespan.py` 的 `startup()` 把常驻循环注册进 `app_state.workers`（`restart_policy="always"`，崩溃带退避重启）；一次性启动工作走 `spawn_task`（收藏计数预热、Cookie 探活、`.gv-*` 分片清理）。注册名与入口：
@@ -49,7 +55,7 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 | `cookie_health` | `services/eh_client.py` `cookie_health_loop(1800)`（无里站权限与失效分开报） |
 | `download_worker` | `services/download_worker.py` `download_worker_loop` |
 | `download_ingest_pump` | `services/download_worker.py` `ingest_pump_loop`（下载完成后增量入库） |
-| `gallery_updates_finalize` | `services/updates_worker.py` `gallery_updates_finalize_loop`（新版本入库后才删旧版） |
+| `gallery_updates_finalize` | `services/updates_worker.py` `gallery_updates_finalize_loop`（新版本入库后才删旧版；仅限官方替换链接或用户点过更新的行） |
 | `telegram_flush` | `services/download_worker.py` `telegram_flush_loop` |
 | `tag_sync_worker` | `services/tag_sync_worker.py` `tag_sync_worker_loop`（等收藏夹检查完再走网络同步） |
 | `thumbnail_worker` / `orphan_thumbnail_cleanup` / `thumbnail_periodic_seed` | `services/thumbnail_worker.py` 同名循环 |
