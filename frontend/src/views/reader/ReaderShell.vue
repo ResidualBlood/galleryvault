@@ -1283,7 +1283,10 @@ defineExpose({
 }
 
 .reader__page-indicator--muted {
+  bottom: calc(var(--gv-size-reader-bar) + var(--gv-space-3));
   opacity: 0;
+  visibility: hidden;
+  transition: none;
 }
 
 .reader__zones {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import HistoryActions from "./HistoryActions.vue";
@@ -84,6 +84,11 @@ const readAt = computed(() => {
 
 const detailTo = computed(() => ({ name: "gallery", params: { id: props.item.id } }));
 const cover = computed(() => coverSrc(props.item.cover_url));
+const coverFailed = ref(false);
+
+watch(cover, () => {
+  coverFailed.value = false;
+});
 </script>
 
 <template>
@@ -96,12 +101,13 @@ const cover = computed(() => coverSrc(props.item.cover_url));
 
     <div class="history-row-card__cover" aria-hidden="true">
       <img
-        v-if="cover"
+        v-if="cover && !coverFailed"
         class="history-row-card__image"
         :src="cover"
         alt=""
         loading="lazy"
         decoding="async"
+        @error="coverFailed = true"
       />
       <template v-else>
         <span class="history-row-card__dot" :style="categoryStyle" />

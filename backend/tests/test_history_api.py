@@ -73,3 +73,64 @@ def test_clear_progress_success(auth_client: TestClient, monkeypatch: pytest.Mon
     resp = auth_client.delete("/api/galleries/progress?confirm=true")
     assert resp.status_code == 204
     assert mock_clear.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_get_history_returns_cover_url_only_for_active_galleries_with_pages() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from galleryvault.services.reading import ReadingDeps, get_history
+
+    now = datetime(2026, 12, 25, 1, 0, tzinfo=UTC)
+    history_rows = [
+        SimpleNamespace(gallery_id=10, current_page=2, total_pages=10, last_read_at=now),
+        SimpleNamespace(gallery_id=11, current_page=1, total_pages=8, last_read_at=now),
+        SimpleNamespace(gallery_id=12, current_page=0, total_pages=0, last_read_at=now),
+        SimpleNamespace(gallery_id=13, current_page=1, total_pages=6, last_read_at=now),
+    ]
+    galleries = [
+        SimpleNamespace(
+            id=10,
+            gid=90010,
+            title="Active Gallery",
+            title_jpn=None,
+            category="doujinshi",
+            page_count=10,
+            trashed_at=None,
+        ),
+        SimpleNamespace(
+            id=11,
+            gid=90011,
+            title="Trashed Gallery",
+            title_jpn=None,
+            category="manga",
+            page_count=8,
+            trashed_at=now,
+        ),
+        SimpleNamespace(
+            id=12,
+            gid=90012,
+            title="Empty Gallery",
+            title_jpn=None,
+            category="misc",
+            page_count=0,
+            trashed_at=None,
+        ),
+    ]
+    repo = SimpleNamespace(
+        history_page=AsyncMock(return_value=(4, history_rows)),
+        find_by_ids=AsyncMock(return_value=galleries),
+    )
+    deps = ReadingDeps(
+        gallery_repo=lambda _session: repo,
+        gallery_page_count=AsyncMock(),
+        display_title=lambda g: g.title,
+    )
+
+    payload = await get_history(page=1, page_size=24, session=MagicMock(), deps=deps)
+    by_id = {item["gallery_id"]: item for item in payload["items"]}
+    assert by_id[10]["cover_url"] == "/api/galleries/10/thumb/0"
+    assert by_id[11]["cover_url"] is None
+    assert by_id[12]["cover_url"] is None
+    assert by_id[13]["cover_url"] is None

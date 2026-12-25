@@ -11,6 +11,7 @@ function parseArgs(argv) {
     baseUrl: process.env.GV_SHOT_BASE_URL || "http://127.0.0.1:18200",
     password: process.env.GV_SHOT_PASSWORD || "p1a2s3s4",
     outDir: process.env.GV_SHOT_OUT_DIR || path.join(REPO_ROOT, "docs/screenshots"),
+    only: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -23,6 +24,14 @@ function parseArgs(argv) {
       i += 1;
     } else if (key === "--out-dir" && next) {
       args.outDir = path.resolve(next);
+      i += 1;
+    } else if (key === "--only" && next) {
+      args.only = new Set(
+        next
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
+      );
       i += 1;
     }
   }
@@ -76,7 +85,7 @@ function buildOnlineItems(galleries, lang) {
 }
 
 async function run() {
-  const { baseUrl, password, outDir } = parseArgs(process.argv.slice(2));
+  const { baseUrl, password, outDir, only } = parseArgs(process.argv.slice(2));
   fs.mkdirSync(outDir, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
@@ -258,11 +267,15 @@ async function run() {
       await waitPageSettled(page);
 
       for (const target of targets) {
+        if (only && !only.has(target.name)) continue;
         await page.goto(`${baseUrl}/${target.hash}`, { waitUntil: "networkidle" });
         await waitPageSettled(page);
         if (target.name === "reader") {
           await page.mouse.click(720, 450);
-          await page.waitForTimeout(300);
+          await page.waitForSelector('[data-testid="reader-shell"][data-bars="visible"]', {
+            timeout: 5000,
+          });
+          await page.waitForTimeout(250);
         }
         const outPath = path.join(outDir, `${target.name}_${lang}.png`);
         await page.screenshot({ path: outPath, fullPage: false });

@@ -917,7 +917,7 @@ onBeforeUnmount(stopPolling);
 
 .favcats__row {
   display: grid;
-  grid-template-columns: minmax(160px, 1.5fr) 136px 100px 56px 132px 168px 128px;
+  grid-template-columns: minmax(120px, 1fr) 124px 88px 48px 136px 156px 200px;
   align-items: center;
   gap: var(--gv-space-2);
   padding: var(--gv-space-2) var(--gv-space-3);
@@ -1105,7 +1105,7 @@ onBeforeUnmount(stopPolling);
 }
 
 .favcats__interval-val {
-  width: 68px;
+  width: 60px;
   flex: none;
 }
 
@@ -1117,6 +1117,7 @@ onBeforeUnmount(stopPolling);
 .favcats__cell--action {
   justify-content: flex-end;
   gap: var(--gv-space-1);
+  white-space: nowrap;
 }
 
 .favcats__backfill {

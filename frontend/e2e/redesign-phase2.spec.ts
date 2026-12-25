@@ -589,4 +589,129 @@ test.describe("@redesign Phase 1 & Phase 2 real-shell regression", () => {
       );
     }
   });
+
+  test("favorites rows never overlap controls or overflow across 1280/1440/1920/390 in zh and en", async ({
+    page,
+  }) => {
+    const categories = [
+      ...MOCK_FAVCATS,
+      {
+        favcat: 2,
+        name: "已同步画集",
+        cloud_count: 120,
+        local_count: 120,
+        cloud_size: 12 * 1024 * 1024 * 1024,
+        local_size: 12 * 1024 * 1024 * 1024,
+        enabled: true,
+        mode: "incremental",
+        poll_interval_minutes: 720,
+      },
+    ];
+    await page.route("**/api/favorites/categories", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(categories),
+      }),
+    );
+    await page.route("**/api/favorites/check-status", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ running: false, categories: {} }),
+      }),
+    );
+
+    const viewports = [
+      { width: 1280, height: 900 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+      { width: 390, height: 844 },
+    ];
+
+    for (const lang of ["zh", "en"] as const) {
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.addInitScript((value) => {
+          localStorage.setItem("gv_lang", value);
+        }, lang);
+        await page.goto("/#/favorites");
+        await page.evaluate((value) => {
+          localStorage.setItem("gv_lang", value);
+        }, lang);
+        await page.reload();
+        await expect(page.getByTestId("favorites-table")).toBeVisible();
+        await expectNoHorizontalOverflow(page);
+
+        const collisions = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="favcat-row"]')];
+          const found: string[] = [];
+          const selectors = [
+            ".favcats__cell--name",
+            ".favcats__cell--count",
+            ".favcats__cell--size",
+            '[data-testid="favcat-toggle"]',
+            '[data-testid="favcat-mode"]',
+            '[data-testid="favcat-interval-value"]',
+            '[data-testid="favcat-interval-unit"]',
+            '[data-testid="favcat-check"]',
+            '[data-testid="favcat-backfill"]',
+          ];
+          for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+            const row = rows[rowIndex];
+            const rowRect = row.getBoundingClientRect();
+            const boxes = selectors
+              .map((sel) => {
+                const el = row.querySelector<HTMLElement>(sel);
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                if (r.width <= 1 || r.height <= 1) return null;
+                return { sel, r };
+              })
+              .filter((item): item is { sel: string; r: DOMRect } => item !== null);
+
+            for (const box of boxes) {
+              if (box.r.left < rowRect.left - 1 || box.r.right > rowRect.right + 1) {
+                found.push(
+                  `row ${rowIndex} ${box.sel} overflows row (${Math.round(box.r.left)}..${Math.round(box.r.right)} vs ${Math.round(rowRect.left)}..${Math.round(rowRect.right)})`,
+                );
+              }
+            }
+            for (let i = 0; i < boxes.length; i += 1) {
+              for (let j = i + 1; j < boxes.length; j += 1) {
+                const a = boxes[i];
+                const b = boxes[j];
+                const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+                const oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+                if (ox > 1 && oy > 1) {
+                  found.push(
+                    `row ${rowIndex} ${a.sel} overlaps ${b.sel} (${Math.round(ox)}x${Math.round(oy)})`,
+                  );
+                }
+              }
+            }
+          }
+          return found;
+        });
+
+        expect(collisions, `lang=${lang} vp=${vp.width}x${vp.height}`).toEqual([]);
+
+        if (vp.width >= 1280) {
+          const alignment = await page.evaluate(() => {
+            const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="favcat-row"]')];
+            const cols = [".favcats__cell--count", ".favcats__cell--mode", ".favcats__cell--interval"];
+            return cols.map((sel) => {
+              const lefts = rows
+                .map((row) => row.querySelector<HTMLElement>(sel)?.getBoundingClientRect().left ?? 0)
+                .map((value) => Math.round(value));
+              return { sel, spread: Math.max(...lefts) - Math.min(...lefts) };
+            });
+          });
+          for (const col of alignment) {
+            expect(col.spread, `lang=${lang} vp=${vp.width} ${col.sel}`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+  });
 });

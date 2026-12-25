@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/mock";
 import { installLibManageMock } from "./fixtures/lib-manage/mock";
 import { mockFavDlBackend } from "./fixtures/fav-dl/mock";
+import { galleryThumbUrl } from "@/api/galleries";
 import {
   expectControlHeights,
   expectNoGlyphIcons,
@@ -247,6 +248,92 @@ test("@polish-series-history history has no horizontal overflow at 390", async (
   const label = actions.locator(".history-actions__label").first();
   const labelBox = await label.boundingBox();
   expect(labelBox === null || labelBox.width < 1).toBe(true);
+});
+
+test("@polish-series-history history covers work across list, grid, table and list rows have spacing", async ({
+  page,
+}) => {
+  await mockFavDlBackend(page, { totalHistory: 3 });
+  await page.route("**/api/galleries/1000/thumb/0", async (route) => {
+    await route.fulfill({ status: 200, contentType: "image/png", body: PIXEL_PNG });
+  });
+  await page.route("**/api/galleries/1001/thumb/0", async (route) => {
+    await route.fulfill({ status: 404, contentType: "text/plain", body: "Not Found" });
+  });
+  await page.route("**/api/history**", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        total: 3,
+        page: 1,
+        page_size: 24,
+        items: [
+          { ...historyEntry(0, "Has Cover"), cover_url: galleryThumbUrl(1000, 0) },
+          { ...historyEntry(1, "Broken Thumb"), cover_url: galleryThumbUrl(1001, 0) },
+          {
+            ...historyEntry(2, ""),
+            title: null,
+            display_title: null,
+            raw_title: null,
+            gid: null,
+            cover_url: null,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/#/history");
+  await expect(page.getByTestId("history-view")).toBeVisible();
+
+  const firstRow = page.locator('.history-row[data-gallery-id="1000"]');
+  const secondRow = page.locator('.history-row[data-gallery-id="1001"]');
+  const deletedRow = page.locator('.history-row[data-gallery-id="1002"]');
+
+  await expect(firstRow.locator("img.history-row-card__image")).toHaveAttribute(
+    "src",
+    galleryThumbUrl(1000, 0),
+  );
+  await expect(firstRow.locator(".history-row-card__no-cover")).toHaveCount(0);
+  await expect(secondRow.locator(".history-row-card__no-cover")).toBeVisible();
+  await expect(deletedRow.locator(".history-row-card__no-cover")).toBeVisible();
+
+  const rowGap = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>(".history-row-card")];
+    if (cards.length < 2) return 0;
+    const first = cards[0].getBoundingClientRect();
+    const second = cards[1].getBoundingClientRect();
+    return Math.round((second.top - first.bottom) * 10) / 10;
+  });
+  expect(rowGap).toBeGreaterThanOrEqual(8);
+
+  const toggle = page.getByTestId("history-view-toggle");
+  await toggle.locator('[data-view-mode="grid"]').click();
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1000"] img.gallery-card__image'),
+  ).toHaveAttribute("src", galleryThumbUrl(1000, 0));
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1001"] .gallery-card__placeholder'),
+  ).toBeVisible();
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1002"] .gallery-card__placeholder'),
+  ).toBeVisible();
+
+  await toggle.locator('[data-view-mode="table"]').click();
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1000"] img.gallery-table-row__image'),
+  ).toHaveAttribute("src", galleryThumbUrl(1000, 0));
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1001"] .gallery-table-row__cover-empty'),
+  ).toBeVisible();
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1002"] .gallery-table-row__cover-empty'),
+  ).toBeVisible();
 });
 
 test("@polish-series-history screenshots for series and history views", async ({ page }) => {

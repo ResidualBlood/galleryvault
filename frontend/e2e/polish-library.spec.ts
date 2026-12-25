@@ -332,6 +332,55 @@ test("@polish-library empty result keeps the table header and an exit", async ({
   await expect(page.getByTestId("active-filter-chip")).toHaveCount(0);
 });
 
+test("@polish-library card footer never clips uploader into a one-letter stump at 1440", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openLibrary(page, { total: 24 });
+
+  const metrics = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="gallery-card"]')].slice(
+      0,
+      7,
+    );
+    return cards.map((card) => {
+      const name = card.querySelector<HTMLElement>(".gallery-card__meta-name");
+      const facts = card.querySelector<HTMLElement>(".gallery-card__meta-facts");
+      const nameStyle = name ? getComputedStyle(name) : null;
+      const nameRect = name ? name.getBoundingClientRect() : null;
+      const factsRect = facts ? facts.getBoundingClientRect() : null;
+      const visible = Boolean(
+        name &&
+          nameStyle &&
+          nameStyle.display !== "none" &&
+          nameStyle.visibility !== "hidden" &&
+          nameRect &&
+          nameRect.width > 0 &&
+          nameRect.height > 0,
+      );
+      const overlapX =
+        visible && nameRect && factsRect
+          ? Math.min(nameRect.right, factsRect.right) - Math.max(nameRect.left, factsRect.left)
+          : 0;
+      return {
+        visible,
+        nameWidth: nameRect ? Math.round(nameRect.width) : 0,
+        factsWidth: factsRect ? Math.round(factsRect.width) : 0,
+        overlapX: Math.round(overlapX),
+      };
+    });
+  });
+
+  expect(metrics.length).toBeGreaterThan(0);
+  for (const item of metrics) {
+    expect(item.factsWidth).toBeGreaterThan(40);
+    expect(item.overlapX).toBeLessThanOrEqual(0);
+    if (item.visible) {
+      expect(item.nameWidth).toBeGreaterThanOrEqual(48);
+    }
+  }
+});
+
 test("@polish-library four-variant screenshots", async ({ page }) => {
   await openLibrary(page, { total: 24 });
   await shotMatrix(page, "library-grid", { fullPage: false });

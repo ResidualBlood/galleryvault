@@ -310,6 +310,46 @@ test("@polish-reader page indicator stands in while the bars are hidden", async 
   await expect.poll(() => indicator.evaluate((node) => getComputedStyle(node).opacity)).toBe("0");
 });
 
+test("@polish-reader page indicator does not overlap bottom bar or settings button when bars are visible", async ({
+  page,
+}) => {
+  await mockPages(page, { total: 12 });
+  await openLocal(page, { total: 12, page: 1 });
+
+  const indicator = page.getByTestId("reader-page-indicator");
+  await expect(indicator).toBeVisible();
+
+  await showBars(page);
+
+  const layout = await page.evaluate(() => {
+    const ind = document.querySelector<HTMLElement>('[data-testid="reader-page-indicator"]');
+    const bar = document.querySelector<HTMLElement>('[data-testid="reader-bottombar"]');
+    const settings = document.querySelector<HTMLElement>('[data-testid="reader-settings"]');
+    if (!ind || !bar || !settings) return null;
+    const ir = ind.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const sr = settings.getBoundingClientRect();
+    const style = getComputedStyle(ind);
+    const overlap = (a: DOMRect, b: DOMRect) => {
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return ox > 1 && oy > 1;
+    };
+    return {
+      opacity: style.opacity,
+      visibility: style.visibility,
+      overlapsBar: overlap(ir, br),
+      overlapsSettings: overlap(ir, sr),
+    };
+  });
+
+  expect(layout).toBeTruthy();
+  expect(layout!.opacity).toBe("0");
+  expect(layout!.visibility).toBe("hidden");
+  expect(layout!.overlapsBar).toBe(false);
+  expect(layout!.overlapsSettings).toBe(false);
+});
+
 test("@polish-reader settings sheet uses shared controls", async ({ page }) => {
   const csp = watchCsp(page);
   await mockPages(page, { total: 12 });

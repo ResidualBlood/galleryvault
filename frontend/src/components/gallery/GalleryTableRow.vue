@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ensureCollectionMessages } from "./collection-messages";
@@ -83,6 +83,11 @@ const CATEGORY_TOKENS: Record<string, string> = {
 const template = computed(() => columnTemplate(props.columns));
 
 const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
+const coverFailed = ref(false);
+
+watch(coverSrc, () => {
+  coverFailed.value = false;
+});
 
 const resolvedExternalHref = computed(() => {
   if (!props.externalHref) return "";
@@ -214,12 +219,13 @@ function onTagExclude(tag: TagLike): void {
       >
         <span class="gallery-table-row__cover">
           <img
-            v-if="coverSrc"
+            v-if="coverSrc && !coverFailed"
             class="gallery-table-row__image"
             :src="coverSrc"
             :alt="item.title"
             loading="lazy"
             decoding="async"
+            @error="coverFailed = true"
           />
           <span v-else class="gallery-table-row__cover-empty" aria-hidden="true" />
         </span>

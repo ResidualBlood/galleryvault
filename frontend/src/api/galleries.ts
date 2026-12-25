@@ -45,3 +45,9 @@ export const galleryPageMetaEp = ep(
 );
 export const galleryThumbEp = ep("GET", "/api/galleries/{id}/thumb/{id}");
 export const exportGalleryCbzEp = ep("GET", "/api/galleries/{id}/export.cbz");
+
+export function galleryThumbUrl(galleryId: number, page = 0): string {
+  return galleryThumbEp.path
+    .replace("{id}", String(galleryId))
+    .replace("{id}", String(page));
+}

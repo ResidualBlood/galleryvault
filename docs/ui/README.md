@@ -93,7 +93,7 @@ Token 与组件规范不在这里复制：规范正文见
 
 ### 列表与虚拟滚动
 
-- `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`GRID_CARD_INFO_HEIGHT`（按 `GalleryCard.vue` 样式 `8 + 40 + 4 + 16 + 12` 计算为 `80`，Chromium 实测 `.gallery-card__body` 为 `80px`、含上下 `1px` 边框共 `82px`）对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
+- `src/stores/library.ts` 的 `LIST_ROW_HEIGHT`、`LIST_ROW_HEIGHT_COMPACT`、`TABLE_ROW_HEIGHT` 对应 `--gv-size-list-row`、`--gv-size-table-row`，`LIST_ROW_GAP`（`8px`，对应 `--gv-space-2`）是虚拟列表行间距，`GRID_CARD_INFO_HEIGHT`（按 `GalleryCard.vue` 样式 `8 + 40 + 4 + 16 + 12` 计算为 `80`，Chromium 实测 `.gallery-card__body` 为 `80px`、含上下 `1px` 边框共 `82px`）对应 `GalleryCard.vue` 封面以下的高度。没有检查保证两边一致，改一边要改另一边，否则虚拟滚动的行位置会错。
 - `VirtualGrid.vue` 的 `chainIfSentinelVisible`：追加一页后哨兵可能仍在 `IntersectionObserver` 的范围内，观察器不会再触发，要靠它接着加载下一页。
 - `VirtualGrid.vue` 的 `lastLayout` 只能在新布局渲染之后更新：切换网格、列表、表格时，要用里面的旧行高和旧列数算出首个可见画廊，再滚回同一画廊。
 - `table-columns.ts` 的 `hideBelow` 比的是表格容器的宽度，不是视口宽度：同样的视口，侧栏展开时能放的列更少。

@@ -18,6 +18,7 @@ export const GRID_CARD_INFO_HEIGHT = 80;
 
 export const LIST_ROW_HEIGHT = 152;
 export const LIST_ROW_HEIGHT_COMPACT = 132;
+export const LIST_ROW_GAP = 8;
 export const TABLE_ROW_HEIGHT = 56;
 export const COMPACT_VIEWPORT = 600;
 

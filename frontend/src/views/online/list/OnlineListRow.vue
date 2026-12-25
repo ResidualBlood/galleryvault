@@ -279,7 +279,7 @@ function onTagSelect(tag: TagLike): void {
   display: flex;
   gap: var(--gv-space-3);
   align-items: stretch;
-  height: 100%;
+  height: var(--gv-size-list-row);
   padding: var(--gv-space-3);
   overflow: hidden;
   border: 1px solid var(--gv-color-outline-variant);

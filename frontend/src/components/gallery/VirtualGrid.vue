@@ -15,6 +15,7 @@ import {
   firstVisibleItemIndex,
   GRID_GAP,
   GRID_MIN_CARD_WIDTH,
+  LIST_ROW_GAP,
   scrollTopForItem,
 } from "@/stores/library";
 import type { GalleryItem } from "@/api/library";
@@ -101,6 +102,10 @@ const rowHeight = computed(() =>
   ),
 );
 
+const rowPitch = computed(() =>
+  props.variant === "list" ? rowHeight.value + LIST_ROW_GAP : rowHeight.value,
+);
+
 const gridRowHeight = computed(() =>
   computeRowHeight(containerWidth.value, columnCount.value, props.gap),
 );
@@ -115,25 +120,30 @@ const rows = computed(() => {
 
 const canvasHeight = computed(() => {
   if (rows.value.length === 0) return 0;
-  const gutter = props.variant === "grid" ? props.gap : 0;
-  return rows.value.length * rowHeight.value - gutter;
+  const gutter =
+    props.variant === "grid"
+      ? props.gap
+      : props.variant === "list"
+        ? LIST_ROW_GAP
+        : 0;
+  return rows.value.length * rowPitch.value - gutter;
 });
 
 const visibleRows = computed(() => {
-  const rowHeightValue = rowHeight.value;
-  if (rowHeightValue <= 0) return [];
+  const pitch = rowPitch.value;
+  if (pitch <= 0) return [];
   const firstVisible = Math.floor(
-    Math.max(0, scrollY.value - containerTop.value) / rowHeightValue,
+    Math.max(0, scrollY.value - containerTop.value) / pitch,
   );
   const lastVisible = Math.ceil(
     Math.max(0, scrollY.value + (viewportHeight.value || 0) - containerTop.value) /
-      rowHeightValue,
+      pitch,
   );
   const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
   const end = Math.min(rows.value.length, lastVisible + OVERSCAN_ROWS);
   const out: Array<{ index: number; top: number; items: GalleryItem[] }> = [];
   for (let index = start; index < end; index += 1) {
-    out.push({ index, top: index * rowHeightValue, items: rows.value[index] });
+    out.push({ index, top: index * pitch, items: rows.value[index] });
   }
   return out;
 });
@@ -160,7 +170,7 @@ function measure(): void {
   containerTop.value = anchorRect.top + window.scrollY;
   scrollY.value = window.scrollY;
   viewportHeight.value = window.innerHeight;
-  lastLayout = { rowHeight: rowHeight.value, columns: columnCount.value };
+  lastLayout = { rowHeight: rowPitch.value, columns: columnCount.value };
 }
 
 function onScroll(): void {
@@ -172,10 +182,10 @@ function onScroll(): void {
 }
 
 watch(
-  [rowHeight, columnCount, canvasHeight],
+  [rowPitch, columnCount, canvasHeight],
   async () => {
     await nextTick();
-    lastLayout = { rowHeight: rowHeight.value, columns: columnCount.value };
+    lastLayout = { rowHeight: rowPitch.value, columns: columnCount.value };
   },
   { flush: "post" },
 );
@@ -193,7 +203,7 @@ watch(
     );
     await nextTick();
     measure();
-    const target = scrollTopForItem(anchorItem, rowHeight.value, columnCount.value, containerTop.value);
+    const target = scrollTopForItem(anchorItem, rowPitch.value, columnCount.value, containerTop.value);
     window.scrollTo(0, Math.ceil(target));
     scrollY.value = window.scrollY;
   },

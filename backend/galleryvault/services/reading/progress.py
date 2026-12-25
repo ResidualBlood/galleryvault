@@ -141,6 +141,15 @@ async def get_history(
                 "category": (
                     galleries[x.gallery_id].category if x.gallery_id in galleries else None
                 ),
+                "cover_url": (
+                    f"/api/galleries/{galleries[x.gallery_id].id}/thumb/0"
+                    if (
+                        x.gallery_id in galleries
+                        and getattr(galleries[x.gallery_id], "trashed_at", None) is None
+                        and (getattr(galleries[x.gallery_id], "page_count", 0) or 0) > 0
+                    )
+                    else None
+                ),
                 "url": f"/galleries/{x.gallery_id}",
             }
             for x in rows

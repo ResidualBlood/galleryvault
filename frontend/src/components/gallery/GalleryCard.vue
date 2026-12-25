@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import BadgeStrip, { type GalleryBadge } from "./BadgeStrip.vue";
@@ -120,6 +120,11 @@ const isHotTier = computed(
 );
 
 const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
+const coverFailed = ref(false);
+
+watch(coverSrc, () => {
+  coverFailed.value = false;
+});
 
 const uploader = computed(() => props.item.uploader?.trim() ?? "");
 const sizeText = computed(() => formatBytes(props.item.file_size));
@@ -328,12 +333,13 @@ onBeforeUnmount(clearPress);
 
     <div class="gallery-card__cover">
       <img
-        v-if="coverSrc"
+        v-if="coverSrc && !coverFailed"
         class="gallery-card__image"
         :src="coverSrc"
         :alt="item.title"
         loading="lazy"
         decoding="async"
+        @error="coverFailed = true"
       />
       <div v-else class="gallery-card__placeholder" aria-hidden="true">
         <span>{{ t("legacy.noCover") }}</span>
@@ -431,7 +437,11 @@ onBeforeUnmount(clearPress);
 
     <div class="gallery-card__body">
       <h3 class="gallery-card__title">{{ item.title }}</h3>
-      <p v-if="showMeta" class="gallery-card__meta">
+      <p
+        v-if="showMeta"
+        class="gallery-card__meta"
+        :class="{ 'gallery-card__meta--has-facts': Boolean(sizeText || dateText) }"
+      >
         <span class="gallery-card__meta-name">
           {{ uploader || t("collection.list.empty") }}
         </span>
@@ -783,6 +793,7 @@ onBeforeUnmount(clearPress);
   padding: var(--gv-space-2) var(--gv-space-3) var(--gv-space-3);
   overflow: hidden;
   pointer-events: none;
+  container-type: inline-size;
 }
 
 .gallery-card__title {
@@ -829,6 +840,16 @@ onBeforeUnmount(clearPress);
 .gallery-card__meta-size + .gallery-card__meta-date::before {
   content: "·";
   margin-inline-end: var(--gv-space-1);
+}
+
+@container (max-width: 196px) {
+  .gallery-card__meta--has-facts {
+    justify-content: flex-start;
+  }
+
+  .gallery-card__meta--has-facts .gallery-card__meta-name {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
