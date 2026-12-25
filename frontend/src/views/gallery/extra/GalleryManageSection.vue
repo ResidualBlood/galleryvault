@@ -141,6 +141,7 @@ const seriesQuery = ref("");
 const seriesTarget = ref("");
 const seriesError = ref("");
 const seriesLoaded = ref(false);
+const hasAnySeries = ref(false);
 let seriesController: AbortController | null = null;
 let seriesSearchTimer: number | null = null;
 
@@ -174,6 +175,11 @@ async function loadSeries(query = seriesQuery.value.trim()): Promise<void> {
     if (seriesController !== current) return;
     allSeries.value = data.items ?? [];
     seriesLoaded.value = true;
+    if (allSeries.value.length > 0 || (data.total ?? 0) > 0) {
+      hasAnySeries.value = true;
+    } else if (!query) {
+      hasAnySeries.value = false;
+    }
     const options = seriesOptions.value;
     if (!options.some((opt) => opt.value === seriesTarget.value)) {
       const currentSeriesId = props.gallery.series?.id;
@@ -592,41 +598,39 @@ async function confirmDelete(): Promise<void> {
       <section class="card" data-testid="gallery-series">
         <h3 class="card__title">{{ t("libraryManage.seriesTitle") }}</h3>
         <p v-if="seriesError" class="card__error">{{ seriesError }}</p>
-        <p v-if="seriesLoaded && !seriesQuery.trim() && !seriesOptions.length" class="card__hint">
+        <Input
+          v-model="seriesQuery"
+          icon="search"
+          :aria-label="t('libraryManage.seriesSearchPlaceholder')"
+          :placeholder="t('libraryManage.seriesSearchPlaceholder')"
+          data-testid="gallery-series-search"
+          @enter="searchSeriesNow"
+        />
+        <Select
+          v-if="seriesOptions.length"
+          :model-value="seriesTarget"
+          :options="seriesOptions"
+          :label="t('libraryManage.seriesSelect')"
+          data-testid="gallery-series-select"
+          @update:model-value="seriesTarget = $event"
+        />
+        <p v-else-if="seriesLoaded && seriesQuery.trim()" class="card__hint">
+          {{ t("libraryManage.seriesSearchEmpty") }}
+        </p>
+        <p v-else-if="seriesLoaded && !hasAnySeries && !seriesQuery.trim()" class="card__hint">
           {{ t("libraryManage.seriesNone") }}
         </p>
-        <template v-else>
-          <Input
-            v-model="seriesQuery"
-            icon="search"
-            :aria-label="t('libraryManage.seriesSearchPlaceholder')"
-            :placeholder="t('libraryManage.seriesSearchPlaceholder')"
-            data-testid="gallery-series-search"
-            @enter="searchSeriesNow"
-          />
-          <Select
-            v-if="seriesOptions.length"
-            :model-value="seriesTarget"
-            :options="seriesOptions"
-            :label="t('libraryManage.seriesSelect')"
-            data-testid="gallery-series-select"
-            @update:model-value="seriesTarget = $event"
-          />
-          <p v-else-if="seriesQuery.trim()" class="card__hint">
-            {{ t("libraryManage.seriesSearchEmpty") }}
-          </p>
-          <p class="card__hint">{{ t("libraryManage.seriesAddHint") }}</p>
-          <Button
-            variant="outlined"
-            size="compact"
-            :disabled="!seriesTarget || busy"
-            :loading="busy"
-            data-testid="gallery-add-to-series"
-            @click="addToSeries"
-          >
-            {{ t("libraryManage.seriesAddAction") }}
-          </Button>
-        </template>
+        <p class="card__hint">{{ t("libraryManage.seriesAddHint") }}</p>
+        <Button
+          variant="outlined"
+          size="compact"
+          :disabled="!seriesTarget || busy"
+          :loading="busy"
+          data-testid="gallery-add-to-series"
+          @click="addToSeries"
+        >
+          {{ t("libraryManage.seriesAddAction") }}
+        </Button>
       </section>
 
       <section class="card" data-testid="favorite-note">

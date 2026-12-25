@@ -57,6 +57,21 @@ from galleryvault.services.series_order import (
         ("[Studio] Campus Life 2日目", None, 2.0),
         ("[Studio] Once A Day 1日1回しか会えない", None, None),
         ("[Studio] Harbor Story ②", None, 2.0),
+        ("[Studio] Harbor Work 5 [2017-08]", None, 5.0),
+        ("[Studio] Harbor Work Ⅱ [2017-08]", None, 2.0),
+        ("[Studio] Harbor Story 前篇", None, 1.0),
+        ("[Studio] Harbor Story 後篇", None, 3.0),
+        ("[Studio] Harbor Story 后篇", None, 3.0),
+        ("[Studio] Harbor Story （前篇）", None, 1.0),
+        ("[Studio] Harbor Story （後篇）", None, 3.0),
+        ("[Studio] Harbor Story Zenpen", None, 1.0),
+        ("[Studio] Harbor Story Chuuhen", None, 2.0),
+        ("[Studio] Harbor Story Kouhen", None, 3.0),
+        ("[Studio] Harbor Story (Zenpen)", None, 1.0),
+        ("[Studio] Harbor Story (Kouhen)", None, 3.0),
+        ("[Studio] MyZenpen Tale", None, None),
+        ("[Studio] Nonkouhen Story", None, None),
+        ("[Studio] Zenpened Edition", None, None),
     ],
 )
 def test_extract_volume_number_table(
@@ -215,4 +230,108 @@ def test_sort_series_members_by_volume_then_posted_at() -> None:
         "[Author] Chronicle Side Story Early",
         "[Author] Chronicle Side Story Late",
         "[Author] Chronicle Undated Extra",
+    ]
+
+
+def test_bracket_date_does_not_shadow_trailing_volume_and_still_sorts_dateless_titles() -> None:
+    numbered = [
+        _local(1, "[Studio] Harbor Work 6 [2017-11]"),
+        _local(2, "[Studio] Harbor Work 5 [2017-08]"),
+        _local(3, "[Studio] Harbor Work 4"),
+    ]
+    assert [m.title for m in sort_series_members(numbered)] == [
+        "[Studio] Harbor Work 4",
+        "[Studio] Harbor Work 5 [2017-08]",
+        "[Studio] Harbor Work 6 [2017-11]",
+    ]
+
+    dated_only = [
+        _local(1, "[Studio] Sketch Pack [2024-01]"),
+        _local(2, "[Studio] Sketch Pack [2023-12]"),
+    ]
+    assert [m.title for m in sort_series_members(dated_only)] == [
+        "[Studio] Sketch Pack [2023-12]",
+        "[Studio] Sketch Pack [2024-01]",
+    ]
+
+
+def test_arc_suffix_orders_within_numbered_volume_including_subtitles_and_romanized_arcs() -> None:
+    subtitled = [
+        _local(1, "[Studio] N 6"),
+        _local(2, "[Studio] N 5 副标题 後編"),
+        _local(3, "[Studio] N 4"),
+        _local(4, "[Studio] N 5 副标题 前編"),
+    ]
+    assert [m.title for m in sort_series_members(subtitled)] == [
+        "[Studio] N 4",
+        "[Studio] N 5 副标题 前編",
+        "[Studio] N 5 副标题 後編",
+        "[Studio] N 6",
+    ]
+
+    direct_arc = [
+        _local(1, "[Studio] Nightfall 6"),
+        _local(2, "[Studio] Nightfall 5 後篇"),
+        _local(3, "[Studio] Nightfall 4"),
+        _local(4, "[Studio] Nightfall 5 前篇"),
+    ]
+    assert [m.title for m in sort_series_members(direct_arc)] == [
+        "[Studio] Nightfall 4",
+        "[Studio] Nightfall 5 前篇",
+        "[Studio] Nightfall 5 後篇",
+        "[Studio] Nightfall 6",
+    ]
+
+    romanized_subtitled = [
+        _local(1, "[Studio] Nightfall 6"),
+        _local(2, "[Studio] Nightfall 5 Moonrise Kouhen"),
+        _local(3, "[Studio] Nightfall 4"),
+        _local(4, "[Studio] Nightfall 5 Moonrise Chuuhen"),
+        _local(5, "[Studio] Nightfall 5 Moonrise Zenpen"),
+    ]
+    assert [m.title for m in sort_series_members(romanized_subtitled)] == [
+        "[Studio] Nightfall 4",
+        "[Studio] Nightfall 5 Moonrise Zenpen",
+        "[Studio] Nightfall 5 Moonrise Chuuhen",
+        "[Studio] Nightfall 5 Moonrise Kouhen",
+        "[Studio] Nightfall 6",
+    ]
+
+
+def test_year_month_plus_part_sorts_by_year_month_then_part() -> None:
+    body_dates = [
+        _local(1, "[Studio] Monthly Pack 2025.08 Part 1"),
+        _local(2, "[Studio] Monthly Pack 2025.07 Part 2"),
+        _local(3, "[Studio] Monthly Pack 2026.01 Part 1"),
+        _local(4, "[Studio] Monthly Pack 2025.07 Part 1"),
+        _local(5, "[Studio] Monthly Pack 2025.12 Part 2"),
+    ]
+    assert [m.title for m in sort_series_members(body_dates)] == [
+        "[Studio] Monthly Pack 2025.07 Part 1",
+        "[Studio] Monthly Pack 2025.07 Part 2",
+        "[Studio] Monthly Pack 2025.08 Part 1",
+        "[Studio] Monthly Pack 2025.12 Part 2",
+        "[Studio] Monthly Pack 2026.01 Part 1",
+    ]
+
+    bracket_dates = [
+        _local(1, "[Studio] Pack 【2025.08】Part 1"),
+        _local(2, "[Studio] Pack 【2025.07】Part 2"),
+        _local(3, "[Studio] Pack 【2025.07】Part 1"),
+    ]
+    assert [m.title for m in sort_series_members(bracket_dates)] == [
+        "[Studio] Pack 【2025.07】Part 1",
+        "[Studio] Pack 【2025.07】Part 2",
+        "[Studio] Pack 【2025.08】Part 1",
+    ]
+
+    bracket_parts = [
+        _local(1, "[Studio] Pack 2026.06 [Part 1]"),
+        _local(2, "[Studio] Pack 2026.05 [Part 2]"),
+        _local(3, "[Studio] Pack 2026.05 [Part 1]"),
+    ]
+    assert [m.title for m in sort_series_members(bracket_parts)] == [
+        "[Studio] Pack 2026.05 [Part 1]",
+        "[Studio] Pack 2026.05 [Part 2]",
+        "[Studio] Pack 2026.06 [Part 1]",
     ]

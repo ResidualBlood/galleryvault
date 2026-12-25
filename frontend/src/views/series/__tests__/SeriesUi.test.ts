@@ -473,4 +473,55 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     expect(addSeriesItems).toHaveBeenCalledWith(700, [55]);
     wrapper.unmount();
   });
+
+  it("GalleryManageSection keeps series search input mounted and focused without flashing seriesNone when clearing empty search", async () => {
+    vi.mocked(fetchSeries).mockImplementation(async (query) => {
+      const q = (query?.q ?? "").trim().toLowerCase();
+      if (q) {
+        return { items: [], total: 0, page: 1, page_size: 50 };
+      }
+      return {
+        items: [{ id: 1, name: "Existing Series", count: 3 }],
+        total: 1,
+        page: 1,
+        page_size: 50,
+      };
+    });
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const wrapper = mount(GalleryManageSection, {
+      attachTo: document.body,
+      props: {
+        gallery: {
+          id: 56,
+          title: "Standalone Gallery",
+          page_count: 10,
+          series: null,
+        },
+      },
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const searchInput = wrapper.get('[data-testid="gallery-series-search"] input');
+    const inputEl = searchInput.element as HTMLInputElement;
+    inputEl.focus();
+    expect(document.activeElement).toBe(inputEl);
+
+    await searchInput.setValue("NoSuchSeries");
+    await searchInput.trigger("keydown.enter");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="gallery-series-select"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(inputEl);
+
+    await searchInput.setValue("");
+    expect(wrapper.find('[data-testid="gallery-series-search"] input').element).toBe(inputEl);
+    expect(document.activeElement).toBe(inputEl);
+    expect(wrapper.get('[data-testid="gallery-series"]').text()).not.toContain("还没有系列");
+
+    wrapper.unmount();
+  });
 });
