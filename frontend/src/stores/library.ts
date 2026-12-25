@@ -6,6 +6,7 @@ import {
   type GalleryPage,
   type GalleryQuery,
 } from "@/api/library";
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
 
 export const DEFAULT_PAGE_SIZE = 24;
 export const PAGE_SIZES: readonly number[] = [24, 50, 100, 200, 500];
@@ -219,32 +220,12 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
 }
 
-const WALL_CLOCK_DATE_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const trimmed = iso.trim();
-  const wall = WALL_CLOCK_DATE_RE.exec(trimmed);
-  if (wall) {
-    const year = Number(wall[1]);
-    const month = Number(wall[2]);
-    const day = Number(wall[3]);
-    const check = new Date(Date.UTC(year, month - 1, day));
-    if (
-      check.getUTCFullYear() !== year ||
-      check.getUTCMonth() !== month - 1 ||
-      check.getUTCDate() !== day
-    ) {
-      return "";
-    }
-    if (wall[4] !== undefined && wall[5] !== undefined) {
-      const hour = Number(wall[4]);
-      const minute = Number(wall[5]);
-      const second = wall[6] !== undefined ? Number(wall[6]) : 0;
-      if (hour > 23 || minute > 59 || second > 59) return "";
-    }
-    return `${wall[1]}-${wall[2]}-${wall[3]}`;
+  if (isWallClockDateText(trimmed)) {
+    const wall = parseWallClockDate(trimmed);
+    return wall ? wall.dateText : "";
   }
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return "";

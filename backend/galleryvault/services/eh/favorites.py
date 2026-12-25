@@ -62,8 +62,7 @@ _HTTP_5XX_RE = re.compile(r"\bhttp\s+5\d\d\b")
 def _is_transport_favorites_error(exc: Exception) -> bool:
     if isinstance(exc, (httpx.RequestError, TimeoutError, OSError)):
         return True
-    cause = exc.__cause__ or exc.__context__
-    return isinstance(cause, (httpx.RequestError, TimeoutError, OSError))
+    return isinstance(exc.__cause__, (httpx.RequestError, TimeoutError, OSError))
 
 
 def _is_fatal_favorites_error(exc: Exception) -> bool:
@@ -88,6 +87,8 @@ def _is_fatal_favorites_error(exc: Exception) -> bool:
                 "was empty",
                 "not the favorites page",
                 "left the favorites page",
+                "was not confirmed",
+                "disallowed redirect host",
             )
         )
     return False
@@ -223,6 +224,15 @@ async def _mutate_favorites_batched(
                     else:
                         consecutive_transport_failures = 0
             if abort_batch:
+                break
+            if not succeeded_any:
+                remaining = [g for rest in chunks[chunk_idx + 1 :] for g in rest]
+                if remaining:
+                    logger.warning(
+                        f"batch favorites {action} stopped after degraded chunk had zero successes",
+                        extra=log_extra(remaining=len(remaining), **ctx),
+                    )
+                    failed.extend(remaining)
                 break
     return failed
 

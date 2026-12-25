@@ -1040,6 +1040,119 @@ async def test_mutate_favorites_stops_on_challenge_and_breaks_by_error_kind() ->
 
 
 @pytest.mark.asyncio
+async def test_favorites_500_gids_http_404_stops_after_first_chunk() -> None:
+    gids = list(range(1, 501))
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(404, text="not found")
+
+    async with httpx.AsyncClient(
+        base_url="https://exhentai.org", transport=httpx.MockTransport(handler)
+    ) as http_client:
+        client = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=http_client)
+        failed = await client.remove_favorites(gids)
+    assert calls <= 26
+    assert failed == gids
+
+
+@pytest.mark.asyncio
+async def test_favorites_500_gids_disallowed_redirect_stops_immediately() -> None:
+    gids = list(range(1, 501))
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(302, headers={"Location": "https://evil.example/out"})
+
+    async with httpx.AsyncClient(
+        base_url="https://exhentai.org",
+        transport=httpx.MockTransport(handler),
+        follow_redirects=True,
+    ) as http_client:
+        client = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=http_client)
+        with pytest.raises(EhClientError, match="Disallowed redirect host"):
+            await client.remove_favorites(gids)
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_favorites_500_gids_unconfirmed_folder_stops_immediately() -> None:
+    gids = list(range(1, 501))
+    calls = 0
+    partial_fav_page = (
+        '<html><body><div class="fp">'
+        '<a href="favorites.php?favcat=0">Fav 0</a>'
+        '<a href="favorites.php?favcat=1">Fav 1</a>'
+        "</div></body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, text=partial_fav_page)
+
+    async with httpx.AsyncClient(
+        base_url="https://exhentai.org", transport=httpx.MockTransport(handler)
+    ) as http_client:
+        client = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=http_client)
+        with pytest.raises(EhClientError, match="was not confirmed"):
+            await client.move_favorites(gids, target_favcat=3)
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_favorites_500_gids_first_three_business_rejected_rest_succeed() -> None:
+    gids = list(range(1, 501))
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        parsed = parse_qs(request.content.decode(errors="replace"))
+        batch = [int(g) for g in parsed.get("modifygids[]", [])]
+        if any(g in {1, 2, 3} for g in batch):
+            return httpx.Response(400, text="bad gid")
+        return httpx.Response(200, text=_fav_page())
+
+    async with httpx.AsyncClient(
+        base_url="https://exhentai.org", transport=httpx.MockTransport(handler)
+    ) as http_client:
+        client = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=http_client)
+        failed = await client.remove_favorites(gids)
+    assert calls == 45
+    assert failed == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_favorites_500_gids_timeout_then_three_business_rejected_no_false_trip() -> None:
+    gids = list(range(1, 501))
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("batch timed out", request=request)
+        parsed = parse_qs(request.content.decode(errors="replace"))
+        batch = [int(g) for g in parsed.get("modifygids[]", [])]
+        if any(g in {1, 2, 3} for g in batch):
+            return httpx.Response(400, text="bad gid")
+        return httpx.Response(200, text=_fav_page())
+
+    async with httpx.AsyncClient(
+        base_url="https://exhentai.org", transport=httpx.MockTransport(handler)
+    ) as http_client:
+        client = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=http_client)
+        failed = await client.remove_favorites(gids)
+    assert calls == 45
+    assert failed == [1, 2, 3]
+
+
+@pytest.mark.asyncio
 async def test_fetch_gallery_retries_and_raises_when_first_preview_page_has_no_links() -> None:
     def _links(start_page: int, count: int) -> str:
         items = "".join(

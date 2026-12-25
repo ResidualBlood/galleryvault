@@ -340,10 +340,8 @@ def parse_online_gallery(
     posted_text = _parse_posted_text(body)
     posted_value = data.get("posted")
     posted = int(posted_value) if posted_value else None
-    if posted is None and posted_text:
-        posted = int(
-            datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp()
-        )
+    if posted is None:
+        posted = _parse_posted(body)
     rating_value = data.get("rating")
     rating = float(rating_value) if rating_value else None
     if rating is None:
