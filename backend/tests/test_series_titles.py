@@ -4,6 +4,7 @@ from galleryvault.db.models import Gallery
 from galleryvault.services.series import (
     GalleryFeatures,
     cluster_series,
+    compute_cluster_match_key,
     determine_group_name,
 )
 
@@ -157,6 +158,21 @@ def test_a_dated_series_is_named_after_author_and_month():
 
     assert determine_group_name(feats) == "Miru 2026.03"
     assert determine_group_name(undated) == "Miru 3月"
+
+
+def test_when_the_two_titles_name_different_years_the_romanised_one_decides():
+    feats = [
+        feat(n, f"[Miru] 2025.01 Part {n}", f"[Miru] 2024.01 合集 {n}", category="misc")
+        for n in (1, 2)
+    ]
+    feats.append(feat(3, "[Miru] 2024.01 Alpha", category="misc"))
+    feats.append(feat(4, "[Miru] 2025.01 Beta", category="misc"))
+
+    clusters = cluster_series(feats)[0]
+
+    assert grouped(feats) == [[1, 2, 4]]
+    assert determine_group_name(clusters[0]) == "Miru 2025.01"
+    assert compute_cluster_match_key(clusters[0]) == "s::miru::date-2025-01"
 
 
 @pytest.mark.parametrize(
