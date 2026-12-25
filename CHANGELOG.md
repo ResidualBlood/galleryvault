@@ -8,6 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-25
+
+### 升级须知
+
+- 本版没有新的数据库迁移（仍是 `0048_dedup_content`），换回 `v1.15.0` 镜像不用降级。
+- 受影响的是开启了按内容查重（后台页面比对）且库较大的用户：`v1.15.0` 及之前的 `dev` 镜像上，新画廊可能一直算不出查重关系。升级后后台自动补算，不用手动操作。未开启的用户行为不变。
+
 ### 修复
 
 - 按内容查重：库大了以后「样板页重新统计」的查询会超过语句超时，后台工作进程反复退出重启，新画廊一直算不出查重关系。查询改为只带每页外观做一次分组（结果与原来一致），全量标记关系过期改为分批写；重数即使失败，也沿用上一次的样板页继续计算关系，任务记录里可见失败原因，之后自动补数。
@@ -502,7 +509,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 首个 tag 版本：本地库扫描（Ehviewer 目录、CBZ/CBR、图片目录）入库 PostgreSQL，命名空间标签云与中文翻译，ExHentai 元数据/收藏监控，下载管理、阅读器、活动日志与 Telegram 通知。
 - 单命令部署（amd64/arm64 双镜像 + PostgreSQL）；PBKDF2 鉴权、登录限流、跨源校验、ExHentai 域名白名单与可选 AES-256-GCM 静态加密。
 
-[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.1...HEAD
+[1.15.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.5...v1.14.0
 [1.13.5]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.4...v1.13.5
