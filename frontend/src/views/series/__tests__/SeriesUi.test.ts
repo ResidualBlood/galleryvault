@@ -524,4 +524,41 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
 
     wrapper.unmount();
   });
+
+  it("GalleryManageSection shows only error when series fetch fails without empty-state hints", async () => {
+    vi.mocked(fetchSeries).mockRejectedValue(new ApiError("series endpoint failed", { status: 500 }));
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const wrapper = mount(GalleryManageSection, {
+      props: {
+        gallery: {
+          id: 57,
+          title: "Error Gallery",
+          page_count: 10,
+          series: null,
+        },
+      },
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const card = wrapper.get('[data-testid="gallery-series"]');
+    expect(card.text()).toContain("series endpoint failed");
+    expect(card.text()).not.toContain("还没有系列");
+    expect(card.text()).not.toContain("没有匹配的系列");
+
+    const searchInput = wrapper.get('[data-testid="gallery-series-search"] input');
+    await searchInput.setValue("Harbor");
+    await searchInput.trigger("keydown.enter");
+    await flushPromises();
+
+    expect(card.text()).toContain("series endpoint failed");
+    expect(card.text()).not.toContain("还没有系列");
+    expect(card.text()).not.toContain("没有匹配的系列");
+
+    wrapper.unmount();
+  });
 });

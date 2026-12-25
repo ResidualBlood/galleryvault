@@ -335,3 +335,27 @@ def test_year_month_plus_part_sorts_by_year_month_then_part() -> None:
         "[Studio] Pack 2026.05 [Part 2]",
         "[Studio] Pack 2026.06 [Part 1]",
     ]
+
+
+def test_unnumbered_main_work_precedes_arc() -> None:
+    only_main_and_kouhen = [
+        _local(1, "[Studio] Moonlit Harbor 後編"),
+        _local(2, "[Studio] Moonlit Harbor"),
+    ]
+    assert [m.title for m in sort_series_members(only_main_and_kouhen)] == [
+        "[Studio] Moonlit Harbor",
+        "[Studio] Moonlit Harbor 後編",
+    ]
+
+
+def test_three_nin_series_keeps_volume_order() -> None:
+    three_nin = [
+        _local(1, "[Studio] X no 3-nin 3"),
+        _local(2, "[Studio] X no 3-nin"),
+        _local(3, "[Studio] X no 3-nin 2"),
+    ]
+    assert [m.title for m in sort_series_members(three_nin)] == [
+        "[Studio] X no 3-nin",
+        "[Studio] X no 3-nin 2",
+        "[Studio] X no 3-nin 3",
+    ]

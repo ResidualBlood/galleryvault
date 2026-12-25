@@ -728,6 +728,7 @@ def series_member_sort_key(member: Any) -> tuple[int, float, float, int, float, 
 def sort_series_members(members: list[Any]) -> list[Any]:
     records: list[tuple[Any, _ParsedTitle, Any, int, int, set[str], list[str], bool]] = []
     numbered_bases: set[str] = set()
+    arc_bases: set[str] = set()
     candidate_prefixes: dict[str, bool] = {}
     mid_prefix_members: dict[str, set[int]] = {}
 
@@ -760,8 +761,12 @@ def sort_series_members(members: list[Any]) -> list[Any]:
                     if p.base_text:
                         req_sep = len(p.base_text) < 4 and p.base_text.isascii()
                         candidate_prefixes[p.base_text] = req_sep
+                elif p.kind == "arc" and p.base_key:
+                    arc_bases.add(p.base_key)
         if parsed.kind == "volume" and parsed.base_key:
             numbered_bases.add(parsed.base_key)
+        elif parsed.kind == "arc" and parsed.base_key:
+            arc_bases.add(parsed.base_key)
         records.append(
             (member, parsed, posted_at, is_local, tie_id, full_keys, bodies, is_omnibus)
         )
@@ -771,13 +776,16 @@ def sort_series_members(members: list[Any]) -> list[Any]:
             req_sep = len(pre) < 4 and pre.isascii()
             candidate_prefixes[pre] = req_sep
 
+    volume_bases = set(numbered_bases)
     prefix_vols: list[float | None] = [None] * len(records)
     if candidate_prefixes:
         ordered_prefixes = sorted(
             candidate_prefixes.items(), key=lambda pair: len(pair[0]), reverse=True
         )
-        for idx, (_, parsed, _, _, _, _, bodies, _) in enumerate(records):
+        for idx, (_, parsed, _, _, _, full_keys, bodies, _) in enumerate(records):
             if parsed.kind not in ("none", "arc"):
+                continue
+            if parsed.kind == "none" and (full_keys & volume_bases):
                 continue
             for body in bodies:
                 for prefix, req_sep in ordered_prefixes:
@@ -822,7 +830,13 @@ def sort_series_members(members: list[Any]) -> list[Any]:
         implicit_one = (
             parsed.kind == "none"
             and p_vol is None
-            and bool(full_keys & numbered_bases)
+            and (
+                bool(full_keys & numbered_bases)
+                or any(
+                    len(fk) >= 4 and any(ab.startswith(fk) for ab in arc_bases)
+                    for fk in full_keys
+                )
+            )
         )
         key = _key_for_parsed(
             parsed,

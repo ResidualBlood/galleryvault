@@ -614,10 +614,13 @@ async function confirmDelete(): Promise<void> {
           data-testid="gallery-series-select"
           @update:model-value="seriesTarget = $event"
         />
-        <p v-else-if="seriesLoaded && seriesQuery.trim()" class="card__hint">
+        <p v-else-if="!seriesError && seriesLoaded && seriesQuery.trim()" class="card__hint">
           {{ t("libraryManage.seriesSearchEmpty") }}
         </p>
-        <p v-else-if="seriesLoaded && !hasAnySeries && !seriesQuery.trim()" class="card__hint">
+        <p
+          v-else-if="!seriesError && seriesLoaded && !hasAnySeries && !seriesQuery.trim()"
+          class="card__hint"
+        >
           {{ t("libraryManage.seriesNone") }}
         </p>
         <p class="card__hint">{{ t("libraryManage.seriesAddHint") }}</p>
