@@ -359,15 +359,18 @@ refresh is available via the button in Settings. Markdown icon syntax
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| GET | `/api/series` | Paged list of series groups: `{items, total, page, page_size}`. Query: `page` (default 1), `page_size` (default 25), `show_all` (0 = doujinshi/manga only, 1 = all categories). Members include local galleries and cloud-only favorites with `cover_url` (`/api/favorites/cover`). |
+| GET | `/api/series` | Paged list of series summary cards: `{items, total, page, page_size}`. Query: `page` (default 1, clamped to ≥1), `page_size` (default 25, clamped to `1..200`), `q` (case-insensitive substring match on series name), `category` (`comics` = doujinshi/manga default, `other`, `all`; legacy `show_all=1` maps to `all`), `sort` (`updated` default, `count`, `name`). Each item returns `{id, name, match_key, name_manual, count, local_count, cloud_count, cover_url, created_at, updated_at}` without full member lists; `cover_url` matches the first volume in the series detail order, and `updated_at` / `sort=updated` uses the latest local member ingest time (`Gallery.created_at`), falling back to the latest cloud member posted time (`GalleryMetadata.posted_at`) when a series has cloud-only members (and `Series.created_at` when empty) so tag sync or cold archiving does not reorder series. |
+| GET | `/api/series/{series_id}` | Series detail with volume-ordered paginated members: `{id, name, match_key, name_manual, count, local_count, cloud_count, cover_url, created_at, updated_at, total, page, page_size, galleries}`. Query: `page` (default 1), `page_size` (default 24, clamped to `1..200`), `tags_limit` (default 4, `0` = all, max 64). Members include local galleries and cloud-only favorites with `source` (`auto` / `manual`) and `cover_url`. Returns `404` when not found. |
 | POST | `/api/series` | Body `{name}` — create a manual series group (`201`). |
 | PATCH | `/api/series/{series_id}` | Body `{name}` — rename a series group. |
-| DELETE | `/api/series/{series_id}` | Delete a series group and its memberships. |
-| POST | `/api/series/{series_id}/items` | Body `{gallery_ids: [...], gids: [...]}` — add local galleries or gids to the series. |
+| DELETE | `/api/series/{series_id}` | Delete a series group and its memberships (`{deleted, id, tombstoned}`). |
+| POST | `/api/series/{series_id}/items` | Body `{gallery_ids: [...]}` — add local galleries to the series (`422` when `gallery_ids` is missing). |
 | POST | `/api/series/{series_id}/items/remove` | Body `{gallery_ids: [...], gids: [...]}` — remove local galleries or gids from the series. |
 | GET | `/api/series/{series_id}/cloud-candidates` | Query `q` (optional) — search cloud favorites candidates eligible to add to this series. |
-| POST | `/api/series/{series_id}/cloud-items` | Body `{gids: [...]}` — add cloud-only favorite members to the series. |
+| POST | `/api/series/{series_id}/cloud-items` | Body `{gids: [...]}` — add local or cloud-only favorite members by gid to the series. |
 | POST | `/api/series/{series_id}/cloud-items/remove` | Body `{gids: [...]}` — remove cloud members from the series. |
+| GET | `/api/series/tombstones` | List deleted auto-series tombstones ordered by `deleted_at` descending. |
+| DELETE | `/api/series/tombstones/{tombstone_id}` | Revoke a tombstone (`404` `tombstone_not_found`) so the next rebuild can recreate the series. |
 | POST | `/api/series/rebuild` | Trigger full series re-clustering and rebuild; logs progress to task history as `series-rebuild`. Returns `409` while a rebuild is already running. |
 
 ## Pause & Cold archive

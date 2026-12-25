@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -57,10 +58,12 @@ def _make_gallery(
     title: str,
     category: str = "doujinshi",
     posted_at: datetime | None = None,
+    created_at: datetime | None = None,
     updated_at: datetime | None = None,
     page_count: int = 20,
 ) -> Gallery:
-    now = updated_at or datetime(2025, 1, 1, tzinfo=UTC) + timedelta(minutes=index)
+    created = created_at or updated_at or (datetime(2025, 1, 1, tzinfo=UTC) + timedelta(minutes=index))
+    updated = updated_at or created
     return Gallery(
         gid=500000 + index,
         token=f"tok{index:06d}",
@@ -72,8 +75,8 @@ def _make_gallery(
         storage_signature=f"sig-{index}",
         page_count=page_count,
         posted_at=posted_at,
-        created_at=now,
-        updated_at=now,
+        created_at=created,
+        updated_at=updated,
         trashed=False,
     )
 
@@ -198,6 +201,7 @@ async def test_series_list_search_sort_category_and_detail_pg() -> None:
             cg_id = s_cg.id
             empty_id = s_empty.id
             g1_id = g1.id
+            g3_id = g3.id
 
         async with factory() as session:
             comics = await list_series(category="comics", sort="updated", session=session)
@@ -210,7 +214,7 @@ async def test_series_list_search_sort_category_and_detail_pg() -> None:
             assert by_count["items"][0]["count"] == 5
             assert by_count["items"][0]["local_count"] == 4
             assert by_count["items"][0]["cloud_count"] == 1
-            assert by_count["items"][0]["cover_url"] == f"/api/galleries/{g1_id}/thumb/0"
+            assert by_count["items"][0]["cover_url"] == f"/api/galleries/{g3_id}/thumb/0"
 
             by_name = await list_series(category="all", sort="name", session=session)
             assert [item["name"] for item in by_name["items"]] == [
@@ -251,6 +255,147 @@ async def test_series_list_search_sort_category_and_detail_pg() -> None:
 
             gallery_res = await get_gallery(g1_id, session=session)
             assert gallery_res["series"] == {"id": alpha_id, "name": "Alpha Harbor"}
+
+
+@pytest.mark.asyncio
+async def test_series_updated_sort_uses_ingest_time_and_cover_matches_first_volume_pg() -> None:
+    async with _throwaway_db() as (_, factory):
+        base = datetime(2025, 1, 1, tzinfo=UTC)
+        async with factory() as session, session.begin():
+            s_old_ingest_touched = Series(
+                name="Old Ingest Synced",
+                match_key="s::u::old",
+                name_manual=False,
+                created_at=base + timedelta(days=1),
+            )
+            s_new_ingest = Series(
+                name="New Ingest Untouched",
+                match_key="s::u::new",
+                name_manual=False,
+                created_at=base + timedelta(days=1),
+            )
+            s_cloud_only = Series(
+                name="Cloud Only Series",
+                match_key="s::u::cloud",
+                name_manual=False,
+                created_at=base + timedelta(days=1),
+            )
+            session.add_all([s_old_ingest_touched, s_new_ingest, s_cloud_only])
+            await session.flush()
+
+            g_vol2 = _make_gallery(
+                10,
+                title="[A] Old Ingest 2",
+                category="doujinshi",
+                posted_at=base + timedelta(days=1),
+                created_at=base + timedelta(days=5),
+                updated_at=base + timedelta(days=90),
+            )
+            g_vol1 = _make_gallery(
+                11,
+                title="[A] Old Ingest 1",
+                category="doujinshi",
+                posted_at=base + timedelta(days=10),
+                created_at=base + timedelta(days=5),
+                updated_at=base + timedelta(days=90),
+            )
+            g_new = _make_gallery(
+                12,
+                title="[B] New Ingest 1",
+                category="manga",
+                posted_at=base + timedelta(days=2),
+                created_at=base + timedelta(days=20),
+                updated_at=base + timedelta(days=20),
+            )
+            session.add_all([g_vol2, g_vol1, g_new])
+            await session.flush()
+
+            session.add_all(
+                [
+                    SeriesItem(series_id=s_old_ingest_touched.id, gallery_id=g_vol2.id, source="auto"),
+                    SeriesItem(series_id=s_old_ingest_touched.id, gallery_id=g_vol1.id, source="auto"),
+                    SeriesItem(series_id=s_new_ingest.id, gallery_id=g_new.id, source="auto"),
+                    FavoriteItem(
+                        favcat=1,
+                        gid=888001,
+                        token="ctok888",
+                        title="[C] Cloud Only 1",
+                        url="https://e-hentai.org/g/888001/ctok888/",
+                    ),
+                    GalleryMetadata(
+                        gid=888001,
+                        token="ctok888",
+                        title="[C] Cloud Only 1",
+                        category="doujinshi",
+                        file_count=12,
+                        posted_at=base + timedelta(days=15),
+                        updated_at=base + timedelta(days=100),
+                    ),
+                    SeriesCloudItem(series_id=s_cloud_only.id, gid=888001, source="auto"),
+                ]
+            )
+            old_id = s_old_ingest_touched.id
+            new_id = s_new_ingest.id
+            cloud_id = s_cloud_only.id
+            vol1_id = g_vol1.id
+
+        async with factory() as session:
+            listed = await list_series(category="comics", sort="updated", session=session)
+            assert [item["id"] for item in listed["items"]] == [new_id, cloud_id, old_id]
+
+            old_card = next(item for item in listed["items"] if item["id"] == old_id)
+            old_detail = await get_series(old_id, session=session)
+            assert old_card["cover_url"] == f"/api/galleries/{vol1_id}/thumb/0"
+            assert old_card["cover_url"] == old_detail["cover_url"]
+            assert old_card["cover_url"] == old_detail["galleries"][0]["cover_url"]
+
+
+def test_series_page_size_500_is_clamped_not_422(monkeypatch: pytest.MonkeyPatch) -> None:
+    from galleryvault.app.main import app
+    from galleryvault.app.routers import series as series_mod
+    from galleryvault.app.state import app_state
+    from galleryvault.auth import create_session, hash_password
+
+    class FakeRepo:
+        def __init__(self, session) -> None:
+            self.session = session
+
+        async def list_paged(self, page=1, page_size=25, show_all=False, *, q=None, category=None, sort="updated"):
+            return [], 0
+
+        async def get_with_galleries(self, series_id: int):
+            return Series(id=series_id, name="Clamp Check", match_key=None, name_manual=True, created_at=None), []
+
+    async def fake_resolve(session, fallback_dep=None):
+        return session
+
+    original = app_state.settings or app.state.settings
+    updated = original.model_copy(
+        update={
+            "auth_secret": "unit-test-secret",
+            "auth_password_hash": hash_password("correct horse"),
+            "auth_password": None,
+        }
+    )
+    app_state.settings = updated
+    app.state.settings = updated
+    monkeypatch.setattr(series_mod, "SeriesRepository", FakeRepo)
+    monkeypatch.setattr(series_mod, "resolve_session", fake_resolve)
+    try:
+        with TestClient(app) as client:
+            client.cookies.set(
+                "galleryvault_session", create_session("unit-test-secret", 60)
+            )
+            list_res = client.get("/api/series?page=1&page_size=500")
+            assert list_res.status_code == 200, list_res.text
+            assert list_res.json()["page_size"] == 200
+
+            detail_res = client.get("/api/series/1?page=1&page_size=500")
+            assert detail_res.status_code == 200, detail_res.text
+            assert detail_res.json()["page_size"] == 200
+    finally:
+        app_state.settings = original
+        app.state.settings = original
 
 
 @pytest.mark.asyncio

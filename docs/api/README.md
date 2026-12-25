@@ -198,11 +198,11 @@
 
 | 方法 | 路径 | 处理函数 |
 | --- | --- | --- |
-| GET | `/api/series` | `list_series`（支持 `q`、`category=comics\|other\|all`、`sort=updated\|count\|name`、`page`、`page_size`，返回精简卡片） |
+| GET | `/api/series` | `list_series`（支持 `q`、`category=comics\|other\|all`、`sort=updated\|count\|name`、`page`、`page_size`[截断至 200]，返回精简卡片；`updated` 按本地入库时间最大值/仅云端取发布时间最大值，封面与详情第一本一致） |
 | POST | `/api/series` | `create_series` |
 | GET | `/api/series/tombstones` | `list_series_tombstones` |
 | DELETE | `/api/series/tombstones/{tombstone_id}` | `delete_series_tombstone` |
-| GET | `/api/series/{series_id}` | `get_series`（按卷号序 / 发布时间回退分页返回成员，支持 `page`、`page_size`、`tags_limit`） |
+| GET | `/api/series/{series_id}` | `get_series`（按卷号序 / 发布时间回退分页返回成员，支持 `page`、`page_size`[截断至 200]、`tags_limit`） |
 | PATCH | `/api/series/{series_id}` | `rename_series` |
 | DELETE | `/api/series/{series_id}` | `delete_series` |
 | POST | `/api/series/{series_id}/items` | `add_series_items` |

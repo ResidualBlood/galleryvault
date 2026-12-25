@@ -34,7 +34,7 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
 
 ## Series (#/series & #/series/:id)
 
-- **Paginated Card Grid**: The list view renders one card per series (cover, name, item count) with name search, sorting (Recently updated / Count / Name), and pagination. Query parameters persist in the URL so browser back returns to the same page and scroll position.
+- **Paginated Card Grid**: The list view renders one card per series (cover matching the first volume in detail, name, item count) with name search, sorting (Recently updated / Count / Name), and pagination. "Recently updated" uses the latest local member ingest time (or latest cloud posted time for cloud-only series), unaffected by tag sync or cold archiving. Query parameters persist in the URL so browser back returns to the same page and scroll position.
 - **Category Filtering**: Filter by **Doujinshi & Manga** (default), **Other**, or **All**.
 - **Series Detail (`#/series/:id`)**: Clicking a card opens the series detail page where members are sorted by volume number (falling back to posted date) and paginated when exceeding one page. Supports grid/list view switching, renaming, deleting (auto series record tombstones), adding local or cloud favorite items, removing members, and cross-page multi-select batch downloads.
 - **Automatic Clustering & Rebuild**: Automatically groups series after library scans; you can also manually trigger "Rebuild series" or undo tombstones under "Deleted auto series", with progress recorded in Logs (`#/logs`).

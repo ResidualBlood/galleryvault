@@ -457,7 +457,7 @@ test.describe("series list, detail and tags series tab", () => {
     await page.goto("/#/series/2");
     await expect(page.getByTestId("series-detail-view")).toBeVisible();
     await expect(page.getByTestId("series-detail-nav").locator("nav")).toHaveCount(0);
-    await expect(page.getByTestId("series-detail-back")).toContainText("返回系列列表");
+    await expect(page.getByTestId("series-detail-back")).toHaveText("返回系列列表");
     await page.getByTestId("series-detail-back").click();
     await expect(page).toHaveURL(/#\/series$/);
 
@@ -465,7 +465,7 @@ test.describe("series list, detail and tags series tab", () => {
     await expect(page.getByTestId("gallery-series-link")).toBeVisible();
     await page.getByTestId("gallery-series-link").click();
     await expect(page).toHaveURL(/#\/series\/2$/);
-    await expect(page.getByTestId("series-detail-back")).toContainText("返回");
+    await expect(page.getByTestId("series-detail-back")).toHaveText("返回");
     await page.getByTestId("series-detail-back").click();
     await expect(page).toHaveURL(/#\/gallery\/201$/);
   });

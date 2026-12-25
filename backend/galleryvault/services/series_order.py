@@ -1,32 +1,119 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-_BRACKET_RE = re.compile(r"[\(\[\{（【［][^\)\]\}）】］]*[\)\]\}）】］]")
-_EXPLICIT_VOL_RE = re.compile(
+_BRACKET_RE = re.compile(
+    r"([\(\[\{（【［])([^\(\[\{（【［\)\]\}）】］]*)([\)\]\}）】］])"
+)
+_BRACKET_PAIRS: dict[str, str] = {
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "（": "）",
+    "【": "】",
+    "［": "］",
+}
+
+_DATE_YMD_RE = re.compile(
+    r"(?<!\d)(199\d|20\d\d)\s*(?:[-/.]|年)\s*(0?[1-9]|1[0-2])\s*(?:[-/.]|月)\s*(0?[1-9]|[12]\d|3[01])(?:\s*日)?(?!\d)"
+)
+_DATE_COMPACT_RE = re.compile(
+    r"(?<!\d)(199\d|20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)"
+)
+_DATE_YM_RE = re.compile(
+    r"(?<!\d)(199\d|20\d\d)\s*(?:[-/.]|年)\s*(0?[1-9]|1[0-2])(?:\s*月)?(?![\dA-Za-z])"
+)
+
+_EXPLICIT_NO_UPPER_RE = re.compile(
+    r"(?<![A-Za-z0-9])No\.?\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9]|-[A-Za-z])"
+)
+_EXPLICIT_VOL_STRICT_RE = re.compile(
     r"(?:"
-    r"(?:vol(?:ume)?\.?|ch(?:apter)?\.?|ep(?:isode)?\.?|part|pt\.?|no\.?|#)\s*(\d+(?:\.\d+)?)"
+    r"(?<![A-Za-z0-9])(?:vol(?:ume)?\.?|ch(?:apter)?\.?|ep(?:isode)?\.?|part\.?|pt\.?|no\.)\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9]|-[A-Za-z])"
+    r"|(?<![A-Za-z0-9])#\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9]|-[A-Za-z])"
     r"|第\s*(\d+(?:\.\d+)?)\s*[巻卷话話章回部期集編编]"
-    r"|(\d+(?:\.\d+)?)\s*[巻卷话話章回部期集]"
-    r"|\bv(\d+(?:\.\d+)?)\b"
+    r"|(?<!\d)(\d+(?:\.\d+)?)\s*(?:[巻卷话話章部期集]|日目)"
     r")",
     re.IGNORECASE,
 )
-_CJK_CHAPTER_RE = re.compile(r"第\s*([一二三四五六七八九十百零〇]+)\s*[巻卷话話章回部期集編编]")
-_ARC_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = (
+_EXPLICIT_V_TAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9])v(\d+(?:\.\d+)?)\s*$",
+    re.IGNORECASE,
+)
+_CJK_CHAPTER_RE = re.compile(
+    r"第\s*([一二三四五六七八九十百零〇]+)\s*[巻卷话話章回部期集編编]"
+)
+
+_ARC_FULL_MAP: dict[str, float] = {
+    "上": 1.0,
+    "上巻": 1.0,
+    "上卷": 1.0,
+    "前編": 1.0,
+    "前编": 1.0,
+    "中": 2.0,
+    "中巻": 2.0,
+    "中卷": 2.0,
+    "中編": 2.0,
+    "中编": 2.0,
+    "下": 3.0,
+    "下巻": 3.0,
+    "下卷": 3.0,
+    "後編": 3.0,
+    "后编": 3.0,
+    "完結編": 99.0,
+    "完结编": 99.0,
+}
+
+_ARC_TAIL_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = (
     (re.compile(r"前[編编]\s*$"), 1.0),
     (re.compile(r"中[編编]\s*$"), 2.0),
     (re.compile(r"[後后][編编]\s*$"), 3.0),
     (re.compile(r"完[結结][編编]\s*$"), 99.0),
-    (re.compile(r"(?:^|[\s\-–—・:：])上[巻卷]?\s*$"), 1.0),
-    (re.compile(r"(?:^|[\s\-–—・:：])中[巻卷]?\s*$"), 2.0),
-    (re.compile(r"(?:^|[\s\-–—・:：])下[巻卷]?\s*$"), 3.0),
+    (re.compile(r"(?:^|[\s\-–—・:：])上[巻卷]\s*$"), 1.0),
+    (re.compile(r"(?:^|[\s\-–—・:：])中[巻卷]\s*$"), 2.0),
+    (re.compile(r"(?:^|[\s\-–—・:：])下[巻卷]\s*$"), 3.0),
+    (re.compile(r"[\s\-–—・:：]上\s*$"), 1.0),
+    (re.compile(r"[\s\-–—・:：]中\s*$"), 2.0),
+    (re.compile(r"[\s\-–—・:：]下\s*$"), 3.0),
 )
-_TRAILING_NUM_RE = re.compile(r"(?:^|[\s\-–—・~～:：._])(\d+(?:\.\d+)?)\s*[~～]?\s*$")
-_TRAILING_ROMAN_RE = re.compile(r"(?:^|[\s\-–—・:：])(I|II|III|IV|V|VI|VII|VIII|IX|X)\s*$")
-_ROMAN_MAP: dict[str, float] = {
+
+_CIRCLED_MAP: dict[str, float] = {
+    ch: float(idx)
+    for idx, ch in enumerate("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳", start=1)
+}
+_CIRCLED_TAIL_RE = re.compile(r"([①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳])\s*$")
+
+_UNICODE_ROMAN_MAP: dict[str, float] = {
+    "Ⅰ": 1.0,
+    "Ⅱ": 2.0,
+    "Ⅲ": 3.0,
+    "Ⅳ": 4.0,
+    "Ⅴ": 5.0,
+    "Ⅵ": 6.0,
+    "Ⅶ": 7.0,
+    "Ⅷ": 8.0,
+    "Ⅸ": 9.0,
+    "Ⅹ": 10.0,
+    "Ⅺ": 11.0,
+    "Ⅻ": 12.0,
+    "ⅰ": 1.0,
+    "ⅱ": 2.0,
+    "ⅲ": 3.0,
+    "ⅳ": 4.0,
+    "ⅴ": 5.0,
+    "ⅵ": 6.0,
+    "ⅶ": 7.0,
+    "ⅷ": 8.0,
+    "ⅸ": 9.0,
+    "ⅹ": 10.0,
+    "ⅺ": 11.0,
+    "ⅻ": 12.0,
+}
+_ASCII_ROMAN_MAP: dict[str, float] = {
     "I": 1.0,
     "II": 2.0,
     "III": 3.0,
@@ -37,7 +124,54 @@ _ROMAN_MAP: dict[str, float] = {
     "VIII": 8.0,
     "IX": 9.0,
     "X": 10.0,
+    "XI": 11.0,
+    "XII": 12.0,
+    "XIII": 13.0,
+    "XIV": 14.0,
+    "XV": 15.0,
+    "XVI": 16.0,
+    "XVII": 17.0,
+    "XVIII": 18.0,
+    "XIX": 19.0,
+    "XX": 20.0,
 }
+_UNICODE_ROMAN_TAIL_RE = re.compile(r"([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ])\s*$")
+_ASCII_ROMAN_TAIL_RE = re.compile(
+    r"(?:^|[\s\-–—・:：]|[^\x00-\x7f])(XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\s*$"
+)
+_ENGLISH_I_PRECEDING_RE = re.compile(
+    r"(?:\b(?:and|or|am|but|that|what|when|where|how|why|if|as|for|to|of|with|than|like)\s+)$",
+    re.IGNORECASE,
+)
+
+_TRAILING_PLUS_NUM_RE = re.compile(r"(?<!\d)(\d+)\s*[+＋]\s*(\d+)\s*$")
+_TRAILING_SEPARATED_NUM_RE = re.compile(
+    r"(?:^|[\s\-–—・~～:：._])(\d+(?:\.\d+)?)\s*$"
+)
+_TRAILING_ATTACHED_NUM_RE = re.compile(r"(?<!\d)(\d+(?:\.\d+)?)\s*$")
+_TRAILING_DECOR_RE = re.compile(r"[\s~～〜!！?？。・\-–—:：]+$")
+_PURE_NUM_RE = re.compile(r"^(\d+(?:\.\d+)?)$")
+_NORM_STRIP_RE = re.compile(r"[\s\-–—・~～〜:：._!！?？、。,，'\"`´’‘/\\|]+")
+_OMNIBUS_RE = re.compile(r"soushuuhen|総集編|总集篇|总集编|合集", re.IGNORECASE)
+_PREFIX_VOL_RE = re.compile(
+    r"^[\s\-–—・~～〜:：._]*(\d+(?:\.\d+)?)"
+    r"(?:\s*(前[編编]|中[編编]|[後后][編编]|zenpen|chuuhen|kouhen|kohen))?"
+    r"(?:$|[\s\-–—・~～〜:：._!！?？])",
+    re.IGNORECASE,
+)
+_SUB_ARC_OFFSET: dict[str, float] = {
+    "前編": 0.1,
+    "前编": 0.1,
+    "zenpen": 0.1,
+    "中編": 0.2,
+    "中编": 0.2,
+    "chuuhen": 0.2,
+    "後編": 0.3,
+    "后编": 0.3,
+    "kouhen": 0.3,
+    "kohen": 0.3,
+}
+
 _CJK_DIGITS: dict[str, int] = {
     "零": 0,
     "〇": 0,
@@ -52,7 +186,19 @@ _CJK_DIGITS: dict[str, int] = {
     "九": 9,
 }
 _YEAR_MIN = 1900.0
+_YEAR_MAX = 2099.0
 _MAX_TRAILING_VOLUME = 999.0
+
+
+@dataclass(frozen=True)
+class _ParsedTitle:
+    kind: str
+    volume: float | None
+    date_key: tuple[int, int, int] | None
+    base_key: str
+    full_key: str
+    body: str
+    is_omnibus: bool
 
 
 def _parse_cjk_number(text: str) -> float | None:
@@ -77,68 +223,255 @@ def _parse_cjk_number(text: str) -> float | None:
     return float(value) if value > 0 else None
 
 
-def _strip_brackets(raw: str) -> str:
-    prev = raw
-    for _ in range(4):
-        cleaned = _BRACKET_RE.sub(" ", prev)
-        if cleaned == prev:
-            break
-        prev = cleaned
-    return re.sub(r"\s+", " ", prev).strip()
+def _normalize_key(text: str) -> str:
+    nfkc = unicodedata.normalize("NFKC", text or "").lower()
+    return _NORM_STRIP_RE.sub("", nfkc)
 
 
-def _extract_from_text(raw: str) -> float | None:
-    text = (raw or "").strip()
-    if not text:
+def _is_year(value: float) -> bool:
+    return value.is_integer() and _YEAR_MIN <= value <= _YEAR_MAX
+
+
+def _extract_date_and_clean(text: str) -> tuple[tuple[int, int, int] | None, str]:
+    best: tuple[int, int, int] | None = None
+    cleaned = text
+
+    for pattern, has_day in (
+        (_DATE_YMD_RE, True),
+        (_DATE_COMPACT_RE, True),
+        (_DATE_YM_RE, False),
+    ):
+        matches = list(pattern.finditer(cleaned))
+        if not matches:
+            continue
+        last = matches[-1]
+        year = int(last.group(1))
+        month = int(last.group(2))
+        day = int(last.group(3)) if has_day else 0
+        if best is None:
+            best = (year, month, day)
+        cleaned = pattern.sub(" ", cleaned)
+
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return best, cleaned
+
+
+def _parse_full_bracket_volume(inner: str, *, allow_bare_number: bool) -> float | None:
+    content = inner.strip()
+    if not content:
         return None
+    if content in _ARC_FULL_MAP:
+        return _ARC_FULL_MAP[content]
+    if content in _CIRCLED_MAP:
+        return _CIRCLED_MAP[content]
+    if content in _UNICODE_ROMAN_MAP:
+        return _UNICODE_ROMAN_MAP[content]
+    if content in _ASCII_ROMAN_MAP:
+        return _ASCII_ROMAN_MAP[content]
 
-    stripped = _strip_brackets(text)
-    candidates = [stripped] if stripped else []
-    if text != stripped:
-        candidates.append(text)
+    m_strict = _EXPLICIT_VOL_STRICT_RE.fullmatch(content)
+    if m_strict:
+        for group in m_strict.groups():
+            if group is not None:
+                return float(group)
 
-    for candidate in candidates:
-        matches = list(_EXPLICIT_VOL_RE.finditer(candidate))
-        if matches:
-            last = matches[-1]
-            for group in last.groups():
-                if group is not None:
-                    return float(group)
+    m_no = _EXPLICIT_NO_UPPER_RE.fullmatch(content)
+    if m_no:
+        return float(m_no.group(1))
 
-        cjk_match = _CJK_CHAPTER_RE.search(candidate)
-        if cjk_match:
-            parsed = _parse_cjk_number(cjk_match.group(1))
-            if parsed is not None:
-                return parsed
+    m_cjk = _CJK_CHAPTER_RE.fullmatch(content)
+    if m_cjk:
+        return _parse_cjk_number(m_cjk.group(1))
 
-    if stripped:
-        for pattern, order in _ARC_PATTERNS:
-            if pattern.search(stripped):
-                return order
-
-        num_match = _TRAILING_NUM_RE.search(stripped)
-        if num_match:
-            value = float(num_match.group(1))
-            if value < _YEAR_MIN and value <= _MAX_TRAILING_VOLUME:
-                return value
-
-        roman_match = _TRAILING_ROMAN_RE.search(stripped)
-        if roman_match:
-            return _ROMAN_MAP[roman_match.group(1)]
+    if allow_bare_number:
+        m_num = _PURE_NUM_RE.fullmatch(content)
+        if m_num:
+            val = float(m_num.group(1))
+            if not _is_year(val) and 0 < val <= 99:
+                return val
 
     return None
+
+
+def _split_brackets(raw: str) -> tuple[str, list[tuple[int, str]]]:
+    extracted: list[tuple[int, str]] = []
+    text = raw
+    for _ in range(6):
+        found = False
+
+        def repl(match: re.Match[str]) -> str:
+            nonlocal found
+            open_b, inner, close_b = match.group(1), match.group(2), match.group(3)
+            if _BRACKET_PAIRS.get(open_b) != close_b:
+                return match.group(0)
+            found = True
+            extracted.append((match.start(), inner))
+            return " "
+
+        next_text = _BRACKET_RE.sub(repl, text)
+        if not found or next_text == text:
+            break
+        text = next_text
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    return cleaned, extracted
+
+
+def _match_explicit_in_body(body: str) -> tuple[float, int, int] | None:
+    hits: list[tuple[int, int, float]] = []
+    for pattern in (_EXPLICIT_VOL_STRICT_RE, _EXPLICIT_NO_UPPER_RE, _EXPLICIT_V_TAIL_RE):
+        for match in pattern.finditer(body):
+            for group in match.groups():
+                if group is not None:
+                    hits.append((match.start(), match.end(), float(group)))
+                    break
+    for match in _CJK_CHAPTER_RE.finditer(body):
+        parsed = _parse_cjk_number(match.group(1))
+        if parsed is not None:
+            hits.append((match.start(), match.end(), parsed))
+    if not hits:
+        return None
+    hits.sort(key=lambda item: (item[0], item[1]))
+    start, end, val = hits[-1]
+    return val, start, end
+
+
+def _parse_single_title(raw: str) -> _ParsedTitle:
+    text = raw.strip() if isinstance(raw, str) else ""
+    if not text:
+        return _ParsedTitle("none", None, None, "", "", "", False)
+
+    stripped, bracket_items = _split_brackets(text)
+    if "|" in stripped:
+        stripped = stripped.split("|", 1)[0].strip()
+    full_key = _normalize_key(stripped)
+    is_omnibus = bool(_OMNIBUS_RE.search(stripped))
+
+    bracket_vol: float | None = None
+    bracket_date: tuple[int, int, int] | None = None
+    for pos, inner in bracket_items:
+        parsed_b = _parse_full_bracket_volume(inner, allow_bare_number=pos > 0)
+        if parsed_b is not None:
+            bracket_vol = parsed_b
+        else:
+            d_key, rem = _extract_date_and_clean(inner)
+            if d_key is not None and not rem:
+                bracket_date = d_key
+
+    date_key, body_no_date = _extract_date_and_clean(stripped)
+
+    explicit = _match_explicit_in_body(body_no_date)
+    if explicit is not None:
+        vol, start, end = explicit
+        base_str = (body_no_date[:start] + " " + body_no_date[end:]).strip()
+        return _ParsedTitle(
+            "volume", vol, date_key, _normalize_key(base_str), full_key, body_no_date, is_omnibus
+        )
+
+    if bracket_vol is not None:
+        return _ParsedTitle(
+            "volume", bracket_vol, date_key, full_key, full_key, body_no_date, is_omnibus
+        )
+
+    effective_date = date_key or bracket_date
+    if effective_date is not None:
+        return _ParsedTitle(
+            "date", None, effective_date, _normalize_key(body_no_date), full_key, body_no_date, is_omnibus
+        )
+
+    trimmed = _TRAILING_DECOR_RE.sub("", body_no_date).strip()
+    if trimmed:
+        for pattern, order in _ARC_TAIL_PATTERNS:
+            m_arc = pattern.search(trimmed)
+            if m_arc:
+                base_str = trimmed[: m_arc.start()].strip()
+                return _ParsedTitle(
+                    "volume", order, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+                )
+
+        m_circled = _CIRCLED_TAIL_RE.search(trimmed)
+        if m_circled:
+            val = _CIRCLED_MAP[m_circled.group(1)]
+            base_str = trimmed[: m_circled.start()].strip()
+            return _ParsedTitle(
+                "volume", val, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+            )
+
+        m_uroman = _UNICODE_ROMAN_TAIL_RE.search(trimmed)
+        if m_uroman:
+            val = _UNICODE_ROMAN_MAP[m_uroman.group(1)]
+            base_str = trimmed[: m_uroman.start()].strip()
+            return _ParsedTitle(
+                "volume", val, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+            )
+
+        m_aroman = _ASCII_ROMAN_TAIL_RE.search(trimmed)
+        if m_aroman:
+            roman_tok = m_aroman.group(1)
+            prefix = trimmed[: m_aroman.start(1)]
+            if roman_tok != "I" or not _ENGLISH_I_PRECEDING_RE.search(prefix):
+                val = _ASCII_ROMAN_MAP[roman_tok]
+                base_str = prefix.strip()
+                return _ParsedTitle(
+                    "volume", val, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+                )
+
+        m_plus = _TRAILING_PLUS_NUM_RE.search(trimmed)
+        if m_plus:
+            main_val = float(m_plus.group(1))
+            extra_val = float(m_plus.group(2))
+            if not _is_year(main_val) and main_val <= _MAX_TRAILING_VOLUME:
+                base_str = trimmed[: m_plus.start()].strip()
+                return _ParsedTitle(
+                    "volume",
+                    main_val + min(extra_val, 99.0) * 0.01,
+                    None,
+                    _normalize_key(base_str),
+                    full_key,
+                    trimmed,
+                    is_omnibus,
+                )
+
+        m_sep_num = _TRAILING_SEPARATED_NUM_RE.search(trimmed)
+        if m_sep_num:
+            val = float(m_sep_num.group(1))
+            if not _is_year(val) and val <= _MAX_TRAILING_VOLUME:
+                base_str = trimmed[: m_sep_num.start()].strip()
+                return _ParsedTitle(
+                    "volume", val, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+                )
+
+        m_att_num = _TRAILING_ATTACHED_NUM_RE.search(trimmed)
+        if m_att_num and m_att_num.start(1) > 0:
+            val = float(m_att_num.group(1))
+            if not _is_year(val) and val <= _MAX_TRAILING_VOLUME:
+                base_str = trimmed[: m_att_num.start(1)].strip()
+                return _ParsedTitle(
+                    "volume", val, None, _normalize_key(base_str), full_key, trimmed, is_omnibus
+                )
+
+    return _ParsedTitle("none", None, None, full_key, full_key, trimmed, is_omnibus)
+
+
+def _parse_member_titles(
+    title: str | None, title_jpn: str | None = None
+) -> _ParsedTitle:
+    first_parsed: _ParsedTitle | None = None
+    for raw in (title, title_jpn):
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        parsed = _parse_single_title(raw)
+        if first_parsed is None:
+            first_parsed = parsed
+        if parsed.kind != "none":
+            return parsed
+    return first_parsed or _ParsedTitle("none", None, None, "", "", "", False)
 
 
 def extract_volume_number(
     title: str | None, title_jpn: str | None = None
 ) -> float | None:
-    for raw in (title, title_jpn):
-        if not raw:
-            continue
-        found = _extract_from_text(raw)
-        if found is not None:
-            return found
-    return None
+    parsed = _parse_member_titles(title, title_jpn)
+    return parsed.volume if parsed.kind == "volume" else None
 
 
 def _posted_timestamp(value: Any) -> tuple[int, float]:
@@ -178,14 +511,126 @@ def _member_fields(member: Any) -> tuple[str | None, str | None, Any, int, int]:
     )
 
 
-def series_member_sort_key(member: Any) -> tuple[int, float, int, float, int, int]:
-    title, title_jpn, posted_at, is_local, tie_id = _member_fields(member)
-    volume = extract_volume_number(title, title_jpn)
+def _extract_after_prefix(body: str, prefix: str) -> float | None:
+    if not body or not prefix or len(prefix) < 4:
+        return None
+    norm_body = unicodedata.normalize("NFKC", body).lower()
+    norm_prefix = unicodedata.normalize("NFKC", prefix).lower()
+    if not norm_body.startswith(norm_prefix):
+        return None
+    rem = norm_body[len(norm_prefix) :]
+    match = _PREFIX_VOL_RE.match(rem)
+    if not match:
+        return None
+    val = float(match.group(1))
+    if _is_year(val) or val > _MAX_TRAILING_VOLUME:
+        return None
+    arc = (match.group(2) or "").lower()
+    return val + _SUB_ARC_OFFSET.get(arc, 0.0)
+
+
+def _key_for_parsed(
+    parsed: _ParsedTitle,
+    *,
+    implicit_vol_one: bool,
+    prefix_vol: float | None,
+    has_non_omnibus_vol: bool,
+    posted_at: Any,
+    is_local: int,
+    tie_id: int,
+) -> tuple[int, float, int, int, float, int, int]:
     missing_posted, posted_ts = _posted_timestamp(posted_at)
-    if volume is not None:
-        return (0, volume, missing_posted, posted_ts, is_local, tie_id)
-    return (1, 0.0, missing_posted, posted_ts, is_local, tie_id)
+    omnibus_bucket = 1 if (parsed.is_omnibus and has_non_omnibus_vol) else 0
+    if parsed.kind == "volume" and parsed.volume is not None:
+        return (omnibus_bucket, parsed.volume, 1, missing_posted, posted_ts, is_local, tie_id)
+    if prefix_vol is not None:
+        return (omnibus_bucket, prefix_vol, 1, missing_posted, posted_ts, is_local, tie_id)
+    if implicit_vol_one:
+        return (0, 1.0, 0, missing_posted, posted_ts, is_local, tie_id)
+    if parsed.kind == "date" and parsed.date_key is not None:
+        y, m, d = parsed.date_key
+        return (2, float(y * 10000 + m * 100 + d), 0, missing_posted, posted_ts, is_local, tie_id)
+    return (3, 0.0, 0, missing_posted, posted_ts, is_local, tie_id)
+
+
+def series_member_sort_key(member: Any) -> tuple[int, float, int, int, float, int, int]:
+    title, title_jpn, posted_at, is_local, tie_id = _member_fields(member)
+    parsed = _parse_member_titles(title, title_jpn)
+    return _key_for_parsed(
+        parsed,
+        implicit_vol_one=False,
+        prefix_vol=None,
+        has_non_omnibus_vol=False,
+        posted_at=posted_at,
+        is_local=is_local,
+        tie_id=tie_id,
+    )
 
 
 def sort_series_members(members: list[Any]) -> list[Any]:
-    return sorted(members, key=series_member_sort_key)
+    records: list[tuple[Any, _ParsedTitle, Any, int, int, set[str], list[str]]] = []
+    numbered_bases: set[str] = set()
+    candidate_prefixes: list[str] = []
+
+    for member in members:
+        title, title_jpn, posted_at, is_local, tie_id = _member_fields(member)
+        parsed = _parse_member_titles(title, title_jpn)
+        full_keys: set[str] = set()
+        bodies: list[str] = []
+        for raw in (title, title_jpn):
+            if isinstance(raw, str) and raw.strip():
+                p = _parse_single_title(raw)
+                if p.full_key:
+                    full_keys.add(p.full_key)
+                if p.body:
+                    bodies.append(p.body)
+                    if p.kind == "none" and len(p.body) >= 4:
+                        candidate_prefixes.append(p.body)
+                if p.kind == "volume" and p.base_key:
+                    numbered_bases.add(p.base_key)
+        if parsed.kind == "volume" and parsed.base_key:
+            numbered_bases.add(parsed.base_key)
+        records.append((member, parsed, posted_at, is_local, tie_id, full_keys, bodies))
+
+    prefix_vols: list[float | None] = [None] * len(records)
+    if candidate_prefixes:
+        unique_prefixes = sorted(set(candidate_prefixes), key=len, reverse=True)
+        for idx, (_, parsed, _, _, _, _, bodies) in enumerate(records):
+            if parsed.kind != "none":
+                continue
+            for body in bodies:
+                for prefix in unique_prefixes:
+                    found = _extract_after_prefix(body, prefix)
+                    if found is not None:
+                        prefix_vols[idx] = found
+                        numbered_bases.add(_normalize_key(prefix))
+                        break
+                if prefix_vols[idx] is not None:
+                    break
+
+    has_non_omnibus_vol = any(
+        (not parsed.is_omnibus) and (parsed.kind == "volume" or prefix_vols[idx] is not None)
+        for idx, (_, parsed, _, _, _, _, _) in enumerate(records)
+    )
+
+    keyed = []
+    for idx, (member, parsed, posted_at, is_local, tie_id, full_keys, _) in enumerate(records):
+        p_vol = prefix_vols[idx]
+        implicit_one = (
+            parsed.kind == "none"
+            and p_vol is None
+            and bool(full_keys & numbered_bases)
+        )
+        key = _key_for_parsed(
+            parsed,
+            implicit_vol_one=implicit_one,
+            prefix_vol=p_vol,
+            has_non_omnibus_vol=has_non_omnibus_vol,
+            posted_at=posted_at,
+            is_local=is_local,
+            tie_id=tie_id,
+        )
+        keyed.append((key, member))
+
+    keyed.sort(key=lambda pair: pair[0])
+    return [member for _, member in keyed]

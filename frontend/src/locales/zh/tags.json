@@ -31,7 +31,6 @@
   "categoryHint": "按 EH 元数据补齐仍为 other 的画廊大分类；需要联网，耗时较长。",
   "seriesTab": "系列",
   "seriesTitle": "系列",
-  "seriesCount": "{count} 本",
   "seriesChipAria": "系列：{name}，共 {count} 本",
   "seriesEmpty": "没有匹配的系列",
   "seriesSearchPlaceholder": "搜索系列",

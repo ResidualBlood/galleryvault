@@ -91,9 +91,7 @@ class SeriesRepository(BaseRepository[Series]):
         local_cols: list[Any] = [
             SeriesItem.series_id.label("series_id"),
             func.count(SeriesItem.gallery_id).label("local_count"),
-            func.max(
-                func.coalesce(Gallery.updated_at, Gallery.created_at, Gallery.posted_at)
-            ).label("local_latest"),
+            func.max(Gallery.created_at).label("local_latest"),
         ]
         if need_comics_flag:
             local_cols.append(
@@ -111,9 +109,7 @@ class SeriesRepository(BaseRepository[Series]):
         cloud_cols: list[Any] = [
             SeriesCloudItem.series_id.label("series_id"),
             func.count(SeriesCloudItem.gid).label("cloud_count"),
-            func.max(
-                func.coalesce(GalleryMetadata.posted_at, GalleryMetadata.updated_at)
-            ).label("cloud_latest"),
+            func.max(GalleryMetadata.posted_at).label("cloud_latest"),
         ]
         if need_comics_flag:
             cloud_cols.append(
@@ -134,10 +130,10 @@ class SeriesRepository(BaseRepository[Series]):
             func.coalesce(local_stats.c.local_count, 0)
             + func.coalesce(cloud_stats.c.cloud_count, 0)
         ).label("member_count")
-        updated_at_expr = func.greatest(
+        updated_at_expr = func.coalesce(
+            local_stats.c.local_latest,
+            cloud_stats.c.cloud_latest,
             Series.created_at,
-            func.coalesce(local_stats.c.local_latest, Series.created_at),
-            func.coalesce(cloud_stats.c.cloud_latest, Series.created_at),
         ).label("updated_at")
 
         base_query = (
@@ -187,46 +183,6 @@ class SeriesRepository(BaseRepository[Series]):
         if not page_rows:
             return [], total
 
-        paged_sids = [row[0].id for row in page_rows]
-        cover_by_series: dict[int, str | None] = {}
-
-        local_cover_rows = (
-            await self.session.execute(
-                select(SeriesItem.series_id, Gallery.id)
-                .join(Gallery, Gallery.id == SeriesItem.gallery_id)
-                .where(
-                    SeriesItem.series_id.in_(paged_sids),
-                    Gallery.page_count > 0,
-                )
-                .distinct(SeriesItem.series_id)
-                .order_by(
-                    SeriesItem.series_id.asc(),
-                    Gallery.posted_at.asc().nulls_last(),
-                    Gallery.id.asc(),
-                )
-            )
-        ).all()
-        for sid, gallery_id in local_cover_rows:
-            cover_by_series[sid] = f"/api/galleries/{gallery_id}/thumb/0"
-
-        missing_sids = [sid for sid in paged_sids if sid not in cover_by_series]
-        if missing_sids:
-            cloud_cover_rows = (
-                await self.session.execute(
-                    select(SeriesCloudItem.series_id, SeriesCloudItem.gid, FavoriteItem.token)
-                    .join(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
-                    .where(
-                        SeriesCloudItem.series_id.in_(missing_sids),
-                        FavoriteItem.token.is_not(None),
-                    )
-                    .distinct(SeriesCloudItem.series_id)
-                    .order_by(SeriesCloudItem.series_id.asc(), SeriesCloudItem.gid.asc())
-                )
-            ).all()
-            for sid, gid, token in cloud_cover_rows:
-                if gid and token:
-                    cover_by_series[sid] = f"/api/favorites/cover?gid={int(gid)}&token={token}"
-
         items: list[dict[str, Any]] = []
         for series_row, local_count, cloud_count, member_count, updated_at in page_rows:
             items.append(
@@ -238,7 +194,7 @@ class SeriesRepository(BaseRepository[Series]):
                     "count": int(member_count or 0),
                     "local_count": int(local_count or 0),
                     "cloud_count": int(cloud_count or 0),
-                    "cover_url": cover_by_series.get(series_row.id),
+                    "cover_url": None,
                     "created_at": (
                         series_row.created_at.isoformat() if series_row.created_at else None
                     ),
@@ -246,6 +202,76 @@ class SeriesRepository(BaseRepository[Series]):
                 }
             )
         return items, total
+
+    async def get_cover_candidates(self, series_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        if not series_ids:
+            return {}
+        by_series: dict[int, list[dict[str, Any]]] = {}
+
+        local_rows = (
+            await self.session.execute(
+                select(
+                    SeriesItem.series_id,
+                    Gallery.id,
+                    Gallery.title,
+                    Gallery.title_jpn,
+                    Gallery.posted_at,
+                    Gallery.page_count,
+                )
+                .join(Gallery, Gallery.id == SeriesItem.gallery_id)
+                .where(SeriesItem.series_id.in_(series_ids))
+            )
+        ).all()
+        for sid, gallery_id, title, title_jpn, posted_at, page_count in local_rows:
+            by_series.setdefault(sid, []).append(
+                {
+                    "is_local": True,
+                    "gallery_id": gallery_id,
+                    "gid": None,
+                    "title": title,
+                    "title_jpn": title_jpn,
+                    "posted_at": posted_at,
+                    "cover_url": f"/api/galleries/{gallery_id}/thumb/0" if page_count else None,
+                }
+            )
+
+        cloud_rows = (
+            await self.session.execute(
+                select(
+                    SeriesCloudItem.series_id,
+                    SeriesCloudItem.gid,
+                    FavoriteItem.token,
+                    FavoriteItem.title,
+                    GalleryMetadata.title_jpn,
+                    GalleryMetadata.posted_at,
+                )
+                .outerjoin(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
+                .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
+                .where(SeriesCloudItem.series_id.in_(series_ids))
+            )
+        ).all()
+        seen_cloud: set[tuple[int, int]] = set()
+        for sid, gid, token, title, title_jpn, posted_at in cloud_rows:
+            if (sid, gid) in seen_cloud:
+                continue
+            seen_cloud.add((sid, gid))
+            by_series.setdefault(sid, []).append(
+                {
+                    "is_local": False,
+                    "gallery_id": None,
+                    "gid": gid,
+                    "token": token,
+                    "title": title or f"gid {gid}",
+                    "title_jpn": title_jpn,
+                    "posted_at": posted_at,
+                    "cover_url": (
+                        f"/api/favorites/cover?gid={int(gid)}&token={token}"
+                        if gid and token
+                        else None
+                    ),
+                }
+            )
+        return by_series
 
     async def get(self, series_id: int) -> Series | None:
         return await self.session.get(Series, series_id)

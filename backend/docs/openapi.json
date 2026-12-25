@@ -6202,7 +6202,6 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 1,
               "default": 1,
               "title": "Page"
             }
@@ -6213,8 +6212,6 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
               "default": 25,
               "title": "Page Size"
             }
@@ -6430,7 +6427,6 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 1,
               "default": 1,
               "title": "Page"
             }
@@ -6441,8 +6437,6 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
               "default": 24,
               "title": "Page Size"
             }

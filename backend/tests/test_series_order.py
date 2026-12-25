@@ -3,54 +3,192 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from galleryvault.services.series_order import (
     extract_volume_number,
     sort_series_members,
 )
 
 
-def test_extract_volume_number_formats() -> None:
-    assert extract_volume_number("[Artist] Starlight Tale Vol.2 [EN]") == 2.0
-    assert extract_volume_number("[Artist] Starlight Tale Vol 10.5") == 10.5
-    assert extract_volume_number("(C102) [Circle] Harbor Story 第3巻 [DL版]") == 3.0
-    assert extract_volume_number("[Artist] Harbor Story 第十二话") == 12.0
-    assert extract_volume_number("[Artist] Harbor Story 4巻") == 4.0
-    assert extract_volume_number("[Artist] Harbor Story Ch.7") == 7.0
-    assert extract_volume_number("[Artist] Harbor Story 1") == 1.0
-    assert extract_volume_number("[Artist] Harbor Story 10") == 10.0
-    assert extract_volume_number("[Artist] Harbor Story 前編") == 1.0
-    assert extract_volume_number("[Artist] Harbor Story 後編") == 3.0
-    assert extract_volume_number("[Artist] Harbor Story 上巻") == 1.0
-    assert extract_volume_number("[Artist] Harbor Story 下巻") == 3.0
-    assert extract_volume_number("[Artist] Harbor Story III") == 3.0
-    assert extract_volume_number("(C103) [Artist] Standalone Edition [2024]") is None
-    assert extract_volume_number("[Artist] Year 2024 Special") is None
-    assert extract_volume_number("Plain Title", "日本語タイトル 第5巻") == 5.0
+@pytest.mark.parametrize(
+    ("title", "title_jpn", "expected"),
+    [
+        ("[Studio] Starlight Tale Vol.2 [EN]", None, 2.0),
+        ("[Studio] Starlight Tale Vol 10.5", None, 10.5),
+        ("(Expo102) [Circle] Harbor Story 第3巻 [DL版]", None, 3.0),
+        ("[Studio] Harbor Story 第十二话", None, 12.0),
+        ("[Studio] Harbor Story 4巻", None, 4.0),
+        ("[Studio] Harbor Story Ch.7", None, 7.0),
+        ("[Studio] Harbor Story Part 3", None, 3.0),
+        ("[Studio] Harbor Story No.4", None, 4.0),
+        ("[Studio] Harbor Story 1", None, 1.0),
+        ("[Studio] Harbor Story 10", None, 10.0),
+        ("[Studio] 星光物語2 [DL版]", None, 2.0),
+        ("[Studio] 星光物語10", None, 10.0),
+        ("[Studio] Starlight2", None, 2.0),
+        ("[Studio] Harbor Story （上）", None, 1.0),
+        ("[Studio] Harbor Story （中）", None, 2.0),
+        ("[Studio] Harbor Story （下）", None, 3.0),
+        ("[Studio] Harbor Story (上)", None, 1.0),
+        ("[Studio] Harbor Story (下)", None, 3.0),
+        ("[Studio] Harbor Story (Vol.5)", None, 5.0),
+        ("[Studio] Harbor Story 前編", None, 1.0),
+        ("[Studio] Harbor Story 後編", None, 3.0),
+        ("[Studio] Harbor Story 上巻", None, 1.0),
+        ("[Studio] Harbor Story 下巻", None, 3.0),
+        ("[Studio] Harbor Story Ⅱ", None, 2.0),
+        ("[Studio] Harbor Story III", None, 3.0),
+        ("[Studio] Harbor Story XI", None, 11.0),
+        ("Plain Title", "日本語タイトル 第5巻", 5.0),
+        ("(Expo103) [Studio] Standalone Edition [2024]", None, None),
+        ("[Studio] Standalone [Monthly Folio 2024年5月号]", None, None),
+        ("(Fest1☆23) [Studio] Original Work (Starlight Saga 2)", None, None),
+        ("[Studio] Year 2024 Special", None, None),
+        ("[Studio] Diary 2023-12-31", None, None),
+        ("[Studio] Diary 2024.01.05", None, None),
+        ("[Studio] Diary 2024年2月3日", None, None),
+        ("[Studio] Haru no 3-nin", None, None),
+        ("[Studio] 3-nin no Story", None, None),
+        ("[Studio] Solo Piano 2024", None, None),
+        ("[Studio] Echoes of Dawn (Parthenon)", None, None),
+        ("[Circle (Author)] Harbor Story 2 [EN]", None, 2.0),
+        ("[Circle (Author)] Sketchbook 77+1", None, 77.01),
+        ("[Studio] Campus Life 2日目", None, 2.0),
+        ("[Studio] Once A Day 1日1回しか会えない", None, None),
+        ("[Studio] Harbor Story ②", None, 2.0),
+    ],
+)
+def test_extract_volume_number_table(
+    title: str, title_jpn: str | None, expected: float | None
+) -> None:
+    assert extract_volume_number(title, title_jpn) == expected
+
+
+def test_subtitled_shared_prefix_and_omnibus_ordering() -> None:
+    members = [
+        _local(1, "[Circle (Author)] Morning Walk 総集編 1"),
+        _local(2, "[Circle (Author)] Morning Walk 3後編 Autumn Park"),
+        _local(3, "[Circle (Author)] Morning Walk 2 ~Summer Path~"),
+        _local(4, "[Circle (Author)] Morning Walk 3前編 Rainy Street"),
+        _local(5, "[Circle (Author)] Morning Walk"),
+        _local(6, "[Circle (Author)] Morning Walk 総集編 2"),
+    ]
+    ordered = sort_series_members(members)
+    assert [m.title for m in ordered] == [
+        "[Circle (Author)] Morning Walk",
+        "[Circle (Author)] Morning Walk 2 ~Summer Path~",
+        "[Circle (Author)] Morning Walk 3前編 Rainy Street",
+        "[Circle (Author)] Morning Walk 3後編 Autumn Park",
+        "[Circle (Author)] Morning Walk 総集編 1",
+        "[Circle (Author)] Morning Walk 総集編 2",
+    ]
+
+
+def _local(
+    idx: int,
+    title: str,
+    *,
+    posted_at: datetime | None = None,
+    title_jpn: str | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=idx,
+        is_local=True,
+        title=title,
+        title_jpn=title_jpn,
+        posted_at=posted_at,
+    )
+
+
+def test_unnumbered_base_title_orders_as_volume_one() -> None:
+    members = [
+        _local(1, "[Studio] Quiet Harbor 3", posted_at=datetime(2025, 3, 1, tzinfo=UTC)),
+        _local(2, "[Studio] Quiet Harbor", posted_at=datetime(2025, 5, 1, tzinfo=UTC)),
+        _local(3, "[Studio] Quiet Harbor 2", posted_at=datetime(2025, 2, 1, tzinfo=UTC)),
+    ]
+    ordered = sort_series_members(members)
+    assert [m.title for m in ordered] == [
+        "[Studio] Quiet Harbor",
+        "[Studio] Quiet Harbor 2",
+        "[Studio] Quiet Harbor 3",
+    ]
+
+
+def test_unnumbered_base_title_stays_next_to_explicit_volume_one() -> None:
+    members = [
+        _local(1, "[Studio] Quiet Harbor 2", posted_at=datetime(2025, 1, 1, tzinfo=UTC)),
+        _local(2, "[Studio] Quiet Harbor", posted_at=datetime(2025, 6, 1, tzinfo=UTC)),
+        _local(3, "[Studio] Quiet Harbor 1", posted_at=datetime(2025, 2, 1, tzinfo=UTC)),
+        _local(4, "[Studio] Quiet Harbor Extra", posted_at=datetime(2025, 3, 1, tzinfo=UTC)),
+    ]
+    ordered = sort_series_members(members)
+    titles = [m.title for m in ordered]
+    assert titles.index("[Studio] Quiet Harbor") < titles.index("[Studio] Quiet Harbor 2")
+    assert titles.index("[Studio] Quiet Harbor 1") < titles.index("[Studio] Quiet Harbor 2")
+    assert titles[-1] == "[Studio] Quiet Harbor Extra"
+
+
+def test_date_named_series_orders_across_years() -> None:
+    members = [
+        _local(1, "[Studio] Sketch Log 2024-01-03", posted_at=datetime(2024, 1, 1, tzinfo=UTC)),
+        _local(2, "[Studio] Sketch Log 2023-12-28", posted_at=datetime(2024, 5, 1, tzinfo=UTC)),
+        _local(3, "[Studio] Sketch Log 2024年2月1日", posted_at=datetime(2024, 2, 1, tzinfo=UTC)),
+        _local(4, "[Studio] Sketch Log 2023.12.31", posted_at=datetime(2024, 3, 1, tzinfo=UTC)),
+        _local(5, "[Studio] Sketch Log 20240205", posted_at=datetime(2024, 1, 2, tzinfo=UTC)),
+    ]
+    ordered = sort_series_members(members)
+    assert [m.title for m in ordered] == [
+        "[Studio] Sketch Log 2023-12-28",
+        "[Studio] Sketch Log 2023.12.31",
+        "[Studio] Sketch Log 2024-01-03",
+        "[Studio] Sketch Log 2024年2月1日",
+        "[Studio] Sketch Log 20240205",
+    ]
+
+
+def test_bracketed_jou_chu_ge_attached_digits_and_roman_numerals() -> None:
+    jou_chu_ge = [
+        _local(1, "[Studio] Autumn Tale （下）"),
+        _local(2, "[Studio] Autumn Tale （上）"),
+        _local(3, "[Studio] Autumn Tale （中）"),
+    ]
+    assert [m.title for m in sort_series_members(jou_chu_ge)] == [
+        "[Studio] Autumn Tale （上）",
+        "[Studio] Autumn Tale （中）",
+        "[Studio] Autumn Tale （下）",
+    ]
+
+    attached = [
+        _local(1, "[Studio] 星光物語10"),
+        _local(2, "[Studio] 星光物語2"),
+        _local(3, "[Studio] 星光物語"),
+    ]
+    assert [m.title for m in sort_series_members(attached)] == [
+        "[Studio] 星光物語",
+        "[Studio] 星光物語2",
+        "[Studio] 星光物語10",
+    ]
+
+    romans = [
+        _local(1, "[Studio] Crown XI"),
+        _local(2, "[Studio] Crown Ⅱ"),
+        _local(3, "[Studio] Crown I"),
+        _local(4, "[Studio] Crown IX"),
+    ]
+    assert [m.title for m in sort_series_members(romans)] == [
+        "[Studio] Crown I",
+        "[Studio] Crown Ⅱ",
+        "[Studio] Crown IX",
+        "[Studio] Crown XI",
+    ]
 
 
 def test_sort_series_members_by_volume_then_posted_at() -> None:
     members = [
-        SimpleNamespace(
-            id=1,
-            is_local=True,
-            title="[Author] Chronicle 10",
-            title_jpn=None,
-            posted_at=datetime(2025, 1, 1, tzinfo=UTC),
-        ),
-        SimpleNamespace(
-            id=2,
-            is_local=True,
-            title="[Author] Chronicle 2",
-            title_jpn=None,
-            posted_at=datetime(2025, 3, 1, tzinfo=UTC),
-        ),
-        SimpleNamespace(
-            id=3,
-            is_local=True,
-            title="[Author] Chronicle 1",
-            title_jpn=None,
-            posted_at=datetime(2025, 5, 1, tzinfo=UTC),
-        ),
+        _local(1, "[Author] Chronicle 10", posted_at=datetime(2025, 1, 1, tzinfo=UTC)),
+        _local(2, "[Author] Chronicle 2", posted_at=datetime(2025, 3, 1, tzinfo=UTC)),
+        _local(3, "[Author] Chronicle 1", posted_at=datetime(2025, 5, 1, tzinfo=UTC)),
         {
             "is_local": False,
             "gid": 9002,
@@ -65,13 +203,7 @@ def test_sort_series_members_by_volume_then_posted_at() -> None:
             "title_jpn": None,
             "posted_at": datetime(2024, 6, 1, tzinfo=UTC),
         },
-        SimpleNamespace(
-            id=4,
-            is_local=True,
-            title="[Author] Chronicle Undated Extra",
-            title_jpn=None,
-            posted_at=None,
-        ),
+        _local(4, "[Author] Chronicle Undated Extra", posted_at=None),
     ]
 
     ordered = sort_series_members(members)

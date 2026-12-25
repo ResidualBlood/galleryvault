@@ -149,7 +149,8 @@ function backToList(): void {
 
 async function load(): Promise<void> {
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   loading.value = true;
   error.value = "";
   notFound.value = false;
@@ -170,14 +171,30 @@ async function load(): Promise<void> {
     const data = await fetchSeriesDetail(
       id,
       { page: page.value, page_size: pageSize.value, tags_limit: 0 },
-      controller.signal,
+      current.signal,
     );
+    if (controller !== current) return;
+    pageSize.value = data.page_size || pageSize.value;
+    const rows = data.galleries ?? [];
+    const totalCount = data.total ?? data.count ?? rows.length;
+    if (totalCount > 0 && rows.length === 0) {
+      const lastPage = Math.max(1, Math.ceil(totalCount / pageSize.value));
+      if (lastPage !== page.value) {
+        void router.replace({
+          name: "series-detail",
+          params: { id },
+          query: lastPage > 1 ? { page: String(lastPage) } : {},
+        });
+        return;
+      }
+    }
     series.value = data;
-    members.value = data.galleries ?? [];
-    total.value = data.total ?? data.count ?? members.value.length;
+    members.value = rows;
+    total.value = totalCount;
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") return;
-    if (cause instanceof ApiError && (cause.status === 404 || cause.status === 422)) {
+    if (controller !== current) return;
+    if (cause instanceof ApiError && cause.status === 404) {
       notFound.value = true;
       series.value = null;
       members.value = [];
@@ -189,7 +206,7 @@ async function load(): Promise<void> {
     members.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (controller === current) loading.value = false;
   }
 }
 
@@ -205,23 +222,17 @@ function goPage(target: number): void {
 }
 
 watch(
-  () => route.params.id,
-  () => {
-    clearSelection();
+  () => [route.params.id, route.query.page] as const,
+  ([nextId], prev) => {
+    if (nextId !== prev?.[0]) clearSelection();
     void load();
   },
   { immediate: true },
 );
 
-watch(
-  () => route.query.page,
-  () => {
-    if (seriesId.value !== null) void load();
-  },
-);
-
 onBeforeUnmount(() => {
   controller?.abort();
+  controller = null;
 });
 
 const renameOpen = ref(false);

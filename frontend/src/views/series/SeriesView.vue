@@ -131,7 +131,8 @@ async function restoreScrollIfReturning(fullPath: string): Promise<void> {
 
 async function load(): Promise<void> {
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   loading.value = true;
   error.value = "";
   const currentPath = route.fullPath;
@@ -147,17 +148,32 @@ async function load(): Promise<void> {
         category: activeCategory.value,
         sort: activeSort.value,
       },
-      controller.signal,
+      current.signal,
     );
-    items.value = data.items ?? [];
-    total.value = data.total ?? items.value.length;
+    if (controller !== current) return;
+    pageSize.value = data.page_size || pageSize.value;
+    const rows = data.items ?? [];
+    const totalCount = data.total ?? rows.length;
+    if (totalCount > 0 && rows.length === 0) {
+      const lastPage = Math.max(1, Math.ceil(totalCount / pageSize.value));
+      if (lastPage !== page.value) {
+        void router.replace({
+          name: "series",
+          query: buildQuery({ page: lastPage > 1 ? String(lastPage) : "" }),
+        });
+        return;
+      }
+    }
+    items.value = rows;
+    total.value = totalCount;
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") return;
+    if (controller !== current) return;
     error.value = message(cause);
     items.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (controller === current) loading.value = false;
   }
   if (!error.value && currentPath === route.fullPath) {
     await restoreScrollIfReturning(currentPath);

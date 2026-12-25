@@ -161,9 +161,21 @@ test("V-06 系列：列表 / 详情 / 新建 / 改名 / 删除 / 云端候选入
     });
 
     await page.getByTestId("series-delete").click();
-    await page.getByTestId("series-delete-confirm").click();
-    await expect(page).toHaveURL(/#\/series/);
+    const [deleteRes] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "DELETE" &&
+          res.url().includes(`/api/series/${seriesId}`),
+      ),
+      page.getByTestId("series-delete-confirm").click(),
+    ]);
+    expect(deleteRes.status()).toBe(200);
+    await expect(page).toHaveURL(/#\/series(?:\?|$)/);
     deleted = true;
+
+    await page.goto("/#/series?category=all");
+    await expect(page.getByTestId("series-view")).toBeVisible();
+    await expect(page.getByTestId("series-card").filter({ hasText: renamed })).toHaveCount(0);
 
     annotateUnverified(
       "series cloud candidates, rebuild and download-selected were not executed (EH budget / shared favourites)",

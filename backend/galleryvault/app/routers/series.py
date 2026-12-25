@@ -121,18 +121,24 @@ def _member_cover_url(m: Any) -> str | None:
     )
 
 
-def _member_updated_at(m: Any) -> datetime | None:
-    if isinstance(m, dict):
-        for key in ("posted_at", "updated_at"):
-            val = m.get(key)
-            if isinstance(val, datetime):
-                return val
-        return None
-    for attr in ("updated_at", "created_at", "posted_at"):
-        val = getattr(m, attr, None)
-        if isinstance(val, datetime):
-            return val
-    return None
+def _series_updated_at(row: Any, members: list[Any]) -> datetime | None:
+    local_times = [
+        ts
+        for m in members
+        if _member_local_id(m) is not None
+        and isinstance((ts := getattr(m, "created_at", None)), datetime)
+    ]
+    if local_times:
+        return max(local_times)
+    cloud_times = [
+        ts
+        for m in members
+        if _member_local_id(m) is None
+        and isinstance((ts := m.get("posted_at") if isinstance(m, dict) else getattr(m, "posted_at", None)), datetime)
+    ]
+    if cloud_times:
+        return max(cloud_times)
+    return getattr(row, "created_at", None)
 
 
 def _serialize_card(
@@ -258,8 +264,8 @@ async def _resolve_repos(
 
 @router.get("/api/series")
 async def list_series(
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=200)] = 25,
+    page: int = 1,
+    page_size: int = 25,
     q: str | None = None,
     category: Literal["comics", "other", "all"] | None = None,
     sort: Literal["updated", "count", "name"] = "updated",
@@ -282,6 +288,16 @@ async def list_series(
             category=resolved_category,
             sort=sort,
         )
+        if items and hasattr(repo, "get_cover_candidates"):
+            candidates = await repo.get_cover_candidates([int(item["id"]) for item in items])
+            for item in items:
+                members = candidates.get(int(item["id"]))
+                if members:
+                    ordered = sort_series_members(members)
+                    item["cover_url"] = next(
+                        (url for m in ordered if (url := _member_cover_url(m))),
+                        None,
+                    )
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
 
@@ -367,8 +383,8 @@ async def delete_series_tombstone(
 @router.get("/api/series/{series_id}")
 async def get_series(
     series_id: int,
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=200)] = 24,
+    page: int = 1,
+    page_size: int = 24,
     tags_limit: Annotated[int | None, Query(ge=0, le=64)] = None,
     session: AsyncSession = Depends(get_session),  # noqa: B008
     uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
@@ -391,11 +407,7 @@ async def get_series(
             (url for m in ordered if (url := _member_cover_url(m))),
             None,
         )
-        timestamps = [
-            ts for ts in (row.created_at, *(_member_updated_at(m) for m in ordered))
-            if isinstance(ts, datetime)
-        ]
-        updated_at = max(timestamps) if timestamps else row.created_at
+        updated_at = _series_updated_at(row, ordered)
 
         offset = (page - 1) * page_size
         page_members = ordered[offset : offset + page_size]

@@ -172,7 +172,8 @@ async function loadFacets(): Promise<void> {
 
 async function load(): Promise<void> {
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
   loading.value = true;
   error.value = "";
   menu.value = null;
@@ -190,8 +191,9 @@ async function load(): Promise<void> {
           page: page.value,
           page_size: pageSize.value,
         },
-        controller.signal,
+        current.signal,
       );
+      if (controller !== current) return;
       seriesItems.value = data.items ?? [];
       total.value = data.total ?? seriesItems.value.length;
       if (!q.value.trim()) seriesTotal.value = total.value;
@@ -207,8 +209,9 @@ async function load(): Promise<void> {
         page: page.value,
         page_size: pageSize.value,
       },
-      controller.signal,
+      current.signal,
     );
+    if (controller !== current) return;
     let rows = data.items ?? [];
     if (isCjkQuery(q.value) && q.value) {
       rows = rows.filter((item) => item.usage_count > 0);
@@ -219,12 +222,13 @@ async function load(): Promise<void> {
     pageSize.value = data.page_size || pageSize.value;
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") return;
+    if (controller !== current) return;
     error.value = message(cause);
     items.value = [];
     seriesItems.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (controller === current) loading.value = false;
   }
 }
 

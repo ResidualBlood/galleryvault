@@ -5,7 +5,9 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import SeriesView from "@/views/series/SeriesView.vue";
 import SeriesDetailView from "@/views/series/SeriesDetailView.vue";
 import TagsView from "@/views/tags/TagsView.vue";
+import GalleryManageSection from "@/views/gallery/extra/GalleryManageSection.vue";
 import {
+  addSeriesItems,
   deleteSeries,
   fetchSeries,
   fetchSeriesDetail,
@@ -13,19 +15,40 @@ import {
   renameSeries,
 } from "@/api/series";
 import { fetchTagFacets } from "@/api/library";
+import { fetchGalleryLists, fetchLists } from "@/api/lists";
+import { getGalleryFavorite } from "@/api/gallery";
 import { fetchTags } from "@/api/tags";
 import { ApiError } from "@/api/client";
 import { i18n } from "@/i18n";
+import { useSettingsStore } from "@/stores/settings";
 
 vi.mock("@/api/series", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/series")>();
   return {
     ...actual,
+    addSeriesItems: vi.fn(),
     fetchSeries: vi.fn(),
     fetchSeriesDetail: vi.fn(),
     fetchSeriesTombstones: vi.fn(),
     renameSeries: vi.fn(),
     deleteSeries: vi.fn(),
+  };
+});
+
+vi.mock("@/api/lists", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/lists")>();
+  return {
+    ...actual,
+    fetchLists: vi.fn(),
+    fetchGalleryLists: vi.fn(),
+  };
+});
+
+vi.mock("@/api/gallery", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/gallery")>();
+  return {
+    ...actual,
+    getGalleryFavorite: vi.fn(),
   };
 });
 
@@ -71,9 +94,23 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     vi.mocked(fetchSeriesTombstones).mockReset();
     vi.mocked(renameSeries).mockReset();
     vi.mocked(deleteSeries).mockReset();
+    vi.mocked(addSeriesItems).mockReset();
+    vi.mocked(fetchLists).mockReset();
+    vi.mocked(fetchGalleryLists).mockReset();
+    vi.mocked(getGalleryFavorite).mockReset();
     vi.mocked(fetchTagFacets).mockReset();
     vi.mocked(fetchTags).mockReset();
     vi.mocked(fetchSeriesTombstones).mockResolvedValue([]);
+    vi.mocked(fetchLists).mockResolvedValue([]);
+    vi.mocked(fetchGalleryLists).mockResolvedValue([]);
+    vi.mocked(getGalleryFavorite).mockResolvedValue({
+      gid: null,
+      token: null,
+      favorite: false,
+      favcats: [],
+      favcat_names: [],
+      note: null,
+    });
   });
 
   it("renders series cards with single count badge, manual-only label, accessible names and URL sync", async () => {
@@ -214,5 +251,226 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     await seriesLinks[0].trigger("contextmenu");
     await flushPromises();
     expect(wrapper.find('[data-testid="tag-menu"]').exists()).toBe(false);
+  });
+
+  it("uses server clamped page_size for totalPages when settings pageSize is 500 and shows ErrorState on non-404", async () => {
+    const pinia = createPinia();
+    const settings = useSettingsStore(pinia);
+    settings.setPageSize(500);
+
+    vi.mocked(fetchSeries).mockResolvedValue({
+      items: [{ id: 1, name: "Item 1", count: 2 }],
+      total: 450,
+      page: 1,
+      page_size: 200,
+    });
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const listWrapper = mount(SeriesView, {
+      global: { plugins: [pinia, router, i18n] },
+    });
+    await flushPromises();
+    expect(listWrapper.get('[data-testid="series-page-info"]').text()).toContain("1 / 3");
+    listWrapper.unmount();
+
+    vi.mocked(fetchSeriesDetail).mockRejectedValueOnce(
+      new ApiError("validation failed", { status: 422 }),
+    );
+    await router.push("/series/11");
+    const detailWrapper = mount(SeriesDetailView, {
+      global: { plugins: [pinia, router, i18n] },
+    });
+    await flushPromises();
+    expect(detailWrapper.find('[data-testid="series-not-found"]').exists()).toBe(false);
+    expect(detailWrapper.find('[data-testid="error-state"]').exists()).toBe(true);
+    detailWrapper.unmount();
+  });
+
+  it("replaces out-of-range page with last page on both series list and detail", async () => {
+    vi.mocked(fetchSeries).mockImplementation(async (query) => {
+      if ((query?.page ?? 1) > 2) {
+        return { items: [], total: 40, page: query?.page ?? 3, page_size: 24 };
+      }
+      return {
+        items: [{ id: 9, name: "Page Two Series", count: 2 }],
+        total: 40,
+        page: 2,
+        page_size: 24,
+      };
+    });
+
+    const router = makeRouter();
+    await router.push("/series?page=3");
+    await router.isReady();
+
+    const listWrapper = mount(SeriesView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+    expect(router.currentRoute.value.query.page).toBe("2");
+    expect(listWrapper.find('[data-testid="series-empty"]').exists()).toBe(false);
+    expect(listWrapper.findAll('[data-testid="series-card"]')).toHaveLength(1);
+    listWrapper.unmount();
+
+    vi.mocked(fetchSeriesDetail).mockImplementation(async (_id, query) => {
+      if ((query?.page ?? 1) > 1) {
+        return {
+          id: 9,
+          name: "Detail Clamp",
+          count: 10,
+          total: 10,
+          page: query?.page ?? 2,
+          page_size: 24,
+          galleries: [],
+        };
+      }
+      return {
+        id: 9,
+        name: "Detail Clamp",
+        count: 10,
+        total: 10,
+        page: 1,
+        page_size: 24,
+        galleries: [
+          {
+            id: 101,
+            gallery_id: 101,
+            is_local: true,
+            gid: 500101,
+            token: "tok",
+            title: "Member 1",
+            category: "doujinshi",
+            page_count: 12,
+          },
+        ],
+      };
+    });
+
+    await router.push("/series/9?page=2");
+    const detailWrapper = mount(SeriesDetailView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+    expect(router.currentRoute.value.query.page).toBeUndefined();
+    expect(detailWrapper.find('[data-testid="series-detail-empty"]').exists()).toBe(false);
+    expect(detailWrapper.findAll('[data-testid="series-member"]')).toHaveLength(1);
+    detailWrapper.unmount();
+  });
+
+  it("keeps loading active when switching from a paged series detail to another series", async () => {
+    let resolveFirst!: (value: Awaited<ReturnType<typeof fetchSeriesDetail>>) => void;
+    let resolveSecond!: (value: Awaited<ReturnType<typeof fetchSeriesDetail>>) => void;
+    let calls = 0;
+
+    vi.mocked(fetchSeriesDetail).mockImplementation((_id, _query, signal) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve, reject) => {
+          resolveFirst = resolve;
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+
+    const router = makeRouter();
+    await router.push("/series/1?page=2");
+    await router.isReady();
+
+    const wrapper = mount(SeriesDetailView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    await router.push("/series/2");
+    await flushPromises();
+
+    expect(wrapper.find(".series-detail__skeletons").exists()).toBe(true);
+    expect(wrapper.find('[data-testid="series-detail-empty"]').exists()).toBe(false);
+
+    void resolveFirst;
+    resolveSecond({
+      id: 2,
+      name: "Second Series",
+      count: 1,
+      total: 1,
+      page: 1,
+      page_size: 24,
+      galleries: [],
+    });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="series-detail-header"]').text()).toContain("Second Series");
+    wrapper.unmount();
+  });
+
+  it("GalleryManageSection searches across 700 series, shows newest first, and always retains current series", async () => {
+    const all700 = Array.from({ length: 700 }, (_, i) => ({
+      id: i + 1,
+      name: i === 699 ? "ZZZ Late Series 700" : i === 698 ? "Newly Created Series" : `Series ${String(i + 1).padStart(3, "0")}`,
+      count: 2,
+      updatedOrder: i === 698 ? 9999 : i,
+    }));
+
+    vi.mocked(fetchSeries).mockImplementation(async (query) => {
+      const q = (query?.q ?? "").trim().toLowerCase();
+      let filtered = all700.filter((item) => !q || item.name.toLowerCase().includes(q));
+      if (query?.sort === "name") {
+        filtered = [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+      } else {
+        filtered = [...filtered].sort((a, b) => b.updatedOrder - a.updatedOrder);
+      }
+      const limit = query?.page_size ?? 50;
+      return {
+        items: filtered.slice(0, limit).map(({ id, name, count }) => ({ id, name, count })),
+        total: filtered.length,
+        page: 1,
+        page_size: limit,
+      };
+    });
+    vi.mocked(addSeriesItems).mockResolvedValue({ id: 700, added: 1 });
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const wrapper = mount(GalleryManageSection, {
+      props: {
+        gallery: {
+          id: 55,
+          title: "Sample Gallery",
+          page_count: 10,
+          series: { id: 1, name: "Series 001" },
+        },
+      },
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const select = wrapper.get('[data-testid="gallery-series-select"] select');
+    const initialOptionTexts = select.findAll("option").map((opt) => opt.text());
+    expect(initialOptionTexts).toContain("Newly Created Series");
+    expect(initialOptionTexts).toContain("Series 001");
+
+    const searchInput = wrapper.get('[data-testid="gallery-series-search"] input');
+    await searchInput.setValue("ZZZ Late");
+    await searchInput.trigger("keydown.enter");
+    await flushPromises();
+
+    const searchedTexts = select.findAll("option").map((opt) => opt.text());
+    expect(searchedTexts).toContain("ZZZ Late Series 700");
+    expect(searchedTexts).toContain("Series 001");
+
+    await select.setValue("700");
+    await wrapper.get('[data-testid="gallery-add-to-series"]').trigger("click");
+    await flushPromises();
+    expect(addSeriesItems).toHaveBeenCalledWith(700, [55]);
+    wrapper.unmount();
   });
 });

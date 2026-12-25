@@ -31,7 +31,6 @@
   "categoryHint": "Backfills the top-level category of galleries still marked other using EH metadata.",
   "seriesTab": "Series",
   "seriesTitle": "Series",
-  "seriesCount": "{count} items",
   "seriesChipAria": "Series: {name}, {count} items",
   "seriesEmpty": "No matching series",
   "seriesSearchPlaceholder": "Search series",
