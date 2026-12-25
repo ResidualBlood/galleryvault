@@ -21,6 +21,7 @@ import {
   deleteSeriesEp,
   deleteSeriesTombstoneEp,
   rebuildSeriesEp,
+  seriesDetailEp,
   seriesEp,
   seriesTombstonesEp,
 } from "@/api/library";
@@ -59,6 +60,7 @@ const RE_DUP_THUMB = new RegExp(
   `^${duplicateThumbEp.path.replace("{key}", "[^/]+").replace(/[.*+?^${}()|[\]\\]/g, (m) => (m === "[" || m === "]" || m === "^" || m === "+" ? m : `\\${m}`))}$`,
 );
 const RE_RESOLVE = pathMatcher(resolveDuplicateEp.path);
+const RE_SERIES_DETAIL = pathMatcher(seriesDetailEp.path);
 const RE_SERIES_DELETE = pathMatcher(deleteSeriesEp.path);
 const RE_TOMBSTONE_DELETE = pathMatcher(deleteSeriesTombstoneEp.path);
 
@@ -972,10 +974,51 @@ async function installContentMock(
 
       if (path === seriesEp.path && method === "GET") {
         await json(route, {
-          items: seriesGroups,
+          items: seriesGroups.map((group) => {
+            const localCount = group.galleries.filter((m) => m.is_local).length;
+            return {
+              id: group.id,
+              name: group.name,
+              match_key: group.match_key,
+              name_manual: group.name_manual,
+              count: group.count,
+              local_count: localCount,
+              cloud_count: group.count - localCount,
+              cover_url: group.galleries.find((m) => m.cover_url)?.cover_url ?? null,
+              created_at: group.created_at,
+              updated_at: group.created_at,
+            };
+          }),
           total: seriesGroups.length,
           page: 1,
           page_size: 25,
+        });
+        return;
+      }
+
+      if (RE_SERIES_DETAIL.test(path) && method === "GET") {
+        const id = Number(path.split("/").pop());
+        const found = seriesGroups.find((group) => group.id === id);
+        if (!found) {
+          await json(route, { detail: "series not found" }, 404);
+          return;
+        }
+        const localCount = found.galleries.filter((m) => m.is_local).length;
+        await json(route, {
+          id: found.id,
+          name: found.name,
+          match_key: found.match_key,
+          name_manual: found.name_manual,
+          count: found.count,
+          local_count: localCount,
+          cloud_count: found.count - localCount,
+          cover_url: found.galleries.find((m) => m.cover_url)?.cover_url ?? null,
+          created_at: found.created_at,
+          updated_at: found.created_at,
+          total: found.galleries.length,
+          page: 1,
+          page_size: 24,
+          galleries: found.galleries,
         });
         return;
       }
@@ -1418,9 +1461,21 @@ test.describe("content dedup & series flows @dedup-content", () => {
     await page.goto("/#/series");
     await expect(page.getByTestId("series-view")).toBeVisible();
     await expectNoGlyphIcons(page, { selector: "[data-testid='series-view']" });
+    await expect(page.getByTestId("series-card")).toHaveCount(2);
+
+    await page.locator('[data-series-id="302"]').getByTestId("series-card-link").click();
+    await expect(page.getByTestId("series-detail-view")).toBeVisible();
+    const manualShelfMembers = page.locator('[data-testid="series-member"][data-source="manual"]');
+    await expect(manualShelfMembers).toHaveCount(1);
+    await expect(manualShelfMembers.first()).toContainText("手动加入");
+
+    await page.goto("/#/series");
+    await page.locator('[data-series-id="301"]').getByTestId("series-card-link").click();
+    await expect(page.getByTestId("series-detail-view")).toBeVisible();
+    await expectNoGlyphIcons(page, { selector: "[data-testid='series-detail-view']" });
 
     const manualMembers = page.locator('[data-testid="series-member"][data-source="manual"]');
-    await expect(manualMembers).toHaveCount(2);
+    await expect(manualMembers).toHaveCount(1);
     await expect(manualMembers.first()).toContainText("手动加入");
 
     const assertNoBadgeOverlap = async () => {
@@ -1446,11 +1501,12 @@ test.describe("content dedup & series flows @dedup-content", () => {
 
     await captureFour(page, "series-page", { prepare: assertNoBadgeOverlap });
 
-    await page.locator('[data-series-id="301"]').getByTestId("series-delete").click();
+    await page.getByTestId("series-delete").click();
     await expect(page.getByTestId("series-delete-auto-notice")).toBeVisible();
     await expect(page.getByTestId("series-delete-auto-notice")).toContainText("不会再自动重新生成");
     await page.getByTestId("series-delete-confirm").click();
     await expect.poll(() => state.seriesDeleteCalls).toEqual([301]);
+    await expect(page).toHaveURL(/#\/series$/);
 
     await page.getByTestId("series-tombstones").click();
     const tombDialog = page.getByTestId("series-tombstones-dialog");

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
@@ -87,6 +87,13 @@ const seriesId = computed(() => parseSeriesId(route.params.id));
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 const selectedCount = computed(() => localSelection.value.size + cloudSelection.value.size);
 const isAutoSeries = computed(() => Boolean(series.value?.match_key));
+const hasBackTarget = computed(() => {
+  void route.fullPath;
+  return Boolean(router.options.history.state.back);
+});
+const backButtonLabel = computed(() =>
+  hasBackTarget.value ? t("seriesPage.back") : t("seriesPage.backToList"),
+);
 
 const detailSubtitle = computed(() => {
   const current = series.value;
@@ -460,20 +467,8 @@ async function downloadSelection(original: boolean): Promise<void> {
         data-testid="series-detail-back"
         @click="goBack"
       >
-        {{ t("seriesPage.backToList") }}
+        {{ backButtonLabel }}
       </Button>
-      <nav
-        v-if="series"
-        class="series-detail__crumbs"
-        :aria-label="t('seriesPage.title')"
-      >
-        <Icon name="chevron-right" size="sm" aria-hidden="true" />
-        <RouterLink class="series-detail__crumb-link" :to="{ name: 'series' }">
-          {{ t("seriesPage.title") }}
-        </RouterLink>
-        <Icon name="chevron-right" size="sm" aria-hidden="true" />
-        <span class="series-detail__crumb-current">{{ series.name }}</span>
-      </nav>
     </header>
 
     <div v-if="loading" class="series-detail__skeletons" aria-hidden="true">
@@ -516,7 +511,7 @@ async function downloadSelection(original: boolean): Promise<void> {
         <ToolbarGroup class="series-detail__actions">
           <Button
             variant="tonal"
-            icon="expand"
+            icon="add"
             data-testid="series-add-item"
             @click="openAdd"
           >
@@ -724,7 +719,12 @@ async function downloadSelection(original: boolean): Promise<void> {
             {{ candidateQuery.trim() ? t("seriesPage.candidatesEmpty") : t("seriesPage.noCandidates") }}
           </p>
           <ul v-else class="candidates__list" data-testid="series-candidates-list">
-            <li v-for="cand in candidates" :key="cand.gid" class="candidates__item">
+            <li
+              v-for="cand in candidates"
+              :key="cand.gid"
+              class="candidates__item"
+              data-testid="series-candidate"
+            >
               <Checkbox
                 :model-value="candidateSelection.has(cand.gid)"
                 :aria-label="cand.title || `gid ${cand.gid}`"
@@ -840,33 +840,6 @@ async function downloadSelection(original: boolean): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--gv-space-1);
-}
-
-.series-detail__crumbs {
-  display: flex;
-  align-items: center;
-  gap: var(--gv-space-1);
-  min-width: 0;
-  color: var(--gv-color-on-surface-variant);
-  font: var(--gv-type-body-small);
-}
-
-.series-detail__crumb-link {
-  color: var(--gv-color-on-surface-variant);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.series-detail__crumb-link:hover {
-  color: var(--gv-color-primary-text);
-  text-decoration: underline;
-}
-
-.series-detail__crumb-current {
-  color: var(--gv-color-on-surface);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .series-detail__badge {

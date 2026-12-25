@@ -28,6 +28,8 @@ const countLabel = computed(() =>
   t("seriesPage.itemCount", { count: props.series.count }),
 );
 
+const isManual = computed(() => !props.series.match_key);
+
 const ariaLabel = computed(() =>
   t("seriesPage.cardAria", { name: props.series.name, count: props.series.count }),
 );
@@ -62,7 +64,7 @@ const ariaLabel = computed(() =>
         <span>{{ t("seriesPage.noCover") }}</span>
       </div>
 
-      <span class="series-card__count-pill" aria-hidden="true">
+      <span class="series-card__count-pill" data-testid="series-card-count">
         {{ countLabel }}
       </span>
     </div>
@@ -71,12 +73,9 @@ const ariaLabel = computed(() =>
       <h2 class="series-card__title" :title="series.name">
         {{ series.name }}
       </h2>
-      <p class="series-card__meta">
-        <span class="series-card__count" data-testid="series-card-count">
-          {{ countLabel }}
-        </span>
+      <p v-if="isManual" class="series-card__meta">
         <span class="series-card__badge" data-testid="series-card-badge">
-          {{ series.match_key ? t("seriesPage.auto") : t("seriesPage.manual") }}
+          {{ t("seriesPage.manual") }}
         </span>
       </p>
     </div>
@@ -170,7 +169,6 @@ const ariaLabel = computed(() =>
 
 .series-card__body {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--gv-space-1);
   padding: var(--gv-space-2) var(--gv-space-3) var(--gv-space-3);
@@ -180,7 +178,6 @@ const ariaLabel = computed(() =>
 
 .series-card__title {
   display: -webkit-box;
-  min-height: calc(var(--gv-type-title-small-line) * 2);
   margin: 0;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -194,23 +191,12 @@ const ariaLabel = computed(() =>
 .series-card__meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--gv-space-2);
   margin: 0;
-  color: var(--gv-color-on-surface-variant);
-  font: var(--gv-type-body-small);
-  font-variant-numeric: tabular-nums;
-}
-
-.series-card__count {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .series-card__badge {
-  flex: none;
+  display: inline-flex;
+  align-items: center;
   padding: 0 var(--gv-space-2);
   border-radius: var(--gv-radius-full);
   background: var(--gv-color-surface-variant);

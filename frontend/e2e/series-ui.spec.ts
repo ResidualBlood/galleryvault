@@ -306,6 +306,42 @@ async function installSeriesUiMock(page: Page) {
       return;
     }
 
+    if (path === "/api/galleries/201" && method === "GET") {
+      await json(route, {
+        id: 201,
+        gid: 800201,
+        token: "tok-800201",
+        title: "Synthetic Anthology 02 Vol.1",
+        category: "doujinshi",
+        page_count: 21,
+        posted_at: "2025-01-01T00:00:00Z",
+        tags: [],
+        series: { id: 2, name: "Crimson Harbor Omnibus" },
+        pages: [],
+      });
+      return;
+    }
+
+    if (path === "/api/galleries/201/progress" && method === "GET") {
+      await json(route, { gallery_id: 201, current_page: 0, total_pages: 21, updated_at: null });
+      return;
+    }
+
+    if (path === "/api/galleries/201/lists" && method === "GET") {
+      await json(route, { items: [] });
+      return;
+    }
+
+    if (path === "/api/galleries/201/favorite" && method === "GET") {
+      await json(route, { gid: 800201, token: "tok-800201", favorite: false, favcats: [], favcat_names: [], note: null });
+      return;
+    }
+
+    if (path === "/api/lists" && method === "GET") {
+      await json(route, { items: [] });
+      return;
+    }
+
     if (path === "/api/tags/search" && method === "GET") {
       await json(route, {
         total: 2,
@@ -408,6 +444,30 @@ test.describe("series list, detail and tags series tab", () => {
     await page.getByTestId("tags-series-link").first().click();
     await expect(page).toHaveURL(/#\/series\/2$/);
     await expect(page.getByTestId("series-detail-header")).toContainText("Crimson Harbor Omnibus");
+
+    await page.getByTestId("series-detail-back").click();
+    await expect(page).toHaveURL(/#\/tags\?.*ns=series/);
+  });
+
+  test("detail back button returns to gallery detail when coming from gallery, or series list on direct open", async ({
+    page,
+  }) => {
+    await installSeriesUiMock(page);
+
+    await page.goto("/#/series/2");
+    await expect(page.getByTestId("series-detail-view")).toBeVisible();
+    await expect(page.getByTestId("series-detail-nav").locator("nav")).toHaveCount(0);
+    await expect(page.getByTestId("series-detail-back")).toContainText("返回系列列表");
+    await page.getByTestId("series-detail-back").click();
+    await expect(page).toHaveURL(/#\/series$/);
+
+    await page.goto("/#/gallery/201");
+    await expect(page.getByTestId("gallery-series-link")).toBeVisible();
+    await page.getByTestId("gallery-series-link").click();
+    await expect(page).toHaveURL(/#\/series\/2$/);
+    await expect(page.getByTestId("series-detail-back")).toContainText("返回");
+    await page.getByTestId("series-detail-back").click();
+    await expect(page).toHaveURL(/#\/gallery\/201$/);
   });
 
   test("detail rename, add, remove, delete and 404 fallback", async ({ page }) => {

@@ -18,6 +18,7 @@
   "cardAria": "{name}, {count} items",
   "detailStats": "{total} items ({local} local · {cloud} cloud)",
   "memberOrderHint": "Ordered by volume, then posted date",
+  "back": "Back",
   "backToList": "Back to series",
   "notFoundTitle": "Series not found",
   "notFoundBody": "This series may have been deleted, or the link is invalid.",

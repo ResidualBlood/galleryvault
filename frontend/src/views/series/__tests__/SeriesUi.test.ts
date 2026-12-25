@@ -76,7 +76,7 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     vi.mocked(fetchSeriesTombstones).mockResolvedValue([]);
   });
 
-  it("renders series cards with accessible names and syncs search, category and sort to URL", async () => {
+  it("renders series cards with single count badge, manual-only label, accessible names and URL sync", async () => {
     vi.mocked(fetchSeries).mockResolvedValue({
       items: [
         {
@@ -89,8 +89,18 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
           cloud_count: 2,
           cover_url: `${API_ROOT}/galleries/1/thumb/0`,
         },
+        {
+          id: 12,
+          name: "Manual Shelf",
+          match_key: null,
+          name_manual: true,
+          count: 3,
+          local_count: 3,
+          cloud_count: 0,
+          cover_url: null,
+        },
       ],
-      total: 1,
+      total: 2,
       page: 1,
       page_size: 24,
     });
@@ -104,7 +114,14 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     });
     await flushPromises();
 
-    const cardLink = wrapper.get('[data-testid="series-card-link"]');
+    const cards = wrapper.findAll('[data-testid="series-card"]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].findAll('[data-testid="series-card-count"]')).toHaveLength(1);
+    expect(cards[0].text().match(/8 本/g)?.length ?? 0).toBe(1);
+    expect(cards[0].find('[data-testid="series-card-badge"]').exists()).toBe(false);
+    expect(cards[1].find('[data-testid="series-card-badge"]').text()).toBe("手动");
+
+    const cardLink = cards[0].get('[data-testid="series-card-link"]');
     expect(cardLink.attributes("href")).toBe("/series/11");
     expect(cardLink.attributes("aria-label")).toContain("Harbor Tales");
     expect(cardLink.attributes("aria-label")).toContain("8");

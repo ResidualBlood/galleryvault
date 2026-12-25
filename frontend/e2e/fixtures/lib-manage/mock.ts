@@ -81,7 +81,7 @@ const SERIES: SeriesGroupFixture[] = [
     name: "Alpha Collection",
     match_key: null,
     name_manual: true,
-    count: 2,
+    count: 4,
     created_at: "2026-01-02T00:00:00Z",
     galleries: [
       {
@@ -109,6 +109,34 @@ const SERIES: SeriesGroupFixture[] = [
         title: "Alpha Cloud One",
         category: "manga",
         page_count: 31,
+        cover_url: null,
+        tags: [],
+      },
+      {
+        id: 12,
+        gallery_id: 12,
+        is_local: true,
+        gid: 100012,
+        favcat: null,
+        token: "tok-12",
+        url: "https://e-hentai.org/g/100012/tok-12/",
+        title: "Alpha Local Two",
+        category: "doujinshi",
+        page_count: 26,
+        cover_url: api("/galleries/12/thumb/0"),
+        tags: [],
+      },
+      {
+        id: null,
+        gallery_id: null,
+        is_local: false,
+        gid: 200013,
+        favcat: 3,
+        token: "tok-c13",
+        url: "https://e-hentai.org/g/200013/tok-c13/",
+        title: "Alpha Cloud Two",
+        category: "manga",
+        page_count: 15,
         cover_url: null,
         tags: [],
       },
@@ -298,6 +326,11 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     localItemsAdded: [],
     tagQueries: [],
   };
+
+  const seriesList: SeriesGroupFixture[] = SERIES.map((group) => ({
+    ...group,
+    galleries: [...group.galleries],
+  }));
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -539,7 +572,7 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const category = url.searchParams.get("category") ?? (url.searchParams.get("show_all") === "1" ? "all" : "comics");
       const sort = url.searchParams.get("sort") ?? "updated";
-      let filtered = SERIES.filter((item) => {
+      let filtered = seriesList.filter((item) => {
         if (q && !item.name.toLowerCase().includes(q)) return false;
         const hasComics = item.galleries.some((m) =>
           ["doujinshi", "manga"].includes((m.category ?? "").toLowerCase()),
@@ -582,7 +615,7 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     }
     if (new RegExp(`^${API_ROOT}/series/\\d+$`).test(path) && method === "GET") {
       const id = Number(path.split("/")[3]);
-      const found = SERIES.find((item) => item.id === id);
+      const found = seriesList.find((item) => item.id === id);
       if (!found) {
         await json(route, { detail: "series not found" }, 404);
         return;
@@ -610,20 +643,31 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
     if (path === api("/series") && method === "POST") {
-      state.seriesCreates.push(String(body?.name ?? ""));
+      const name = String(body?.name ?? "");
+      state.seriesCreates.push(name);
+      const created: SeriesGroupFixture = {
+        id: 99,
+        name,
+        match_key: null,
+        name_manual: true,
+        count: 0,
+        created_at: "2026-01-05T00:00:00Z",
+        galleries: [],
+      };
+      seriesList.push(created);
       await json(
         route,
         {
-          id: 99,
-          name: String(body?.name ?? ""),
+          id: created.id,
+          name: created.name,
           match_key: null,
           name_manual: true,
           count: 0,
           local_count: 0,
           cloud_count: 0,
           cover_url: null,
-          created_at: null,
-          updated_at: null,
+          created_at: created.created_at,
+          updated_at: created.created_at,
         },
         201,
       );

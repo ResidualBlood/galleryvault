@@ -495,7 +495,7 @@ async function revokeTombstone(item: SeriesTombstone): Promise<void> {
             v-for="item in tombstones"
             :key="item.id"
             class="tombstones__item"
-            data-testid="series-tombstone-row"
+            :data-testid="`series-tombstone-${item.id}`"
           >
             <div class="tombstones__info">
               <strong class="tombstones__key">{{ item.match_key }}</strong>
@@ -510,7 +510,7 @@ async function revokeTombstone(item: SeriesTombstone): Promise<void> {
               size="sm"
               :loading="revokingTombstoneId === item.id"
               :disabled="revokingTombstoneId !== null"
-              data-testid="series-tombstone-revoke"
+              :data-testid="`series-tombstone-revoke-${item.id}`"
               @click="revokeTombstone(item)"
             >
               {{ t("seriesPage.tombstonesRevoke") }}
