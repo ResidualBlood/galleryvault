@@ -31,6 +31,26 @@ def grouped(feats):
 @pytest.mark.parametrize(
     "titles",
     [
+        ("[Painter] Lantern Sisters (Jou)", "[Painter] Lantern Sisters (Ge) [某某汉化组]"),
+        ("[Painter] Lantern Sisters! (Joukan)", "[Painter] Lantern Sisters!- (Gekan)"),
+        ("[Painter] 灯の少女_浴衣_（上半）", "[Painter] 灯の少女_浴衣_（下半）"),
+        (
+            "[Painter] Amber Harbor ~Sleeping Lesson~ 03",
+            "[Painter] Amber Harbor ~Waking Lesson~ 04",
+        ),
+        (
+            "[Painter] Gleam Mix EX 15 Harbor Days (Some Franchise)",
+            "[Painter] GLEAMMIX EX18 Orchard Soushuuhen (Other Franchise)",
+        ),
+    ],
+)
+def test_part_markers_in_brackets_after_subtitles_and_glued_to_ex(titles):
+    assert grouped(library(*titles)) == [[1, 2]]
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
         (
             "[Kiln (Painter)] Aoi Watashi 1 [Chinese] [某某汉化组]",
             "[Kiln (Painter)] Aoi Watashi 2 [Chinese] [某某汉化组]",

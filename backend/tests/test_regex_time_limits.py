@@ -55,6 +55,7 @@ CASES: dict[str, tuple[Callable[[str], object], str]] = {
     "series-number-run": (parsed_title, "y " + "1 " * 500),
     "series-volume-words": (parsed_title, "y " + "vol.1 " * 500),
     "series-subtitle-run": (parsed_title, "y " + " ~a~" * 800),
+    "series-subtitle-then-number": (parsed_title, "y " + " ~" * 2000 + " 1"),
     "series-date-run": (parsed_title, "y " + "2024.1 " * 400),
     "log-line": (log_line, "2026-01-01T00:00:00 A" + " " * 20000),
     "gallery-reference": (gallery_reference, " " * 10000 + "x"),

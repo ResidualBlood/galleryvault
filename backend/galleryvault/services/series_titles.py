@@ -81,7 +81,10 @@ _MAGAZINE_RE = re.compile(
 )
 _SQUARE_SEGMENT_RE = re.compile(r"\[[^\[\]]*\]|【[^【】]*】|\{[^{}]*\}")
 _PAREN_SEGMENT_RE = re.compile(r"\([^()]*\)")
-_NUMBERED_PAREN = r"\( ?(?:(?:(?i:set|part|vol)\.? ?)?\d{1,2}|[上中下]|[前後后中][編编篇]) ?\)"
+_NUMBERED_PAREN = (
+    r"\( ?(?:(?:(?i:set|part|vol)\.? ?)?\d{1,2}|[上中下]|[上下]半|[前後后中][編编篇]"
+    r"|(?i:jou|chuu|ge)(?:[ \-]?kan)?|(?i:zen|kou|chuu)[ \-]?(?:pen|hen)) ?\)"
+)
 _WORDY_PAREN_RE = re.compile(rf"(?!{_NUMBERED_PAREN})\([^()]*\)")
 _TAIL_PAREN_RE = re.compile(rf"(?!{_NUMBERED_PAREN})\([^()]*\)$")
 _PAGE_COUNT_RE = re.compile(
@@ -119,7 +122,8 @@ _MARKER = (
     r"|(?<![A-Za-z])(?:VIII|III|VII|XII|II|IV|VI|IX|XI)(?![A-Za-z])"
 )
 _BARE_NUMBER = rf"(?<![\d.A-Za-z])(?:{_RANGE})(?![\d.A-Za-z%]){_COUNTER}"
-_MARKER_RE = re.compile(rf"{_MARKER}|(?P<number>{_BARE_NUMBER})")
+_GLUED_EX_NUMBER = r"(?<= EX)\d{1,2}(?![\dA-Za-z])"
+_MARKER_RE = re.compile(rf"{_MARKER}|(?P<number>{_BARE_NUMBER}|{_GLUED_EX_NUMBER})")
 _END_ONLY_MARKER = (
     r"(?<= )(?:Jou|Chuu|Ge)"
     r"|[壱弐参肆伍陸漆捌玖拾]{1,3}"
@@ -127,7 +131,10 @@ _END_ONLY_MARKER = (
     r"|(?<=[A-Za-z]{2})(?:1-)?[2-9]"
     r"|(?<= [A-Z])[2-9]"
 )
-_END_MARKER_RE = re.compile(rf"(?:{_MARKER}|{_BARE_NUMBER}|{_END_ONLY_MARKER})$")
+_END_MARKER_RE = re.compile(
+    rf"(?:{_MARKER}|{_BARE_NUMBER}|{_GLUED_EX_NUMBER}|{_END_ONLY_MARKER})$"
+)
+_SUBTITLE_THEN_NUMBER_RE = re.compile(r"(?:~[^~]{1,40}~|〜[^〜]{1,40}〜) ?\d{1,2}$")
 _ARC_SUBTITLE_RE = re.compile(r"[\-~〜][^\-~〜]{0,40}(?:(?<![A-Za-z])(?i:hen)|[編编篇])[\-~〜]?$")
 _SUBTITLE_SPLIT_RE = re.compile(r" ?[~〜:]| [\-–—] | -(?=[^\-]*-$)")
 _END_FILLER_RE = re.compile(r"(?<![A-Za-z])(?:complete|final|end)$|(?<= )完$", re.IGNORECASE)
@@ -436,6 +443,8 @@ def _volume_heads(text: str) -> tuple[list[str], list[tuple[str, str]]]:
         strong.append(head)
     if arc := _ARC_SUBTITLE_RE.search(text):
         strong.append(text[: arc.start()])
+    if numbered_subtitle := _SUBTITLE_THEN_NUMBER_RE.search(text):
+        strong.append(text[: numbered_subtitle.start()])
     weak = []
     for m in _MARKER_RE.finditer(text):
         after = text[m.end() :]
