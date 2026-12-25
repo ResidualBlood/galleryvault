@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
@@ -60,6 +61,10 @@ def compute_match_key(title: str | None, title_jpn: str | None) -> str | None:
 
 
 class GalleryFeatures:
+    @cached_property
+    def legacy_artists(self) -> set[str]:
+        return gallery_authors(self.title, self.title_jpn, self.tags)
+
     def __init__(
         self,
         gallery: Gallery | None = None,
@@ -102,7 +107,6 @@ class GalleryFeatures:
         if self.parsed_artist:
             self.artists.add(self.parsed_artist)
 
-        self.legacy_artists = gallery_authors(self.title, self.title_jpn, self.tags)
         names = {normalize_title(name) for name in self.artists}
         self.name_only = bool(self.info.bodies) and self.info.bodies <= names
 

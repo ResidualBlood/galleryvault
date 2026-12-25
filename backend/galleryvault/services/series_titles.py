@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 
 from gallery_dedup import is_noise_bracket
 
@@ -189,6 +190,8 @@ def effective_length(core: str) -> int:
         for ch in core
     )
 
+_is_noise = lru_cache(maxsize=4096)(is_noise_bracket)
+
 
 def _blank_bracket_segments(text: str, is_noise: Callable[[str], object]) -> str:
     def repl(match: re.Match[str]) -> str:
@@ -213,6 +216,7 @@ def _person(inner: str, *, legacy: bool) -> str:
     return person
 
 
+@lru_cache(maxsize=64)
 def _split_artist(raw: str, *, legacy: bool) -> tuple[str, str]:
     cleaned = (raw or "").strip()
     if not legacy:
@@ -228,7 +232,7 @@ def _split_artist(raw: str, *, legacy: bool) -> tuple[str, str]:
             break
         cleaned = rem
 
-    cleaned = _blank_bracket_segments(cleaned, is_noise_bracket).strip()
+    cleaned = _blank_bracket_segments(cleaned, _is_noise).strip()
 
     mark = None if legacy else _PLATFORM_MARK_RE.match(cleaned)
     platform = bool(mark)
@@ -240,7 +244,7 @@ def _split_artist(raw: str, *, legacy: bool) -> tuple[str, str]:
             break
         inner = (m.group(1) or m.group(2) or "").strip()
         cleaned = cleaned[m.end() :].strip()
-        if re.fullmatch(r"[cC]\d+", inner) or is_noise_bracket(inner):
+        if re.fullmatch(r"[cC]\d+", inner) or _is_noise(inner):
             continue
         if not legacy and _is_platform(inner):
             platform = True
@@ -335,6 +339,7 @@ def find_date(text: str) -> str:
     return f"{int(m['m']):02d}" if m else ""
 
 
+@lru_cache(maxsize=64)
 def extract_artist_and_stripped_title(raw: str, *, legacy: bool = False) -> tuple[str, str]:
     artist, cleaned = _split_artist(raw, legacy=legacy)
 
@@ -380,7 +385,7 @@ def _body(text: str) -> str:
     for _ in range(2):
         text = _SQUARE_SEGMENT_RE.sub(" ", text)
     text = _blank_bracket_segments(
-        text, lambda inner: is_noise_bracket(inner) or _is_platform(inner)
+        text, lambda inner: _is_noise(inner) or _is_platform(inner)
     )
     text = _PAGE_COUNT_RE.sub(" ", text)
     text = " ".join(_ID_SEGMENT_RE.sub(" ", text).replace("×", "x").split())
