@@ -4,7 +4,6 @@ from galleryvault.app.main import app
 
 REMOVED: tuple[tuple[str, str], ...] = (
     ("GET", "/api/lists/{list_id}"),
-    ("GET", "/api/series/{series_id}"),
 )
 
 KEPT: tuple[tuple[str, str], ...] = (
@@ -15,6 +14,7 @@ KEPT: tuple[tuple[str, str], ...] = (
     ("POST", "/api/lists/{list_id}/items"),
     ("POST", "/api/lists/{list_id}/items/remove"),
     ("GET", "/api/series"),
+    ("GET", "/api/series/{series_id}"),
     ("POST", "/api/series"),
     ("PATCH", "/api/series/{series_id}"),
     ("DELETE", "/api/series/{series_id}"),

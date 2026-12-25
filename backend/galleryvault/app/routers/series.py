@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from ...db.repositories.galleries import GalleryRepository
 from ...db.repositories.series import SeriesRepository
 from ...db.session import safe_transaction
 from ...services.series import rebuild_series_groups, series_rebuild_state
+from ...services.series_order import sort_series_members
 
 _series_rebuild_state = series_rebuild_state
 from ...services.tag_translation import translated_tag
@@ -70,6 +71,70 @@ def _clip_tags(tags: list[dict[str, Any]], tags_limit: int | None) -> list[dict[
     return tags if limit <= 0 else tags[:limit]
 
 
+def _iso(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _member_local_id(m: Any) -> int | None:
+    if isinstance(m, Gallery):
+        return m.id
+    if isinstance(m, dict):
+        if m.get("is_local") and m.get("gallery_id"):
+            return int(m["gallery_id"])
+        return None
+    if getattr(m, "id", None) is not None and getattr(m, "is_local", True):
+        return int(m.id)
+    return None
+
+
+def _member_cover_url(m: Any) -> str | None:
+    if isinstance(m, dict):
+        is_local = bool(m.get("is_local"))
+        gid = m.get("gid")
+        token = m.get("token")
+        if is_local:
+            return m.get("cover_url")
+        return (
+            f"/api/favorites/cover?gid={int(gid)}&token={token}"
+            if gid and token
+            else None
+        )
+    is_local = getattr(m, "is_local", True)
+    g_id = getattr(m, "id", None)
+    page_count = getattr(m, "page_count", None) or 0
+    if is_local:
+        return (
+            f"/api/galleries/{g_id}/thumb/0"
+            if (g_id and page_count)
+            else getattr(m, "cover_url", None)
+        )
+    gid = getattr(m, "gid", None)
+    token = getattr(m, "token", None)
+    return (
+        f"/api/favorites/cover?gid={int(gid)}&token={token}"
+        if gid and token
+        else None
+    )
+
+
+def _member_updated_at(m: Any) -> datetime | None:
+    if isinstance(m, dict):
+        for key in ("posted_at", "updated_at"):
+            val = m.get(key)
+            if isinstance(val, datetime):
+                return val
+        return None
+    for attr in ("updated_at", "created_at", "posted_at"):
+        val = getattr(m, attr, None)
+        if isinstance(val, datetime):
+            return val
+    return None
+
+
 def _serialize_card(
     m: Any,
     tag_map: dict[int, list[tuple[str, str]]],
@@ -117,6 +182,7 @@ def _serialize_card(
             "title": m.get("title", ""),
             "category": m.get("category") or "other",
             "page_count": m.get("page_count", 0),
+            "posted_at": _iso(m.get("posted_at")),
             "cover_url": cover_url,
             "tags": _clip_tags(tags, tags_limit),
             "tag_count": len(tags),
@@ -173,6 +239,7 @@ def _serialize_card(
         "title": title_str,
         "category": category,
         "page_count": page_count,
+        "posted_at": _iso(getattr(m, "posted_at", None)),
         "cover_url": cover_url,
         "tags": tags,
         "tag_count": _tag_count(tag_map, g_id) if g_id is not None else len(tags),
@@ -191,54 +258,35 @@ async def _resolve_repos(
 
 @router.get("/api/series")
 async def list_series(
-    page: int = 1,
-    page_size: int = 25,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 25,
+    q: str | None = None,
+    category: Literal["comics", "other", "all"] | None = None,
+    sort: Literal["updated", "count", "name"] = "updated",
     show_all: int = 0,
-    tags_limit: int | None = Query(default=None, ge=0, le=64),
     session: AsyncSession = Depends(get_session),  # noqa: B008
     uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
 ) -> dict[str, object]:
     page = max(1, page)
-    page_size = max(1, min(100, page_size))
-    is_show_all = bool(show_all)
+    page_size = max(1, min(200, page_size))
+    resolved_category = (
+        category if category is not None else ("all" if show_all else "comics")
+    )
 
     try:
-        repo, gal_repo, _ = await _resolve_repos(session, uow)
-        rows, total = await repo.list_paged(
-            page=page, page_size=page_size, show_all=is_show_all
-        )
-        local_gallery_ids = []
-        for _, _, members in rows:
-            for m in members:
-                if isinstance(m, Gallery):
-                    local_gallery_ids.append(m.id)
-                elif isinstance(m, dict) and m.get("is_local") and m.get("gallery_id"):
-                    local_gallery_ids.append(m["gallery_id"])
-                elif getattr(m, "id", None) is not None and getattr(m, "is_local", True):
-                    local_gallery_ids.append(m.id)
-        tag_map = (
-            await _tags_for_galleries(gal_repo, local_gallery_ids, tags_limit)
-            if local_gallery_ids
-            else {}
+        repo, _, _ = await _resolve_repos(session, uow)
+        items, total = await repo.list_paged(
+            page=page,
+            page_size=page_size,
+            q=q,
+            category=resolved_category,
+            sort=sort,
         )
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
 
     return {
-        "items": [
-            {
-                "id": s.id,
-                "name": s.name,
-                "match_key": s.match_key,
-                "name_manual": s.name_manual,
-                "count": count,
-                "created_at": s.created_at.isoformat() if s.created_at else None,
-                "galleries": [
-                    _serialize_card(m, tag_map, tags_limit) for m in members
-                ],
-            }
-            for s, count, members in rows
-        ],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -260,14 +308,18 @@ async def create_series(
             row = await repo.create(name, match_key=None, name_manual=True)
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
+    created_iso = row.created_at.isoformat() if row.created_at else None
     return {
         "id": row.id,
         "name": row.name,
         "match_key": row.match_key,
         "name_manual": row.name_manual,
         "count": 0,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "galleries": [],
+        "local_count": 0,
+        "cloud_count": 0,
+        "cover_url": None,
+        "created_at": created_iso,
+        "updated_at": created_iso,
     }
 
 
@@ -310,6 +362,74 @@ async def delete_series_tombstone(
             detail={"code": "tombstone_not_found", "message": "tombstone not found"},
         )
     return {"deleted": True, "id": tombstone_id}
+
+
+@router.get("/api/series/{series_id}")
+async def get_series(
+    series_id: int,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 24,
+    tags_limit: Annotated[int | None, Query(ge=0, le=64)] = None,
+    session: AsyncSession = Depends(get_session),  # noqa: B008
+    uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
+) -> dict[str, object]:
+    page = max(1, page)
+    page_size = max(1, min(200, page_size))
+
+    try:
+        repo, gal_repo, _ = await _resolve_repos(session, uow)
+        result = await repo.get_with_galleries(series_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="series not found")
+        row, members = result
+        ordered = sort_series_members(members)
+        total = len(ordered)
+        local_count = sum(1 for m in ordered if _member_local_id(m) is not None)
+        cloud_count = total - local_count
+
+        cover_url = next(
+            (url for m in ordered if (url := _member_cover_url(m))),
+            None,
+        )
+        timestamps = [
+            ts for ts in (row.created_at, *(_member_updated_at(m) for m in ordered))
+            if isinstance(ts, datetime)
+        ]
+        updated_at = max(timestamps) if timestamps else row.created_at
+
+        offset = (page - 1) * page_size
+        page_members = ordered[offset : offset + page_size]
+        page_local_ids = [
+            local_id
+            for m in page_members
+            if (local_id := _member_local_id(m)) is not None
+        ]
+        tag_map = (
+            await _tags_for_galleries(gal_repo, page_local_ids, tags_limit)
+            if page_local_ids
+            else {}
+        )
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
+
+    return {
+        "id": row.id,
+        "name": row.name,
+        "match_key": row.match_key,
+        "name_manual": row.name_manual,
+        "count": total,
+        "local_count": local_count,
+        "cloud_count": cloud_count,
+        "cover_url": cover_url,
+        "created_at": _iso(row.created_at),
+        "updated_at": _iso(updated_at),
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "galleries": [_serialize_card(m, tag_map, tags_limit) for m in page_members],
+    }
 
 
 @router.patch("/api/series/{series_id}")

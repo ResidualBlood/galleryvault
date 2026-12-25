@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ....db.models import Gallery, GalleryPage
+from ....db.repositories.series import SeriesRepository
 from ....db.repository import (  # noqa: F401
     DownloadRepository,
     GalleryRepository,
@@ -178,6 +179,25 @@ async def _gallery_tags(
         return await _gallery_tags_lookup(gallery_id)
 
 
+async def _gallery_series(
+    gallery_id: int, session: AsyncSession | None = None
+) -> dict[str, Any] | None:
+    if session is None:
+        if not app_state.session_factory:
+            return None
+        async with app_state.session_factory() as s:
+            return await _gallery_series(gallery_id, session=s)
+    if not hasattr(session, "execute"):
+        return None
+    try:
+        ref = await SeriesRepository(session).get_for_gallery(gallery_id)
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
+    if ref is None:
+        return None
+    return {"id": ref[0], "name": ref[1]}
+
+
 def _get_thumb_service() -> ThumbnailService:
     if app_state.thumbnail_service is not None:
         return app_state.thumbnail_service
@@ -335,6 +355,8 @@ def serialize_gallery_detail(
     pages: list[Any],
     tags: list[tuple[str, str]],
     settings: Any,
+    *,
+    series: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     source_meta = _g(row, "source_meta") or {}
     gid = _g(row, "gid")
@@ -374,6 +396,7 @@ def serialize_gallery_detail(
         "source_meta": source_meta,
         "tags": _tag_previews(tags),
         "tags_synced_at": _g(row, "tags_synced_at"),
+        "series": series,
         "pages": [
             {
                 "index": p.page_index,

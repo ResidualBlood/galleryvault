@@ -25,6 +25,7 @@ import { useTagNavigation } from "@/components/tags/useTagNavigation";
 import "@/components/tags/i18n";
 import { ApiError } from "@/api/client";
 import { fetchTagFacets, type TagSuggestion } from "@/api/library";
+import { fetchSeries, type SeriesSummary } from "@/api/series";
 import { waitForTagTranslation } from "@/api/settings";
 import {
   fetchTags,
@@ -46,13 +47,16 @@ const ui = useUiStore();
 const tagNav = useTagNavigation("local");
 
 const PAGE_SIZES = [50, 100, 200];
+const SERIES_TAB = "series";
 
 const items = ref<TagSuggestion[]>([]);
+const seriesItems = ref<SeriesSummary[]>([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(100);
 const facets = ref<Record<string, number>>({});
 const facetTotal = ref(0);
+const seriesTotal = ref(0);
 const q = ref("");
 const namespace = ref("");
 const loading = ref(true);
@@ -68,10 +72,14 @@ const menu = ref<TagMenuEvent | null>(null);
 
 let controller: AbortController | null = null;
 
-const cjk = computed(() => isCjkQuery(q.value.trim()));
+const isSeriesMode = computed(() => namespace.value === SERIES_TAB);
+const cjk = computed(() => !isSeriesMode.value && isCjkQuery(q.value.trim()));
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 const headerCount = computed(() =>
   namespace.value || q.value.trim() ? total.value : facetTotal.value || total.value,
+);
+const hasResults = computed(() =>
+  isSeriesMode.value ? seriesItems.value.length > 0 : items.value.length > 0,
 );
 
 const groups = computed(() => {
@@ -116,6 +124,12 @@ const namespacePills = computed(() => {
       title: `${namespaceLabel(value, t)}（${value}）`,
       count,
     })),
+    {
+      value: SERIES_TAB,
+      label: t("tagsPage.seriesTab"),
+      title: t("tagsPage.seriesTab"),
+      count: seriesTotal.value,
+    },
   ];
 });
 
@@ -130,17 +144,29 @@ function first(value: unknown): string {
 }
 
 async function loadFacets(): Promise<void> {
-  try {
-    const data = await fetchTagFacets();
+  const [facetResult, seriesResult] = await Promise.allSettled([
+    fetchTagFacets(),
+    fetchSeries({ page: 1, page_size: 1, category: "all" }),
+  ]);
+
+  if (facetResult.status === "fulfilled") {
     const counts: Record<string, number> = {};
-    for (const facet of data.facets ?? []) {
-      if (facet.namespace) counts[facet.namespace] = facet.total;
+    for (const facet of facetResult.value.facets ?? []) {
+      if (facet.namespace && facet.namespace !== SERIES_TAB) {
+        counts[facet.namespace] = facet.total;
+      }
     }
     facets.value = counts;
     facetTotal.value = Object.values(counts).reduce((sum, value) => sum + value, 0);
-  } catch {
+  } else {
     facets.value = {};
     facetTotal.value = 0;
+  }
+
+  if (seriesResult.status === "fulfilled") {
+    seriesTotal.value = seriesResult.value.total ?? 0;
+  } else {
+    seriesTotal.value = 0;
   }
 }
 
@@ -149,10 +175,31 @@ async function load(): Promise<void> {
   controller = new AbortController();
   loading.value = true;
   error.value = "";
+  menu.value = null;
   q.value = first(route.query.q);
   namespace.value = first(route.query.ns);
   page.value = Math.max(1, Number.parseInt(first(route.query.page) || "1", 10) || 1);
   try {
+    if (namespace.value === SERIES_TAB) {
+      items.value = [];
+      const data = await fetchSeries(
+        {
+          q: q.value.trim(),
+          category: "all",
+          sort: "count",
+          page: page.value,
+          page_size: pageSize.value,
+        },
+        controller.signal,
+      );
+      seriesItems.value = data.items ?? [];
+      total.value = data.total ?? seriesItems.value.length;
+      if (!q.value.trim()) seriesTotal.value = total.value;
+      pageSize.value = data.page_size || pageSize.value;
+      return;
+    }
+
+    seriesItems.value = [];
     const data = await fetchTags(
       {
         q: q.value,
@@ -174,6 +221,7 @@ async function load(): Promise<void> {
     if (cause instanceof DOMException && cause.name === "AbortError") return;
     error.value = message(cause);
     items.value = [];
+    seriesItems.value = [];
     total.value = 0;
   } finally {
     loading.value = false;
@@ -350,7 +398,7 @@ void load();
           class="tags__search-input"
           icon="search"
           :aria-label="t('tagsPage.search')"
-          :placeholder="t('tagsPage.searchPlaceholder')"
+          :placeholder="isSeriesMode ? t('tagsPage.seriesSearchPlaceholder') : t('tagsPage.searchPlaceholder')"
           data-testid="tags-search-input"
           @enter="search"
         />
@@ -415,8 +463,13 @@ void load();
     </div>
 
     <p v-if="namespace" class="tags__current" data-testid="tags-current-ns">
-      {{ t("tagsPage.currentNamespace", { namespace: namespaceLabel(namespace, t) }) }}
-      <span class="tags__current-raw">{{ namespace }}</span>
+      <template v-if="isSeriesMode">
+        {{ t("tagsPage.currentSeries") }}
+      </template>
+      <template v-else>
+        {{ t("tagsPage.currentNamespace", { namespace: namespaceLabel(namespace, t) }) }}
+        <span class="tags__current-raw">{{ namespace }}</span>
+      </template>
       <RouterLink class="tags__link" :to="{ name: 'tags', query: query({ ns: '', page: '' }) }">
         {{ t("tagsPage.backToAll") }}
       </RouterLink>
@@ -435,11 +488,41 @@ void load();
     />
 
     <EmptyState
-      v-else-if="!items.length"
-      :title="t('tagsPage.empty')"
+      v-else-if="!hasResults"
+      :title="isSeriesMode ? t('tagsPage.seriesEmpty') : t('tagsPage.empty')"
       :body="t('tagsPage.subtitle')"
       testid="tags-empty"
     />
+
+    <div v-else-if="isSeriesMode" class="tags__cloud" data-testid="tags-series-cloud">
+      <section class="tags__group" data-group="series">
+        <h2 class="tags__group-title">
+          <Icon name="series" size="dense" aria-hidden="true" />
+          <span>{{ t("tagsPage.seriesTitle") }}</span>
+          <span class="tags__group-count">{{ total }}</span>
+        </h2>
+        <div class="tags__group-chips">
+          <span
+            v-for="series in seriesItems"
+            :key="series.id"
+            class="tags__tag"
+            data-testid="tags-series-item"
+          >
+            <RouterLink
+              class="tags__series-chip"
+              :to="{ name: 'series-detail', params: { id: series.id } }"
+              :title="series.name"
+              :aria-label="t('tagsPage.seriesChipAria', { name: series.name, count: series.count })"
+              data-testid="tags-series-link"
+            >
+              <span class="tags__series-dot" aria-hidden="true" />
+              <span class="tags__series-text">{{ series.name }}</span>
+            </RouterLink>
+            <span class="tags__usage">{{ series.count }}</span>
+          </span>
+        </div>
+      </section>
+    </div>
 
     <div v-else class="tags__cloud" data-testid="tags-cloud">
       <section
@@ -468,7 +551,7 @@ void load();
       </section>
     </div>
 
-    <div v-if="!loading && !error && items.length" class="tags__pager">
+    <div v-if="!loading && !error && hasResults" class="tags__pager">
       <p v-if="cjk" class="tags__hint">{{ t("tagsPage.cjkHint") }}</p>
       <Pager
         v-else
@@ -483,7 +566,7 @@ void load();
     </div>
 
     <TagMenu
-      v-if="menu"
+      v-if="menu && !isSeriesMode"
       :tag="menu.tag"
       :x="menu.x"
       :y="menu.y"
@@ -606,6 +689,51 @@ void load();
   gap: var(--gv-space-1);
   max-width: 100%;
   min-width: 0;
+}
+
+.tags__series-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-1);
+  max-width: 100%;
+  min-width: 0;
+  height: var(--gv-size-tag);
+  padding: 0 var(--gv-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-surface-variant);
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-small);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--gv-motion-duration-short) var(--gv-motion-ease-standard),
+    border-color var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
+}
+
+.tags__series-chip:hover {
+  background: var(--gv-color-surface-container-highest);
+  border-color: var(--gv-color-primary);
+}
+
+.tags__series-chip:focus-visible {
+  outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring);
+  outline-offset: var(--gv-state-focus-ring-offset);
+}
+
+.tags__series-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--gv-radius-full);
+  background: var(--gv-color-primary);
+}
+
+.tags__series-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tags__usage {

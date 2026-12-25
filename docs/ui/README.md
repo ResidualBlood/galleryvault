@@ -20,9 +20,9 @@ hash 路由。导航共 12 个目的地（`navigation.ts` 的 `navDestinations`�
 | 本机库 | `/library` | `frontend/src/views/library/LibraryView.vue` | `GET /api/galleries` |
 | 画廊详情 | `/gallery/:id` | `frontend/src/views/gallery/GalleryDetailView.vue` | `GET /api/galleries/{id}` |
 | 阅读器 | `/reader/:id/:page` | `frontend/src/views/reader/ReaderView.vue`（壳 `ReaderShell.vue`） | `GET /api/galleries/{id}/pages/{n}` |
-| 系列 | `/series` | `frontend/src/views/series/SeriesView.vue` | `GET /api/series`、`GET /api/series/tombstones` |
-| 系列旧锚点 | `/series/:id` | 重定向 `/series`（`parity/waivers.json`） | — |
-| 标签 | `/tags` | `frontend/src/views/tags/TagsView.vue` | `GET /api/tags/search` |
+| 系列 | `/series` | `frontend/src/views/series/SeriesView.vue` | `GET /api/series`（卡片分页）、`GET /api/series/tombstones` |
+| 系列详情 | `/series/:id` | `frontend/src/views/series/SeriesDetailView.vue` | `GET /api/series/{id}`（成员按卷号序分页） |
+| 标签 | `/tags` | `frontend/src/views/tags/TagsView.vue` | `GET /api/tags/search`；「系列」分类走 `GET /api/series?category=all&sort=count` |
 | 历史 | `/history` | `frontend/src/views/history/local/HistoryView.vue` | `GET /api/history` |
 | 收藏夹 | `/favorites` | `frontend/src/views/favorites/FavoritesView.vue` | `GET /api/favorites/categories`、`GET /api/favorites/check-status` |
 | 收藏单夹 | `/favorites/:id` | `frontend/src/views/favorites/FavListView.vue` | `GET /api/favorites/{id}/items` |
@@ -89,7 +89,7 @@ Token 与组件规范不在这里复制：规范正文见
 - `ARCHIVE_PACK_DIFFERS`（`src/views/downloads/format.ts`）要和后端 `services/cold/orchestrate.py` 的 `ADOPT_REFUSED` 逐字相同，下载页靠整句比对认出这种失败。
 - `CrossGidView.vue` 和 `FavoriteDuplicatesView.vue` 的 `load` 第一次请求带分页参数，因为还不知道后端用哪个引擎。返回的若是标题引擎的一页，要再不带参数取一次全量：标题引擎的筛选在前端做。
 - `addFavoritesBatch`（`src/api/favorites.ts`）每批 25 个、批间停 200 毫秒，用来压低对 EH 的请求频率，别为了提速去掉；`addGalleriesToFavorites`（`src/api/library.ts`）直接复用它。`src/stores/favorites.ts` 和批量收藏只按接口返回的 `successful_gids` 改界面状态，不按请求参数先改。
-- `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryCard.vue` / `GalleryListRow.vue` / `GalleryTableRow.vue` / `GalleryThumb.vue` / `HistoryRow.vue` / `WelcomeView.vue` / `SeriesView.vue` / `OnlineContinue.vue` 把封面放进 `src` 前都过了它们，别绕开。
+- `safeHref`、`coverSrc`（`src/views/updates/url.ts`）挡掉 `javascript:` 这类地址。重复项页把后端给的链接放进 `href`、`GalleryCard.vue` / `GalleryListRow.vue` / `GalleryTableRow.vue` / `GalleryThumb.vue` / `HistoryRow.vue` / `WelcomeView.vue` / `SeriesCard.vue` / `SeriesDetailView.vue` / `OnlineContinue.vue` 把封面放进 `src` 前都过了它们，别绕开。
 
 ### 列表与虚拟滚动
 

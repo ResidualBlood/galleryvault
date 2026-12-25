@@ -1,10 +1,13 @@
 <script lang="ts">
+import type { RouteLocationRaw } from "vue-router";
 import type { IconName } from "@/components/icons/registry";
 
 export interface DetailMetaItem {
   label: string;
   value: string;
   icon?: IconName;
+  to?: RouteLocationRaw;
+  testid?: string;
 }
 
 export interface DetailCrumb {
@@ -240,13 +243,29 @@ function goBack(): void {
               <dt>{{ item.label }}</dt>
               <dd>
                 <Icon v-if="item.icon" :name="item.icon" size="sm" class="detail__meta-icon" />
-                <span>{{ item.value }}</span>
+                <RouterLink
+                  v-if="item.to"
+                  class="detail__meta-link"
+                  :to="item.to"
+                  :data-testid="item.testid"
+                >
+                  {{ item.value }}
+                </RouterLink>
+                <span v-else>{{ item.value }}</span>
               </dd>
             </div>
           </dl>
           <p v-else-if="meta.length === 1" class="detail__meta-line" data-testid="detail-meta">
             <span class="detail__meta-line-label">{{ meta[0].label }}</span>
-            <span>{{ meta[0].value }}</span>
+            <RouterLink
+              v-if="meta[0].to"
+              class="detail__meta-link"
+              :to="meta[0].to"
+              :data-testid="meta[0].testid"
+            >
+              {{ meta[0].value }}
+            </RouterLink>
+            <span v-else>{{ meta[0].value }}</span>
           </p>
         </div>
       </article>
@@ -523,6 +542,21 @@ function goBack(): void {
 .detail__meta-icon {
   color: var(--gv-color-warning);
   flex: none;
+}
+
+.detail__meta-link {
+  color: var(--gv-color-primary-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.detail__meta-link:hover {
+  text-decoration: underline;
+}
+
+.detail__meta-link:focus-visible {
+  outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring);
+  outline-offset: var(--gv-state-focus-ring-offset);
 }
 
 .detail__meta-line {

@@ -536,12 +536,76 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     if (path === api("/series") && method === "GET") {
       const page = Math.max(1, int(url.searchParams.get("page"), 1));
       const pageSize = Math.max(1, int(url.searchParams.get("page_size"), 25));
+      const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const category = url.searchParams.get("category") ?? (url.searchParams.get("show_all") === "1" ? "all" : "comics");
+      const sort = url.searchParams.get("sort") ?? "updated";
+      let filtered = SERIES.filter((item) => {
+        if (q && !item.name.toLowerCase().includes(q)) return false;
+        const hasComics = item.galleries.some((m) =>
+          ["doujinshi", "manga"].includes((m.category ?? "").toLowerCase()),
+        );
+        if (category === "comics") return hasComics;
+        if (category === "other") return !hasComics;
+        return true;
+      });
+      if (sort === "count") filtered = [...filtered].sort((a, b) => b.count - a.count || b.id - a.id);
+      else if (sort === "name") filtered = [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+      else filtered = [...filtered].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || b.id - a.id);
       const start = (page - 1) * pageSize;
+      const cards = filtered.slice(start, start + pageSize).map((item) => {
+        const localCount = item.galleries.filter((m) => m.is_local).length;
+        const cover = item.galleries.find((m) => m.cover_url)?.cover_url ?? null;
+        return {
+          id: item.id,
+          name: item.name,
+          match_key: item.match_key,
+          name_manual: item.name_manual,
+          count: item.count,
+          local_count: localCount,
+          cloud_count: item.count - localCount,
+          cover_url: cover,
+          created_at: item.created_at,
+          updated_at: item.created_at,
+        };
+      });
       await json(route, {
-        items: SERIES.slice(start, start + pageSize),
-        total: SERIES.length,
+        items: cards,
+        total: filtered.length,
         page,
         page_size: pageSize,
+      });
+      return;
+    }
+    if (path === api("/series/tombstones") && method === "GET") {
+      await json(route, []);
+      return;
+    }
+    if (new RegExp(`^${API_ROOT}/series/\\d+$`).test(path) && method === "GET") {
+      const id = Number(path.split("/")[3]);
+      const found = SERIES.find((item) => item.id === id);
+      if (!found) {
+        await json(route, { detail: "series not found" }, 404);
+        return;
+      }
+      const page = Math.max(1, int(url.searchParams.get("page"), 1));
+      const pageSize = Math.max(1, int(url.searchParams.get("page_size"), 24));
+      const start = (page - 1) * pageSize;
+      const localCount = found.galleries.filter((m) => m.is_local).length;
+      await json(route, {
+        id: found.id,
+        name: found.name,
+        match_key: found.match_key,
+        name_manual: found.name_manual,
+        count: found.count,
+        local_count: localCount,
+        cloud_count: found.count - localCount,
+        cover_url: found.galleries.find((m) => m.cover_url)?.cover_url ?? null,
+        created_at: found.created_at,
+        updated_at: found.created_at,
+        total: found.galleries.length,
+        page,
+        page_size: pageSize,
+        galleries: found.galleries.slice(start, start + pageSize),
       });
       return;
     }
@@ -555,8 +619,11 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
           match_key: null,
           name_manual: true,
           count: 0,
+          local_count: 0,
+          cloud_count: 0,
+          cover_url: null,
           created_at: null,
-          galleries: [],
+          updated_at: null,
         },
         201,
       );

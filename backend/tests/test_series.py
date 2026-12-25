@@ -364,11 +364,21 @@ async def test_series_router_endpoints(monkeypatch) -> None:
         def __init__(self, session):
             pass
 
-        async def list_all(self):
-            return [(s, 1, [g])]
-
-        async def list_paged(self, page=1, page_size=25, show_all=False):
-            return [(s, 1, [g])], 1
+        async def list_paged(self, page=1, page_size=25, show_all=False, *, q=None, category=None, sort="updated"):
+            return [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "match_key": s.match_key,
+                    "name_manual": s.name_manual,
+                    "count": 1,
+                    "local_count": 1,
+                    "cloud_count": 0,
+                    "cover_url": "/api/galleries/1/thumb/0",
+                    "created_at": None,
+                    "updated_at": None,
+                }
+            ], 1
 
         async def get(self, sid):
             return s if sid == 5 else None
@@ -422,10 +432,15 @@ async def test_series_router_endpoints(monkeypatch) -> None:
     res = await list_series()
     assert len(res["items"]) == 1
     assert res["items"][0]["name"] == "My Series"
-    assert len(res["items"][0]["galleries"]) == 1
+    assert res["items"][0]["count"] == 1
+    assert "galleries" not in res["items"][0]
     assert res["total"] == 1
     assert res["page"] == 1
     assert res["page_size"] == 25
+
+    detail = await series_mod.get_series(5)
+    assert detail["name"] == "My Series"
+    assert len(detail["galleries"]) == 1
 
     res_paged = await list_series(page=2, page_size=10, show_all=1)
     assert res_paged["total"] == 1
@@ -632,8 +647,21 @@ async def test_series_cloud_items_api_serialization(monkeypatch: pytest.MonkeyPa
         def __init__(self, session):
             pass
 
-        async def list_paged(self, page=1, page_size=25, show_all=False):
-            return [(s, 2, [g, cloud_item])], 1
+        async def list_paged(self, page=1, page_size=25, show_all=False, *, q=None, category=None, sort="updated"):
+            return [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "match_key": s.match_key,
+                    "name_manual": s.name_manual,
+                    "count": 2,
+                    "local_count": 1,
+                    "cloud_count": 1,
+                    "cover_url": "/api/galleries/55/thumb/0",
+                    "created_at": None,
+                    "updated_at": None,
+                }
+            ], 1
 
         async def get_with_galleries(self, sid):
             return (s, [g, cloud_item]) if sid == 7 else None
@@ -659,12 +687,15 @@ async def test_series_cloud_items_api_serialization(monkeypatch: pytest.MonkeyPa
     assert res["total"] == 1
     item = res["items"][0]
     assert item["count"] == 2
-    assert len(item["galleries"]) == 2
-    assert item["galleries"][0]["is_local"] is True
-    assert item["galleries"][0]["gallery_id"] == 55
-    assert item["galleries"][1]["is_local"] is False
-    assert item["galleries"][1]["gallery_id"] is None
-    assert item["galleries"][1]["favcat"] == 2
+    assert "galleries" not in item
+
+    detail = await series_mod.get_series(7)
+    assert detail["count"] == 2
+    assert len(detail["galleries"]) == 2
+    by_local = {m["is_local"]: m for m in detail["galleries"]}
+    assert by_local[True]["gallery_id"] == 55
+    assert by_local[False]["gallery_id"] is None
+    assert by_local[False]["favcat"] == 2
 
 
 @pytest.mark.asyncio

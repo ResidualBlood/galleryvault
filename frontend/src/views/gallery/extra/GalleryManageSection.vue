@@ -24,7 +24,7 @@ import {
   type GalleryDetail,
 } from "@/api/gallery";
 import { fetchGalleryLists, fetchLists, addListItems, removeListItems, type GalleryList } from "@/api/lists";
-import { addSeriesItems, fetchSeries, type SeriesGroup } from "@/api/series";
+import { addSeriesItems, fetchSeries, type SeriesSummary } from "@/api/series";
 import { syncGalleryTags } from "@/api/tags";
 import { useUiStore } from "@/stores/ui";
 import { ensureLibraryManageMessages } from "@/views/library/manage/messages";
@@ -136,7 +136,7 @@ async function toggleList(list: GalleryList, inList: boolean): Promise<void> {
   }
 }
 
-const allSeries = ref<SeriesGroup[]>([]);
+const allSeries = ref<SeriesSummary[]>([]);
 const seriesTarget = ref("");
 const seriesError = ref("");
 
@@ -146,10 +146,15 @@ const seriesOptions = computed(() =>
 
 async function loadSeries(): Promise<void> {
   try {
-    const data = await fetchSeries({ page: 1, page_size: 200, show_all: true });
+    const data = await fetchSeries({ page: 1, page_size: 200, category: "all", sort: "name" });
     allSeries.value = data.items ?? [];
     if (!allSeries.value.some((item) => String(item.id) === seriesTarget.value)) {
-      seriesTarget.value = allSeries.value[0] ? String(allSeries.value[0].id) : "";
+      const currentSeriesId = props.gallery.series?.id;
+      if (currentSeriesId && allSeries.value.some((item) => item.id === currentSeriesId)) {
+        seriesTarget.value = String(currentSeriesId);
+      } else {
+        seriesTarget.value = allSeries.value[0] ? String(allSeries.value[0].id) : "";
+      }
     }
     seriesError.value = "";
   } catch (cause) {

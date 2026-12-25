@@ -11,9 +11,13 @@ import {
   removeSeriesCloudItemsEp,
   removeSeriesItemsEp,
   seriesCloudCandidatesEp,
+  seriesDetailEp,
   seriesEp,
   seriesTombstonesEp,
 } from "./library";
+
+export type SeriesCategory = "comics" | "other" | "all";
+export type SeriesSort = "updated" | "count" | "name";
 
 export interface SeriesTag {
   namespace: string;
@@ -32,23 +36,35 @@ export interface SeriesMember {
   title: string;
   category?: string | null;
   page_count?: number;
+  posted_at?: string | null;
   cover_url?: string | null;
   source?: "auto" | "manual" | string | null;
   tags?: SeriesTag[];
+  tag_count?: number;
 }
 
-export interface SeriesGroup {
+export interface SeriesSummary {
   id: number;
   name: string;
   match_key?: string | null;
   name_manual?: boolean | null;
   count: number;
+  local_count?: number;
+  cloud_count?: number;
+  cover_url?: string | null;
   created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SeriesDetail extends SeriesSummary {
+  total: number;
+  page: number;
+  page_size: number;
   galleries: SeriesMember[];
 }
 
 export interface SeriesPage {
-  items: SeriesGroup[];
+  items: SeriesSummary[];
   total: number;
   page: number;
   page_size: number;
@@ -65,7 +81,15 @@ export interface SeriesCloudCandidate {
 export interface SeriesQuery {
   page?: number;
   page_size?: number;
-  show_all?: boolean;
+  q?: string;
+  category?: SeriesCategory;
+  sort?: SeriesSort;
+}
+
+export interface SeriesDetailQuery {
+  page?: number;
+  page_size?: number;
+  tags_limit?: number;
 }
 
 export interface AddSeriesCloudResult {
@@ -94,20 +118,41 @@ export function fetchSeries(
   const params = new URLSearchParams();
   params.set("page", String(query.page ?? 1));
   params.set("page_size", String(query.page_size ?? 25));
-  if (query.show_all) params.set("show_all", "1");
+  if (query.q && query.q.trim()) params.set("q", query.q.trim());
+  if (query.category) params.set("category", query.category);
+  if (query.sort) params.set("sort", query.sort);
   return request<SeriesPage>({ method: seriesEp.method, path: `${seriesEp.path}?${params}` }, { signal });
 }
 
-export function createSeries(name: string, signal?: AbortSignal): Promise<SeriesGroup> {
-  return request<SeriesGroup>(createSeriesEp, { body: { name }, signal });
+export function fetchSeriesDetail(
+  id: number,
+  query: SeriesDetailQuery = {},
+  signal?: AbortSignal,
+): Promise<SeriesDetail> {
+  const endpoint = withId(seriesDetailEp, id);
+  const params = new URLSearchParams();
+  params.set("page", String(query.page ?? 1));
+  params.set("page_size", String(query.page_size ?? 24));
+  if (query.tags_limit !== undefined) params.set("tags_limit", String(query.tags_limit));
+  return request<SeriesDetail>(
+    { method: endpoint.method, path: `${endpoint.path}?${params}` },
+    { signal },
+  );
+}
+
+export function createSeries(name: string, signal?: AbortSignal): Promise<SeriesSummary> {
+  return request<SeriesSummary>(createSeriesEp, { body: { name }, signal });
 }
 
 export function renameSeries(
   id: number,
   name: string,
   signal?: AbortSignal,
-): Promise<SeriesGroup> {
-  return request<SeriesGroup>(withId(patchSeriesEp, id), { body: { name }, signal });
+): Promise<{ id: number; name: string; name_manual?: boolean }> {
+  return request<{ id: number; name: string; name_manual?: boolean }>(
+    withId(patchSeriesEp, id),
+    { body: { name }, signal },
+  );
 }
 
 export interface SeriesTombstone {
@@ -190,10 +235,11 @@ export function removeSeriesCloudItems(
 export function removeSeriesItems(
   id: number,
   galleryIds: number[],
+  gids: number[] = [],
   signal?: AbortSignal,
 ): Promise<RemoveSeriesResult> {
   return request<RemoveSeriesResult>(withId(removeSeriesItemsEp, id), {
-    body: { gallery_ids: galleryIds },
+    body: { gallery_ids: galleryIds, gids },
     signal,
   });
 }

@@ -37,6 +37,11 @@ export interface GalleryPage {
   thumb_url?: string | null;
 }
 
+export interface GallerySeriesRef {
+  id: number;
+  name: string;
+}
+
 export interface GalleryDetail {
   id: number;
   gid?: number | null;
@@ -65,6 +70,7 @@ export interface GalleryDetail {
   eh_url?: string | null;
   exhentai_url?: string | null;
   tags?: GalleryTag[];
+  series?: GallerySeriesRef | null;
   pages?: GalleryPage[];
 }
 

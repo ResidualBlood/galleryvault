@@ -20,6 +20,7 @@ export const createSavedSearchEp = ep("POST", "/api/saved-searches");
 export const deleteSavedSearchEp = ep("DELETE", "/api/saved-searches/{id}");
 
 export const seriesEp = ep("GET", "/api/series");
+export const seriesDetailEp = ep("GET", "/api/series/{id}");
 export const createSeriesEp = ep("POST", "/api/series");
 export const rebuildSeriesEp = ep("POST", "/api/series/rebuild");
 export const patchSeriesEp = ep("PATCH", "/api/series/{id}");

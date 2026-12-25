@@ -26,7 +26,8 @@
     "size": "大小",
     "rating": "评分",
     "quality": "画质",
-    "coldSince": "冷库时间"
+    "coldSince": "冷库时间",
+    "series": "系列"
   },
   "quality": {
     "original": "原图",
