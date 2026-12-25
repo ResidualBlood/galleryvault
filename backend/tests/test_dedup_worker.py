@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import DBAPIError
 from test_dedup_fingerprints import PAGES, Library
+from test_dedup_links import ADVERT_LOOKS, Book, by_pair, in_memory, pages, shelf
+from test_dedup_links import Library as Shelves
 from test_series_plan import throwaway_database
 
 import galleryvault
@@ -26,7 +29,7 @@ from galleryvault.db.models import (
     Tag,
     TaskRun,
 )
-from galleryvault.db.repositories.dedup_links import CLOUD_SIG_KEY
+from galleryvault.db.repositories.dedup_links import CLOUD_SIG_KEY, DedupLinkRepository
 from galleryvault.logging import configure_logging, get_recent_logs
 from galleryvault.services.dedup import fingerprints as fp
 from galleryvault.services.dedup import links, views, worker
@@ -64,6 +67,10 @@ async def settle(library, subject=None) -> worker.Worker:
         if not await subject.run_round():
             return subject
     raise AssertionError("the worker never settled")
+
+
+def make_shelf_worker(shelves, clock=None) -> worker.Worker:
+    return worker.Worker(shelves.factory, thumbs_root=Path("/nonexistent"), clock=clock or Clock())
 
 
 def cloud_favorite() -> FavoriteItem:
@@ -781,3 +788,98 @@ async def test_the_real_command_runs_the_worker(library, state, monkeypatch, cap
     await stop(task)
     started = [r for r in caplog.records if r.getMessage() == "Dedup worker started"]
     assert [r.name for r in started] == ["galleryvault.services.dedup.worker"]
+
+
+@pytest.fixture
+async def shelves(monkeypatch):
+    async def nothing(*args, **kwargs):
+        return 0
+
+    monkeypatch.setattr(worker, "refresh_fingerprints", nothing)
+    monkeypatch.setattr(worker, "fill_folder_checksums", nothing)
+    async with throwaway_database() as (engine, factory):
+        yield Shelves(engine, factory)
+
+
+class Recount:
+    def __init__(self, monkeypatch) -> None:
+        self.tried = 0
+        self.failure = ""
+        original = DedupLinkRepository.look_holders
+
+        async def look_holders(repo, keep):
+            self.tried += 1
+            if self.failure:
+                await repo.session.execute(text("set local statement_timeout = 20"))
+                await repo.session.execute(text(self.failure))
+            return await original(repo, keep)
+
+        monkeypatch.setattr(DedupLinkRepository, "look_holders", look_holders)
+
+
+async def test_a_recount_that_times_out_neither_stops_new_relations_nor_leaves_them_wrong(
+    shelves, monkeypatch
+) -> None:
+    recount = Recount(monkeypatch)
+    clock = Clock()
+    subject = make_shelf_worker(shelves, clock)
+    await shelves.fill(books=shelf(3), clouds=())
+    await settle(shelves, subject)
+    assert await shelves.common() == frozenset()
+
+    recount.failure = "select pg_sleep(2)"
+    recount.tried = 0
+    await shelves.put(shelf(4)[3])
+    await settle(shelves, subject)
+
+    assert recount.tried == 1
+    assert await shelves.pending() == []
+    assert by_pair(await shelves.relations())[300, 303] == "partial_look"
+    failed = (await runs(shelves))[-1]
+    assert failed.status == "failed"
+    assert "boilerplate pages not counted" in failed.reason
+    assert "statement timeout" in failed.reason
+    assert failed.last_error == failed.reason
+
+    await shelves.put(Book(330, pages("shelf0-", 12), authors=("wren",)))
+    await settle(shelves, subject)
+    assert recount.tried == 1
+    assert (300, 330) in by_pair(await shelves.relations())
+    assert (await runs(shelves))[-1].status == "failed"
+
+    recorded = len(await runs(shelves))
+    clock.now += worker.DEDUP_WORKER_POLL_SECONDS
+    await settle(shelves, subject)
+    assert recount.tried == 2
+    clock.now += worker.DEDUP_WORKER_POLL_SECONDS
+    await settle(shelves, subject)
+    assert recount.tried == 2
+    assert len(await runs(shelves)) == recorded
+
+    recount.failure = ""
+    clock.now += worker.DEDUP_WORKER_POLL_SECONDS
+    await settle(shelves, subject)
+
+    assert recount.tried == 3
+    assert await shelves.common() == ADVERT_LOOKS
+    assert await shelves.relations() == in_memory(list(shelves.books.values()))
+    assert (300, 303) not in by_pair(await shelves.relations())
+    assert (await runs(shelves))[-1].status == "success"
+
+
+@pytest.mark.parametrize("lost", ["database", "lock"])
+async def test_a_recount_still_exits_when_the_database_or_the_lock_is_gone(
+    shelves, monkeypatch, lost
+) -> None:
+    await shelves.fill(books=shelf(3), clouds=())
+
+    async def look_holders(repo, keep):
+        if lost == "lock":
+            raise worker.LockLost("made-up")
+        await repo.session.execute(text("select pg_terminate_backend(pg_backend_pid())"))
+
+    monkeypatch.setattr(DedupLinkRepository, "look_holders", look_holders)
+
+    with pytest.raises(worker.LockLost if lost == "lock" else DBAPIError):
+        await make_shelf_worker(shelves).run_round()
+    assert len(await shelves.pending()) == 3

@@ -1,3 +1,4 @@
+import json
 import logging
 import random
 import uuid
@@ -17,7 +18,7 @@ from gallery_dedup import (
     page_key,
     title_tokens,
 )
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, select, update
 from test_dedup_fingerprints import Library as GalleryFiles
 from test_dedup_fingerprints import Severable
 from test_series_plan import throwaway_database
@@ -801,6 +802,59 @@ async def test_a_recount_that_dies_starts_over_and_leaves_no_old_relation(
     assert await library.settle() == 3
 
     assert await library.relations() == in_memory(shelf(4)) == []
+
+
+def plan_nodes(node):
+    yield node
+    for child in node.get("Plans", ()):
+        yield from plan_nodes(child)
+
+
+@pytest.fixture
+async def explained_holders(library):
+    books = [
+        Book(500 + n, pages(f"long{n}-", 200), authors=(f"writer{n}",)) for n in range(40)
+    ]
+    await library.fill(books=books, clouds=())
+    keep = [pattern("long0-0"), pattern("long1-7")]
+    ran = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        ran.append((statement, parameters))
+
+    event.listen(library.engine.sync_engine, "before_cursor_execute", record)
+    async with library.factory() as session:
+        holders = await DedupLinkRepository(session).look_holders(keep)
+    event.remove(library.engine.sync_engine, "before_cursor_execute", record)
+    assert set(holders) == set(keep)
+
+    plans = []
+    async with library.engine.connect() as conn:
+        await conn.exec_driver_sql("set local work_mem = '1MB'")
+        for statement, parameters in ran:
+            explain = f"explain (analyze, buffers, verbose, format json) {statement}"
+            found = (await conn.exec_driver_sql(explain, parameters)).scalar_one()
+            found = json.loads(found) if isinstance(found, str) else found
+            plans.append(found[0]["Plan"])
+    return plans, sum(len(book.content) for book in books)
+
+
+async def test_no_row_that_is_sorted_or_held_carries_a_whole_gallery(explained_holders) -> None:
+    plans, page_count = explained_holders
+    nodes = [node for plan in plans for node in plan_nodes(plan)]
+
+    assert not {"Hash Join", "Merge Join"} & {node["Node Type"] for node in nodes}
+    blocking = ("Sort", "Incremental Sort", "Materialize", "Hash", "Memoize")
+    carried = [
+        column
+        for node in nodes
+        if node["Node Type"] in blocking
+        for column in node["Output"]
+        if "looks" in column
+    ]
+    assert carried == []
+    spilled = sum(plan["Temp Written Blocks"] for plan in plans) * 8192
+    assert spilled < page_count * 200
 
 
 async def test_relations_from_other_rules_are_all_computed_again(library) -> None:
