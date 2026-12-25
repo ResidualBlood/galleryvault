@@ -3,15 +3,21 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
-from gallery_dedup import is_noise_bracket
-
 from ..db.repositories.series import SeriesRepository
 from .duplicates import normalize_title
+from .series_titles import (
+    CORE_MIN_EFFECTIVE_LEN,
+    effective_length,
+    extract_artist_and_stripped_title,
+    gallery_authors,
+    parse_title,
+    volumes_match,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -29,108 +35,10 @@ SCORE_GROUP_INTERSECT = 20
 SCORE_PARODY_INTERSECT = 15
 SCORE_CORE_EXACT = 35
 SCORE_CORE_PREFIX = 20
-CORE_MIN_EFFECTIVE_LEN = 6
+
+_YEAR_RE = re.compile(r"(?<!\d)20[1-3]\d(?!\d)")
 
 PARODY_STOP_WORDS = frozenset({"original", "オリジナル", "western", "misc"})
-
-_LEADING_EVENT_RE = re.compile(r"^\s*[\(（][^\)）]+[\)）]\s*")
-_NOISE_WORD_RE = re.compile(
-    r"动态压缩版|动态版|无修|無修正|AI\s*Generated|DL\s*版", re.IGNORECASE
-)
-_VOL_SUFFIX_RE = re.compile(
-    r"(?<!\s)(?:\s*(?:vol\.?|volume|v|ch\.?|chapter|ep\.?|第)\s*\d+(?:\s*[巻卷话話期])?"
-    r"|\s*(?<!\d)\d+[巻卷话話期]?)\s*$",
-    re.IGNORECASE,
-)
-_SUBTITLE_SUFFIX_RE = re.compile(
-    r"(?<!\s)\s*(?:催眠[編编]|前[編编]|[後后][編编]|中[編编]|完[結结][編编]|上[巻卷]|下[巻卷])\s*$"
-)
-_BRACKET_SEGMENT_OR_TAIL_RE = re.compile(r"[\(\[\{（【［][^\)\]\}）】］]*([\)\]\}）】］])?")
-_ARTIST_LEAD_RE = re.compile(r"^\s*(?:\[([^\]]+)\]|【([^】]+)】)\s*")
-_DASH_ARTIST_MAX_LEN = 24
-
-
-def _blank_bracket_segments(text: str, is_noise: Callable[[str], object]) -> str:
-    def repl(match: re.Match[str]) -> str:
-        segment = match.group()
-        return " " if match.group(1) and is_noise(segment[1:-1]) else segment
-
-    return _BRACKET_SEGMENT_OR_TAIL_RE.sub(repl, text)
-
-
-def _core_effective_length(core: str) -> int:
-    return sum(
-        2
-        if (
-            "\u3040" <= ch <= "\u30ff"
-            or "\u3400" <= ch <= "\u9fff"
-            or "\u1100" <= ch <= "\u11ff"
-            or "\u3130" <= ch <= "\u318f"
-            or "\uac00" <= ch <= "\ud7a3"
-        )
-        else 1
-        for ch in core
-    )
-
-
-def extract_artist_and_stripped_title(raw: str) -> tuple[str, str]:
-    cleaned = (raw or "").strip()
-
-    while True:
-        m = _LEADING_EVENT_RE.match(cleaned)
-        if not m:
-            break
-        rem = cleaned[m.end() :].strip()
-        if not rem:
-            break
-        cleaned = rem
-
-    cleaned = _blank_bracket_segments(cleaned, is_noise_bracket).strip()
-
-    artist = ""
-    while True:
-        m = _ARTIST_LEAD_RE.match(cleaned)
-        if not m:
-            break
-        inner = (m.group(1) or m.group(2) or "").strip()
-        cleaned = cleaned[m.end() :].strip()
-        if re.fullmatch(r"[cC]\d+", inner) or is_noise_bracket(inner):
-            continue
-        sub = re.search(r"\(([^)]+)\)", inner[: inner.rfind(")") + 1])
-        cand = sub.group(1).strip() if sub else inner
-        if cand:
-            artist = cand.lower()
-            break
-
-    if not artist:
-        m_dash = re.match(r"([^-–—]+)[-–—](.+)", cleaned, re.DOTALL)
-        if m_dash:
-            left = m_dash.group(1).strip()
-            right = m_dash.group(2).strip()
-            left_is_short = " " not in left and "\u3000" not in left
-            right_is_long = (
-                _core_effective_length(normalize_title(right))
-                >= CORE_MIN_EFFECTIVE_LEN
-            )
-            if (
-                left
-                and right
-                and "\n" not in right
-                and (left_is_short or len(left) <= _DASH_ARTIST_MAX_LEN)
-                and right_is_long
-            ):
-                artist = left.lower()
-                cleaned = right
-
-    cleaned = _blank_bracket_segments(cleaned, _NOISE_WORD_RE.search).strip()
-
-    cleaned = _VOL_SUFFIX_RE.sub("", cleaned).strip()
-
-    cleaned = _SUBTITLE_SUFFIX_RE.sub("", cleaned).strip()
-
-    cleaned = _VOL_SUFFIX_RE.sub("", cleaned).strip()
-
-    return artist, cleaned
 
 
 def compute_series_key(title: str | None, title_jpn: str | None) -> str:
@@ -145,22 +53,9 @@ def compute_match_key(title: str | None, title_jpn: str | None) -> str | None:
         return None
     artist, stripped = extract_artist_and_stripped_title(raw)
     core = normalize_title(stripped)
-    if _core_effective_length(core) < CORE_MIN_EFFECTIVE_LEN:
+    if effective_length(core) < CORE_MIN_EFFECTIVE_LEN:
         return None
     return f"s::{artist}::{core}"
-
-
-def gallery_authors(
-    title: str | None,
-    title_jpn: str | None,
-    tags: Iterable[tuple[str, str]] | None,
-) -> set[str]:
-    parsed_artist, _ = extract_artist_and_stripped_title(title or title_jpn or "")
-    names = {parsed_artist} if parsed_artist else set()
-    for ns, name in tags or []:
-        if str(ns).strip().lower() == "artist" and str(name).strip():
-            names.add(str(name).strip().lower())
-    return names
 
 
 class GalleryFeatures:
@@ -195,12 +90,20 @@ class GalleryFeatures:
             self.key = f"c_{gid}"
 
         raw = self.title or self.title_jpn or ""
-        parsed_artist, stripped = extract_artist_and_stripped_title(raw)
-        self.parsed_artist = parsed_artist
+        _, stripped = extract_artist_and_stripped_title(raw)
+        self.info = parse_title(self.title, self.title_jpn, self.category)
+        self.parsed_artist = self.info.artist.lower()
         self.core = normalize_title(stripped)
-        self.core_len = _core_effective_length(self.core)
+        self.core_len = effective_length(self.core)
 
-        self.artists = gallery_authors(self.title, self.title_jpn, tags)
+        self.tags = list(tags or [])
+        self.artists = gallery_authors(self.title, self.title_jpn, self.tags)
+        if self.parsed_artist:
+            self.artists.add(self.parsed_artist)
+
+        self.legacy_artists = gallery_authors(self.title, self.title_jpn, self.tags, legacy=True)
+        names = {normalize_title(name) for name in self.artists}
+        self.name_only = bool(self.info.bodies) and self.info.bodies <= names
 
         self.groups: set[str] = set()
         self.parodies: set[str] = set()
@@ -220,9 +123,35 @@ class GalleryFeatures:
                 self.has_series_tag = True
 
 
+def _splits_number(short: str, long: str) -> bool:
+    return short[-1].isdigit() and long[len(short)].isdigit()
+
+
+def _is_core_prefix(short: GalleryFeatures, long: GalleryFeatures) -> bool:
+    return (
+        len(short.core) < len(long.core)
+        and short.core_len >= CORE_MIN_EFFECTIVE_LEN
+        and long.core.startswith(short.core)
+        and not _splits_number(short.core, long.core)
+    )
+
+
 def calculate_series_score(
     f1: GalleryFeatures, f2: GalleryFeatures
 ) -> tuple[int, bool]:
+    if f1.info.magazine or f2.info.magazine:
+        return 0, False
+    if f1.info.date or f2.info.date:
+        same_month = f1.info.date == f2.info.date and bool(f1.artists & f2.artists)
+        return (SCORE_ARTIST_SAME + SCORE_CORE_EXACT, True) if same_month else (0, False)
+    named = [f for f in (f1, f2) if f.name_only]
+    if named and not f1.legacy_artists & f2.legacy_artists and (
+        len(named) == 2
+        or _YEAR_RE.search(named[0].title)
+        or not volumes_match(f1.info, f2.info)
+    ):
+        return 0, False
+
     score = 0
 
     if f1.has_series_tag and f2.has_series_tag:
@@ -257,44 +186,55 @@ def calculate_series_score(
                 score += SCORE_CORE_EXACT
         else:
             if (has_same_artist or has_same_group) and (
-                (
-                    len(f1.core) < len(f2.core)
-                    and f2.core.startswith(f1.core)
-                    and f1.core_len >= CORE_MIN_EFFECTIVE_LEN
-                )
-                or (
-                    len(f2.core) < len(f1.core)
-                    and f1.core.startswith(f2.core)
-                    and f2.core_len >= CORE_MIN_EFFECTIVE_LEN
-                )
+                _is_core_prefix(f1, f2) or _is_core_prefix(f2, f1)
             ):
                 is_prefix = True
                 score += SCORE_CORE_PREFIX
 
-    can_edge = (is_exact or is_prefix) and score >= SCORE_THRESHOLD
+    is_volume = (has_same_artist or has_same_group) and volumes_match(f1.info, f2.info)
+    if is_volume and not is_exact:
+        score += SCORE_CORE_EXACT
+
+    can_edge = (is_exact or is_prefix or is_volume) and score >= SCORE_THRESHOLD
     return score, can_edge
 
 
+def _mode(counts: Counter[str]) -> str:
+    return min(counts.items(), key=lambda x: (-x[1], x[0]))[0] if counts else ""
+
+
+def _cluster_key(cores: list[str], artists: Iterable[set[str]]) -> str:
+    valid = [c for c in cores if c and effective_length(c) >= CORE_MIN_EFFECTIVE_LEN]
+    valid = valid or [c for c in cores if c]
+    shortest = min(valid, key=lambda c: (len(c), c)) if valid else ""
+    counts = Counter(a for names in artists for a in names if a)
+    return f"s::{_mode(counts)}::{shortest}"
+
+
+def _cluster_date(features: list[GalleryFeatures]) -> str:
+    dates = Counter(f.info.date for f in features if f.info.date)
+    date = _mode(dates)
+    return date if date and 2 * dates[date] > len(features) else ""
+
+
 def compute_cluster_match_key(features: list[GalleryFeatures]) -> str:
-    valid_cores = [
-        f.core for f in features if f.core and f.core_len >= CORE_MIN_EFFECTIVE_LEN
+    if date := _cluster_date(features):
+        counts = Counter(a for f in features for a in f.artists if a)
+        return f"s::{_mode(counts)}::date-{date}"
+    return _cluster_key([f.core for f in features], (f.artists for f in features))
+
+
+def legacy_match_key(features: list[GalleryFeatures]) -> str:
+    cores = [
+        normalize_title(
+            extract_artist_and_stripped_title(f.title or f.title_jpn or "", legacy=True)[1]
+        )
+        for f in features
     ]
-    if not valid_cores:
-        valid_cores = [f.core for f in features if f.core]
-    shortest_core = min(valid_cores, key=lambda c: (len(c), c)) if valid_cores else ""
-
-    artist_counts: Counter[str] = Counter()
-    for f in features:
-        for a in f.artists:
-            if a:
-                artist_counts[a] += 1
-
-    if artist_counts:
-        mode_artist = min(artist_counts.items(), key=lambda x: (-x[1], x[0]))[0]
-    else:
-        mode_artist = ""
-
-    return f"s::{mode_artist}::{shortest_core}"
+    return _cluster_key(
+        cores,
+        (gallery_authors(f.title, f.title_jpn, f.tags, legacy=True) for f in features),
+    )
 
 
 class UnionFind:
@@ -412,7 +352,7 @@ def _attach_versions(
 ) -> None:
     by_gid: dict[int, list[str]] = defaultdict(list)
     for feat in feats:
-        if feat.gid is not None:
+        if feat.gid is not None and not feat.info.magazine:
             by_gid[feat.gid].append(feat.key)
     partners: dict[str, set[str]] = defaultdict(set)
     for gid_a, gid_b in version_pairs:
@@ -480,15 +420,54 @@ class SeriesPlan:
 _KEY_SUFFIX_RE = re.compile(r"^(s::(?:[^:\n]|:(?!:))*::.*)::\d+$")
 
 
+def _base_key(key: str) -> str:
+    return _KEY_SUFFIX_RE.sub(r"\1", key)
+
+
 def blocked_by_tombstone(
-    key: str, gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
+    keys: str | Iterable[str], gids: set[int], tombstones: list[tuple[str, frozenset[int]]]
 ) -> bool:
-    base = _KEY_SUFFIX_RE.sub(r"\1", key)
+    bases = {_base_key(key) for key in ([keys] if isinstance(keys, str) else keys)}
     return any(
         (shared := len(gids & gone))
-        and (_KEY_SUFFIX_RE.sub(r"\1", old_key) == base or 2 * shared > len(gids))
+        and (_base_key(old_key) in bases or 2 * shared > len(gids))
         for old_key, gone in tombstones
     )
+
+
+def _home_counts(
+    members: list[GalleryFeatures],
+    home: Mapping[int, int],
+    cloud_home: Mapping[int, list[int]],
+) -> Counter[int]:
+    shared = Counter(home[f.local_id] for f in members if f.local_id in home)
+    shared.update(sid for f in members for sid in cloud_home.get(f.gid, ()))
+    return shared
+
+
+def _anchored(
+    shared: Counter[int], sizes: Mapping[int, int], touched: set[int]
+) -> set[int]:
+    return {
+        sid
+        for sid, count in shared.items()
+        if sid in touched and count >= 2 and 2 * count > sizes[sid]
+    }
+
+
+def _keep_apart(
+    members: list[GalleryFeatures],
+    apart: set[int],
+    target: int,
+    home: Mapping[int, int],
+    cloud_home: Mapping[int, list[int]],
+) -> list[list[GalleryFeatures]]:
+    pieces: dict[int, list[GalleryFeatures]] = defaultdict(list)
+    for feature in members:
+        owners = [home[feature.local_id]] if feature.local_id in home else []
+        owners += cloud_home.get(feature.gid, [])
+        pieces[next((sid for sid in owners if sid in apart), target)].append(feature)
+    return [pieces[sid] for sid in [target, *sorted(apart)]]
 
 
 def plan_series(
@@ -505,6 +484,31 @@ def plan_series(
     removed: dict[int, set[int]] = defaultdict(set)
     for series_id, gid in decisions.removed:
         removed[series_id].add(gid)
+    touched = {s.id for s in stored if s.name_manual or removed[s.id] or s.has_manual}
+    named = {s.id for s in stored if s.name_manual}
+    auto_home = {g: series_id for series_id, ids in auto.items() for g in ids}
+    cloud_home: dict[int, list[int]] = defaultdict(list)
+    for s in stored:
+        for gid in s.cloud:
+            cloud_home[gid].append(s.id)
+    sizes = {s.id: len(auto[s.id]) + len(s.cloud) for s in stored}
+
+    def preference(series_id: int, count: int, anchored: set[int]) -> tuple:
+        held = series_id in anchored
+        return (not (held and series_id in named), not held, -count, series_id)
+
+    split: list[list[GalleryFeatures]] = []
+    for members in clusters:
+        shared = _home_counts(members, auto_home, cloud_home)
+        anchored = _anchored(shared, sizes, touched)
+        if not anchored or len(shared) < 2:
+            split.append(members)
+            continue
+        best = min(shared, key=lambda sid: preference(sid, shared[sid], anchored))
+        split.extend(
+            _keep_apart(members, anchored - {best}, best, auto_home, cloud_home)
+        )
+    clusters = split
 
     gids = [{f.gid for f in members if f.gid is not None} for members in clusters]
     local = [
@@ -521,6 +525,7 @@ def plan_series(
         for members in clusters
     ]
     keys = [compute_cluster_match_key(members) for members in clusters]
+    old_keys = [legacy_match_key(members) for members in clusters]
 
     target: dict[int, int] = {}
     taken: set[int] = set()
@@ -530,25 +535,19 @@ def plan_series(
             target[i] = series_id
             taken.add(series_id)
 
-    auto_home = {g: series_id for series_id, ids in auto.items() for g in ids}
-    cloud_home: dict[int, list[int]] = defaultdict(list)
-    for s in stored:
-        for gid in s.cloud:
-            cloud_home[gid].append(s.id)
     overlaps = []
-    for i in range(len(clusters)):
-        shared = Counter(auto_home[g] for g in local[i] if g in auto_home)
-        shared.update(sid for gid in gids[i] for sid in cloud_home.get(gid, ()))
-        overlaps.extend((-count, series_id, i) for series_id, count in shared.items())
-    for _, series_id, i in sorted(overlaps):
+    for i, members in enumerate(clusters):
+        shared = _home_counts(members, auto_home, cloud_home)
+        anchored = _anchored(shared, sizes, touched)
+        overlaps.extend(
+            (preference(series_id, count, anchored), i)
+            for series_id, count in shared.items()
+        )
+    for (*_, series_id), i in sorted(overlaps):
         claim(i, series_id)
 
-    touched = {
-        s.id
-        for s in stored
-        if s.name_manual or removed[s.id] or s.has_manual
-    }
     plan = SeriesPlan(kept_manual=len(pinned) + len(pinned_cloud))
+    placed_somewhere = {g for members in local for g in members}
     skipped: set[int] = set()
     namesakes: dict[str, list[int]] = defaultdict(list)
     for s in stored:
@@ -557,11 +556,22 @@ def plan_series(
     for i in range(len(clusters)):
         if i in target:
             continue
-        if blocked_by_tombstone(keys[i], gids[i], decisions.tombstones):
+        if blocked_by_tombstone((keys[i], old_keys[i]), gids[i], decisions.tombstones):
             skipped.add(i)
             continue
-        for series_id in namesakes.get(keys[i], ()):
+        for series_id in namesakes.get(keys[i], []) + namesakes.get(old_keys[i], []):
             claim(i, series_id)
+    for s in stored:
+        if s.id in taken or auto[s.id] & placed_somewhere or not removed[s.id]:
+            continue
+        for i, members in enumerate(clusters):
+            gone = [f for f in members if f.gid in removed[s.id]]
+            if (
+                i not in skipped
+                and gone
+                and s.match_key in (compute_cluster_match_key(gone), legacy_match_key(gone))
+            ):
+                claim(i, s.id)
     plan.skipped_tombstoned = len(skipped)
     cluster_of = {series_id: i for i, series_id in target.items()}
 
@@ -623,16 +633,40 @@ def plan_series(
 
 
 def determine_group_name(galleries: list[Any]) -> str:
-    candidates: list[str] = []
-    for g in galleries:
-        for t in (getattr(g, "title", None), getattr(g, "title_jpn", None)):
-            if t and str(t).strip():
-                candidates.append(str(t).strip())
-    if not candidates:
-        return "Series"
-    shortest = min(candidates, key=len)
-    cleaned = re.sub(r"(?<!\s)\s*(?<!\d)\d+\s*$", "", shortest).strip()
-    return cleaned or shortest
+    infos = [
+        getattr(g, "info", None)
+        or parse_title(g.title, g.title_jpn, getattr(g, "category", None))
+        for g in galleries
+    ]
+    dates = Counter(i.date for i in infos if i.date)
+    date = _mode(dates)
+    if date and 2 * dates[date] > len(infos):
+        artists = Counter(i.artist for i in infos if i.date == date and i.artist)
+        if not artists:
+            artists = Counter(a for g in galleries for a in getattr(g, "artists", ()))
+        year, _, month = date.rpartition("-")
+        label = f"{year}.{month}" if year else f"{int(month)}月"
+        return f"{_mode(artists)} {label}".strip()
+
+    coverage: dict[str, int] = {}
+
+    def covered(key: str) -> int:
+        if key not in coverage:
+            coverage[key] = sum(any(k.startswith(key) for k in i.keys) for i in infos)
+        return coverage[key]
+
+    candidates = [
+        (2 * covered(key) >= len(infos), japanese, covered(key), -len(text), text)
+        for info in infos
+        for key, (text, japanese) in info.readable.items()
+    ]
+    if candidates:
+        _, _, count, _, name = max(candidates)
+        if count < len(infos):
+            name = name.rstrip("0123456789").rstrip(" #") or name
+        return name
+    titles = [t for g in galleries for t in (g.title, g.title_jpn) if t]
+    return min(titles, key=len) if titles else "Series"
 
 
 series_rebuild_state: dict[str, bool] = {"running": False}

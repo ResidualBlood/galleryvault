@@ -417,7 +417,7 @@ async def test_existing_user_data_survives_the_first_rebuild() -> None:
         )
         await add_series(
             factory,
-            "[Alpha] Quiet Harbor",
+            "Quiet Harbor",
             "s::alpha::quietharbor",
             {g[1]: "auto", g[2]: "auto", g[3]: "manual"},
         )
@@ -468,7 +468,7 @@ async def test_globally_excluded_galleries_never_come_back() -> None:
         for _ in range(2):
             await rebuild_series_groups(factory)
             state = await snapshot(factory)
-            assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
+            assert members(state, "Quiet Harbor") == {g[1], g[2]}
 
 
 @pytest.mark.asyncio
@@ -479,13 +479,13 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
         )
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
-        series_id = state["[Alpha] Quiet Harbor"][0]
+        series_id = state["Quiet Harbor"][0]
 
         await call(
             factory, remove_series_items, series_id, SeriesItemsRequest(gallery_ids=[g[3]])
         )
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
         async with factory() as session:
             assert (await session.scalars(select(SeriesExclusion))).all() == []
 
@@ -496,7 +496,7 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
             assert (await session.scalars(select(SeriesItemRemoval))).all() == []
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
-        assert state["[Alpha] Quiet Harbor"][2] == {
+        assert state["Quiet Harbor"][2] == {
             g[1]: "auto",
             g[2]: "auto",
             g[3]: "manual",
@@ -531,7 +531,7 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
         assert missing.value.detail["code"] == "tombstone_not_found"
 
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(g.values())
+        assert members(await snapshot(factory), "Quiet Harbor") == set(g.values())
 
 
 @pytest.mark.asyncio
@@ -561,7 +561,7 @@ async def test_renamed_series_and_removals_survive_an_emptied_series() -> None:
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         )
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         await call(factory, rename_series, series_id, SeriesCreateRequest(name="Kept"))
         await call(
             factory,
@@ -609,15 +609,15 @@ async def test_versions_bring_nobody_in_unless_the_content_engine_serves(
             )
 
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
         serve_duplicates_with(monkeypatch, "content")
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2], g[3]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2], g[3]}
 
         serve_duplicates_with(monkeypatch, saved, fallback)
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
 
 @pytest.mark.asyncio
@@ -636,7 +636,7 @@ async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
             },
         )
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
         async with factory() as session, session.begin():
             session.add_all(
@@ -653,7 +653,7 @@ async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
             )
         await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {
+        assert members(await snapshot(factory), "Quiet Harbor") == {
             g[1],
             g[2],
             g[3],
@@ -675,7 +675,7 @@ async def test_moving_a_member_by_hand_leaves_the_rest_of_its_series() -> None:
         )
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
-        orchard = state["[Beta] Silver Orchard"][0]
+        orchard = state["Silver Orchard"][0]
 
         await call(
             factory, add_series_items, orchard, SeriesItemsRequest(gallery_ids=[g[12]])
@@ -683,8 +683,8 @@ async def test_moving_a_member_by_hand_leaves_the_rest_of_its_series() -> None:
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
 
-        assert members(state, "[Alpha] Quiet Harbor") == {g[10], g[11]}
-        assert members(state, "[Beta] Silver Orchard") == {g[20], g[21], g[12]}
+        assert members(state, "Quiet Harbor") == {g[10], g[11]}
+        assert members(state, "Silver Orchard") == {g[20], g[21], g[12]}
 
 
 @pytest.mark.asyncio
@@ -694,7 +694,7 @@ async def test_a_dispersed_renamed_series_is_reused_when_it_reappears() -> None:
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         )
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         await call(factory, rename_series, series_id, SeriesCreateRequest(name="Kept"))
 
         await set_trashed(factory, g[2], True)
@@ -732,7 +732,7 @@ async def test_a_pair_judged_distinct_brings_nobody_into_a_series(monkeypatch) -
 
         await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
 
 @pytest.mark.asyncio
@@ -755,10 +755,10 @@ async def test_cloud_members_and_key_reuse() -> None:
         stats = await rebuild_series_groups(factory)
         state = await snapshot(factory)
 
-        assert list(state) == ["[Alpha] Quiet Harbor"]
-        assert state["[Alpha] Quiet Harbor"][0] == reused
-        assert state["[Alpha] Quiet Harbor"][1] == "s::alpha::quietharbor"
-        assert state["[Alpha] Quiet Harbor"][3] == [2]
+        assert list(state) == ["Quiet Harbor"]
+        assert state["Quiet Harbor"][0] == reused
+        assert state["Quiet Harbor"][1] == "s::alpha::quietharbor"
+        assert state["Quiet Harbor"][3] == [2]
         assert stats["created"] == 0 and stats["merged"] == 2
 
 
@@ -787,7 +787,7 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
         await favourite(factory, 2001, title="Amber Meadow")
         await favourite(factory, 2002, 2003, title="[Gamma] Paper Lantern")
         await rebuild_series_groups(factory)
-        auto = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        auto = (await snapshot(factory))["Quiet Harbor"][0]
         shelf = (await call(factory, create_series, SeriesCreateRequest(name="Shelf")))["id"]
         for series_id, gid in ((auto, 2001), (shelf, 2002)):
             await call(
@@ -812,7 +812,7 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
 
         assert await cloud_rows(factory) == set()
         state = await snapshot(factory)
-        assert state["[Alpha] Quiet Harbor"][2] == {
+        assert state["Quiet Harbor"][2] == {
             g[1]: "auto",
             g[2]: "auto",
             g[1001]: "manual",
@@ -849,7 +849,7 @@ async def test_deleting_one_series_leaves_its_namesakes_alone() -> None:
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         )
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         await favourite(factory, 3)
         await rebuild_series_groups(factory)
         await call(factory, delete_series, series_id)
@@ -865,7 +865,7 @@ async def test_deleting_one_series_leaves_its_namesakes_alone() -> None:
         )
         await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(h.values())
+        assert members(await snapshot(factory), "Quiet Harbor") == set(h.values())
 
 
 @pytest.mark.asyncio
@@ -931,17 +931,17 @@ async def test_a_gallery_without_a_gid_stays_removed() -> None:
         )
         await drop_gids(factory, g[3])
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         body = SeriesItemsRequest(gallery_ids=[g[3]])
 
         await call(factory, remove_series_items, series_id, body)
         await rebuild_series_groups(factory)
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
         await call(factory, add_series_items, series_id, body)
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
-        assert state["[Alpha] Quiet Harbor"][2][g[3]] == "manual"
+        assert state["Quiet Harbor"][2][g[3]] == "manual"
         async with factory() as session:
             assert (await session.scalars(select(SeriesExclusion))).all() == []
 
@@ -954,7 +954,7 @@ async def test_a_series_without_any_gid_leaves_no_tombstone() -> None:
         )
         await drop_gids(factory, *g.values())
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
 
         answer = await call(factory, delete_series, series_id)
 
@@ -968,7 +968,7 @@ async def test_adding_back_clears_the_cloud_removal() -> None:
         await add_galleries(factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)})
         await favourite(factory, 2001, 2002)
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         await call(
             factory,
             remove_series_cloud_items,
@@ -1019,7 +1019,7 @@ async def test_edits_wait_while_the_plan_is_applied(monkeypatch) -> None:
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         )
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         extra = (await add_galleries(factory, {5: "Unrelated Standalone Work"}))[5]
         apply_plan = series_service._apply_plan
 
@@ -1034,7 +1034,7 @@ async def test_edits_wait_while_the_plan_is_applied(monkeypatch) -> None:
             monkeypatch.setattr(series_service, "_apply_plan", edit_then_apply)
             await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(
+        assert members(await snapshot(factory), "Quiet Harbor") == set(
             g.values()
         )
 
@@ -1048,7 +1048,7 @@ async def test_slow_reads_block_nobody_and_later_edits_are_kept(monkeypatch) -> 
         await drop_gids(factory, g[5])
         await favourite(factory, 2001)
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         shelf = (
             await call(factory, create_series, SeriesCreateRequest(name="Shelf"))
         )["id"]
@@ -1084,8 +1084,8 @@ async def test_slow_reads_block_nobody_and_later_edits_are_kept(monkeypatch) -> 
             await rebuild_series_groups(factory)
 
         state = await snapshot(factory)
-        assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
-        assert state["[Alpha] Quiet Harbor"][3] == []
+        assert members(state, "Quiet Harbor") == {g[1], g[2]}
+        assert state["Quiet Harbor"][3] == []
         assert state["Shelf"][2] == {g[3]: "manual"}
         assert state["Shelf"][3] == [2001]
 
@@ -1113,7 +1113,7 @@ async def test_a_gallery_being_deleted_does_not_fail_either_side(monkeypatch) ->
         await rebuild_series_groups(factory)
         await deletions[0]
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
 
 @pytest.mark.asyncio
@@ -1209,7 +1209,7 @@ async def test_a_manual_member_does_not_join_two_series() -> None:
         assert sorted(sorted(row[2]) for row in state.values()) == sorted(
             sorted(g[n] for n in series) for series in ([1, 2], [3, 4], [5, 6, 7])
         )
-        assert state["[Gamma] Paper Lantern"][1] == "s::gamma::paperlantern"
+        assert state["Paper Lantern"][1] == "s::gamma::paperlantern"
 
 
 @pytest.mark.asyncio
@@ -1220,7 +1220,7 @@ async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
         )
         await drop_gids(factory, g[2])
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         body = SeriesItemsRequest(gallery_ids=[g[2]])
 
         await call(factory, remove_series_items, series_id, body)
@@ -1231,8 +1231,8 @@ async def test_removing_a_gallery_without_a_gid_keeps_its_series() -> None:
         await call(factory, add_series_items, series_id, body)
         await rebuild_series_groups(factory)
         state = await snapshot(factory)
-        assert state["[Alpha] Quiet Harbor"][0] == series_id
-        assert members(state, "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert state["Quiet Harbor"][0] == series_id
+        assert members(state, "Quiet Harbor") == {g[1], g[2]}
 
 
 @pytest.mark.asyncio
@@ -1263,7 +1263,7 @@ async def test_a_cloud_member_no_longer_favourited_goes_at_the_next_rebuild(
 
 async def removed_one_by_one(factory, *gallery_ids: int) -> int:
     await rebuild_series_groups(factory)
-    series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+    series_id = (await snapshot(factory))["Quiet Harbor"][0]
     for gallery_id in gallery_ids:
         body = SeriesItemsRequest(gallery_ids=[gallery_id])
         await call(factory, remove_series_items, series_id, body)
@@ -1306,7 +1306,7 @@ async def test_a_deleted_series_emptied_of_cloud_members_does_not_come_back() ->
     async with throwaway_database() as (_, factory):
         await favourite(factory, 2001, 2002)
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         body = SeriesCloudItemsRequest(gids=[2001, 2002])
         await call(factory, remove_series_cloud_items, series_id, body)
 

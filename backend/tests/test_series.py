@@ -102,7 +102,7 @@ def test_determine_group_name() -> None:
 
     g3 = MagicMock(spec=Gallery, title="[Circle] Work 01", title_jpn=None)
     g4 = MagicMock(spec=Gallery, title="[Circle] Work 02", title_jpn=None)
-    assert determine_group_name([g3, g4]) == "[Circle] Work"
+    assert determine_group_name([g3, g4]) == "Work"
 
 
 def test_calculate_series_score_and_clustering() -> None:
@@ -171,8 +171,8 @@ def test_calculate_series_score_and_clustering() -> None:
     f_short1 = GalleryFeatures(g_short1)
     f_short2 = GalleryFeatures(g_short2)
     score_short, edge_short = calculate_series_score(f_short1, f_short2)
-    assert score_short == 30
-    assert edge_short is False
+    assert score_short == 65
+    assert edge_short is True
 
     g_tag1 = MagicMock(spec=Gallery, id=17, title="[Artist] Epic Tale 01", title_jpn=None)
     g_tag2 = MagicMock(spec=Gallery, id=18, title="[Artist] Epic Tale 02", title_jpn=None)
@@ -319,8 +319,8 @@ async def test_rebuild_series_groups_logic() -> None:
 
         assert (res["created"], res["merged"]) == (1, 2)
         state = await snapshot(factory)
-        assert list(state) == ["[Artist] Amazing Adventure"]
-        _, match_key, stored, _ = state["[Artist] Amazing Adventure"]
+        assert list(state) == ["Amazing Adventure"]
+        _, match_key, stored, _ = state["Amazing Adventure"]
         assert match_key == "s::artist::amazingadventure"
         assert stored == {g[1]: "auto", g[2]: "auto"}
 
@@ -561,7 +561,7 @@ def test_series_cloud_item_model_and_scoring() -> None:
     assert score >= 50
     assert can_edge is True
 
-    assert determine_group_name([f_cloud, f_local]) == "[Konata] Lucky Adventure"
+    assert determine_group_name([f_cloud, f_local]) == "Lucky Adventure"
 
 
 @pytest.mark.asyncio

@@ -12,12 +12,18 @@ from galleryvault.services.series import (
     determine_group_name,
     extract_artist_and_stripped_title,
 )
+from galleryvault.services.series_titles import parse_title
 
 LIMIT_SECONDS = 0.5
 
 
 def group_name(title: str) -> str:
     return determine_group_name([SimpleNamespace(title=title, title_jpn=None)])
+
+
+def parsed_title(value: str) -> None:
+    parse_title(value, None, "doujinshi")
+    parse_title(value, None, "misc")
 
 
 def gallery_reference(value: str) -> None:
@@ -46,6 +52,10 @@ CASES: dict[str, tuple[Callable[[str], object], str]] = {
     "series-artist-parenthesis": (extract_artist_and_stripped_title, "[" + "(" * 15000 + "] a"),
     "series-group-number": (group_name, "a" + "1" * 8000 + "x"),
     "series-tombstone-key": (tombstone_key, "s::" + "::" * 6000 + "x"),
+    "series-number-run": (parsed_title, "y " + "1 " * 500),
+    "series-volume-words": (parsed_title, "y " + "vol.1 " * 500),
+    "series-subtitle-run": (parsed_title, "y " + " ~a~" * 800),
+    "series-date-run": (parsed_title, "y " + "2024.1 " * 400),
     "log-line": (log_line, "2026-01-01T00:00:00 A" + " " * 20000),
     "gallery-reference": (gallery_reference, " " * 10000 + "x"),
 }

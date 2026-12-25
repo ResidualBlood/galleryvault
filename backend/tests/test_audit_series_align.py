@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 
 from galleryvault.services.series import (
-    _core_effective_length,
     compute_match_key,
     compute_series_key,
+    effective_length,
     extract_artist_and_stripped_title,
 )
 
@@ -55,7 +55,7 @@ def test_dash_split_guard_matches_dedup() -> None:
 
 
 def test_hangul_core_counts_as_wide_and_gets_match_key() -> None:
-    assert _core_effective_length("가나다라마") == 10
+    assert effective_length("가나다라마") == 10
     assert compute_match_key("가나다라마", None) == "s::::가나다라마"
     assert compute_match_key("가나다라마", None) is not None
     assert compute_match_key("abcde", None) is None

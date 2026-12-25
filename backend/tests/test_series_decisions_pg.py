@@ -67,7 +67,7 @@ async def build(factory) -> Library:
     library.gids = {n: 1000 + n for n in TITLES}
     await favourite(factory, library.gids[CLOUD], title=TITLES[CLOUD])
     await rebuild_series_groups(factory)
-    library.series = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+    library.series = (await snapshot(factory))["Quiet Harbor"][0]
     return library
 
 
@@ -170,7 +170,7 @@ async def check(lib: Library) -> None:
     series = next((row for row in state.values() if row[0] == lib.series), None)
     everywhere = {gallery for row in state.values() for gallery in row[2]}
     others = {lib.ids[n] for n in T_TITLES}
-    assert state["[Beta] Silver Orchard"][2].keys() == others
+    assert state["Silver Orchard"][2].keys() == others
     if lib.deleted:
         assert series is None
         assert not everywhere & {lib.ids[n] for n in S_TITLES}

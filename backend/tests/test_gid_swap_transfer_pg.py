@@ -200,7 +200,7 @@ async def test_a_removal_follows_the_new_gid() -> None:
             factory, {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2, 3)}
         )
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         async with factory() as session, session.begin():
             await SeriesRepository(session).remove_items(series_id, [g[3]])
 
@@ -213,7 +213,7 @@ async def test_a_removal_follows_the_new_gid() -> None:
         assert moved["series_item_removals"] == 1
         await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == {g[1], g[2]}
 
 
 async def _new_version(factory, old_id: int, old_gid: int, new_id: int, new_gid: int):
@@ -231,7 +231,7 @@ async def test_a_deleted_series_stays_deleted_after_new_versions() -> None:
         titles = {n: f"[Alpha] Quiet Harbor {n}" for n in (1, 2)}
         g = await add_galleries(factory, titles)
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         assert (await call(factory, delete_series, series_id))["tombstoned"] is True
 
         new = await add_galleries(factory, {3: titles[1], 4: titles[2]})
@@ -315,7 +315,7 @@ async def test_a_cloud_removal_follows_the_new_gid() -> None:
         g = await add_galleries(factory, titles)
         await favourite(factory, 2001)
         await rebuild_series_groups(factory)
-        series_id = (await snapshot(factory))["[Alpha] Quiet Harbor"][0]
+        series_id = (await snapshot(factory))["Quiet Harbor"][0]
         await call(
             factory,
             remove_series_cloud_items,
@@ -331,6 +331,6 @@ async def test_a_cloud_removal_follows_the_new_gid() -> None:
         assert moved["series_item_removals"] == 1
         await rebuild_series_groups(factory)
 
-        assert members(await snapshot(factory), "[Alpha] Quiet Harbor") == set(
+        assert members(await snapshot(factory), "Quiet Harbor") == set(
             g.values()
         )

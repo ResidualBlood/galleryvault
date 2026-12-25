@@ -34,7 +34,7 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
 
 ## Series (#/series)
 
-- **Automatic Clustering**: Automatically identifies doujinshi and manga series, stripping convention prefixes (such as C100, COMIC1, Reitaisai) to group related works together.
+- **Automatic Clustering**: Groups serialized works by author and title. Recognizes volume, chapter, part and omnibus markers and ignores convention prefixes (C100, COMIC1, Reitaisai), translator and parody brackets. Date-named collections by one creator are grouped per month (named "Creator 2026.03"). Magazines and image sets that differ only in character or outfit are not grouped.
 - **Category Filtering**: Defaults to filtering Doujinshi and Manga categories with pagination; click "Show All" to view complete series across all categories.
 - **Cloud Collection Backfill**: Aggregates favorited cloud items not yet downloaded locally, marked with dedicated badges, and supports one-click batch download to complete local collections.
 - **Manual Adjustments**: Allows manually adding works via gallery GID or favorites, removing mismatched galleries, creating custom series groups, renaming, deleting, and reallocating members between groups.
