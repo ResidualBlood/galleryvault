@@ -161,6 +161,15 @@ const meta = computed<DetailMetaItem[]>(() => {
   if (qualityLabel.value) {
     rows.push({ label: t("gallery.meta.quality"), value: qualityLabel.value });
   }
+  if (item.series) {
+    rows.push({
+      label: t("gallery.meta.series"),
+      value: item.series.name,
+      icon: "series",
+      to: { name: "series-detail", params: { id: item.series.id } },
+      testid: "gallery-series-link",
+    });
+  }
   if (isCold.value) {
     rows.push({
       label: t("gallery.meta.coldSince"),

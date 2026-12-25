@@ -467,8 +467,12 @@ async def test_gone_gallery_forgets_page_parsed_newer_gid(lib: _Lib):
         async def fetch_gallery_metadata(self, gid, token):
             raise GalleryGoneError("gone")
 
+        async def fetch_gmetadata(self, pairs):
+            return {int(gid): {"expunged": True} for gid, _ in pairs}
+
     async with lib.factory() as session:
-        await enrich_html_newer(session, _old_gid(0), "tok", client=_Gone())
+        with pytest.raises(GalleryGoneError):
+            await enrich_html_newer(session, _old_gid(0), "tok", client=_Gone())
     async with lib.factory() as session:
         metadata = await session.get(GalleryMetadata, _old_gid(0))
 

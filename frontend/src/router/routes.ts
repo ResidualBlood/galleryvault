@@ -4,7 +4,6 @@ import GalleryDetailView from "@/views/gallery/GalleryDetailView.vue";
 import LoginView from "@/views/LoginView.vue";
 import BrowseView from "@/views/browse/BrowseView.vue";
 import DuplicatesView from "@/views/duplicates/DuplicatesView.vue";
-import DuplicatesLayout from "@/views/duplicates/components/DuplicatesLayout.vue";
 import CrossGidView from "@/views/duplicates/CrossGidView.vue";
 import FavoriteDuplicatesView from "@/views/duplicates/FavoriteDuplicatesView.vue";
 import FavoriteDuplicatesIgnoredView from "@/views/duplicates/FavoriteDuplicatesIgnoredView.vue";
@@ -17,6 +16,7 @@ import OnlineDetailView from "@/views/online/detail/OnlineDetailView.vue";
 import OnlineListView from "@/views/online/list/OnlineListView.vue";
 import OnlineReaderView from "@/views/online/reader/OnlineReaderView.vue";
 import ReaderView from "@/views/reader/ReaderView.vue";
+import SeriesDetailView from "@/views/series/SeriesDetailView.vue";
 import SeriesView from "@/views/series/SeriesView.vue";
 import TagsView from "@/views/tags/TagsView.vue";
 import FavoritesView from "@/views/favorites/FavoritesView.vue";
@@ -87,7 +87,9 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: "series/:id",
-        redirect: "/series",
+        name: "series-detail",
+        component: SeriesDetailView,
+        meta: { title: "app.nav.series" },
       },
       {
         path: "tags",
@@ -146,7 +148,7 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: "duplicates",
-        component: DuplicatesLayout,
+        component: RouterView,
         children: [
           {
             path: "",

@@ -76,10 +76,18 @@ async function installHistoryLongTitles(page: Page): Promise<void> {
 async function openSeries(page: Page): Promise<void> {
   const state = await installLibManageMock(page);
   await installThumbStub(page);
-  await page.goto("/#/series");
+  await page.goto("/#/series?category=all");
   await expect(page.getByTestId("series-view")).toBeVisible();
-  await expect(page.getByTestId("series-group")).toHaveCount(3);
+  await expect(page.getByTestId("series-card")).toHaveCount(3);
   expect(state.seriesCreates).toEqual([]);
+}
+
+async function openSeriesDetail(page: Page): Promise<void> {
+  await installLibManageMock(page);
+  await installThumbStub(page);
+  await page.goto("/#/series/41");
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expect(page.getByTestId("series-member").first()).toBeVisible();
 }
 
 async function openHistory(page: Page): Promise<void> {
@@ -109,12 +117,24 @@ test("@polish-series-history series toolbar and group header stay aligned", asyn
   await expect(pager.locator('[data-pager="prev"] svg.gv-icon')).toHaveCount(1);
   await expect(pager.locator('[data-pager="next"] svg.gv-icon')).toHaveCount(1);
 
+  await page.getByTestId("series-card").filter({ hasText: "Alpha Collection" }).getByTestId("series-card-link").click();
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expectNoGlyphIcons(page, { selector: "[data-testid='series-detail-view']" });
+
+  const detailToolbar = page.getByTestId("series-detail-toolbar");
+  await expectControlHeights(detailToolbar.locator("button, select, input"), 40);
+  await expectRowsAligned(page, {
+    rowSelector: "[data-testid='series-detail-toolbar']",
+    requireRows: true,
+    tolerance: 1,
+  });
+
   const toggle = page.getByTestId("series-view-toggle");
   await expect(toggle.locator("[data-view-mode]")).toHaveCount(2);
   await expect(toggle.locator('[data-view-mode="table"]')).toHaveCount(0);
 
-  await expect(page.getByTestId("series-add-item").first()).toHaveClass(/btn--tonal/);
-  await expect(page.getByTestId("series-delete").first()).toHaveClass(/btn--danger/);
+  await expect(page.getByTestId("series-add-item")).toHaveClass(/btn--tonal/);
+  await expect(page.getByTestId("series-delete")).toHaveClass(/btn--danger/);
 
   const member = page.getByTestId("series-member").first();
   await expect(member).toContainText("同人志");
@@ -126,7 +146,7 @@ test("@polish-series-history series toolbar and group header stay aligned", asyn
 test("@polish-series-history series grid / list switch is remembered per page", async ({
   page,
 }) => {
-  await openSeries(page);
+  await openSeriesDetail(page);
   const toggle = page.getByTestId("series-view-toggle");
 
   await toggle.locator('[data-view-mode="list"]').click();
@@ -146,20 +166,23 @@ test("@polish-series-history series badge keeps its width at 390 without overflo
 }) => {
   await openSeries(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId("series-group").first()).toBeVisible();
+  await expect(page.getByTestId("series-card").first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
-  const badge = page.getByTestId("series-group-badge").first();
+  const badge = page.getByTestId("series-card-badge").first();
   const box = await badge.boundingBox();
   expect(box).toBeTruthy();
   expect(box!.height).toBeLessThanOrEqual(24);
   expect(box!.width).toBeGreaterThan(box!.height);
 
-  const title = page.locator(".group__title").first();
-  const titleBox = await title.boundingBox();
-  const headBox = await page.locator(".group__head").first().boundingBox();
-  expect(titleBox && headBox).toBeTruthy();
-  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(headBox!.x + headBox!.width + 1);
+  await page.goto("/#/series/41");
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  const detailBadge = page.getByTestId("series-detail-badge");
+  const detailBox = await detailBadge.boundingBox();
+  expect(detailBox).toBeTruthy();
+  expect(detailBox!.height).toBeLessThanOrEqual(24);
+  expect(detailBox!.width).toBeGreaterThan(detailBox!.height);
 });
 
 test("@polish-series-history history list / table / grid switch and long title ellipsis", async ({
@@ -249,11 +272,13 @@ test("@polish-series-history screenshots for series and history views", async ({
       [pageKey, mode],
     );
 
+  await shotMatrix(page, "series-list", { url: "/#/series?category=all" });
+
   await setMode("series", "grid");
-  await shotMatrix(page, "series-grid", { url: "/#/series" });
+  await shotMatrix(page, "series-detail-grid", { url: "/#/series/41" });
 
   await setMode("series", "list");
-  await shotMatrix(page, "series-list", { url: "/#/series" });
+  await shotMatrix(page, "series-detail-list", { url: "/#/series/41" });
 
   await setMode("history", "list");
   await shotMatrix(page, "history-list", { url: "/#/history" });

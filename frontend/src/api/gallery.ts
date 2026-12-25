@@ -13,13 +13,13 @@ import {
   galleryEp,
   galleryFavoriteEp,
   galleryProgressEp,
-  galleryThumbEp,
   patchGalleryLocalEp,
   redownloadGalleryEp,
   archiveGalleryEp,
   unarchiveGalleryEp,
 } from "./galleries";
 import { favoriteNoteEp } from "./favorites";
+export { galleryThumbUrl } from "./library";
 
 export interface GalleryTag {
   namespace: string;
@@ -35,6 +35,11 @@ export interface GalleryPage {
   media_type?: string | null;
   image_url?: string | null;
   thumb_url?: string | null;
+}
+
+export interface GallerySeriesRef {
+  id: number;
+  name: string;
 }
 
 export interface GalleryDetail {
@@ -65,6 +70,7 @@ export interface GalleryDetail {
   eh_url?: string | null;
   exhentai_url?: string | null;
   tags?: GalleryTag[];
+  series?: GallerySeriesRef | null;
   pages?: GalleryPage[];
 }
 
@@ -84,10 +90,6 @@ function withId<M extends HttpMethod>(endpoint: Endpoint<M>, id: number): Endpoi
     method: endpoint.method,
     path: endpoint.path.replace("{id}", String(id)),
   };
-}
-
-export function galleryThumbUrl(galleryId: number, index: number): string {
-  return `/api/galleries/${galleryId}/thumb/${index}`;
 }
 
 export function getGallery(
@@ -124,12 +126,6 @@ export interface GalleryLocalResult {
   local_rating?: number | null;
   local_note?: string | null;
   tags?: GalleryTag[];
-}
-
-export function galleryThumbPath(galleryId: number, index: number): string {
-  return galleryThumbEp.path
-    .replace("{id}", String(galleryId))
-    .replace("{id}", String(index));
 }
 
 export function getGalleryFavorite(

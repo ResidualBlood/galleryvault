@@ -19,7 +19,7 @@ from galleryvault.app.routers.series import (
     create_series,
     delete_series,
     delete_series_tombstone,
-    list_series,
+    get_series,
     list_series_tombstones,
     remove_series_cloud_items,
     remove_series_items,
@@ -502,8 +502,8 @@ async def test_removing_adding_back_and_deleting_through_the_routes() -> None:
             g[3]: "manual",
         }
         async with factory() as session:
-            page = await list_series(page=1, page_size=25, show_all=1, tags_limit=None, session=session)
-        assert [m["source"] for m in page["items"][0]["galleries"]] == [
+            detail = await get_series(series_id, page=1, page_size=25, tags_limit=None, session=session)
+        assert [m["source"] for m in detail["galleries"]] == [
             "auto",
             "auto",
             "manual",
@@ -798,13 +798,12 @@ async def test_hand_added_cloud_members_survive_and_follow_the_download() -> Non
         assert stats["kept_manual"] == 1
         assert await cloud_rows(factory) == {(auto, 2001, "manual"), (shelf, 2002, "manual")}
         async with factory() as session:
-            page = await list_series(
-                page=1, page_size=25, show_all=1, tags_limit=None, session=session
-            )
+            auto_detail = await get_series(auto, page=1, page_size=25, tags_limit=None, session=session)
+            shelf_detail = await get_series(shelf, page=1, page_size=25, tags_limit=None, session=session)
         assert {
-            (item["id"], m["gid"]): m["source"]
-            for item in page["items"]
-            for m in item["galleries"]
+            (detail["id"], m["gid"]): m["source"]
+            for detail in (auto_detail, shelf_detail)
+            for m in detail["galleries"]
         } == {(auto, 1001): "auto", (auto, 1002): "auto", (auto, 2001): "manual", (shelf, 2002): "manual"}
 
         g |= await add_galleries(factory, {1001: "Downloaded One", 1002: "Downloaded Two"})

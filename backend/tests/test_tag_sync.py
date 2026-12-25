@@ -384,6 +384,67 @@ async def test_tag_sync_fetch_plan_prefers_gdata_and_extracts_all_fields(
 
 
 @pytest.mark.asyncio
+async def test_tag_sync_fetch_plan_preserves_posted_at_from_refresh_gdata_and_int_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    gallery = Gallery(id=8, gid=888, token="tok888", title="Gallery 888")
+    expected_dt = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    class FakeSession:
+        async def scalars(self, _stmt):
+            class _Empty:
+                def all(self):
+                    return []
+
+            return _Empty()
+
+    class FakeRepo:
+        def __init__(self, with_session: bool) -> None:
+            self.session = FakeSession() if with_session else None
+
+        async def get_for_tag_sync(self, ident: int):
+            return gallery
+
+        async def metadata_for_gid(self, gid: int):
+            return None
+
+    async def fake_refresh(session, pairs, client=None, force=False):
+        return {
+            888: {
+                "title": "Gdata Title",
+                "category": "Manga",
+                "posted_at": expected_dt,
+                "tags": [("artist", "alice")],
+            }
+        }
+
+    monkeypatch.setattr("galleryvault.services.tag_sync.refresh_gdata", fake_refresh)
+    client = MagicMock()
+    client.fetch_gmetadata = AsyncMock(
+        return_value={
+            888: {
+                "title": "Raw Gdata Title",
+                "category": "Manga",
+                "posted": int(expected_dt.timestamp()),
+                "tags": [("artist", "alice")],
+            }
+        }
+    )
+
+    plan_from_refresh = await TagSyncService(client, FakeRepo(True)).fetch_plan(8)  # type: ignore[arg-type]
+    assert plan_from_refresh["posted_at"] == expected_dt
+
+    from galleryvault.app.state import app_state
+
+    monkeypatch.setattr(app_state, "worker_session_factory", None)
+    monkeypatch.setattr(app_state, "session_factory", None)
+    plan_from_raw = await TagSyncService(client, FakeRepo(False)).fetch_plan(8)  # type: ignore[arg-type]
+    assert plan_from_raw["posted_at"] == expected_dt
+
+
+@pytest.mark.asyncio
 async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
     cold_root = tmp_path / "cold"
     cbz_dir = cold_root / "cbz" / "12" / "34"
@@ -426,8 +487,16 @@ async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
 
             return _Result(self.items)
 
+        async def get(self, model, ident):
+            if model is Gallery:
+                return next((g for g in self.items if g.id == ident), None)
+            return None
+
         async def commit(self):
             self.committed = True
+
+        async def rollback(self):
+            pass
 
     def session_factory():
         return FakeSession([gallery])

@@ -452,44 +452,27 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
         except GalleryGoneError as exc:
             gid_for_confirm: int | None = None
             token_for_confirm: str | None = None
+            lookup_failed = False
             try:
                 async with app_state.session_factory() as session:
                     gr = await GalleryRepository(session).get_for_tag_sync(gallery_id)
                     if gr is not None:
                         gid_for_confirm = gr.gid
                         token_for_confirm = gr.token
-            except Exception:  # noqa: BLE001, S110
-                pass
-            confirmed = None
-            if gid_for_confirm is not None:
+            except Exception as db_exc:  # noqa: BLE001
+                lookup_failed = True
+                logger.warning(
+                    "tag sync gone lookup failed, requeueing instead of marking deleted",
+                    extra=log_extra(gallery_id=gallery_id, error=type(db_exc).__name__),
+                )
+            confirmed: bool | None = None
+            if not lookup_failed and gid_for_confirm is not None:
                 try:
                     confirmed = await _confirm_gone(int(gid_for_confirm), token_for_confirm)
                 except (EhBannedError, EhQuotaExceededError):
                     await _hold_for_cooldown(gallery_id)
                     return None
-            if confirmed is False:
-                logger.warning(
-                    "tag sync gone not confirmed by gdata, requeueing",
-                    extra=log_extra(gallery_id=gallery_id, gid=gid_for_confirm),
-                )
-                _sync_context["interval"] = min(_MAX_BACKOFF, float(_sync_context.get("interval", base_interval)) * 2)
-                _sync_context["success_streak"] = 0
-                if attempts < _MAX_ATTEMPTS:
-                    tag_sync_state["retries"] = int(tag_sync_state.get("retries", 0)) + 1
-                    await requeue_job(JOB_TAG_SYNC, gallery_id)
-                    return None
-            elif confirmed is None and gid_for_confirm is not None:
-                logger.warning(
-                    "tag sync gdata check inconclusive, requeueing",
-                    extra=log_extra(gallery_id=gallery_id, gid=gid_for_confirm),
-                )
-                _sync_context["interval"] = min(_MAX_BACKOFF, float(_sync_context.get("interval", base_interval)) * 2)
-                _sync_context["success_streak"] = 0
-                if attempts < _MAX_ATTEMPTS:
-                    tag_sync_state["retries"] = int(tag_sync_state.get("retries", 0)) + 1
-                    await requeue_job(JOB_TAG_SYNC, gallery_id)
-                    return None
-            else:
+            if confirmed is True:
                 if _is_public_site(settings.exhentai_base_url):
                     try:
                         async with app_state.session_factory() as session, session.begin():
@@ -516,6 +499,22 @@ async def _sync_one(gallery_id: int, attempts: int) -> bool | None:
                     "tag sync skipped (gallery gone)",
                     extra=log_extra(gallery_id=gallery_id, error=str(exc)),
                 )
+                return None
+            if confirmed is False:
+                logger.warning(
+                    "tag sync gone not confirmed by gdata, requeueing",
+                    extra=log_extra(gallery_id=gallery_id, gid=gid_for_confirm),
+                )
+            elif not lookup_failed:
+                logger.warning(
+                    "tag sync gdata check inconclusive, requeueing",
+                    extra=log_extra(gallery_id=gallery_id, gid=gid_for_confirm),
+                )
+            _sync_context["interval"] = min(_MAX_BACKOFF, float(_sync_context.get("interval", base_interval)) * 2)
+            _sync_context["success_streak"] = 0
+            if attempts < _MAX_ATTEMPTS:
+                tag_sync_state["retries"] = int(tag_sync_state.get("retries", 0)) + 1
+                await requeue_job(JOB_TAG_SYNC, gallery_id)
                 return None
             try:
                 async with app_state.session_factory() as session, session.begin():

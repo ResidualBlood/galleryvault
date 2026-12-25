@@ -55,6 +55,7 @@ async function mountAt(path: string) {
       { path: "/gallery/:id", name: "gallery", component: Stub },
       { path: "/reader/:id/:page", name: "reader", component: Stub },
       { path: "/library", name: "library", component: Stub },
+      { path: "/series/:id", name: "series-detail", component: Stub },
     ],
   });
   await router.push(path);
@@ -118,9 +119,28 @@ describe("GalleryDetailView", () => {
     expect(wrapper.find('[data-testid="gallery-actions"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="gallery-manage"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="thumb-jump-input"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-series-link"]').exists()).toBe(false);
     await next.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/reader/7/3");
+  });
+
+  it("renders a clickable series link when the gallery belongs to a series", async () => {
+    vi.mocked(getGallery).mockResolvedValue({
+      ...detailFixture(),
+      series: { id: 42, name: "Harbor Anthology" },
+    });
+    vi.mocked(getGalleryProgress).mockResolvedValue({
+      gallery_id: 7,
+      current_page: 0,
+      total_pages: 10,
+      updated_at: null,
+    });
+
+    const { wrapper } = await mountAt("/gallery/7");
+    const link = wrapper.get('[data-testid="gallery-series-link"]');
+    expect(link.text()).toBe("Harbor Anthology");
+    expect(link.attributes("href")).toBe("/series/42");
   });
 
   it("shows the cold badge and the cold date for an archived gallery", async () => {

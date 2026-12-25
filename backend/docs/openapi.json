@@ -6217,6 +6217,58 @@
             }
           },
           {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "comics",
+                    "other",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "updated",
+                "count",
+                "name"
+              ],
+              "type": "string",
+              "default": "updated",
+              "title": "Sort"
+            }
+          },
+          {
             "name": "show_all",
             "in": "query",
             "required": false,
@@ -6224,24 +6276,6 @@
               "type": "integer",
               "default": 0,
               "title": "Show All"
-            }
-          },
-          {
-            "name": "tags_limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 64,
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Tags Limit"
             }
           }
         ],
@@ -6374,6 +6408,83 @@
       }
     },
     "/api/series/{series_id}": {
+      "get": {
+        "summary": "Get Series",
+        "operationId": "get_series_api_series__series_id__get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 24,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "tags_limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 64,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tags Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Series Api Series  Series Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "summary": "Rename Series",
         "operationId": "rename_series_api_series__series_id__patch",
@@ -8239,6 +8350,16 @@
             ],
             "title": "Tags Synced At"
           },
+          "series": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GallerySeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pages": {
             "items": {
               "$ref": "#/components/schemas/GalleryPageItem"
@@ -8665,6 +8786,24 @@
         "title": "GalleryPageItem",
         "description": "One page of a gallery detail response."
       },
+      "GallerySeriesRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "GallerySeriesRef"
+      },
       "GallerySummary": {
         "properties": {
           "id": {
@@ -8935,8 +9074,7 @@
           "name",
           "display"
         ],
-        "title": "GalleryTag",
-        "description": "Tag preview attached to a gallery row or a resolved query."
+        "title": "GalleryTag"
       },
       "GalleryTrashItem": {
         "properties": {

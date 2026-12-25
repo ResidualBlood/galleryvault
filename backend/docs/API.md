@@ -125,7 +125,7 @@ curl -H "Authorization: Basic <base64(galleryvault:password)>" http://localhost:
   "archive_delete_source": false,
   "auth_required": true,
   "tag_translation_update_interval_minutes": 720,
-  "trusted_proxies": ["192.168.1.0/24"],
+  "trusted_proxies": ["192.168.1.10/32"],
   "favorites": [
     {"favcat": 0, "enabled": true, "mode": "incremental", "poll_interval_minutes": 720}
   ]
@@ -237,7 +237,7 @@ curl -b cookies.txt -X POST http://localhost:8001/api/downloads \
 | POST | `/api/favorites/check-all` | `202` – check every configured folder at once (spawns one check per favcat). Returns `409` while a favorites check is already running. |
 | GET | `/api/favorites/check-status` | Per-folder check progress: `{running, categories: {favcat: {running, done, total, error, skipped?}}, last_error}`. `done`/`total` track the cursor walk; `skipped: true` marks a scheduled run that skipped the full listing. |
 | GET | `/api/favorites/cover` | Query `gid` + `token`. Fetches and caches a remote gallery cover (served as the image bytes); `404` when the gallery has no usable cover. |
-| GET | `/api/favorites/{favcat}/items` | Paginated folder galleries (`page`, `page_size`, optional `state` = `all`/`local`/`cloud`, `q` = title search, `order_by` = `last_seen_desc`/`first_seen_desc`/`posted_at_desc`/`title_asc`/`file_size_desc`). Each row: `favcat`, `gid`, `token`, `title`, `url`, `first_seen_at`, `state` (`local`/`cloud`), and when the gallery is local (not expunged/trashed) `gallery_id`, `category`, `page_count`, `cover_url`, `file_size`, `tags`. Cloud-only galleries get cached metadata (`file_size`, `title_jpn`, `tags`, category) and `cover_url=/api/favorites/cover?gid=&token=` (disk-first; the check/`download-missing` pass warms `/gv-cache/remote-covers/{gid}.img`). The items response does not download covers. |
+| GET | `/api/favorites/{favcat}/items` | Paginated folder galleries (`page`, `page_size`, optional `state` = `all`/`local`/`cloud`, `q` = title search, `order_by` = `last_seen_desc`/`first_seen_desc`/`first_seen_asc`/`title_asc`/`title_desc`/`posted_at_desc`/`file_size_desc`/`rating_desc`/`page_count_desc`). Each row: `favcat`, `gid`, `token`, `title`, `url`, `first_seen_at`, `state` (`local`/`cloud`), and when the gallery is local (not expunged/trashed) `gallery_id`, `category`, `page_count`, `cover_url`, `file_size`, `tags`. Cloud-only galleries get cached metadata (`file_size`, `title_jpn`, `tags`, category) and `cover_url=/api/favorites/cover?gid=&token=` (disk-first; the check/`download-missing` pass warms `/gv-cache/remote-covers/{gid}.img`). The items response does not download covers. |
 | POST | `/api/favorites/download-missing` | `202` – spawns a per-folder `_favorite_size_sync` pass that downloads cover files for every gallery in the folder missing a cover on disk (using the thumb URL captured from the favorites listing). Returns `409` while a favorites metadata sync is already running. |
 | POST | `/api/favorites/remove` | Body `{gids: [...], delete_local?: bool}`. Remove galleries from ExHentai favorites (all folders, `favorites.php` `ddact=delete` like SXJ, chunked 25/batch with per-gid retry). Local `favorite_items` (and `delete_local` on-disk deletes) apply only to cloud-successful gids; `cloud_failed` keep their local rows. Returns `{cloud_ok, cloud_removed, cloud_failed, local_removed, deleted_local_galleries, failed_deletions}`. |
 | POST | `/api/favorites/move` | Body `{gids: [...], target_favcat: int}` (0-9). Move galleries to another ExHentai favorite folder (`favorites.php` `ddact=favX`, chunked 25/batch with per-gid retry) and update local `favorite_items`. Returns `{gids, target_favcat, cloud_ok, cloud_moved, cloud_failed, local_moved}`. |
@@ -359,15 +359,18 @@ refresh is available via the button in Settings. Markdown icon syntax
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| GET | `/api/series` | Paged list of series groups: `{items, total, page, page_size}`. Query: `page` (default 1), `page_size` (default 25), `show_all` (0 = doujinshi/manga only, 1 = all categories). Members include local galleries and cloud-only favorites with `cover_url` (`/api/favorites/cover`). |
+| GET | `/api/series` | Paged list of series summary cards: `{items, total, page, page_size}`. Query: `page` (default 1, clamped to ≥1), `page_size` (default 25, clamped to `1..200`), `q` (case-insensitive substring match on series name), `category` (`comics` = doujinshi/manga default, `other`, `all`; legacy `show_all=1` maps to `all`), `sort` (`updated` default, `count`, `name`). Each item returns `{id, name, match_key, name_manual, count, local_count, cloud_count, cover_url, created_at, updated_at}` without full member lists; `cover_url` matches the first volume in the series detail order, and `updated_at` / `sort=updated` uses the latest local member ingest time (`Gallery.created_at`), falling back to the latest cloud member posted time (`GalleryMetadata.posted_at`) when a series has cloud-only members (and `Series.created_at` when empty) so tag sync or cold archiving does not reorder series. |
+| GET | `/api/series/{series_id}` | Series detail with volume-ordered paginated members: `{id, name, match_key, name_manual, count, local_count, cloud_count, cover_url, created_at, updated_at, total, page, page_size, galleries}`. Query: `page` (default 1), `page_size` (default 24, clamped to `1..200`), `tags_limit` (default 4, `0` = all, max 64). Members include local galleries and cloud-only favorites with `source` (`auto` / `manual`) and `cover_url`. Returns `404` when not found. |
 | POST | `/api/series` | Body `{name}` — create a manual series group (`201`). |
 | PATCH | `/api/series/{series_id}` | Body `{name}` — rename a series group. |
-| DELETE | `/api/series/{series_id}` | Delete a series group and its memberships. |
-| POST | `/api/series/{series_id}/items` | Body `{gallery_ids: [...], gids: [...]}` — add local galleries or gids to the series. |
+| DELETE | `/api/series/{series_id}` | Delete a series group and its memberships (`{deleted, id, tombstoned}`). |
+| POST | `/api/series/{series_id}/items` | Body `{gallery_ids: [...]}` — add local galleries to the series (`422` when `gallery_ids` is missing). |
 | POST | `/api/series/{series_id}/items/remove` | Body `{gallery_ids: [...], gids: [...]}` — remove local galleries or gids from the series. |
 | GET | `/api/series/{series_id}/cloud-candidates` | Query `q` (optional) — search cloud favorites candidates eligible to add to this series. |
-| POST | `/api/series/{series_id}/cloud-items` | Body `{gids: [...]}` — add cloud-only favorite members to the series. |
+| POST | `/api/series/{series_id}/cloud-items` | Body `{gids: [...]}` — add local or cloud-only favorite members by gid to the series. |
 | POST | `/api/series/{series_id}/cloud-items/remove` | Body `{gids: [...]}` — remove cloud members from the series. |
+| GET | `/api/series/tombstones` | List deleted auto-series tombstones ordered by `deleted_at` descending. |
+| DELETE | `/api/series/tombstones/{tombstone_id}` | Revoke a tombstone (`404` `tombstone_not_found`) so the next rebuild can recreate the series. |
 | POST | `/api/series/rebuild` | Trigger full series re-clustering and rebuild; logs progress to task history as `series-rebuild`. Returns `409` while a rebuild is already running. |
 
 ## Pause & Cold archive

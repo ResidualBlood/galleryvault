@@ -182,10 +182,10 @@ def _resolve_winner(copies: list[Copy], policy: str) -> Copy:
         return min(copies, key=_tie_rank)
     best = copies[0]
     for candidate in copies[1:]:
-        if _better(candidate, best, policy):
-            best = candidate
-        elif not _better(best, candidate, policy) and _tie_rank(candidate) < _tie_rank(best):
-            # Tied on the primary metric: fall back to the deterministic rank.
+        if _better(candidate, best, policy) or (
+            not _better(best, candidate, policy)
+            and _tie_rank(candidate) < _tie_rank(best)
+        ):
             best = candidate
     return best
 

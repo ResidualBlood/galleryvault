@@ -19,6 +19,7 @@ export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   skipAuthRedirect?: boolean;
+  keepalive?: boolean;
 }
 
 export class ApiError extends Error {
@@ -130,6 +131,7 @@ async function execute(
           : contentType === "application/json"
             ? JSON.stringify(options.body)
             : (options.body as BodyInit),
+      keepalive: options.keepalive,
       signal: controller.signal,
     });
   } catch (error) {

@@ -241,6 +241,12 @@ async def test_password_change_after_revoke_does_not_restore_token(
     assert not token_matches(KNOWN_TOKEN, token_store["runtime_auth"]["api_token_hash"])
 
 
+def test_settings_service_does_not_shadow_locked_save_runtime_auth() -> None:
+    from galleryvault.services.settings_service import SettingsService
+
+    assert not hasattr(SettingsService, "save_runtime_auth")
+
+
 async def test_concurrent_password_change_cannot_resurrect_revoked_token(
     token_store: dict[str, Any],
 ) -> None:

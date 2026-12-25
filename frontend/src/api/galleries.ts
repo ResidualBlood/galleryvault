@@ -45,12 +45,3 @@ export const galleryPageMetaEp = ep(
 );
 export const galleryThumbEp = ep("GET", "/api/galleries/{id}/thumb/{id}");
 export const exportGalleryCbzEp = ep("GET", "/api/galleries/{id}/export.cbz");
-
-export const updatesEp = ep("GET", "/api/updates");
-export const ignoredUpdatesEp = ep("GET", "/api/updates/ignored");
-export const updatesStatusEp = ep("GET", "/api/updates/status");
-export const scanUpdatesEp = ep("POST", "/api/updates/scan");
-export const runUpdatesEp = ep("POST", "/api/updates/update");
-export const ignoreUpdatesEp = ep("POST", "/api/updates/ignore");
-export const unignoreUpdatesEp = ep("POST", "/api/updates/unignore");
-export const deleteUpdatesEp = ep("POST", "/api/updates/delete");

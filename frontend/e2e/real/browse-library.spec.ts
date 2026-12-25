@@ -130,7 +130,7 @@ test("V-02 库搜索 / 筛选 / 排序 / 分页 / 保存搜索 / 清单 @parity"
   await app.shot("V-02");
 });
 
-test("V-06 系列：列表 / 新建 / 改名 / 删除 / 云端候选入口 @parity", async ({ app }) => {
+test("V-06 系列：列表 / 详情 / 新建 / 改名 / 删除 / 云端候选入口 @parity", async ({ app }) => {
   const { page } = app;
   const name = uniqueName("parity-series");
   const renamed = `${name}-renamed`;
@@ -144,28 +144,38 @@ test("V-06 系列：列表 / 新建 / 改名 / 删除 / 云端候选入口 @pari
     seriesId = created.id;
     expect(seriesId).toBeGreaterThan(0);
 
-    await page.goto("/#/series?show_all=1");
+    await page.goto("/#/series?category=all");
     await expect(page.getByTestId("series-view")).toBeVisible();
-    const group = page.getByTestId("series-group").filter({ hasText: name }).first();
-    await expect(group).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("series-stats")).toBeVisible();
+    const card = page.getByTestId("series-card").filter({ hasText: name }).first();
+    await expect(card).toBeVisible({ timeout: 20_000 });
 
-    await group.getByTestId("series-rename").click();
+    await card.getByTestId("series-card-link").click();
+    await expect(page).toHaveURL(new RegExp(`#/series/${seriesId}$`));
+    await expect(page.getByTestId("series-detail-view")).toBeVisible();
+
+    await page.getByTestId("series-rename").click();
     await page.locator('[data-testid="series-name-input"] input').fill(renamed);
     await page.getByTestId("series-name-submit").click();
-    const renamedGroup = page.getByTestId("series-group").filter({ hasText: renamed }).first();
-    await expect(renamedGroup).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("series-detail-header")).toContainText(renamed, {
+      timeout: 20_000,
+    });
 
-    await page.getByTestId("series-show-all").click();
-    await expect(page).not.toHaveURL(/show_all=1/);
-    await page.getByTestId("series-show-all").click();
-    await expect(page).toHaveURL(/show_all=1/);
-    await expect(renamedGroup).toBeVisible({ timeout: 20_000 });
-
-    await renamedGroup.getByTestId("series-delete").click();
-    await page.getByTestId("series-delete-confirm").click();
-    await expect(page.getByTestId("series-group").filter({ hasText: renamed })).toHaveCount(0);
+    await page.getByTestId("series-delete").click();
+    const [deleteRes] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "DELETE" &&
+          res.url().includes(`/api/series/${seriesId}`),
+      ),
+      page.getByTestId("series-delete-confirm").click(),
+    ]);
+    expect(deleteRes.status()).toBe(200);
+    await expect(page).toHaveURL(/#\/series(?:\?|$)/);
     deleted = true;
+
+    await page.goto("/#/series?category=all");
+    await expect(page.getByTestId("series-view")).toBeVisible();
+    await expect(page.getByTestId("series-card").filter({ hasText: renamed })).toHaveCount(0);
 
     annotateUnverified(
       "series cloud candidates, rebuild and download-selected were not executed (EH budget / shared favourites)",

@@ -58,4 +58,21 @@ describe("useAppSettings cache", () => {
     await expect(ensureAppSettings()).resolves.toBeNull();
     expect(peekAppSettings()).toBeNull();
   });
+
+  it("ignores stale in-flight responses that resolve after resetAppSettingsCache", async () => {
+    let releaseStale: (value: Record<string, unknown>) => void = () => {};
+    mockedFetch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseStale = resolve;
+      }),
+    );
+
+    const inflight = ensureAppSettings();
+    resetAppSettingsCache();
+
+    releaseStale({ favorites_cloud_open: "external" });
+    await inflight;
+
+    expect(peekAppSettings()).toBeNull();
+  });
 });

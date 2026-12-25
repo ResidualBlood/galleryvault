@@ -17,6 +17,7 @@ export interface PageSource {
   page(index: number): Promise<PageRef>;
   officialUrl(): string | null;
   saveProgress?(progress: PageProgress): Promise<unknown>;
+  invalidate?(index: number): void;
 }
 
 export function isOnline(source: PageSource): boolean {

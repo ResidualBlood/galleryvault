@@ -76,7 +76,10 @@ const coverUrl = computed(() => {
 });
 
 const posted = computed(() =>
-  formatPosted(gallery.value?.posted, locale.value === "zh" ? "zh-CN" : "en-US"),
+  formatPosted(
+    gallery.value?.posted_text || gallery.value?.posted,
+    locale.value === "zh" ? "zh-CN" : "en-US",
+  ),
 );
 const size = computed(() => formatBytes(gallery.value?.file_size));
 const rating = computed(() => {
@@ -143,6 +146,7 @@ function openPage(page: number): void {
   void router.push({
     name: "online-reader",
     params: { gid: item.gid, token: item.token, page },
+    ...(page === 0 ? { query: { exact: "1" } } : {}),
   });
 }
 

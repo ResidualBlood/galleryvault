@@ -128,6 +128,24 @@ async def refresh_gdata(
     return cached
 
 
+async def _confirm_expunged_via_gdata(
+    client: Any,
+    gid: int,
+    token: str,
+) -> bool:
+    fetch_gmeta = getattr(client, "fetch_gmetadata", None)
+    if fetch_gmeta is None or not token:
+        return False
+    try:
+        result = await fetch_gmeta([(int(gid), str(token))])
+    except (EhBannedError, EhQuotaExceededError):
+        raise
+    except Exception:  # noqa: BLE001
+        return False
+    entry = result.get(int(gid)) if isinstance(result, dict) else None
+    return bool(entry and entry.get("expunged"))
+
+
 async def enrich_html_newer(
     session: AsyncSession,
     gid: int,
@@ -172,29 +190,30 @@ async def enrich_html_newer(
             await session.execute(stmt)
         return replaced
     except GalleryGoneError:
-        now = datetime.now(UTC)
-        stmt = (
-            pg_insert(GalleryMetadata)
-            .values(
-                gid=int(gid),
-                token=str(token),
-                expunged=True,
-                newer_gid=None,
-                is_replaced=False,
-                updated_at=now,
+        if await _confirm_expunged_via_gdata(active_client, int(gid), str(token)):
+            now = datetime.now(UTC)
+            stmt = (
+                pg_insert(GalleryMetadata)
+                .values(
+                    gid=int(gid),
+                    token=str(token),
+                    expunged=True,
+                    newer_gid=None,
+                    is_replaced=False,
+                    updated_at=now,
+                )
+                .on_conflict_do_update(
+                    index_elements=["gid"],
+                    set_={
+                        "expunged": True,
+                        "newer_gid": None,
+                        "is_replaced": False,
+                    },
+                )
             )
-            .on_conflict_do_update(
-                index_elements=["gid"],
-                set_={
-                    "expunged": True,
-                    "newer_gid": None,
-                    "is_replaced": False,
-                },
-            )
-        )
-        async with safe_transaction(session):
-            await session.execute(stmt)
-        return None
+            async with safe_transaction(session):
+                await session.execute(stmt)
+        raise
     except (EhChallengeError, EhClientError) as exc:
         logger.warning(
             "enrich_html_newer failed",

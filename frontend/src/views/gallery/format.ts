@@ -1,3 +1,5 @@
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
+
 const CATEGORY_ALIASES: Record<string, string> = {
   "non-h": "nonh",
   nonh: "nonh",
@@ -81,6 +83,20 @@ export function formatPosted(
   if (value === null || value === undefined || value === "") return "";
   const raw = String(value).trim();
   if (!raw) return "";
+
+  if (isWallClockDateText(raw)) {
+    const wall = parseWallClockDate(raw, { minYear: 1971 });
+    if (!wall) return "";
+    const date = new Date(Date.UTC(wall.year, wall.month - 1, wall.day));
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      }).format(date);
+    } catch {
+      return wall.dateText;
+    }
+  }
 
   let date: Date;
   if (/^\d+(?:\.\d+)?$/.test(raw)) {

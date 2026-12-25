@@ -58,8 +58,9 @@ async def get_gallery(
     session = await _gal("resolve_session")(session, fallback_dep=_gal("get_session"))
     row, pages = await _gal("_invoke_gallery")(identifier, session=session)
     tags = await _gal("_gallery_tags")(row.id, session=session)
+    series = await _gal("_gallery_series")(row.id, session=session)
     settings = _gal("get_current_settings")()
-    return _gal("serialize_gallery_detail")(row, pages, tags, settings)
+    return _gal("serialize_gallery_detail")(row, pages, tags, settings, series=series)
 
 
 gallery_detail = get_gallery

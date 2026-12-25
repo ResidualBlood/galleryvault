@@ -61,14 +61,18 @@ test("V-09 下载：列表 / 过滤 / 新建 / 配额 / 暂停 / 批量对话框
   }
 
   const initial = await app.api.get<{ paused: boolean }>("/api/pause");
-  await page.getByTestId("downloads-pause").click();
-  await expect
-    .poll(async () => (await app.api.get<{ paused: boolean }>("/api/pause")).paused)
-    .toBe(!initial.paused);
-  await page.getByTestId("downloads-pause").click();
-  await expect
-    .poll(async () => (await app.api.get<{ paused: boolean }>("/api/pause")).paused)
-    .toBe(initial.paused);
+  try {
+    await page.getByTestId("downloads-pause").click();
+    await expect
+      .poll(async () => (await app.api.get<{ paused: boolean }>("/api/pause")).paused)
+      .toBe(!initial.paused);
+    await page.getByTestId("downloads-pause").click();
+    await expect
+      .poll(async () => (await app.api.get<{ paused: boolean }>("/api/pause")).paused)
+      .toBe(initial.paused);
+  } finally {
+    await app.api.post("/api/pause", { paused: initial.paused }).catch(() => undefined);
+  }
 
   await page.getByTestId("downloads-more-trigger").click();
   await page.getByTestId("downloads-retry-all").click();
@@ -87,7 +91,7 @@ test("V-09 下载：列表 / 过滤 / 新建 / 配额 / 暂停 / 批量对话框
   ).toBeVisible();
   await expect(page.getByTestId("downloads-archive-dialog")).toHaveCount(0);
 
-  await page.getByTestId("downloads-urls").locator("textarea").fill("123456/abcdef");
+  await page.getByTestId("downloads-urls").fill("123456/abcdef");
   await page.getByTestId("downloads-add-archive").click();
   await expect(page.getByTestId("downloads-archive-dialog")).toBeVisible();
   await page.keyboard.press("Escape");

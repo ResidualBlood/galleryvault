@@ -43,7 +43,7 @@ MAX_NAMED_FILES = 5
 
 
 class InvalidDeleteRequest(ValueError):
-    """The request is refused as a whole; nothing was looked at or deleted."""
+    pass
 
 
 @dataclass(frozen=True)

@@ -45,6 +45,11 @@ from ...services.favorites_mutations import (
 from ...services.favorites_worker import (
     FavoriteDownloadQueue,
     _cover_cache_file,
+    _cover_failure_ttl,
+    _cover_neg_get,
+    _cover_neg_set,
+    _remote_cover_slot,
+    clear_remote_cover_negative,
     estimate_cloud_size,
     favorite_counts_cached,
     favorite_size_sync,
@@ -837,6 +842,14 @@ async def favorite_cover(
     cache_dir = Path(settings.thumbnail_cache_dir).parent / "remote-covers"
     path = await run_in_threadpool(_cover_cache_file, cache_dir, int(gid))
     if path is None:
+        if _cover_neg_get(int(gid)):
+            await release_session(session)
+            logger.debug(
+                "remote cover negative cache hit: gid=%s source=cover event=neg_hit",
+                gid,
+                extra=log_extra(gid=int(gid), source="cover", event="neg_hit"),
+            )
+            raise HTTPException(status_code=404, detail="cover unavailable")
         logger.info(
             "cover miss: gid=%s source=cover event=miss",
             gid,
@@ -858,19 +871,31 @@ async def favorite_cover(
             thumb_url = None
         await release_session(session)
         data: bytes | None = None
+        last_error: BaseException | None = None
         if thumb_url:
             try:
-                data = await client.download_image(str(thumb_url))
-            except Exception:  # noqa: BLE001
+                async with _remote_cover_slot():
+                    data = await client.download_image(str(thumb_url))
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
                 data = None
-        if data is None:
+        if not data:
             try:
-                data, _ = await client.fetch_gallery_cover(int(gid), token)
+                async with _remote_cover_slot():
+                    data, _ = await client.fetch_gallery_cover(int(gid), token)
             except (GalleryGoneError, EhClientError) as exc:
+                _cover_neg_set(int(gid), _cover_failure_ttl(exc))
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except Exception as exc:
+                _cover_neg_set(int(gid), _cover_failure_ttl(exc))
+                raise
+        if not data:
+            _cover_neg_set(int(gid), _cover_failure_ttl(last_error))
+            raise HTTPException(status_code=404, detail="cover unavailable")
         path = cache_dir / f"{int(gid)}.img"
 
         await run_in_threadpool(_write_cover_atomic, path, data)
+        clear_remote_cover_negative(int(gid))
     head: bytes = await run_in_threadpool(lambda: path.read_bytes()[:16])
     await release_session(session)
     return FileResponse(

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ensureCollectionMessages } from "./collection-messages";
 import { columnTemplate, type TableColumn } from "./table-columns";
@@ -11,6 +11,7 @@ import { type TagLike, type TagMenuEvent } from "@/components/tags/tag-utils";
 import Icon from "@/components/icons/Icon.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { coverSrc as sanitizeCoverSrc, safeHref } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 
 ensureCollectionMessages();
@@ -23,12 +24,16 @@ const props = withDefaults(
     selectable?: boolean;
     selected?: boolean;
     tagSource?: TagSource;
+    detailTo?: RouteLocationRaw | null;
+    externalHref?: string | null;
   }>(),
   {
     source: "local",
     selectable: false,
     selected: false,
     tagSource: undefined,
+    detailTo: undefined,
+    externalHref: null,
   },
 );
 
@@ -77,16 +82,16 @@ const CATEGORY_TOKENS: Record<string, string> = {
 
 const template = computed(() => columnTemplate(props.columns));
 
-const coverSrc = computed(() => {
-  const value = props.item.cover_url?.trim() ?? "";
-  if (!value) return "";
-  if (value.includes("\\")) return "";
-  return /^(data:image\/(png|jpeg|gif|webp);base64,|https?:\/\/|\/(?!\/))/i.test(value)
-    ? value
-    : "";
+const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
+
+const resolvedExternalHref = computed(() => {
+  if (!props.externalHref) return "";
+  const safe = safeHref(props.externalHref);
+  return safe === "#" ? "" : safe;
 });
 
-const detailTo = computed(() => {
+const detailTo = computed<RouteLocationRaw>(() => {
+  if (props.detailTo) return props.detailTo;
   if (props.source === "online" && props.item.gid && props.item.token) {
     return { name: "online-detail", params: { gid: props.item.gid, token: props.item.token } };
   }
@@ -171,7 +176,17 @@ function onTagExclude(tag: TagLike): void {
     :data-id="item.id"
     role="row"
   >
+    <a
+      v-if="resolvedExternalHref"
+      class="gallery-table-row__link"
+      :href="resolvedExternalHref"
+      target="_blank"
+      rel="noopener noreferrer"
+      :aria-label="ariaLabel"
+      @click="$emit('open', item)"
+    />
     <RouterLink
+      v-else
       class="gallery-table-row__link"
       :to="detailTo"
       :aria-label="ariaLabel"

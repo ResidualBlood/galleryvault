@@ -5,6 +5,7 @@ export interface TabItem {
   icon?: import("@/components/icons/registry").IconName;
   disabled?: boolean;
   to?: string;
+  testid?: string;
 }
 </script>
 
@@ -80,6 +81,7 @@ function onKeydown(event: KeyboardEvent): void {
       :aria-disabled="item.disabled || undefined"
       :tabindex="item.value === activeValue ? 0 : -1"
       :data-tab-value="item.value"
+      :data-testid="item.testid"
       @click="select(item, $event)"
     >
       <Icon v-if="item.icon" :name="item.icon" size="dense" />

@@ -983,7 +983,16 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 ### 8.7 系列
 
-**现有** `GET /api/series`：`items[].galleries[]` 每个成员新增 `source`（`auto` / `manual`），云端成员同样带。
+**现有** `GET /api/series`：分页返回精简卡片列表 `{items, total, page, page_size}`，不再在列表中摊开全部成员。查询参数：
+`q`（按系列名大小写不敏感子串搜索）、`category`（`comics` 默认只含同人志/漫画、`other`、`all`；兼容旧参数 `show_all=1` 等价于 `all`）、
+`sort`（`updated` 默认、`count`、`name`）、`page`（默认 1）、`page_size`（默认 25，超过上限 200 时截断到 200 并在响应里返回实际值）。
+每项返回 `{id, name, match_key, name_manual, count, local_count, cloud_count, cover_url, created_at, updated_at}`；
+`cover_url` 与详情页卷号序第一本一致；`updated_at`（及 `sort=updated`）取本地成员入库时间 `Gallery.created_at` 的最大值，
+仅有云端成员时取 `GalleryMetadata.posted_at` 的最大值（空系列回退 `Series.created_at`），不受标签同步或转冷库影响。
+
+**新** `GET /api/series/{id}`：系列详情与分页成员列表，查询参数 `page`（默认 1）、`page_size`（默认 24，截断至 1..200）、
+`tags_limit`（默认 4，`0` 返回全部，上限 64）。响应包含卡片元数据、`total`、`page`、`page_size` 与按卷号序（无卷号按发布时间）排列的
+`galleries[]`，每个成员（含云端成员）均带 `source`（`auto` / `manual`）。系列不存在时返回 `404`。
 
 **现有** `POST /api/series/{id}/items/remove`：请求、响应不变。行为改为按 gid 记入 `series_item_removals`（只对自动系列），
 不再写全局排除；没有 gid 的画廊例外，仍写全局排除（6.2）。

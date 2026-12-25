@@ -78,7 +78,7 @@ export function saveReaderProgress(
       ...readerSaveProgressEp,
       path: fill(readerSaveProgressEp.path, { id: galleryId }),
     },
-    { ...options, body: payload },
+    { keepalive: true, ...options, body: payload },
   );
 }
 

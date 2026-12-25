@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from gallery_dedup import DELETABLE, DISTINCT, REVIEW, SAME, VERSION, Group
 
-from ..db.models import AppConfig, DuplicateGroup
+from ..db.models import DuplicateGroup
 from ..db.repositories.dedup_decisions import (
     load_decisions,
     rederive_group_status,
@@ -30,27 +30,10 @@ COMPUTE_TASK = "dedup-compute"
 _KIND_TASK_NAMES = {"cross_gid": "duplicates-cross-gid"}
 
 
-def _scan_marker_key(kind: str) -> str:
-    return f"duplicates_scan_{kind}"
-
-
-async def mark_kind_scanned(session: Any, kind: str) -> None:
-    key = _scan_marker_key(kind)
-    now = datetime.now(UTC)
-    row = await session.get(AppConfig, key)
-    value = {"scanned_at": now.isoformat()}
-    if row is None:
-        session.add(AppConfig(key=key, value=value, updated_at=now))
-    else:
-        row.value = value
-        row.updated_at = now
-    await session.flush()
-
-
 async def kind_scanned(session: Any, kind: str) -> bool:
     task_name = _KIND_TASK_NAMES.get(kind)
     if task_name is None or not hasattr(session, "scalar"):
-        return await session.get(AppConfig, _scan_marker_key(kind)) is not None
+        return False
     row = await TaskRunRepository(session).latest(task_name)
     return bool(
         row is not None

@@ -62,8 +62,15 @@ export function categoryBadge(
   };
 }
 
-export function favoriteToGalleryItem(item: FavoriteItem): GalleryItem {
+export function favoriteToGalleryItem(
+  item: FavoriteItem,
+  orderBy?: string,
+): GalleryItem {
   const tags = Array.isArray(item.tags) ? item.tags : [];
+  const displayedDate =
+    orderBy === "posted_at_desc"
+      ? (item.posted_at ?? null)
+      : (item.first_seen_at ?? null);
   return {
     id: item.gid,
     gid: item.gid,
@@ -75,7 +82,7 @@ export function favoriteToGalleryItem(item: FavoriteItem): GalleryItem {
     tags,
     tag_count: tags.length,
     uploader: item.note?.trim() || null,
-    posted_at: item.first_seen_at ?? null,
+    posted_at: displayedDate,
     file_size: item.file_size ?? null,
     favorite: true,
     favorite_category: item.favcat,

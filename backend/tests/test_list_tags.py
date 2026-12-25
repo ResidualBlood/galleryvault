@@ -58,9 +58,51 @@ def test_row_without_tag_nodes_returns_empty_list() -> None:
 def test_posted_and_uploader_parsed_from_list_row() -> None:
     items, _ = parse_search_page(_fixture_body(), "https://e-hentai.org")
     assert items[0].posted == 1794505140
+    assert items[0].posted_text == "2026-11-12 17:39"
     assert items[0].uploader == "SirNrei"
     assert items[1].uploader == "1234kakkakkak"
     assert items[2].posted is not None
+
+
+def test_posted_text_preserved_verbatim_across_search_and_detail_payloads() -> None:
+    from galleryvault.services.eh_parsers import parse_online_gallery
+
+    search_html = """
+    <html><body>
+    <table class="itg gltc">
+    <tr>
+      <td class="gl2c"><div id="posted_555555">2026-11-12 20:19</div></td>
+      <td class="gl3c glname">
+        <a href="https://e-hentai.org/g/555555/abcdef1234/"><div class="glink">Account TZ Title</div></a>
+      </td>
+    </tr>
+    </table>
+    </body></html>
+    """
+    items, _ = parse_search_page(search_html, "https://e-hentai.org")
+    assert len(items) == 1
+    assert items[0].posted_text == "2026-11-12 20:19"
+    assert _gallery_payload(items[0])["posted_text"] == "2026-11-12 20:19"
+
+    detail_html = """
+    <html><body>
+      <h1 id="gn">Account TZ Title</h1>
+      <div id="gdd"><table>
+        <tr><td class="gdt1">Posted:</td><td class="gdt2">2026-11-12 20:19</td></tr>
+        <tr><td class="gdt1">Length:</td><td class="gdt2">20 pages</td></tr>
+      </table></div>
+    </body></html>
+    """
+    detail_with_gdata = parse_online_gallery(
+        detail_html, 555555, "abcdef1234", gdata={"posted": 1794485940}
+    )
+    assert detail_with_gdata.posted == 1794485940
+    assert detail_with_gdata.posted_text == "2026-11-12 20:19"
+    assert _detail_payload(detail_with_gdata)["posted_text"] == "2026-11-12 20:19"
+
+    detail_without_gdata = parse_online_gallery(detail_html, 555555, "abcdef1234")
+    assert detail_without_gdata.posted_text == "2026-11-12 20:19"
+    assert _detail_payload(detail_without_gdata)["posted_text"] == "2026-11-12 20:19"
 
 
 def test_search_payload_adds_tags_display_posted_uploader() -> None:
@@ -392,13 +434,13 @@ async def test_series_tags_limit_and_count(monkeypatch) -> None:
     monkeypatch.setattr(series_mod, "resolve_session", lambda session, fallback_dep: _async(session))
     monkeypatch.setattr(series_mod, "display_title", lambda g: getattr(g, "title", ""))
 
-    default = await series_mod.list_series(tags_limit=None)
-    card = default["items"][0]["galleries"][0]
+    default = await series_mod.get_series(1, tags_limit=None)
+    card = default["galleries"][0]
     assert len(card["tags"]) == 4
     assert card["tag_count"] == 6
 
-    everything = await series_mod.list_series(tags_limit=0)
-    card = everything["items"][0]["galleries"][0]
+    everything = await series_mod.get_series(1, tags_limit=0)
+    card = everything["galleries"][0]
     assert len(card["tags"]) == 6
     assert card["tag_count"] == 6
 
@@ -436,6 +478,6 @@ def test_tags_limit_above_64_is_422(client: TestClient) -> None:
         "/api/galleries/trash?tags_limit=65",
         "/api/galleries/expunged?tags_limit=65",
         "/api/favorites/0/items?tags_limit=65",
-        "/api/series?tags_limit=65",
+        "/api/series/1?tags_limit=65",
     ):
         assert client.get(path).status_code == 422, path

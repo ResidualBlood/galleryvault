@@ -297,7 +297,7 @@ class _Content:
 
 
 class _Unscanned(Exception):
-    """The files on disk are not the pages the last scan recorded."""
+    pass
 
 
 def _now() -> datetime:

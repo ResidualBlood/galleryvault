@@ -37,10 +37,10 @@ jobs:
           cd wiki
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet; then
+          git add -A
+          if git diff --cached --quiet; then
             echo "no changes"
             exit 0
           fi
-          git add -A
           git commit -m "docs: sync wiki from galleryvault/docs/wiki"
           git push || (git pull --rebase origin master && git push)

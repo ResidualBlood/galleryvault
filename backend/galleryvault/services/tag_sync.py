@@ -15,6 +15,23 @@ from .eh_metadata import enrich_html_newer, refresh_gdata
 logger = logging.getLogger(__name__)
 
 
+def _coerce_posted_at(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        ts = int(value)
+    except (ValueError, TypeError):
+        return None
+    if ts <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(ts, tz=UTC)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 def _parse_tags(raw_tags: Any) -> list[dict[str, str]]:
     unique_tags: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
@@ -70,7 +87,7 @@ class TagSyncRepository(Protocol):
 
 
 class TagSyncError(ValueError):
-    """The local gallery cannot be synchronized with its current metadata."""
+    pass
 
 
 class GalleryNotFound(TagSyncError):
@@ -205,7 +222,11 @@ class TagSyncService:
                     "file_size": entry.get("file_size"),
                     "file_count": entry.get("file_count"),
                     "uploader": entry.get("uploader"),
-                    "posted_at": entry.get("posted"),
+                    "posted_at": _coerce_posted_at(
+                        entry.get("posted_at")
+                        if entry.get("posted_at") is not None
+                        else entry.get("posted")
+                    ),
                     "rating": entry.get("rating"),
                     "expunged": entry.get("expunged"),
                     "parent_gid": entry.get("parent_gid"),
@@ -234,7 +255,7 @@ class TagSyncService:
             "file_size": getattr(metadata, "file_size", None),
             "file_count": getattr(metadata, "file_count", None),
             "uploader": getattr(metadata, "uploader", None),
-            "posted_at": getattr(metadata, "posted", None),
+            "posted_at": _coerce_posted_at(getattr(metadata, "posted", None)),
             "rating": getattr(metadata, "rating", None),
             "expunged": getattr(metadata, "expunged", None),
             "parent_gid": getattr(metadata, "parent_gid", None),

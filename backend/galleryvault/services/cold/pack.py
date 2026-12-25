@@ -38,7 +38,7 @@ COLD_ARCHIVE_MAX_CBZ_PAGES = 500
 
 
 class ColdStorageError(Exception):
-    """Base exception for cold archive operations."""
+    pass
 
 
 class ColdDestinationExistsError(ColdStorageError, FileExistsError):
@@ -48,7 +48,7 @@ class ColdDestinationExistsError(ColdStorageError, FileExistsError):
 
 
 class ColdAlreadyArchivedError(ColdStorageError):
-    """Raised when source is already located under the cold storage root."""
+    pass
 
 
 def _resolve_base_url(site: str | None = None) -> str:

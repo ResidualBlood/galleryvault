@@ -15,7 +15,7 @@ The legacy link `#/discover` opens the same page.
 - **Where list tags come from**: tags on the Online list are parsed from the tag nodes of each row in the ExHentai listing HTML, so they cost **no extra EH request** and take no page / gdata / favorites concurrency slot. Whether tags appear depends on your **site listing display mode**: modes that render tags include them, while Minimal / Thumbnail-like modes return none — the card then shows an explicit “no tags” placeholder and never issues another request just to fill tags. The number of tags per row is likewise bounded by the site listing layout.
 - **Quick actions**: hover on desktop, long-press on mobile opens an action sheet for read / favorite / download without opening the detail page first.
 - **State messages**: no results, login required, human verification, banned IP, and exhausted image quota each get an inline explanation and a link to Settings; errors are never treated as an empty result and paged through.
-- **API fields**: each `GET /api/eh/search` result carries `tags[]` (each with `namespace` / `name` / `display`), `posted`, and `uploader` in addition to `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` and the local badges. All of them come from the same listing parse with no extra EH request; `tags[]` may be empty for the reason above.
+- **API fields**: each `GET /api/eh/search` result carries `tags[]` (each with `namespace` / `name` / `display`), `posted`, `posted_text` (the verbatim account-timezone `YYYY-MM-DD HH:MM` text rendered by the site), and `uploader` in addition to `gid` / `token` / `title` / `url` / `thumb` / `category` / `pages` / `rating` and the local badges. All of them come from the same listing parse with no extra EH request; `tags[]` may be empty for the reason above.
 
 ## Online detail (#/online/g/<gid>/<token>)
 
@@ -23,11 +23,11 @@ Cover and both titles, category / uploader / posted / pages / size / rating, the
 
 - A newer version is announced with a jump link; when the gallery is already in the local library, “Open local copy” is shown.
 - “Open on official page” opens `{site}/g/{gid}/{token}/` in a new tab using the browser's own EH session.
-- Thumbnails lazy-load per preview page; clicking one starts at that page.
+- Thumbnails lazy-load per preview page; clicking one starts at that page (clicking the first thumbnail appends `?exact=1` so it does not jump to stored progress).
 
 ## Reader and the two image channels
 
-The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` means “resume the stored online progress”.
+The reader route is `#/online/g/<gid>/<token>/read/<page>`; page `0` resumes stored online progress by default, while `?exact=1` explicitly starts from page 1.
 
 | Mode | Image path | Server cost | When to use |
 | :--- | :--- | :--- | :--- |

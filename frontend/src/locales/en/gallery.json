@@ -26,7 +26,8 @@
     "size": "Size",
     "rating": "Rating",
     "quality": "Quality",
-    "coldSince": "In cold storage since"
+    "coldSince": "In cold storage since",
+    "series": "Series"
   },
   "quality": {
     "original": "Original",

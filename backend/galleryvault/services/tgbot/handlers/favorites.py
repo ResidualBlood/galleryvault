@@ -33,7 +33,6 @@ def _get_target_favcats(raw: str) -> tuple[list[int] | None, str | None]:
 
 @router.command(["fav_sync"], description="Sync favorite categories and metadata")
 async def cmd_fav_sync(ctx: BotContext) -> None:
-    """Sync remote favorite categories from ExHentai."""
     cookies = getattr(ctx.settings, "exhentai_cookies", None) or getattr(
         app_state.settings, "exhentai_cookies", None
     )
@@ -61,7 +60,6 @@ async def cmd_fav_sync(ctx: BotContext) -> None:
 
 @router.command(["fav_download"], description="Download missing favorites: /fav_download [favcat]")
 async def cmd_fav_download(ctx: BotContext) -> None:
-    """Trigger missing favorites download for a specific category or all categories."""
     cats, err_key = _get_target_favcats(ctx.args)
     if err_key is not None or cats is None:
         usage = bot_text(ctx.lang, "bot_fav_download_usage")
@@ -84,7 +82,6 @@ async def cmd_fav_download(ctx: BotContext) -> None:
 
 @router.command(["fav_check"], description="Check all favorites for updates")
 async def cmd_fav_check(ctx: BotContext) -> None:
-    """Trigger full check on all 10 favorite categories for remote updates."""
     service = getattr(app_state, "favorites_service", None)
     if service is None:
         try:

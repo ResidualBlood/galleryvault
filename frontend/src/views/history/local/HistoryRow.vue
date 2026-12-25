@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import HistoryActions from "./HistoryActions.vue";
+import { coverSrc } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 import type { HistoryEntry } from "@/api/history";
 
@@ -82,6 +83,7 @@ const readAt = computed(() => {
 });
 
 const detailTo = computed(() => ({ name: "gallery", params: { id: props.item.id } }));
+const cover = computed(() => coverSrc(props.item.cover_url));
 </script>
 
 <template>
@@ -94,9 +96,9 @@ const detailTo = computed(() => ({ name: "gallery", params: { id: props.item.id 
 
     <div class="history-row-card__cover" aria-hidden="true">
       <img
-        v-if="item.cover_url"
+        v-if="cover"
         class="history-row-card__image"
-        :src="item.cover_url"
+        :src="cover"
         alt=""
         loading="lazy"
         decoding="async"

@@ -7,11 +7,14 @@ from pydantic import BaseModel, Field
 
 
 class GalleryTag(BaseModel):
-    """Tag preview attached to a gallery row or a resolved query."""
-
     namespace: str | None = None
     name: str
     display: str
+
+
+class GallerySeriesRef(BaseModel):
+    id: int
+    name: str
 
 
 class GalleryPageItem(BaseModel):
@@ -114,6 +117,7 @@ class GalleryDetail(BaseModel):
     source_meta: dict[str, Any] = Field(default_factory=dict)
     tags: list[GalleryTag] = Field(default_factory=list)
     tags_synced_at: datetime | None = None
+    series: GallerySeriesRef | None = None
     pages: list[GalleryPageItem] = Field(default_factory=list)
 
 

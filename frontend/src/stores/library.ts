@@ -6,6 +6,7 @@ import {
   type GalleryPage,
   type GalleryQuery,
 } from "@/api/library";
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
 
 export const DEFAULT_PAGE_SIZE = 24;
 export const PAGE_SIZES: readonly number[] = [24, 50, 100, 200, 500];
@@ -13,7 +14,7 @@ export const MAX_INFINITE_ERRORS = 5;
 
 export const GRID_MIN_CARD_WIDTH = 152;
 export const GRID_GAP = 12;
-export const GRID_CARD_INFO_HEIGHT = 76;
+export const GRID_CARD_INFO_HEIGHT = 80;
 
 export const LIST_ROW_HEIGHT = 152;
 export const LIST_ROW_HEIGHT_COMPACT = 132;
@@ -221,7 +222,12 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "";
-  const date = new Date(iso);
+  const trimmed = iso.trim();
+  if (isWallClockDateText(trimmed)) {
+    const wall = parseWallClockDate(trimmed);
+    return wall ? wall.dateText : "";
+  }
+  const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return "";
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;

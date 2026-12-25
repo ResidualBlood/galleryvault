@@ -3,6 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import CrossGidView from "@/views/duplicates/CrossGidView.vue";
+import { useUiStore } from "@/stores/ui";
 import {
   dismissCrossGidDuplicate,
   fetchCrossGidDuplicates,
@@ -66,7 +67,7 @@ async function mountView() {
     global: { plugins: [pinia, router, i18n] },
   });
   await flushPromises();
-  return { wrapper };
+  return { wrapper, ui: useUiStore(pinia) };
 }
 
 describe("CrossGidView persisted dismiss and restore", () => {
@@ -122,6 +123,28 @@ describe("CrossGidView persisted dismiss and restore", () => {
     await flushPromises();
 
     expect(restoreCrossGidDuplicate).toHaveBeenCalledWith(72);
+  });
+
+  it("notifies the user when recompute polling times out without changes", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(refreshCrossGidDuplicates).mockResolvedValue({
+        ready: true,
+        count: 1,
+        groups: [OPEN_GROUP],
+      });
+      const { wrapper, ui } = await mountView();
+
+      const clickPromise = wrapper.get('[data-testid="dupxgid-recompute"]').trigger("click");
+      await vi.advanceTimersByTimeAsync(6000);
+      await clickPromise;
+      await flushPromises();
+
+      expect(refreshCrossGidDuplicates).toHaveBeenCalledTimes(1);
+      expect(ui.toasts.some((toast) => toast.kind === "info")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -23,27 +23,6 @@ export const downloadSelectedFavoritesEp = ep(
 );
 export const saveFavoriteMonitorSettingsEp = ep("POST", "/api/settings");
 
-export const favoriteDuplicatesStatusEp = ep(
-  "GET",
-  "/api/favorites/duplicates/status",
-);
-export const scanFavoriteDuplicatesEp = ep(
-  "POST",
-  "/api/favorites/duplicates/scan",
-);
-export const ignoreFavoriteDuplicateEp = ep(
-  "POST",
-  "/api/favorites/duplicates/ignore",
-);
-export const unignoreFavoriteDuplicateEp = ep(
-  "DELETE",
-  "/api/favorites/duplicates/ignore",
-);
-export const ignoredFavoriteDuplicatesEp = ep(
-  "GET",
-  "/api/favorites/duplicates/ignored",
-);
-
 export interface FavoriteCategory {
   favcat: number;
   name: string;
@@ -76,6 +55,7 @@ export interface FavoriteItem {
   file_size: number | null;
   note: string | null;
   first_seen_at: string | null;
+  posted_at?: string | null;
   is_local: boolean;
   tags: FavoriteItemTag[];
 }
@@ -146,7 +126,7 @@ export interface AddFavoriteInput {
 
 export interface FavoriteAddBatchItem {
   gid: number;
-  token: string;
+  token?: string;
   title?: string;
 }
 
@@ -235,8 +215,8 @@ export async function addFavoritesBatch(
         items: chunk.map((item) => {
           const next: Record<string, unknown> = {
             gid: item.gid,
-            token: item.token,
           };
+          if (item.token) next.token = item.token;
           if (item.title) next.title = item.title;
           return next;
         }),
@@ -349,6 +329,7 @@ function normalizeFavoriteItem(raw: FavoriteItem): FavoriteItem {
     note: typeof raw?.note === "string" ? raw.note : null,
     first_seen_at:
       typeof raw?.first_seen_at === "string" ? raw.first_seen_at : null,
+    posted_at: typeof raw?.posted_at === "string" ? raw.posted_at : null,
     is_local: Boolean(raw?.is_local) || typeof raw?.gallery_id === "number",
     tags: Array.isArray(raw?.tags)
       ? raw.tags.map((tag) => ({

@@ -285,4 +285,25 @@ describe("progress writer", () => {
     expect(sent.at(-1)).toEqual({ current_page: 7, total_pages: 20 });
     writer.dispose();
   });
+
+  it("dispatches pending progress immediately on forced flush even while a request is in flight", async () => {
+    const sent: Array<{ current_page: number; total_pages: number }> = [];
+    const writer = new ProgressWriter({
+      send: (payload) => {
+        sent.push(payload);
+        return new Promise<void>(() => {});
+      },
+      debounceMs: 500,
+    });
+    writer.queue(0, 20, { immediate: true });
+    expect(sent).toEqual([{ current_page: 0, total_pages: 20 }]);
+
+    writer.queue(19, 20);
+    writer.flushNow({ force: true });
+    expect(sent).toEqual([
+      { current_page: 0, total_pages: 20 },
+      { current_page: 19, total_pages: 20 },
+    ]);
+    writer.dispose();
+  });
 });

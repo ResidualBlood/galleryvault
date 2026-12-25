@@ -530,6 +530,13 @@ export async function mockFavDlBackend(
       });
       return;
     }
+    if (method === "GET" && path === saveSettingsEp.path) {
+      await fulfillJson(route, {
+        exhentai_cookie_configured: true,
+        favorites_cloud_open: "app",
+      });
+      return;
+    }
     if (method === "GET" && path === quotaEp.path) {
       await fulfillJson(route, {
         gp: 12_345,

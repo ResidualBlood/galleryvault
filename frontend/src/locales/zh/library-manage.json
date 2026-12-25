@@ -36,6 +36,8 @@
   "listRenamed": "清单已改名",
   "listDeleted": "清单已删除",
   "seriesTitle": "所属系列",
+  "seriesSearchPlaceholder": "搜索系列名",
+  "seriesSearchEmpty": "没有匹配的系列",
   "seriesSelect": "选择系列",
   "seriesAddAction": "加入系列",
   "seriesAddHint": "把当前画廊手动加入所选系列；不会删除任何其他成员。",

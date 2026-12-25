@@ -10,6 +10,11 @@ const LEGACY_ROOT = resolve(PROJECT_ROOT, "../assets");
 const SNAPSHOT = join(PROJECT_ROOT, "parity/legacy-endpoints.json");
 const CHECKLIST = join(PROJECT_ROOT, "parity/checklist.json");
 const WAIVERS = join(PROJECT_ROOT, "parity/waivers.json");
+const SETTINGS_MAP = join(PROJECT_ROOT, "parity/settings-map.json");
+const BACKEND_SETTINGS_PY = resolve(
+  PROJECT_ROOT,
+  "../backend/galleryvault/app/routers/settings.py",
+);
 const NEW_API_ROOT = join(PROJECT_ROOT, "src/api");
 const E2E_REAL_ROOT = join(PROJECT_ROOT, "e2e/real");
 
@@ -308,6 +313,45 @@ if (unplannedWaivers.length) {
   );
 }
 
+function checkSecuritySensitiveKeys() {
+  const settingsMap = JSON.parse(readFileSync(SETTINGS_MAP, "utf8"));
+  const frontendKeys = Array.isArray(settingsMap.securitySensitiveKeys)
+    ? [...new Set(settingsMap.securitySensitiveKeys.map(String))].sort()
+    : [];
+  if (!frontendKeys.length) {
+    errors.push(`${SETTINGS_MAP}: securitySensitiveKeys missing or empty`);
+    return { checked: false, frontendCount: 0, backendCount: 0 };
+  }
+  if (!existsSync(BACKEND_SETTINGS_PY)) {
+    return { checked: false, frontendCount: frontendKeys.length, backendCount: 0 };
+  }
+  const pySource = readFileSync(BACKEND_SETTINGS_PY, "utf8");
+  const match = pySource.match(/_SECURITY_SENSITIVE_KEYS\s*=\s*\(([\s\S]*?)\)/);
+  if (!match) {
+    errors.push(`${BACKEND_SETTINGS_PY}: _SECURITY_SENSITIVE_KEYS tuple not found`);
+    return { checked: true, frontendCount: frontendKeys.length, backendCount: 0 };
+  }
+  const backendKeys = [
+    ...new Set(
+      [...match[1].matchAll(/["']([^"']+)["']/g)].map((entry) => entry[1]),
+    ),
+  ].sort();
+  const missingInFrontend = backendKeys.filter((key) => !frontendKeys.includes(key));
+  const extraInFrontend = frontendKeys.filter((key) => !backendKeys.includes(key));
+  if (missingInFrontend.length || extraInFrontend.length) {
+    errors.push(
+      `securitySensitiveKeys mismatch with backend _SECURITY_SENSITIVE_KEYS (missing: [${missingInFrontend.join(", ")}], extra: [${extraInFrontend.join(", ")}])`,
+    );
+  }
+  return {
+    checked: true,
+    frontendCount: frontendKeys.length,
+    backendCount: backendKeys.length,
+  };
+}
+
+const securityKeysCheck = checkSecuritySensitiveKeys();
+
 console.log(`[parity] snapshot: ${snapshot.length} entries / ${snapshotPaths.size} unique paths`);
 console.log(`[parity] legacy grep: ${legacy.known.size} method+path signatures`);
 console.log(`[parity] new endpoint declarations: ${newSignatures.size}`);
@@ -319,6 +363,10 @@ console.log(
 );
 console.log(
   `[parity] checklist: ${checklist.length} IDs / ${parityTitles.filter((title) => title.includes("@parity")).length} @parity cases`,
+);
+console.log(
+  `[parity] securitySensitiveKeys: ${securityKeysCheck.frontendCount} frontend` +
+    (securityKeysCheck.checked ? ` / ${securityKeysCheck.backendCount} backend` : " (backend file not present)"),
 );
 
 if (mode === "views") {

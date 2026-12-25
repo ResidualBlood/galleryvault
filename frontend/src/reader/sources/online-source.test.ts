@@ -312,4 +312,44 @@ describe("direct source concurrency", () => {
     expect(a.url).toBe(b.url);
     expect(resolve).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects queued waiters on dispose instead of hanging forever", async () => {
+    const resolvers: Array<() => void> = [];
+    const resolve = vi.fn(
+      (page: number, retry: number) =>
+        new Promise<ResolvedOnlinePage>((done) => {
+          resolvers.push(() => done(resolved(page, retry)));
+        }),
+    );
+    const source = new OnlineDirectPageSource({
+      gid: GID,
+      token: TOKEN,
+      pageCount: 6,
+      resolve,
+      probe: async () => ({ width: 800, height: 1200 }),
+      maxResolveInFlight: 2,
+    });
+
+    const p0 = source.page(0).catch((error) => error);
+    const p1 = source.page(1).catch((error) => error);
+    const p2 = source.page(2).catch((error) => error);
+
+    await Promise.resolve();
+    source.dispose();
+
+    const settled = await Promise.race([
+      p2.then((value) => ({ status: "settled" as const, value })),
+      new Promise<{ status: "timeout" }>((done) =>
+        setTimeout(() => done({ status: "timeout" }), 50),
+      ),
+    ]);
+
+    expect(settled.status).toBe("settled");
+    if (settled.status === "settled") {
+      expect(settled.value).toBeInstanceOf(OnlineSourceError);
+    }
+    expect(resolve).toHaveBeenCalledTimes(2);
+    for (const release of resolvers) release();
+    await Promise.all([p0, p1]);
+  });
 });

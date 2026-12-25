@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import time as _time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -21,11 +22,8 @@ from ...fsutil import write_atomic
 from ...logging import log_extra
 from ..eh_client import (
     EXHENTAI_API_CHUNK_SIZE,
-    EhAuthRequiredError,
-    EhBannedError,
-    EhChallengeError,
-    EhImageSlowError,
-    EhQuotaExceededError,
+    EhClientError,
+    GalleryGoneError,
 )
 from ..eh_metadata import refresh_gdata
 from ..storage_usage import storage_tracker
@@ -104,24 +102,19 @@ def clear_remote_cover_negative(gid: int | None = None) -> None:
         _cover_neg_cache.pop(int(gid), None)
 
 
+_COVER_MISSING_HTTP_RE = re.compile(r"\bhttp\s+(?:404|410)\b")
+
+
 def _cover_failure_ttl(exc: BaseException | None) -> float:
     if exc is None:
         return REMOTE_COVER_NEG_TTL_MISSING
-    if isinstance(
-        exc,
-        (
-            EhChallengeError,
-            EhAuthRequiredError,
-            EhBannedError,
-            EhImageSlowError,
-            EhQuotaExceededError,
-            httpx.HTTPError,
-            OSError,
-            TimeoutError,
-        ),
-    ):
-        return REMOTE_COVER_NEG_TTL_TRANSIENT
-    return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, GalleryGoneError):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    if isinstance(exc, EhClientError) and _COVER_MISSING_HTTP_RE.search(str(exc).lower()):
+        return REMOTE_COVER_NEG_TTL_MISSING
+    return REMOTE_COVER_NEG_TTL_TRANSIENT
 
 
 def _remote_cover_cache_dir() -> Path:
@@ -378,6 +371,7 @@ async def remote_cover_data_batch(
     cache_dir = _remote_cover_cache_dir()
     result: dict[int, str] = {}
     need_download: list[tuple[int, str]] = []
+    queued_gids: set[int] = set()
     for gid, _ in pairs:
         cached_file = _cover_cache_file(cache_dir, gid)
         if cached_file is not None:
@@ -389,8 +383,11 @@ async def remote_cover_data_batch(
                 except OSError:
                     pass
             continue
+        if not download or _cover_neg_get(gid):
+            continue
         thumb_url = str((metadata.get(gid) or {}).get("thumb") or "")
-        if download and thumb_url:
+        if thumb_url and gid not in queued_gids:
+            queued_gids.add(gid)
             need_download.append((gid, thumb_url))
 
     if need_download and app_state.eh_client is not None:
@@ -406,6 +403,8 @@ async def remote_cover_data_batch(
                         uri = _img_data_uri(raw)
                         if uri:
                             result[gid] = uri
+                else:
+                    _cover_neg_set(gid, _cover_failure_ttl(None))
             except Exception as exc:  # noqa: BLE001
                 _cover_neg_set(gid, _cover_failure_ttl(exc))
                 logger.debug("cover download failed", extra=log_extra(gid=gid, error=str(exc)))

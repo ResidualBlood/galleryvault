@@ -39,6 +39,10 @@ def test_resolve_prefer_more_pages() -> None:
     group = resolve_group(100, [a, b], "prefer_more_pages")
     assert group.winner is b
 
+    tied_a = _copy("/b/100-second", 100, pages=8, priority=1)
+    tied_b = _copy("/a/100-first", 100, pages=8, priority=0)
+    assert resolve_group(100, [tied_a, tied_b], "prefer_more_pages").winner is tied_b
+
 
 def test_resolve_prefer_larger_and_smaller() -> None:
     a = _copy("/a/100-x", 100, size=1000)

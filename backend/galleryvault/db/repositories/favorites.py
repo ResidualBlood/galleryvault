@@ -3,7 +3,8 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import BigInteger, all_, and_, delete, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -303,7 +304,7 @@ class FavoritesRepository(BaseRepository[FavoriteItem]):
         result = await self.session.execute(
             delete(FavoriteItem).where(
                 FavoriteItem.favcat == favcat,
-                FavoriteItem.gid.not_in(current_gids),
+                FavoriteItem.gid != all_(literal(list(current_gids), ARRAY(BigInteger))),
             )
         )
         return result.rowcount or 0

@@ -223,10 +223,16 @@ export class OnlineDirectPageSource implements PageSource {
     return this.gid > 0 && this.token ? officialGalleryUrl(this.gid, this.token) : null;
   }
 
+  invalidate(index: number): void {
+    this.entries.delete(index);
+    this.blockedPages.delete(index);
+  }
+
   dispose(): void {
     this.disposed = true;
     this.controller.abort();
-    this.waiters.splice(0);
+    const pendingWaiters = this.waiters.splice(0);
+    for (const wake of pendingWaiters) wake();
     this.inflight.clear();
     this.listeners.clear();
   }
@@ -240,6 +246,11 @@ export class OnlineDirectPageSource implements PageSource {
           this.resolveFn(index + 1, retry, this.controller.signal),
         );
       } catch (error) {
+        if (this.disposed) {
+          throw error instanceof OnlineSourceError
+            ? error
+            : new OnlineSourceError("unknown", "source disposed");
+        }
         const code = onlineResolveCode(error);
         if (code === "image_limit") {
           this.markThrottled();
@@ -265,6 +276,9 @@ export class OnlineDirectPageSource implements PageSource {
       try {
         size = await this.probe(resolved.url, this.controller.signal);
       } catch (error) {
+        if (this.disposed) {
+          throw new OnlineSourceError("unknown", "source disposed");
+        }
         if (error instanceof DOMException && error.name === "AbortError") throw error;
         if (retry < ONLINE_RESOLVE_MAX_RETRY) {
           retry += 1;
@@ -311,15 +325,17 @@ export class OnlineDirectPageSource implements PageSource {
   }
 
   private async limited<T>(task: () => Promise<T>): Promise<T> {
+    if (this.disposed) throw new OnlineSourceError("unknown", "source disposed");
     if (this.activeResolves >= this.maxResolveInFlight) {
       await new Promise<void>((resolve) => this.waiters.push(resolve));
     }
+    if (this.disposed) throw new OnlineSourceError("unknown", "source disposed");
     this.activeResolves += 1;
     try {
       return await task();
     } finally {
       this.activeResolves -= 1;
-      this.waiters.shift()?.();
+      if (!this.disposed) this.waiters.shift()?.();
     }
   }
 }

@@ -60,7 +60,7 @@ ARCHIVER_PAGE = """<html><body>
 def test_parse_archive_cost_and_size() -> None:
     assert _parse_archive_cost("Free!") == 0
     assert _parse_archive_cost("1,250") == 1250
-    assert _parse_archive_cost("N/A") == 0
+    assert _parse_archive_cost("N/A") is None
     assert _parse_archive_size("18.46 MiB") == int(18.46 * 1024**2)
     assert _parse_archive_size("2.17 MiB") == int(2.17 * 1024**2)
     assert _parse_archive_size("N/A") == 0
@@ -124,7 +124,7 @@ def test_parse_archive_info_unavailable_tier() -> None:
     assert info.original_url is not None
     assert info.resample_url is None
     assert info.resample_size == 0
-    assert info.resample_cost == 0
+    assert info.resample_cost is None
     assert "or=key" in (info.original_url or "")
 
 

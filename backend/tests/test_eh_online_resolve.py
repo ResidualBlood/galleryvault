@@ -317,6 +317,24 @@ async def test_page_out_of_range_is_404_without_upstream_resolve() -> None:
 
 
 @pytest.mark.asyncio
+async def test_missing_ptoken_within_page_range_returns_502_upstream() -> None:
+    upstream = _Upstream(total=20, pages=[1, 2, 4])
+    client = _make_client(upstream)
+    _seed([1, 2, 4], total=20)
+    try:
+        with pytest.raises(HTTPException) as excinfo:
+            await eh_online_resolve_page(
+                GID, TOKEN, 3, retry=0, client_mgr=_Manager(client)
+            )
+    finally:
+        await client.client.aclose()
+
+    assert excinfo.value.status_code == 502
+    assert excinfo.value.detail == {"code": "upstream"}
+    assert upstream.showpage_pages == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("body", "code"),
     [

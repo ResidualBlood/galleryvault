@@ -151,6 +151,9 @@ class _RepairSession:
     async def commit(self):
         self.committed = True
 
+    async def rollback(self):
+        pass
+
 
 @pytest.mark.asyncio
 async def test_repair_cold_rename_marks_tier_cold(tmp_path):

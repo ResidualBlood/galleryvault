@@ -61,6 +61,26 @@ async def test_uow_rollback_on_exception():
     assert fake_session.closed is True
 
 
+@pytest.mark.asyncio
+async def test_uow_commits_factory_session_without_begin():
+    class _NoBeginSession:
+        def __init__(self) -> None:
+            self.committed = False
+            self.closed = False
+
+        async def commit(self) -> None:
+            self.committed = True
+
+        async def close(self) -> None:
+            self.closed = True
+
+    session = _NoBeginSession()
+    async with UnitOfWork(lambda: session):
+        pass
+    assert session.committed is True
+    assert session.closed is True
+
+
 def test_uow_repo_outside_context_raises():
     uow = UnitOfWork(lambda: FakeAsyncSession())
     with pytest.raises(RuntimeError, match="not active"):

@@ -273,11 +273,11 @@ def test_auth_client_ip_and_proxy_defense(monkeypatch) -> None:
             "type": "http",
             "client": ("127.0.0.1", 12345),
             "headers": [
-                (b"x-forwarded-for", b"203.0.113.195, 70.41.3.18, 150.172.238.178"),
+                (b"x-forwarded-for", b"203.0.113.195, 70.41.3.18, 192.168.1.50"),
             ],
         }
         req = Request(scope)
-        assert client_ip(req) == "203.0.113.195"
+        assert client_ip(req) == "70.41.3.18"
 
         app_state.settings = None
         monkeypatch.setattr(

@@ -48,14 +48,7 @@ class EhClientError(RuntimeError):
 
 
 class EhImageSlowError(EhClientError):
-    """A single image download was aborted because its H@H node was too slow.
-
-    Raised when a transfer never reaches a usable throughput (or exceeds the
-    total wall-clock budget) but the connection stayed alive — a trickling node
-    that would otherwise hold a download worker for many minutes.  Callers
-    should back off and retry the page rather than re-hitting the node in a
-    tight loop.
-    """
+    pass
 
 
 class ArchiveExpiredError(EhClientError):
@@ -63,11 +56,7 @@ class ArchiveExpiredError(EhClientError):
 
 
 class GalleryGoneError(EhClientError):
-    """The gallery no longer exists on ExHentai (HTTP 404).
-
-    Local folders for deleted galleries will never sync successfully, so callers
-    should treat this as terminal (skip) rather than a transient failure.
-    """
+    pass
 
 
 class GalleryReplacedError(EhClientError):
@@ -92,24 +81,19 @@ class EhParseError(EhClientError):
 
 
 class EhChallengeError(EhClientError):
-    """ExHentai 302 temporary anti-abuse / remoteapi.php challenge."""
+    pass
 
 
 class EhBannedError(EhClientError):
-    """ExHentai answered with its IP-banned page.
-
-    Kept distinct from the generic auth error so online endpoints can pass
-    ``state=banned`` through to the client instead of asking the user to
-    re-login.
-    """
+    pass
 
 
 class EhGpRequiredError(EhClientError):
-    """The original image costs GP the account does not have; retrying is pointless."""
+    pass
 
 
 class EhAuthRequiredError(EhClientError):
-    """ExHentai requires a valid session (Sad Panda / expired login)."""
+    pass
 
 
 class EhQuotaExceededError(EhClientError):

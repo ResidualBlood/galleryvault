@@ -71,7 +71,7 @@ docker compose up -d
 - `ENCRYPTION_KEY`：任意足够长的随机字符串（经 PBKDF2-SHA256 派生密钥，无固定格式要求）。启用后 Cookie、bot token、密码哈希以 AES-256-GCM 存储。密钥丢失后密文无法解密，见 [加密](https://github.com/ResidualBlood/galleryvault/wiki/Encryption)。
 - `AUTH_SECRET`：会话签名密钥。未设置时，首次启动会生成并写入数据库。
 - `PUID` / `PGID`：用于 NAS 环境，避免下载文件属主为 root。
-- `TRUSTED_PROXIES`：反向代理网段，例如 `127.0.0.1,192.168.1.0/24`。
+- `TRUSTED_PROXIES`：受信任的反向代理主机地址，例如 `127.0.0.1,192.168.1.10/32`（请填反代具体 IP，勿放宽到客户端所在整段 `/24` 以免伪造 `X-Forwarded-For`）。
 - `POSTGRES_PASSWORD`：数据库密码，默认 `galleryvault`。
 
 库根、下载根、归档根与并发仅在 Web 设置中修改。连接池等见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。

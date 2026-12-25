@@ -155,6 +155,7 @@ def _gallery_payload(item: SearchGallery) -> dict[str, Any]:
             for tag in item.tags
         ],
         "posted": item.posted,
+        "posted_text": item.posted_text,
         "uploader": item.uploader,
     }
 

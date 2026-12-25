@@ -34,6 +34,7 @@ import PauseIcon from "~icons/material-symbols/pause-rounded";
 import ReaderSettingsIcon from "~icons/material-symbols/tune-rounded";
 
 import CloseIcon from "~icons/material-symbols/close-rounded";
+import AddIcon from "~icons/material-symbols/add-rounded";
 import ClearIcon from "~icons/material-symbols/cancel-rounded";
 import RetryIcon from "~icons/material-symbols/refresh-rounded";
 import ExpandIcon from "~icons/material-symbols/unfold-more-rounded";
@@ -108,6 +109,7 @@ export const iconRegistry = {
   "reader-settings": ReaderSettingsIcon,
 
   close: CloseIcon,
+  add: AddIcon,
   clear: ClearIcon,
   retry: RetryIcon,
   expand: ExpandIcon,

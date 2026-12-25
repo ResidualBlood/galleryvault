@@ -195,6 +195,14 @@ def update_runtime_settings(values: dict[str, Any]) -> None:
         from ..app.state import sync_state
         sync_state()
 
+    if any(
+        key in values
+        for key in ("http_proxy", "socks5_proxy", "exhentai_cookies", "exhentai_base_url")
+    ):
+        from .favorites_worker import clear_remote_cover_negative
+
+        clear_remote_cover_negative()
+
 
 def start_telegram_bot() -> None:
     app_st = _get_app_state()
@@ -429,10 +437,6 @@ class SettingsService(BaseService):
         async with self.transaction():
             persisted = await self.uow.settings.get()
             return decrypt_user_settings(persisted)
-
-    async def save_runtime_auth(self, value: dict[str, Any]) -> None:
-        async with self.transaction():
-            await self.uow.settings.save_extra(value)
 
     async def reload_services(self) -> None:
         await refresh_services()

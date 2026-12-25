@@ -166,31 +166,29 @@ test("series selection survives paging and batch download uses both sources @lib
   await page.addInitScript(() => localStorage.setItem("gv_page_size", "2"));
   const state = await installLibManageMock(page);
 
-  await page.goto("/#/series");
-  await expect(page.getByTestId("series-view")).toBeVisible();
-  await expect(page.getByTestId("series-page-info")).toContainText("1 / 2");
+  await page.goto("/#/series/41");
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expect(page.getByTestId("series-detail-page-info")).toContainText("1 / 2");
 
-  const firstPageGroups = page.getByTestId("series-group");
-  await expect(firstPageGroups).toHaveCount(2);
+  const pageOneMembers = page.getByTestId("series-member");
+  await expect(pageOneMembers).toHaveCount(2);
+  await pageOneMembers.nth(0).locator('input[type="checkbox"]').check({ force: true });
+  await pageOneMembers.nth(1).locator('input[type="checkbox"]').check({ force: true });
+  await expect(page.getByTestId("series-selection")).toContainText("2");
 
-  const alphaMembers = firstPageGroups.nth(0).getByTestId("series-member");
-  const betaMembers = firstPageGroups.nth(1).getByTestId("series-member");
-  await alphaMembers.nth(0).locator('input[type="checkbox"]').check();
-  await alphaMembers.nth(1).locator('input[type="checkbox"]').check();
-  await betaMembers.nth(0).locator('input[type="checkbox"]').check();
-  await expect(page.getByTestId("series-selection")).toContainText("3");
-
-  await page.getByTestId("series-pager").locator('[data-pager="next"]').click();
-  await expect(page.getByTestId("series-page-info")).toContainText("2 / 2");
-  const gammaMembers = page.getByTestId("series-group").nth(0).getByTestId("series-member");
-  await gammaMembers.nth(1).locator('input[type="checkbox"]').check();
+  await page.getByTestId("series-detail-pager").locator('[data-pager="next"]').click();
+  await expect(page.getByTestId("series-detail-page-info")).toContainText("2 / 2");
+  const pageTwoMembers = page.getByTestId("series-member");
+  await expect(pageTwoMembers).toHaveCount(2);
+  await pageTwoMembers.nth(0).locator('input[type="checkbox"]').check({ force: true });
+  await pageTwoMembers.nth(1).locator('input[type="checkbox"]').check({ force: true });
   await expect(page.getByTestId("series-selection")).toContainText("4");
 
-  await page.getByTestId("series-pager").locator('[data-pager="prev"]').click();
-  await expect(page.getByTestId("series-page-info")).toContainText("1 / 2");
-  const alphaAgain = page.getByTestId("series-group").nth(0).getByTestId("series-member");
-  await expect(alphaAgain.nth(0).locator('input[type="checkbox"]')).toBeChecked();
-  await expect(alphaAgain.nth(1).locator('input[type="checkbox"]')).toBeChecked();
+  await page.getByTestId("series-detail-pager").locator('[data-pager="prev"]').click();
+  await expect(page.getByTestId("series-detail-page-info")).toContainText("1 / 2");
+  const pageOneAgain = page.getByTestId("series-member");
+  await expect(pageOneAgain.nth(0).locator('input[type="checkbox"]')).toBeChecked();
+  await expect(pageOneAgain.nth(1).locator('input[type="checkbox"]')).toBeChecked();
   await expect(page.getByTestId("series-selection")).toContainText("4");
 
   await page.getByTestId("series-download").click();
@@ -208,36 +206,41 @@ test("series create, rename, rebuild, add candidates, remove and delete @lib-man
   const csp = watchCsp(page);
   const state = await installLibManageMock(page);
 
-  await page.goto("/#/series");
-  await expect(page.getByTestId("series-group")).toHaveCount(3);
+  await page.goto("/#/series?category=all");
+  await expect(page.getByTestId("series-card")).toHaveCount(3);
 
   await page.getByTestId("series-create").click();
   await page.getByTestId("series-name-input").locator("input").fill("新系列");
   await page.getByTestId("series-name-submit").click();
   await expect.poll(() => state.seriesCreates).toEqual(["新系列"]);
+  await expect(page).toHaveURL(/#\/series\/99$/);
 
-  const alpha = page.getByTestId("series-group").filter({ hasText: "Alpha Collection" });
-  await alpha.getByTestId("series-rename").click();
+  await page.goto("/#/series?category=all");
+  await page.getByTestId("series-rebuild").click();
+  await expect.poll(() => state.seriesRebuilds).toBe(1);
+
+  const alphaCard = page.getByTestId("series-card").filter({ hasText: "Alpha Collection" });
+  await alphaCard.getByTestId("series-card-link").click();
+  await expect(page).toHaveURL(/#\/series\/41$/);
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+
+  await page.getByTestId("series-rename").click();
   await page.getByTestId("series-name-input").locator("input").fill("Alpha Renamed");
   await page.getByTestId("series-name-submit").click();
   await expect.poll(() => state.seriesRenames.length).toBe(1);
   expect(state.seriesRenames[0]).toEqual({ id: 41, name: "Alpha Renamed" });
 
-  await page.getByTestId("series-rebuild").click();
-  await expect.poll(() => state.seriesRebuilds).toBe(1);
-
-  await alpha.getByTestId("series-add-item").click();
+  await page.getByTestId("series-add-item").click();
   const addDialog = page.getByTestId("series-add-dialog");
   await expect(addDialog).toBeVisible();
-  const candidates = addDialog.locator(".candidate");
+  const candidates = addDialog.getByTestId("series-candidate");
   await expect(candidates).toHaveCount(2);
-  await candidates.first().locator('input[type="checkbox"]').check();
+  await candidates.first().locator('input[type="checkbox"]').check({ force: true });
   await addDialog.getByTestId("series-add-submit").click();
   await expect.poll(() => state.cloudItemsAdded.length).toBe(1);
   expect(state.cloudItemsAdded[0]).toEqual({ id: 41, gids: [300001] });
 
-  await alpha.getByTestId("series-group-menu-trigger").click();
-  await page.getByRole("menuitem", { name: "移除条目" }).click();
+  await page.getByTestId("series-remove-item").click();
   const removeDialog = page.getByTestId("series-remove-manual-dialog");
   await expect(removeDialog).toBeVisible();
   await removeDialog.getByTestId("series-remove-gids").locator("input").fill("200011");
@@ -245,9 +248,10 @@ test("series create, rename, rebuild, add candidates, remove and delete @lib-man
   await expect.poll(() => state.cloudItemsRemoved.length).toBe(1);
   expect(state.cloudItemsRemoved[0]).toEqual({ id: 41, gids: [200011] });
 
-  await alpha.getByTestId("series-delete").click();
+  await page.getByTestId("series-delete").click();
   await page.getByTestId("series-delete-confirm").click();
   await expect.poll(() => state.seriesDeletes).toEqual([41]);
+  await expect(page).toHaveURL(/#\/series$/);
   expect(csp).toEqual([]);
 });
 
@@ -368,8 +372,8 @@ test("screenshots cover library manage, series, tags and gallery manage @lib-man
         path: join(SHOTS, `library-manage-${theme}-${viewport.label}.png`),
       });
 
-      await page.goto("/#/series");
-      await expect(page.getByTestId("series-group").first()).toBeVisible();
+      await page.goto("/#/series?category=all");
+      await expect(page.getByTestId("series-card").first()).toBeVisible();
       await page.screenshot({
         path: join(SHOTS, `series-${theme}-${viewport.label}.png`),
       });

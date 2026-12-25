@@ -127,6 +127,7 @@ def _detail_payload(detail: OnlineGalleryDetail) -> dict[str, Any]:
         "category": detail.category,
         "uploader": detail.uploader,
         "posted": detail.posted,
+        "posted_text": detail.posted_text,
         "pages": detail.pages,
         "rating": detail.rating,
         "file_size": detail.file_size,

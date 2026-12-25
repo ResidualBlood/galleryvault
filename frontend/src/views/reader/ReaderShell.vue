@@ -131,16 +131,25 @@ let pendingTapTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClick = false;
 let lastKeyAt = 0;
 let mounted = false;
+let loadSeq = 0;
 
 const source = computed<PageSource>(
   () => props.source ?? new LocalPageSource(props.galleryId, total.value),
 );
 
-function sendProgress(payload: PageProgress): Promise<unknown> {
-  if (props.progressSender) return props.progressSender(payload);
-  const current = source.value;
-  if (current.saveProgress) return current.saveProgress(payload);
-  return saveReaderProgress(props.galleryId, payload);
+function createProgressSender(
+  galleryId: number | string,
+  boundSource: PageSource,
+  boundSender: ((progress: PageProgress) => Promise<unknown>) | null,
+): (payload: PageProgress) => Promise<unknown> {
+  return (payload: PageProgress): Promise<unknown> => {
+    if (boundSender) return boundSender(payload);
+    if (boundSource.saveProgress) return boundSource.saveProgress(payload);
+    if (boundSource.kind !== "local") {
+      return Promise.reject(new Error(`Missing progressSender for ${boundSource.kind} source`));
+    }
+    return saveReaderProgress(galleryId, payload);
+  };
 }
 
 const nav = computed(() => getReaderNav(currentPage.value, total.value, mode.value));
@@ -181,13 +190,20 @@ const zoomStyle = computed(() => ({
 }));
 
 async function loadGallery(): Promise<void> {
+  const seq = ++loadSeq;
+  const boundGalleryId = props.galleryId;
+  const boundSender = props.progressSender;
+  const explicitSource = props.source;
+  progress?.flushAndDispose();
+  progress = null;
   loading.value = true;
   loadError.value = "";
   try {
     let data: ReaderGallery | null = null;
     if (props.pageCount === null) {
-      data = await getReaderGallery(props.galleryId);
+      data = await getReaderGallery(boundGalleryId);
     }
+    if (seq !== loadSeq || !mounted) return;
     gallery.value = data;
     const count =
       props.pageCount ??
@@ -209,8 +225,10 @@ async function loadGallery(): Promise<void> {
     retryNonce.value = {};
     resolving.clear();
 
-    progress?.dispose();
-    progress = new ProgressWriter({ send: sendProgress });
+    const boundSource = explicitSource ?? new LocalPageSource(boundGalleryId, total.value);
+    progress = new ProgressWriter({
+      send: createProgressSender(boundGalleryId, boundSource, boundSender),
+    });
     preloader?.dispose();
     preloader = new PreloadPool({
       limit: 2,
@@ -221,17 +239,18 @@ async function loadGallery(): Promise<void> {
     });
 
     await preparePages();
-    if (!mounted) return;
+    if (seq !== loadSeq || !mounted) return;
     progress.queue(currentPage.value, total.value, { immediate: true });
     if (props.initialSlideshow && !slideshowOn.value) {
       slideshowInterval.value = writeSlideshowInterval(props.initialSlideshow);
       startSlideshow();
     }
   } catch (error) {
+    if (seq !== loadSeq) return;
     loadError.value =
       error instanceof Error && error.message ? error.message : tr("loadFailed");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -242,6 +261,7 @@ function baseUrlFor(page: number): string | null {
 function urlFor(page: number): string | null {
   const base = baseUrlFor(page);
   if (!base) return null;
+  if (source.value.kind === "online-direct") return base;
   const nonce = retryNonce.value[page];
   if (!nonce) return base;
   return `${base}${base.includes("?") ? "&" : "?"}r=${nonce}`;
@@ -309,6 +329,14 @@ function retryPage(page: number): void {
     ...retryNonce.value,
     [page]: (retryNonce.value[page] ?? 0) + 1,
   };
+  if (source.value.kind !== "local") {
+    source.value.invalidate?.(page);
+    if (page in urls.value) {
+      const next = { ...urls.value };
+      delete next[page];
+      urls.value = next;
+    }
+  }
   failedVersion.value += 1;
   void ensurePage(page);
 }
@@ -892,6 +920,10 @@ function onVisibility(): void {
   if (document.visibilityState === "hidden") progress?.flushNow();
 }
 
+function onPageHide(): void {
+  progress?.flushNow({ force: true });
+}
+
 function onResize(): void {
   if (mode.value === "webtoon") {
     void nextTick(() => webtoonRef.value?.scrollToPage(currentPage.value));
@@ -903,6 +935,7 @@ onMounted(() => {
   void loadGallery();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", onResize);
+  window.addEventListener("pagehide", onPageHide);
   document.addEventListener("visibilitychange", onVisibility);
 });
 
@@ -910,12 +943,12 @@ onBeforeUnmount(() => {
   mounted = false;
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("pagehide", onPageHide);
   document.removeEventListener("visibilitychange", onVisibility);
   clearHideTimer();
   stopSlideshow();
   cancelPendingTap();
-  progress?.flushNow();
-  progress?.dispose();
+  progress?.flushAndDispose();
   preloader?.dispose();
 });
 

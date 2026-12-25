@@ -17,7 +17,14 @@ if str(_BACKEND_DIR) not in sys.path:
 
 from galleryvault.config import get_settings
 from galleryvault.db.models import Gallery
-from galleryvault.services.cold_archive import compute_cold_path, resolve_archive_roots
+from galleryvault.db.repositories.base import path_hash
+from galleryvault.db.repositories.galleries_ingest import sync_storage_tier
+from galleryvault.scripts.repair_cold_archives import (
+    _GallerySnap,
+    _resolve_cold_target,
+    parse_cold_storage_info,
+)
+from galleryvault.services.cold_archive import resolve_archive_roots
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -29,53 +36,12 @@ logging.basicConfig(
 logger = logging.getLogger("repair_cbz_filenames")
 
 
-def parse_cold_storage_info(
-    storage_path: str,
-    configured_cold_roots: list[Path],
-    override_cold_root: Path | None = None,
-) -> tuple[Path | str, str, bool] | None:
-    raw = storage_path.strip()
-    if not raw:
-        return None
-
-    if raw.startswith("cold:"):
-        inner = raw[5:].lstrip("/")
-        parts = inner.split("/")
-        if len(parts) >= 4 and parts[0] in {"cbz", "dir", "ungid"}:
-            if override_cold_root:
-                return override_cold_root, inner, True
-            return "cold", inner, True
-        return None
-
-    p = Path(raw)
-    parts = p.parts
-    if len(parts) >= 4:
-        sub_type = parts[-4]
-        if sub_type in {"cbz", "ungid", "dir"}:
-            hh, ii = parts[-3], parts[-2]
-            if len(hh) == 2 and len(ii) == 2:
-                inferred_root = Path(*parts[:-4]) if len(parts) > 4 else Path("/")
-                cold_root = override_cold_root or inferred_root
-                return cold_root, sub_type, False
-
-    for cr in configured_cold_roots:
-        try:
-            rel = p.relative_to(cr)
-            rel_parts = rel.parts
-            if len(rel_parts) >= 4 and rel_parts[0] in {"cbz", "ungid", "dir"}:
-                return (override_cold_root or cr), rel_parts[0], False
-        except ValueError:
-            continue
-
-    return None
-
-
 async def repair_cbz_filenames(
     db_url: str,
     execute: bool,
     cold_root_override: Path | None = None,
     limit: int | None = None,
-) -> None:
+) -> dict[str, int]:
     configured_roots = resolve_archive_roots()
 
     logger.info(
@@ -100,24 +66,37 @@ async def repair_cbz_filenames(
     skipped_conflict = 0
     skipped_error = 0
 
-    async with session_factory() as session:
-        query = (
-            select(Gallery)
-            .where(Gallery.storage_path.isnot(None), Gallery.storage_path != "")
-            .order_by(Gallery.id)
-        )
-        if limit:
-            query = query.limit(limit)
+    try:
+        async with session_factory() as session:
+            query = (
+                select(Gallery)
+                .where(Gallery.storage_path.isnot(None), Gallery.storage_path != "")
+                .order_by(Gallery.id)
+            )
+            if limit:
+                query = query.limit(limit)
 
-        result = await session.execute(query)
-        galleries = result.scalars().all()
-        total_scanned = len(galleries)
-        logger.info(
-            "Found %d gallery records with non-empty storage_path", total_scanned
-        )
+            result = await session.execute(query)
+            galleries = result.scalars().all()
+            total_scanned = len(galleries)
+            logger.info(
+                "Found %d gallery records with non-empty storage_path", total_scanned
+            )
+            snapshots = [
+                _GallerySnap(
+                    id=int(g.id),
+                    gid=int(g.gid) if g.gid is not None else None,
+                    title=str(g.title or ""),
+                    title_jpn=str(g.title_jpn) if g.title_jpn is not None else None,
+                    storage_path=str(g.storage_path or ""),
+                    storage_type=str(g.storage_type) if g.storage_type is not None else None,
+                    path_hash=str(g.path_hash) if g.path_hash is not None else None,
+                )
+                for g in galleries
+            ]
 
-        for gallery in galleries:
-            raw_path = gallery.storage_path
+        for snap in snapshots:
+            raw_path = snap.storage_path
             cold_info = parse_cold_storage_info(
                 raw_path,
                 configured_roots,
@@ -127,46 +106,36 @@ async def repair_cbz_filenames(
                 continue
 
             cold_archived_count += 1
-            cold_root, _sub_type, is_prefix = cold_info
-
-            is_cbz = raw_path.lower().endswith(".cbz") or gallery.storage_type == "cbz"
+            cold_root, sub_or_inner, is_prefix = cold_info
+            is_cbz = raw_path.lower().endswith(".cbz") or snap.storage_type == "cbz"
 
             try:
-                computed = compute_cold_path(
-                    cold_root
-                    if not isinstance(cold_root, str) or cold_root != "cold"
-                    else Path("/cold_placeholder"),
+                old_p, new_p, expected_storage_path = _resolve_cold_target(
+                    raw_path,
+                    cold_root,
+                    sub_or_inner,
+                    is_prefix,
+                    gallery=snap,
                     is_cbz=is_cbz,
-                    gid=gallery.gid,
-                    title=gallery.title,
-                    stable=gallery.path_hash,
                 )
             except (ValueError, TypeError, OSError) as exc:
                 logger.warning(
                     "Failed to compute cold path for Gallery ID %d (gid=%s): %s",
-                    gallery.id,
-                    gallery.gid,
+                    snap.id,
+                    snap.gid,
                     exc,
                 )
                 continue
-
-            if is_prefix and isinstance(cold_root, str) and cold_root == "cold":
-                rel_computed = computed.relative_to(Path("/cold_placeholder"))
-                expected_storage_path = f"cold:{rel_computed}"
-            else:
-                expected_storage_path = str(computed)
 
             if expected_storage_path == raw_path:
                 continue
 
             needs_repair_count += 1
-            old_p = Path(raw_path)
-            new_p = Path(expected_storage_path)
 
             logger.info(
                 "[NEEDS REPAIR] Gallery ID %d | GID %s\n  Old: %s\n  New: %s",
-                gallery.id,
-                gallery.gid,
+                snap.id,
+                snap.gid,
                 raw_path,
                 expected_storage_path,
             )
@@ -174,11 +143,11 @@ async def repair_cbz_filenames(
             if not execute:
                 continue
 
-            if not old_p.exists():
+            if old_p is None or new_p is None or not old_p.exists():
                 logger.warning(
                     "[SKIP: SOURCE MISSING] Gallery ID %d: source file not found on disk: %s",
-                    gallery.id,
-                    old_p,
+                    snap.id,
+                    old_p if old_p is not None else raw_path,
                 )
                 skipped_missing_source += 1
                 continue
@@ -186,40 +155,87 @@ async def repair_cbz_filenames(
             if new_p.exists() and new_p != old_p:
                 logger.error(
                     "[SKIP: CONFLICT] Gallery ID %d: target file already exists on disk: %s",
-                    gallery.id,
+                    snap.id,
                     new_p,
                 )
                 skipped_conflict += 1
                 continue
 
-            try:
-                new_p.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(old_p, new_p)
-                gallery.storage_path = expected_storage_path
-                repaired_count += 1
-                logger.info(
-                    "[SUCCESS] Renamed on disk and updated DB for Gallery ID %d",
-                    gallery.id,
-                )
-            except OSError as exc:
-                logger.error(
-                    "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
-                    gallery.id,
-                    old_p,
-                    new_p,
-                    exc,
-                )
-                skipped_error += 1
+            async with session_factory() as item_session:
+                try:
+                    target = await item_session.get(Gallery, snap.id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(
+                        "[ERROR] Failed to load Gallery ID %d before rename: %s",
+                        snap.id,
+                        exc,
+                    )
+                    skipped_error += 1
+                    continue
+                if target is None:
+                    logger.error(
+                        "[ERROR] Gallery ID %d missing in DB before rename",
+                        snap.id,
+                    )
+                    skipped_error += 1
+                    continue
+                try:
+                    new_p.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(old_p, new_p)
+                except OSError as exc:
+                    logger.error(
+                        "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
+                        snap.id,
+                        old_p,
+                        new_p,
+                        exc,
+                    )
+                    skipped_error += 1
+                    continue
+                try:
+                    target.storage_path = expected_storage_path
+                    target.path_hash = path_hash(new_p)
+                    sync_storage_tier(
+                        target,
+                        new_p,
+                        cold_roots=[cold_root] if isinstance(cold_root, Path) else None,
+                    )
+                    await item_session.commit()
+                    repaired_count += 1
+                    logger.info(
+                        "[SUCCESS] Renamed on disk and committed DB for Gallery ID %d",
+                        snap.id,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    try:
+                        os.replace(new_p, old_p)
+                    except OSError as revert_exc:
+                        logger.error(
+                            "[ERROR] Failed to revert rename for Gallery ID %d (%s -> %s): %s",
+                            snap.id,
+                            new_p,
+                            old_p,
+                            revert_exc,
+                        )
+                    await item_session.rollback()
+                    logger.error(
+                        "[ERROR] DB commit failed after rename for Gallery ID %d; reverted disk rename: %s",
+                        snap.id,
+                        exc,
+                    )
+                    skipped_error += 1
+    finally:
+        await engine.dispose()
 
-        if execute and repaired_count > 0:
-            await session.commit()
-            logger.info(
-                "Successfully committed DB changes for %d galleries.", repaired_count
-            )
-        elif execute:
-            logger.info("No DB changes to commit.")
-
-    await engine.dispose()
+    summary = {
+        "total_scanned": total_scanned,
+        "cold_archived": cold_archived_count,
+        "needs_repair": needs_repair_count,
+        "repaired": repaired_count,
+        "skipped_missing_source": skipped_missing_source,
+        "skipped_conflict": skipped_conflict,
+        "skipped_error": skipped_error,
+    }
 
     logger.info("================ Summary ================")
     logger.info("Total galleries scanned:    %d", total_scanned)
@@ -233,6 +249,8 @@ async def repair_cbz_filenames(
     else:
         logger.info("Run with --execute to perform atomic rename and update DB.")
     logger.info("=========================================")
+
+    return summary
 
 
 def main() -> None:

@@ -71,7 +71,7 @@ Set these on the backend service in `docker-compose.yml`:
 - `ENCRYPTION_KEY`: any sufficiently long random string (the key is derived with PBKDF2-SHA256; no fixed format). Cookies, bot token, and password hashes are then stored with AES-256-GCM. If the key is lost, ciphertext cannot be decrypted; see [Encryption](https://github.com/ResidualBlood/galleryvault/wiki/Encryption-EN).
 - `AUTH_SECRET`: session signing key. If unset, the first boot generates one and stores it in the database.
 - `PUID` / `PGID`: on NAS hosts, keeps downloaded files from being owned by root.
-- `TRUSTED_PROXIES`: reverse-proxy CIDRs, e.g. `127.0.0.1,192.168.1.0/24`.
+- `TRUSTED_PROXIES`: trusted reverse-proxy host addresses, e.g. `127.0.0.1,192.168.1.10/32` (pin to the proxy host rather than a whole client `/24` subnet so clients cannot spoof `X-Forwarded-For`).
 - `POSTGRES_PASSWORD`: database password, default `galleryvault`.
 
 Library, download, and archive roots, and concurrency, are configured in the web UI. Connection-pool tuning: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).

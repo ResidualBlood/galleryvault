@@ -184,11 +184,11 @@ function subscribe(current: PageSource): () => void {
 
 watch(
   source,
-  (current, previous, onCleanup) => {
+  (current, _previous, onCleanup) => {
     const off = subscribe(current);
     onCleanup(() => {
       off();
-      if (previous instanceof OnlineDirectPageSource) previous.dispose();
+      if (current instanceof OnlineDirectPageSource) current.dispose();
     });
   },
   { immediate: true },

@@ -32,14 +32,13 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
   - Toplist always requests `https://e-hentai.org/toplist.php?tl=` with page numbers, ignoring the configured custom ExHentai base URL.
 - **Status Warnings**: Distinctly alerts for no results, Sad Panda, empty-body anti-bot responses, 509 quota exhaustion, expired cookies, permission errors, and IP bans; requests do not continue paging when encountering these errors.
 
-## Series (#/series)
+## Series (#/series & #/series/:id)
 
-- **Automatic Clustering**: Groups serialized works by author and title. Recognizes volume, chapter, part and omnibus markers and ignores convention prefixes (C100, COMIC1, Reitaisai), translator and parody brackets. Date-named collections by one creator are grouped per month (named "Creator 2026.03"). Magazines and image sets that differ only in character or outfit are not grouped.
-- **Category Filtering**: Defaults to filtering Doujinshi and Manga categories with pagination; click "Show All" to view complete series across all categories.
-- **Cloud Collection Backfill**: Aggregates favorited cloud items not yet downloaded locally, marked with dedicated badges, and supports one-click batch download to complete local collections.
-- **Manual Adjustments**: Allows manually adding works via gallery GID or favorites, removing mismatched galleries, creating custom series groups, renaming, deleting, and reallocating members between groups.
-- **Reorganization**: A filesystem scan automatically triggers series rebuilding upon completion; you can also click "Re-cluster" manually on the page, with background progress and results logged in the Logs page (`#/logs`).
-- **Series Covers**: Series cards display corresponding gallery thumbnail covers.
+- **Paginated Card Grid**: The list view renders one card per series (cover matching the first volume in detail, name, item count) with name search, sorting (Recently updated / Count / Name), and pagination. "Recently updated" uses the latest local member ingest time (or latest cloud posted time for cloud-only series), unaffected by tag sync or cold archiving. Query parameters persist in the URL so browser back returns to the same page and scroll position.
+- **Category Filtering**: Filter by **Doujinshi & Manga** (default), **Other**, or **All**.
+- **Series Detail (`#/series/:id`)**: Clicking a card opens the series detail page where members are sorted by volume number (falling back to posted date) and paginated when exceeding one page. Supports grid/list view switching, renaming, deleting (auto series record tombstones), adding local or cloud favorite items, removing members, and cross-page multi-select batch downloads.
+- **Automatic Clustering & Rebuild**: Groups serialized works by author and title. Recognizes volume, chapter, part and omnibus markers and ignores convention prefixes (C100, COMIC1, Reitaisai), translator and parody brackets. Date-named collections by one creator are grouped per month (named "Creator 2026.03"). Magazines and image sets that differ only in character or outfit are not grouped. Automatically groups series after library scans; you can also manually trigger "Rebuild series" or undo tombstones under "Deleted auto series", with progress recorded in Logs (`#/logs`).
+- **Gallery Detail Link**: Galleries belonging to a series show the series name in the metadata section of `#/gallery/:id`, linking directly to the series detail page.
 
 ## Library (#/library)
 
@@ -149,10 +148,11 @@ Cards, list rows, table rows, and the Online list all show tags. Where and how m
 
 ## Tags (#/tags)
 
-- **Browsing & Category Filtering**: Search the local tag taxonomy and view usage counts; the top filter strip supports filtering by namespace (All, Tag, Artist, Character, Parody, Group, Female, Male, Language, Category). Uploader tags also belong to the local tag taxonomy (`namespace="uploader"`); see [Gallery Details & Reader](Reading-EN) for backfill rules. The top namespace filter strip remains fixed across pagination.
-- **Search & Autocomplete**: The search box supports Chinese autocomplete; selecting a suggestion remains on the tags page and filters the tag cloud for that namespace. Submitting Chinese directly also matches local tags via translations. Click "Search Tags" to query the current page, while the top bar search box performs global gallery searches and jumps to the Library.
+- **Browsing & Namespace Filtering**: Search the local tag taxonomy and view usage counts; the top filter strip filters by namespace (All, Artist, Character, Parody, Group, Female, Male, Language, etc.) and includes a **Series** entry with its count at the end. Uploader tags also belong to the local tag taxonomy (`namespace="uploader"`); see [Gallery Details & Reader](Reading-EN) for backfill rules.
+- **Series Cloud**: Selecting **Series** displays series names and item counts in the same tag-chip style (ordered by item count descending), sharing the same search bar and pagination, and navigating directly to `#/series/:id`. Series are not stored in the tag table, do not count toward the "All" tag total, and do not expose tag context/exclusion menus.
+- **Search & Autocomplete**: The search box supports Chinese autocomplete; selecting a suggestion remains on the tags page and filters the tag cloud for that namespace. Submitting Chinese directly also matches local tags via translations. Click "Search" to query the current page, while the top bar search box performs global gallery searches and jumps to the Library.
 - **Tag Integration**: Clicking a tag in the tag cloud or detail page navigates to the Library and appends that tag to active filter criteria (multi-tag AND combination).
-- **Language & Pagination**: In Chinese UI mode, tags prioritize displaying translations; multi-value tags (`A | B`) display only the translated portion. Results display a fixed 100 entries per page.
+- **Language & Pagination**: In Chinese UI mode, tags prioritize displaying translations; multi-value tags (`A | B`) display only the translated portion. Supports switching between 50 / 100 / 200 items per page.
 
 ## History (#/history)
 

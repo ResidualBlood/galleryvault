@@ -51,6 +51,8 @@ const router = createRouter({
     { path: "/updates", name: "updates", component: Stub },
     { path: "/gallery/:id", name: "gallery", component: Stub },
     { path: "/reader/:id/:page", name: "reader", component: Stub },
+    { path: "/online/g/:gid/:token", name: "online-detail", component: Stub },
+    { path: "/online/g/:gid/:token/read/:page?", name: "online-reader", component: Stub },
     { path: "/:pathMatch(.*)*", component: Stub },
   ],
 });

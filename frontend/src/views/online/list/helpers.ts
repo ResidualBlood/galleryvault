@@ -7,6 +7,7 @@ import {
 } from "@/components/tags/tag-utils";
 import type { TableColumn } from "@/components/gallery/table-columns";
 import type { OnlineSearchItem } from "@/api/eh";
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
 
 export function splitEhQuery(query: string | null | undefined): string[] {
   const text = typeof query === "string" ? query : "";
@@ -71,12 +72,20 @@ export function normalizePosted(
   if (typeof value === "number") {
     if (!Number.isFinite(value) || value <= 0) return null;
     date = new Date(value * 1000);
-  } else if (/^\d+$/.test(value.trim())) {
-    const seconds = Number(value);
-    if (!Number.isFinite(seconds) || seconds <= 0) return null;
-    date = new Date(seconds * 1000);
   } else {
-    date = new Date(value);
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (isWallClockDateText(trimmed)) {
+      const wall = parseWallClockDate(trimmed, { minYear: 1971 });
+      return wall ? wall.normalized : null;
+    }
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number(trimmed);
+      if (!Number.isFinite(seconds) || seconds <= 0) return null;
+      date = new Date(seconds * 1000);
+    } else {
+      date = new Date(trimmed);
+    }
   }
   if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1970) return null;
   return date.toISOString();

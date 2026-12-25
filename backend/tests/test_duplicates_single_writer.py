@@ -126,9 +126,10 @@ async def test_cross_gid_scan_persists_groups(monkeypatch):
     assert not hasattr(state_module.app_state, "cross_gid_duplicates"), (
         "the in-memory snapshot no longer exists (T5.3)"
     )
-    assert _FakeSession.last_marker == "duplicates_scan_cross_gid", (
-        "a completed scan must persist its ready marker"
-    )
+    assert _FakeSession.last_marker is None
+    from galleryvault.services import duplicate_groups as duplicate_groups_module
+
+    assert not hasattr(duplicate_groups_module, "mark_kind_scanned")
 
 
 @pytest.mark.asyncio
