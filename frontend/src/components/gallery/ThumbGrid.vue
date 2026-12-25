@@ -149,6 +149,22 @@ function schedule(): void {
 
 let observer: ResizeObserver | null = null;
 
+function scrollToPage(pageIndex: number): void {
+  const count = props.pages.length;
+  if (count <= 0) return;
+  const clamped = Math.max(0, Math.min(count - 1, Math.trunc(pageIndex)));
+  const element = root.value;
+  if (!element || typeof window === "undefined") return;
+  const { columns, rowHeight } = metrics.value;
+  const row = Math.floor(clamped / Math.max(1, columns));
+  const rootTop = element.getBoundingClientRect().top + window.scrollY;
+  const targetY = Math.max(0, rootTop + row * rowHeight - 88);
+  scrollTop.value = Math.max(0, row * rowHeight);
+  window.scrollTo({ top: targetY, behavior: "smooth" });
+}
+
+defineExpose({ scrollToPage });
+
 onMounted(() => {
   measure();
   window.addEventListener("scroll", schedule, { passive: true });
@@ -239,9 +255,6 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-/* GD-09: both corner badges share one frosted surface and sit on the same
-   baseline (page number bottom-left, "last read" bottom-right), so neither
-   covers the middle of the artwork. */
 .thumb__index,
 .thumb__current {
   position: absolute;

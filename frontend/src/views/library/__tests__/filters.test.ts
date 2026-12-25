@@ -73,7 +73,6 @@ describe("library filters and URL", () => {
     expect(cleared.storage_tier).toBeUndefined();
     expect(toGalleryQuery({ ...filters, storageTier: "" }).storage_tier).toBeUndefined();
 
-    // Only the two tiers are accepted; junk is ignored instead of sent to the API.
     expect(filtersFromQuery({ storage_tier: "warm" }, 24).storageTier).toBe("");
   });
 

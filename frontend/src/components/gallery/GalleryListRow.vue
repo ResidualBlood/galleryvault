@@ -1,16 +1,6 @@
 <script setup lang="ts">
-/**
- * List row for the collection view (DESIGN.md C18, audit BR-07/BR-08).
- *
- * Left cover 96x128 (80x107 below 600px), two title lines, one secondary line
- * (uploader / artist · date · language), inline tags with `+N` (4, or 3 on
- * narrow screens), and a bottom line with category, pages or read progress,
- * rating, size and state icons. Missing values render an em dash so the row
- * never collapses into a hole; the action slot sits at the row end and never
- * overlaps the title (audit LB-08).
- */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import BadgeStrip, { type GalleryBadge } from "./BadgeStrip.vue";
 import { ensureCollectionMessages } from "./collection-messages";
@@ -25,7 +15,8 @@ import {
 } from "@/components/tags/tag-utils";
 import Icon from "@/components/icons/Icon.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
-import { formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { coverSrc as sanitizeCoverSrc, safeHref } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 
 ensureCollectionMessages();
@@ -40,6 +31,8 @@ const props = withDefaults(
     selectable?: boolean;
     selected?: boolean;
     tagSource?: TagSource;
+    detailTo?: RouteLocationRaw | null;
+    externalHref?: string | null;
   }>(),
   {
     source: "local",
@@ -49,6 +42,8 @@ const props = withDefaults(
     selectable: false,
     selected: false,
     tagSource: undefined,
+    detailTo: undefined,
+    externalHref: null,
   },
 );
 
@@ -109,14 +104,7 @@ const rowBadges = computed<GalleryBadge[]>(() =>
   props.badges && props.badges.length ? props.badges : [categoryBadge.value],
 );
 
-const coverSrc = computed(() => {
-  const value = props.item.cover_url?.trim() ?? "";
-  if (!value) return "";
-  if (value.includes("\\")) return "";
-  return /^(data:image\/(png|jpeg|gif|webp);base64,|https?:\/\/|\/(?!\/))/i.test(value)
-    ? value
-    : "";
-});
+const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
 
 const tags = computed<TagLike[]>(() => props.item.tags ?? []);
 const tagCount = computed(() => props.item.tag_count ?? tags.value.length);
@@ -144,10 +132,14 @@ const subLine = computed(() =>
 );
 
 const progress = computed(() => {
-  const current = props.item.reading_progress ?? 0;
-  if (current <= 0 || props.item.page_count <= 0) return null;
+  const raw = props.item.reading_progress;
+  const started = props.item.has_reading_progress
+    ? typeof raw === "number" && raw >= 0
+    : (raw ?? 0) > 0;
+  if (!started || props.item.page_count <= 0) return null;
+  const current = raw ?? 0;
   return {
-    current,
+    current: displayPageNumber(current, props.item.page_count),
     total: props.item.page_count,
     percent: progressPercent(current, props.item.page_count),
   };
@@ -184,7 +176,14 @@ const favorited = computed(() => props.favorited ?? Boolean(props.item.favorite)
 const inLibrary = computed(() => Boolean(props.item.in_library));
 const downloadStatus = computed(() => props.item.download_status ?? "");
 
-const detailTo = computed(() => {
+const resolvedExternalHref = computed(() => {
+  if (!props.externalHref) return "";
+  const safe = safeHref(props.externalHref);
+  return safe === "#" ? "" : safe;
+});
+
+const detailTo = computed<RouteLocationRaw>(() => {
+  if (props.detailTo) return props.detailTo;
   if (props.source === "online" && props.item.gid && props.item.token) {
     return { name: "online-detail", params: { gid: props.item.gid, token: props.item.token } };
   }
@@ -235,7 +234,17 @@ function onTagExclude(tag: TagLike): void {
     data-testid="gallery-list-row"
     :data-id="item.id"
   >
+    <a
+      v-if="resolvedExternalHref"
+      class="gallery-list-row__link"
+      :href="resolvedExternalHref"
+      target="_blank"
+      rel="noopener noreferrer"
+      :aria-label="ariaLabel"
+      @click="$emit('open', item)"
+    />
     <RouterLink
+      v-else
       class="gallery-list-row__link"
       :to="detailTo"
       :aria-label="ariaLabel"

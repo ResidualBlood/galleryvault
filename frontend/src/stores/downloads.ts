@@ -4,16 +4,16 @@ import { fetchOnlineStatus } from "@/api/eh";
 import {
   createDownload,
   fetchDownloads,
+  fetchPauseState,
+  setPauseState,
   type DownloadQuality,
   type DownloadTask,
 } from "@/api/downloads";
 
-/** PLAN §4.1: 2s while a visible tab has queued/downloading work, 10s idle. */
 export const DOWNLOAD_ACTIVE_POLL_MS = 2000;
 export const DOWNLOAD_IDLE_POLL_MS = 10000;
 export const DOWNLOAD_PROGRESS_PAGE_SIZE = 500;
 
-/** Per-device quick-download quality; the backend default is used on first run. */
 export const DOWNLOAD_QUALITY_KEY = "gv_download_quality";
 
 export type DownloadPhase = "idle" | "queued" | "downloading" | "success" | "failed";
@@ -26,7 +26,6 @@ export interface DownloadEntry {
   totalPages: number | null;
   taskId: number | null;
   inLibrary: boolean;
-  /** T2.1: only an explicit `done` proves the gid is visible in the library. */
   ingestStatus: IngestPhase;
   error: string | null;
   pending: boolean;
@@ -46,11 +45,6 @@ export function normalizeIngestStatus(raw: unknown): IngestPhase {
   return null;
 }
 
-/**
- * INV-DL-1 on the UI side: a gid is "in library" only when the API says so
- * (`inLibrary`) or the ingest pump already finished (`ingest_status='done'`).
- * `status === 'success'` alone is never enough.
- */
 export function isInLibrary(state: {
   inLibrary?: boolean;
   ingestStatus?: IngestPhase;
@@ -118,23 +112,14 @@ function isActiveStatus(status: DownloadPhase): boolean {
   return status === "queued" || status === "downloading";
 }
 
-/**
- * Global download state for cards / detail / reader badges.
- *
- * Badge state is keyed by gid and refreshed in batches with
- * `GET /api/eh/status` (100 gids per call). Page progress (`x/y`) comes from
- * `GET /api/downloads?status=downloading`; the backend accepts a single status
- * value per request (verified in `db/repositories/downloads.py:list_page`).
- *
- * Poll cadence follows visibility: hidden tabs pause entirely, visible tabs
- * poll every 2s while any watched gid is queued/downloading and every 10s
- * otherwise. Failed requests never stop the scheduler.
- */
 export const useDownloadsStore = defineStore("downloads", () => {
   const entries = reactive<Record<number, DownloadEntry>>({});
   const watched = ref<number[]>([]);
   const watchCounts = new Map<number, number>();
   const polling = ref(false);
+  const paused = ref(false);
+  const pauseBusy = ref(false);
+  const pauseLoaded = ref(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let refreshPromise: Promise<void> | null = null;
   let refreshSoonScheduled = false;
@@ -281,10 +266,6 @@ export const useDownloadsStore = defineStore("downloads", () => {
     return refreshPromise;
   }
 
-  /**
-   * Coalesce the refreshes triggered while a grid mounts: all watches in the
-   * same task produce one batched `/api/eh/status` request.
-   */
   function refreshSoon(): void {
     if (refreshSoonScheduled) return;
     refreshSoonScheduled = true;
@@ -371,6 +352,35 @@ export const useDownloadsStore = defineStore("downloads", () => {
     }
   }
 
+  function setPausedState(value: boolean): void {
+    paused.value = Boolean(value);
+    pauseLoaded.value = true;
+  }
+
+  async function loadPause(): Promise<boolean> {
+    const next = await fetchPauseState();
+    paused.value = next;
+    pauseLoaded.value = true;
+    return next;
+  }
+
+  async function setGlobalPaused(next: boolean): Promise<boolean> {
+    if (pauseBusy.value) return paused.value;
+    pauseBusy.value = true;
+    try {
+      const result = await setPauseState(next);
+      paused.value = result;
+      pauseLoaded.value = true;
+      return result;
+    } finally {
+      pauseBusy.value = false;
+    }
+  }
+
+  async function togglePause(): Promise<boolean> {
+    return setGlobalPaused(!paused.value);
+  }
+
   function stop(): void {
     clearTimer();
     unbindVisibility();
@@ -381,6 +391,9 @@ export const useDownloadsStore = defineStore("downloads", () => {
     entries,
     watched,
     polling,
+    paused,
+    pauseBusy,
+    pauseLoaded,
     ensure,
     applySeed,
     get,
@@ -391,6 +404,10 @@ export const useDownloadsStore = defineStore("downloads", () => {
     watch,
     unwatch,
     enqueue,
+    setPausedState,
+    loadPause,
+    setGlobalPaused,
+    togglePause,
     stop,
   };
 });

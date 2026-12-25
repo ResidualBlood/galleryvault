@@ -47,11 +47,9 @@ export interface FavDlMockState {
 interface MockOptions {
   totalFavorites?: number;
   totalHistory?: number;
-  /** Legacy DB rows can carry a display-only mode; the real backend rejects it on save. */
   legacyFavoriteMode?: boolean;
 }
 
-/** Mirrors the backend validation in app/routers/settings.py. */
 const ALLOWED_FAVORITE_MODES = new Set(["monitor_only", "incremental", "force"]);
 
 const CATEGORIES = [
@@ -203,11 +201,6 @@ const DOWNLOAD_TASKS = [
   },
 ];
 
-/**
- * 16x21 PNG covers. The shared GalleryCard only accepts real image payloads
- * (base64 png/jpeg/gif/webp or http paths), so the fixture ships tiny PNGs
- * instead of the old inline SVG data URL.
- */
 const COVERS = [
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAVCAIAAADAXPmFAAAAH0lEQVR42mMoSAojCTGMaiBGg4eVHkloVMOohgHTAABn5RuQqvjj3gAAAABJRU5ErkJggg==",
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAVCAIAAADAXPmFAAAAH0lEQVR42mMISCoiCTGMaiBGg4aVF0loVMOohgHTAACLYBZQElAn+wAAAABJRU5ErkJggg==",
@@ -221,7 +214,6 @@ function cover(index: number): string {
   return COVERS[index % COVERS.length];
 }
 
-/** Raw bytes behind `cover(0)` for thumbnail <img> endpoints. */
 const COVER_BYTES = Buffer.from(COVERS[0].split(",")[1], "base64");
 
 function localCover(galleryId: number): string {
@@ -314,10 +306,6 @@ function bodyJson(route: Route): unknown {
   }
 }
 
-/**
- * Deterministic backend for @fav-dl. Registered after the shell fixture so it
- * runs first; unknown paths fall back to the generic mock.
- */
 export async function mockFavDlBackend(
   page: Page,
   options: MockOptions = {},
@@ -340,7 +328,6 @@ export async function mockFavDlBackend(
     const path = url.pathname;
     const method = route.request().method();
 
-    /* --------------------------------------------------------- favorites */
     if (method === "GET" && path === favoriteCategoriesEp.path) {
       await fulfillJson(route, categories);
       return;
@@ -456,7 +443,6 @@ export async function mockFavDlBackend(
         return;
       }
 
-      /* --------------------------------------------------------- downloads */
       if (path === createDownloadBatchEp.path) {
         const body = bodyJson(route) as { items?: unknown[] } | null;
         state.writes.push(write(route, path, body));
@@ -518,7 +504,6 @@ export async function mockFavDlBackend(
       }
     }
 
-    /* ------------------------------------------------------------ reads */
     if (method === "GET" && /^\/api\/galleries\/\d+\/thumb\/0$/.test(path)) {
       await route.fulfill({ status: 200, contentType: "image/png", body: COVER_BYTES });
       return;
@@ -542,6 +527,13 @@ export async function mockFavDlBackend(
         page: pageNo,
         page_size: pageSize,
         items: filtered.slice(start, start + pageSize),
+      });
+      return;
+    }
+    if (method === "GET" && path === saveSettingsEp.path) {
+      await fulfillJson(route, {
+        exhentai_cookie_configured: true,
+        favorites_cloud_open: "app",
       });
       return;
     }

@@ -273,7 +273,6 @@ describe("cursor continuation", () => {
     expect(searchMock.mock.calls[1][0].next).toBe("2");
     expect(store.currentCursor).toBe("2");
 
-    // Replaying the URL cursor reuses the cached page instead of refetching.
     const resumed = store.start(filters, { cursor: "2", direction: "next" });
     expect(resumed).toBe(true);
     expect(searchMock).toHaveBeenCalledTimes(2);

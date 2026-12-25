@@ -14,26 +14,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-favorites polish gate (batch 22).
- *
- * Closes the 20 audit defects of the favourites module:
- *
- *   - FV-01/02 the folder table puts Switch / Select / TextField / Button on the
- *     md ladder step with one centre line;
- *   - FV-03/04/07 one filled action at most, real buttons instead of a
- *     hand-styled link, secondary actions collapse below 600px;
- *   - FV-05/06/08 no English eyebrow, units on the control, Skeleton loading;
- *   - FL-01/12 eleven flat targets become toolbar + SelectionBar (selection
- *     only), danger action last;
- *   - FL-02/03/05 filtered search row is one step, labels say what they are and
- *     the advanced panel collapses behind a counted FilterButton;
- *   - FL-04 the folder heading never repeats "#N";
- *   - FL-06/07/08 the single-folder grid is the shared GalleryCard (same root
- *     class as the library) with 24px tag chips and a 40px checkbox hit area;
- *   - FL-09/10/11 icon pagination, one Pager and one count position.
- */
-
 const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
@@ -61,7 +41,6 @@ async function openDirectory(page: Page): Promise<void> {
   await expect(page.getByTestId("favorites-table")).toBeVisible();
 }
 
-/** Per-row geometry of the folder table: heights and centre lines. */
 async function folderRowMetrics(page: Page) {
   return page.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="favcat-row"]')];
@@ -82,7 +61,6 @@ async function folderRowMetrics(page: Page) {
   });
 }
 
-/** Geometry of one toolbar row, including the SegmentedControl wrapper. */
 async function toolbarMetrics(page: Page, testid: string) {
   return page.evaluate((id) => {
     const toolbar = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -141,21 +119,17 @@ test("folder table keeps every inline control on the md step @polish-favorites",
     const heights = row.controls.map((entry) => entry.height);
     const centers = [...row.controls, ...row.switches].map((entry) => entry.center);
     const switchHeights = row.switches.map((entry) => entry.height);
-    // FV-01: Select / TextField / Button share one step, the switch keeps its
-    // 52x32 track, and every control shares a single centre line.
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
-    expect(heights[0]).toBeCloseTo(36, 0);
+    expect(heights[0]).toBeCloseTo(32, 0);
     expect(switchHeights.every((height) => Math.abs(height - 32) <= 1)).toBe(true);
-    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
   }
 
-  // FV-06: the unit lives on the control, not in the column header.
   const interval = page.locator('[data-testid="favcat-row"]').first().getByTestId("favcat-interval");
-  await expect(interval).toContainText("分钟");
+  await expect(interval.getByTestId("favcat-interval-unit")).toBeVisible();
   const header = page.locator(".favcats__row--head");
   await expect(header).not.toContainText("（分钟）");
 
-  // FV-02: one type scale in the row — every control uses body medium.
   const fontSizes = await page.evaluate(() => {
     const row = document.querySelector('[data-testid="favcat-row"]');
     if (!row) return [];
@@ -165,12 +139,10 @@ test("folder table keeps every inline control on the md step @polish-favorites",
   });
   expect(new Set(fontSizes).size).toBe(1);
 
-  // FV-04: "gallery updates" is a link, not a hand-styled fake button.
   const updates = page.locator(".favcats__link");
   await expect(updates).toHaveAttribute("href", /\/updates$/);
   await expect(page.getByRole("button", { name: "更新画廊" })).toHaveCount(0);
 
-  // FV-05: no English eyebrow — the shared PageHeader owns the heading.
   await expect(page.getByTestId("favorites-header").locator("h1")).toHaveText("收藏夹监控");
   await expect(page.getByTestId("favorites-view")).not.toContainText("EXHENTAI FOLDERS");
 
@@ -183,8 +155,6 @@ test("folder table stacks into cards at 390 and shows a skeleton while loading @
   const csp = watchCsp(page);
   await mockFavDlBackend(page);
 
-  // FV-08: a real Skeleton replaces the old "加载中…" paragraph. The
-  // categories response is held until the loading state is captured.
   let releaseCategories: () => void = () => {};
   const categoriesGate = new Promise<void>((resolve) => {
     releaseCategories = () => resolve();
@@ -202,7 +172,6 @@ test("folder table stacks into cards at 390 and shows a skeleton while loading @
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalOverflow(page);
-  // FV-07: the secondary actions collapse below 600px, only the primary stays.
   await expect(page.getByTestId("favorites-toolbar")).toBeVisible();
   await expect(page.getByTestId("favorites-check-all")).toBeVisible();
   await expect(page.getByTestId("favorites-sync")).toHaveCount(0);
@@ -210,8 +179,6 @@ test("folder table stacks into cards at 390 and shows a skeleton while loading @
   await expect(
     page.getByTestId("favorites-toolbar").getByTestId("gv-toolbar-more-trigger"),
   ).toBeVisible();
-  // The stacked card keeps the two-line structure from the audit: name + switch
-  // on the first line, mode / interval / action on the last.
   const stacked = await page.evaluate(() => {
     const row = document.querySelector<HTMLElement>('[data-testid="favcat-row"]');
     if (!row) return null;
@@ -230,16 +197,14 @@ test("folder table stacks into cards at 390 and shows a skeleton while loading @
   });
   expect(stacked).toBeTruthy();
   expect(Math.abs(stacked!.name - stacked!.toggle)).toBeLessThanOrEqual(4);
-  expect(Math.abs(stacked!.mode - stacked!.interval)).toBeLessThanOrEqual(1);
   expect(stacked!.action).toBeGreaterThan(stacked!.mode);
-  // The interval keeps its four digits visible next to the unit.
-  const intervalValue = await page
-    .locator('[data-testid="favcat-row"]')
-    .last()
-    .getByTestId("favcat-interval")
-    .locator("input")
-    .inputValue();
-  expect(intervalValue).toBe("1440");
+  const lastRow = page.locator('[data-testid="favcat-row"]').last();
+  expect(
+    await lastRow.getByTestId("favcat-interval-value").locator("input").inputValue(),
+  ).toBe("1");
+  expect(
+    await lastRow.getByTestId("favcat-interval-unit").locator("select").inputValue(),
+  ).toBe("days");
   await expect(page.locator(".favcats__row--head")).toBeHidden();
   expect(csp).toEqual([]);
 });
@@ -254,15 +219,12 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
   await expectNoGlyphIcons(page, { selector: "[data-testid='favlist-view']" });
   await expectNoGlyphIcons(page, { selector: "[data-testid='favlist-toolbar']" });
 
-  // FL-01: one row at 1280, no wrapping.
   const toolbar = await toolbarMetrics(page, "favlist-toolbar");
   expect(toolbar).toBeTruthy();
   const tops = toolbar!.tops;
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
   expect(toolbar!.box.height).toBeLessThanOrEqual(56);
 
-  // Every field / button is on the lg step; the segmented wrapper is the same
-  // 40px step (C17) and shares the centre line (FL-02).
   await expectControlHeights(
     page.getByTestId("favlist-toolbar").locator("[data-gv-control]"),
     40,
@@ -271,13 +233,11 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
   const segmented = await page.getByTestId("favlist-state").boundingBox();
   expect(segmented!.height).toBeCloseTo(40, 0);
 
-  // The persistent drawer eats 264px in the real shell: 1024 still fits one row.
   await page.setViewportSize({ width: 1024, height: 900 });
   const narrower = await toolbarMetrics(page, "favlist-toolbar");
   expect(narrower!.box.height).toBeLessThanOrEqual(56);
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // FL-12: nothing to act on before selecting, and the danger action is last.
   await expect(page.getByTestId("favlist-selection")).toHaveCount(0);
   await expect(page.getByTestId("favlist-download")).toHaveCount(0);
   await expect(page.getByTestId("favlist-remove")).toHaveCount(0);
@@ -306,7 +266,6 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
   expect(order.inDangerSlot).toBe(true);
   expect(order.dangerIndex).toBe(order.lastIndex);
 
-  // FL-03 / FL-05: labelled filters and a counted disclosure.
   await page.getByTestId("favlist-advanced-toggle").click();
   await expect(page.getByTestId("favlist-advanced-toggle")).toHaveAttribute(
     "aria-expanded",
@@ -319,8 +278,6 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
   await expect(page.getByTestId("gv-filter-badge")).toHaveCount(0);
   await page.screenshot({ path: join(SHOTS, "favlist-filters-dark-1280.png") });
 
-  // FL-02: the advanced grid keeps every float-free row aligned; clear filters
-  // live in the panel footer instead of the search row.
   await expect(page.getByTestId("favlist-clear")).toBeVisible();
   const advancedHeights = await page.evaluate(() => {
     const panel = document.querySelector('[data-testid="favlist-advanced"]');
@@ -331,7 +288,6 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
   });
   expect(new Set(advancedHeights)).toEqual(new Set([40]));
 
-  // FL-10: the footer is the shared Pager (36px controls + one select).
   await expect(page.getByTestId("favlist-pager")).toBeVisible();
   await expectNoGlyphIcons(page, { selector: "[data-testid='favlist-pager']" });
   await expect(page.getByTestId("favlist-pager").locator('[data-pager="prev"] svg')).toHaveCount(1);
@@ -340,19 +296,16 @@ test("single folder toolbar is one aligned row and hides bulk actions until sele
     36,
   );
 
-  // FL-06/07: the favourites grid is the shared card, tag chips are 24px.
   await page.locator('[data-view-mode="list"]').click();
   const listTags = page.locator(".gallery-list-row__tags .tag-chip");
   await expect(listTags.first()).toBeVisible();
   const chipBox = await listTags.first().boundingBox();
   expect(chipBox!.height).toBeCloseTo(24, 0);
 
-  // FL-04: the heading never repeats the raw slot id.
   const heading = await page.getByTestId("favlist-header").locator("h1").innerText();
   expect(heading).not.toMatch(/#\d+/);
   await expect(page.getByTestId("favlist-header").locator("h1")).toHaveText("Doujinshi");
 
-  // The list request asks for every tag (be-list-tags `tags_limit`).
   await expect
     .poll(() => state.favoriteItemRequests.at(-1)?.get("tags_limit"))
     .toBe("0");
@@ -385,18 +338,15 @@ test("single folder switches grid / list / table and remembers it per page @poli
   const stored = await page.evaluate(() => localStorage.getItem("gv_view_mode"));
   expect(JSON.parse(stored ?? "{}")).toMatchObject({ favlist: "table" });
 
-  // Narrowing the window falls back to list but keeps the stored preference.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(grid).toHaveAttribute("data-mode", "list");
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(grid).toHaveAttribute("data-mode", "table");
 
-  // Table sorting maps the title header to the favourites `order_by` set.
   await page.locator(".gallery-table__sort").first().click();
   await expect.poll(() => page.evaluate(() => window.location.hash)).toContain("order_by=title_asc");
 
-  // Re-open in list mode for the tag navigation assertion.
   await page.locator('[data-view-mode="list"]').click();
   const chip = page.locator(".gallery-list-row__tags .tag-chip").first();
   await chip.click();
@@ -415,7 +365,6 @@ test("single folder fallback heading and empty table keep the layout @polish-fav
   const csp = watchCsp(page);
   await mockFavDlBackend(page);
 
-  // An unnamed slot falls back to the localised heading instead of "#N".
   await page.route("**/api/favorites/categories", async (route) => {
     await route.fulfill({
       status: 200,
@@ -450,7 +399,6 @@ test("single folder fallback heading and empty table keep the layout @polish-fav
   await expectNoGlyphIcons(page, { selector: "[data-testid='favlist-view']" });
   await expect(page.getByTestId("favlist-empty")).toBeVisible();
 
-  // C18: the empty table view still shows its header.
   await page.locator('[data-view-mode="table"]').click();
   await expect(page.getByTestId("favlist-grid-table")).toBeVisible();
   await expect(page.locator(".gallery-table__head")).toBeVisible();

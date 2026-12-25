@@ -1,10 +1,3 @@
-"""Regression tests for the B1-B2 favorites/tag-sync batch.
-
-Covers: prune truncation guard + allow_empty semantics, remember_many batch
-dedupe, tag sync category refresh passing a session to ``refresh_gdata``,
-bounded cover downloads, and the empty favorite-count cache.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,8 +23,6 @@ class _Result:
 
 
 class _FakeSession:
-    """Minimal AsyncSession stand-in: records executed statements."""
-
     def __init__(self, recorded: int = 0, rowcount: int = 1) -> None:
         self._recorded = recorded
         self._rowcount = rowcount
@@ -48,13 +39,8 @@ class _FakeSession:
     async def flush(self) -> None:
         self.flush_count += 1
 
-    def add(self, obj: Any) -> None:  # pragma: no cover - not used here
+    def add(self, obj: Any) -> None:  # pragma: no cover
         pass
-
-
-# --------------------------------------------------------------------------
-# P2-1 prune: truncation guard + allow_empty
-# --------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -62,7 +48,6 @@ async def test_prune_skips_listing_that_looks_truncated(caplog):
     session = _FakeSession(recorded=300, rowcount=250)
     repo = FavoritesRepository(session)  # type: ignore[arg-type]
 
-    # First page only (100 of 300 recorded rows) -> pagination likely broke.
     removed = await repo.prune(0, set(range(100)))
 
     assert removed == 0
@@ -86,7 +71,6 @@ async def test_prune_small_folder_is_never_guarded():
     session = _FakeSession(recorded=10, rowcount=8)
     repo = FavoritesRepository(session)  # type: ignore[arg-type]
 
-    # 10 recorded rows, listing has 2: below the minimum size, prune normally.
     assert await repo.prune(1, {1, 2}) == 8
     assert len(session.statements) == 1
 
@@ -103,9 +87,20 @@ async def test_prune_empty_listing_requires_allow_empty():
     assert len(session.statements) == 1
 
 
-# --------------------------------------------------------------------------
-# P3-8 remember_many: batch-internal dedupe
-# --------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_prune_large_gid_set_stays_within_asyncpg_param_limit():
+    from sqlalchemy.dialects.postgresql import asyncpg
+
+    session = _FakeSession(recorded=40_000, rowcount=5)
+    repo = FavoritesRepository(session)  # type: ignore[arg-type]
+
+    removed = await repo.prune(0, set(range(1, 40_001)))
+
+    assert removed == 5
+    assert len(session.statements) == 1
+    compiled = session.statements[0].compile(dialect=asyncpg.dialect())
+    assert not any(bind.expanding for bind in compiled.binds.values())
+    assert len(compiled.params) <= 2
 
 
 class _FakeInsert:
@@ -151,13 +146,7 @@ async def test_remember_many_dedupes_duplicate_gids_in_batch():
     assert len(captured) == 1
     rows = captured[0]
     assert [row["gid"] for row in rows] == [1, 2]
-    # Last occurrence wins, matching dict-last-wins semantics.
     assert rows[0]["title"] == "new"
-
-
-# --------------------------------------------------------------------------
-# P2-2 tag sync category refresh must pass the session to refresh_gdata
-# --------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -219,11 +208,6 @@ async def test_category_refresh_passes_session_to_refresh_gdata():
     assert isinstance(received[0], FakeSession)
 
 
-# --------------------------------------------------------------------------
-# P2-10 bounded cover download fan-out
-# --------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_remote_cover_data_batch_bounds_concurrency(monkeypatch, tmp_path):
     class FakeClient:
@@ -258,11 +242,6 @@ async def test_remote_cover_data_batch_bounds_concurrency(monkeypatch, tmp_path)
     assert client.max_active <= favorites_worker._COVER_HEAL_CHUNK
 
 
-# --------------------------------------------------------------------------
-# P3-9 empty favorite counts are cached briefly
-# --------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_empty_favorite_counts_are_cached(monkeypatch):
     calls = {"n": 0}
@@ -279,6 +258,5 @@ async def test_empty_favorite_counts_are_cached(monkeypatch):
     assert await favorites_worker.favorite_counts_cached(wait_on_cold=True) == {}
     assert calls["n"] == 1
 
-    # Second call inside the short empty-result TTL must not refetch.
     assert await favorites_worker.favorite_counts_cached(wait_on_cold=True) == {}
     assert calls["n"] == 1

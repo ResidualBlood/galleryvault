@@ -18,22 +18,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-reader polish gate.
- *
- * Closes the sixteen audit defects owned by this task (OR-01…OR-09, RD-01…RD-07)
- * with DOM-measured assertions instead of screenshots:
- *
- *   - both reader bars render registry SVG icons (never Unicode glyphs) and the
- *     bars disappear together with the online action strip;
- *   - every bar control sits on one control-ladder step with a shared centre
- *     line (>= 44px hit areas);
- *   - the page is printed once: the jump field stays empty until typed;
- *   - at 390 the right-hand bar controls keep their inset and nothing scrolls
- *     sideways; the page indicator stands in while the bars are hidden;
- *   - the settings sheet uses SegmentedControl / TextField / Button only.
- */
-
 const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 const THEMES = ["dark", "light"] as const;
@@ -69,7 +53,6 @@ interface ReaderOptions {
   page?: number;
   mode?: string;
   theme?: string;
-  /** Load the gallery meta first so the loading state is observable. */
   meta?: boolean;
 }
 
@@ -94,8 +77,6 @@ function onlineUrl(theme: string): string {
 }
 
 async function allowViteModules(page: Page): Promise<void> {
-  // The shared mock fixture routes `**/api/**`; Vite serves the app from
-  // `/src/**` and `/e2e/**`, which must reach the dev server untouched.
   await page.route("**/src/**", (route) => route.continue());
   await page.route("**/e2e/**", (route) => route.continue());
 }
@@ -126,11 +107,6 @@ async function openOnline(page: Page, theme = "dark"): Promise<void> {
   }
 }
 
-/**
- * The bars start hidden; a centre tap is how a reader calls them up. Webtoon
- * mode has no tap zones (the strip owns the gestures), so it falls back to the
- * stage's centre tap.
- */
 async function showBars(page: Page): Promise<void> {
   const shell = page.getByTestId("reader-shell");
   if ((await shell.getAttribute("data-bars")) === "visible") return;
@@ -144,7 +120,6 @@ async function showBars(page: Page): Promise<void> {
   await expect(shell).toHaveAttribute("data-bars", "visible");
 }
 
-/** Read one control-ladder step as the browser resolved it. */
 async function ladderStep(page: Page, token = "--gv-size-control-lg"): Promise<number> {
   const raw = await page.evaluate(
     (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
@@ -154,10 +129,6 @@ async function ladderStep(page: Page, token = "--gv-size-control-lg"): Promise<n
 }
 
 
-/**
- * Four-variant screenshots for states that need an interaction (`shotMatrix`
- * only replays a URL). Same directory and naming convention as `shotMatrix`.
- */
 async function stateMatrix(
   page: Page,
   name: string,
@@ -231,7 +202,6 @@ test("@polish-reader bars use registry icons only (no character glyphs)", async 
   expect(await bottomIcons.count()).toBeGreaterThanOrEqual(6);
   expect((await topIcons.count()) + (await bottomIcons.count())).toBeGreaterThanOrEqual(8);
 
-  // Every icon is a real 20px SVG, not a font-sized glyph.
   const widths = await page
     .locator('[data-testid="reader-topbar"] svg.gv-icon, [data-testid="reader-bottombar"] svg.gv-icon')
     .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
@@ -256,7 +226,6 @@ test("@polish-reader bars share one control step and one centre line", async ({ 
   }
   await expectRowsAligned(page, { rowSelector: "[data-gv-toolbar]", requireRows: true });
 
-  // The slider track sits on the same centre line as the icon buttons.
   const buttonCenters = await boxCenters(
     page,
     '[data-testid="reader-bottombar"] button[data-gv-control]',
@@ -267,7 +236,6 @@ test("@polish-reader bars share one control step and one centre line", async ({ 
     expect(Math.abs(center - sliderCenters[0])).toBeLessThanOrEqual(1);
   }
 
-  // 44px hit areas: the 40px visual box is expanded, neighbours never cover it.
   for (const id of ["reader-first", "reader-prev", "reader-next", "reader-last", "reader-settings"]) {
     await expect(page.getByTestId(id)).toBeVisible();
   }
@@ -285,20 +253,16 @@ test("@polish-reader prints the page once and keeps the jump field labelled", as
   const input = topbar.locator("input").first();
 
   await expect(label).toHaveText("第 4 / 12 页");
-  // The field carries the aria-label and a placeholder, not a second copy of
-  // the current page number (OR-03 / RD-03).
   await expect(input).toHaveAttribute("aria-label", "跳转到页");
   await expect(input).toHaveValue("");
 
   const text = await topbar.innerText();
   expect(text.split("第 4 / 12 页").length - 1).toBe(1);
 
-  // Input and page text share the centre line.
   const centers = await boxCenters(page, '[data-testid="reader-topbar"] input, [data-testid="reader-page-label"]');
   expect(centers).toHaveLength(2);
   expect(Math.abs(centers[0] - centers[1])).toBeLessThanOrEqual(1);
 
-  // Typing a page jumps once and clears the field again.
   await input.fill("9");
   await input.press("Enter");
   await expect(page.getByTestId("reader-shell")).toHaveAttribute("data-page", "8");
@@ -325,7 +289,6 @@ test("@polish-reader 390 keeps bar controls inside the padding", async ({ page }
   expect(right).toBeLessThanOrEqual(viewport - 4);
   expect(right).toBeGreaterThanOrEqual(viewport - 16);
 
-  // The title steps aside, the spacer keeps the right-hand group flush.
   const titleVisible = await page
     .locator('[data-testid="reader-topbar"] .reader-topbar__title')
     .isVisible();
@@ -344,8 +307,47 @@ test("@polish-reader page indicator stands in while the bars are hidden", async 
   await expect(indicator).toHaveCSS("opacity", "1");
 
   await showBars(page);
-  // The top bar owns the page while the bars are open (RD-05).
   await expect.poll(() => indicator.evaluate((node) => getComputedStyle(node).opacity)).toBe("0");
+});
+
+test("@polish-reader page indicator does not overlap bottom bar or settings button when bars are visible", async ({
+  page,
+}) => {
+  await mockPages(page, { total: 12 });
+  await openLocal(page, { total: 12, page: 1 });
+
+  const indicator = page.getByTestId("reader-page-indicator");
+  await expect(indicator).toBeVisible();
+
+  await showBars(page);
+
+  const layout = await page.evaluate(() => {
+    const ind = document.querySelector<HTMLElement>('[data-testid="reader-page-indicator"]');
+    const bar = document.querySelector<HTMLElement>('[data-testid="reader-bottombar"]');
+    const settings = document.querySelector<HTMLElement>('[data-testid="reader-settings"]');
+    if (!ind || !bar || !settings) return null;
+    const ir = ind.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const sr = settings.getBoundingClientRect();
+    const style = getComputedStyle(ind);
+    const overlap = (a: DOMRect, b: DOMRect) => {
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return ox > 1 && oy > 1;
+    };
+    return {
+      opacity: style.opacity,
+      visibility: style.visibility,
+      overlapsBar: overlap(ir, br),
+      overlapsSettings: overlap(ir, sr),
+    };
+  });
+
+  expect(layout).toBeTruthy();
+  expect(layout!.opacity).toBe("0");
+  expect(layout!.visibility).toBe("hidden");
+  expect(layout!.overlapsBar).toBe(false);
+  expect(layout!.overlapsSettings).toBe(false);
 });
 
 test("@polish-reader settings sheet uses shared controls", async ({ page }) => {
@@ -357,7 +359,6 @@ test("@polish-reader settings sheet uses shared controls", async ({ page }) => {
 
   const panel = page.getByTestId("reader-settings-panel");
   await expect(panel).toBeVisible();
-  // Corner press on the backdrop (the root dialog spans the viewport).
   await page.mouse.click(4, 4);
   await expect(panel).toHaveCount(0);
   await page.getByTestId("reader-settings").click();
@@ -369,14 +370,12 @@ test("@polish-reader settings sheet uses shared controls", async ({ page }) => {
   await expect(modeControl.locator('[data-segmented-value]')).toHaveCount(5);
   await expect(fitControl.locator('[data-segmented-value]')).toHaveCount(3);
 
-  // Mode uses icons + text; the current mode is the checked segment.
   await expect(modeControl.locator('[data-segmented-value="ltr"] svg.gv-icon')).toHaveCount(1);
   await expect(modeControl.locator('[data-segmented-value="ltr"]')).toHaveAttribute(
     "aria-checked",
     "true",
   );
 
-  // Interval is a TextField with a unit suffix, the slideshow action a Button.
   const interval = page.getByTestId("reader-settings-interval").locator("input");
   await expect(interval).toHaveAttribute("aria-label", "轮播间隔");
   await expect(page.getByTestId("reader-settings-interval")).toContainText("秒");
@@ -387,7 +386,6 @@ test("@polish-reader settings sheet uses shared controls", async ({ page }) => {
     step,
   );
 
-  // Switching still persists (behaviour preserved, only the chrome changed).
   await modeControl.locator('[data-segmented-value="webtoon"]').click();
   await expect(page.getByTestId("reader-shell")).toHaveAttribute("data-mode", "webtoon");
   await modeControl.locator('[data-segmented-value="ltr"]').click();
@@ -401,9 +399,6 @@ test("@polish-reader online action strip rides with the bars", async ({ page }) 
   const shell = page.getByTestId("reader-shell");
   const strip = page.getByTestId("online-reader-actions");
 
-  // Hidden together with the bars: no third floating control group (OR-05).
-  // The bar layer keeps its box (it slides out with a transform), so the
-  // assertion is on the resolved opacity / hit-testing, not a bounding box.
   const layerOpacity = (): Promise<string> =>
     page.evaluate(() =>
       getComputedStyle(document.querySelector('[data-testid="online-reader-actions"]')!.closest(".reader__bar-layer")!).opacity,
@@ -417,13 +412,11 @@ test("@polish-reader online action strip rides with the bars", async ({ page }) 
   await expect.poll(layerOpacity).toBe("1");
   await expect(shell).toHaveAttribute("data-bars", "visible");
 
-  // Image source is a segmented control; the wrapper keeps the mode hook.
   await expect(page.getByTestId("online-reader-mode")).toHaveAttribute("data-mode", "direct");
   await expect(
     page.getByTestId("online-reader-mode").locator('[data-segmented-value="proxy"]'),
   ).toBeVisible();
 
-  // The strip sits directly above the bottom bar, inside the same right inset.
   const geometry = await page.evaluate(() => {
     const actions = document.querySelector('[data-testid="online-reader-actions"]')!.getBoundingClientRect();
     const bar = document.querySelector('[data-testid="reader-bottombar"]')!;
@@ -439,12 +432,10 @@ test("@polish-reader online action strip rides with the bars", async ({ page }) 
   expect(geometry.actionsBottom).toBeLessThanOrEqual(geometry.barTop + 1);
   expect(Math.abs(geometry.actionsRight - geometry.barContentRight)).toBeLessThanOrEqual(2);
 
-  // Bar chrome itself carries no glyphs and stays centre-aligned.
   await expectNoGlyphIcons(page, { selector: '[data-testid="reader-topbar"]' });
   await expectNoGlyphIcons(page, { selector: '[data-testid="reader-bottombar"]' });
   await expectRowsAligned(page, { rowSelector: "[data-gv-toolbar]", requireRows: true });
 
-  // Tapping the centre again hides the strip with the bars.
   await page.getByTestId("reader-zone-center").click();
   await expect(shell).toHaveAttribute("data-bars", "hidden");
   await expect.poll(layerOpacity).toBe("0");
@@ -473,11 +464,7 @@ test("@polish-reader online bars have dark/light x desktop/mobile screenshots", 
 test("@polish-reader bar states have dark/light x desktop/mobile screenshots", async ({ page }) => {
   await mockPages(page, { total: 12 });
 
-  // Default state through the shared shotMatrix helper (bars hidden, indicator
-  // visible) — the harness resolves the theme from the persisted `gv_theme`.
   await allowViteModules(page);
-  // shotMatrix reads localStorage before the first capture, so land on the
-  // harness origin first (about:blank denies storage access).
   await page.goto(readerUrl());
   await expect(page.getByTestId("reader-shell")).toBeVisible();
   const matrix = await shotMatrix(page, "reader-default", { url: readerUrl() });
@@ -513,7 +500,6 @@ test("@polish-reader loading and failure states use Icon + Button", async ({ pag
   await allowViteModules(page);
   const galleryMeta = /\/api\/galleries\/7(?:\?.*)?$/;
 
-  // Loading: the gallery meta is held back so the spinner state is on screen.
   await page.route(galleryMeta, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.fulfill({
@@ -534,7 +520,6 @@ test("@polish-reader loading and failure states use Icon + Button", async ({ pag
   );
   expect(loading).toHaveLength(4);
 
-  // Failure: ErrorState (icon + title + retry Button) instead of a bare line.
   await page.unroute(galleryMeta);
   await page.route(galleryMeta, (route) =>
     route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
@@ -581,7 +566,6 @@ test("@polish-reader webtoon and double modes have screenshots", async ({ page }
   );
   expect(double).toHaveLength(4);
 
-  // Both modes surface the same two bars, so the chrome is identical.
   await expect(page.getByTestId("reader-shell")).toHaveAttribute("data-mode", "double");
   await expect(page.getByTestId("reader-topbar")).toBeVisible();
   await expect(page.getByTestId("reader-bottombar")).toBeVisible();

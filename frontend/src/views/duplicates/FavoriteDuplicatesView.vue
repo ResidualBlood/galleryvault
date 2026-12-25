@@ -1,31 +1,54 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import ErrorState from "@/components/ui/ErrorState.vue";
+import Icon from "@/components/icons/Icon.vue";
+import Input from "@/components/ui/Input.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import Pager from "@/components/ui/Pager.vue";
 import SegmentedControl, { type SegmentedOption } from "@/components/ui/SegmentedControl.vue";
 import SelectionBar from "@/components/ui/SelectionBar.vue";
 import Skeleton from "@/components/ui/Skeleton.vue";
+import Tabs, { type TabItem } from "@/components/ui/Tabs.vue";
 import Toolbar from "@/components/ui/Toolbar.vue";
 import ToolbarGroup from "@/components/ui/ToolbarGroup.vue";
+import DedupContentGroups from "./components/DedupContentGroups.vue";
+import DedupDeleteDialog from "./components/DedupDeleteDialog.vue";
+import DedupDeleteResultDialog from "./components/DedupDeleteResultDialog.vue";
 import DuplicateBadge from "./components/DuplicateBadge.vue";
 import DuplicateCopyRow from "./components/DuplicateCopyRow.vue";
 import DuplicateGroupCard from "./components/DuplicateGroupCard.vue";
-import MaintenanceNav from "./components/MaintenanceNav.vue";
+import MaintenanceTabs from "@/views/updates/components/MaintenanceTabs.vue";
 import {
+  buildDeleteTarget,
+  describeContentUnfavOutcome,
+  isLocalItem,
+  isRedundantItem,
+  itemTitle as contentItemTitle,
+  resolveEmptyPageFallback,
+  type ContentDupGroup,
+  type ContentDupItem,
+} from "./components/dedupContentHelpers";
+import {
+  DEDUP_CONTENT_PAGE_SIZE,
+  executeDedupDeletes,
   fetchFavoriteDuplicatesStatus,
   ignoreFavoriteDuplicate,
   removeFavorites,
   scanFavoriteDuplicates,
+  submitDedupDecision,
+  type DedupDeleteRunSummary,
+  type DedupDeleteTarget,
+  type DedupTier,
   type FavoriteDuplicateGroup,
   type FavoriteDuplicateItem,
   type FavoriteDuplicatesStatus,
 } from "@/api/duplicates";
+import { apiErrorCode, formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import { useUiStore } from "@/stores/ui";
 import { formatBytes, formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
@@ -42,26 +65,50 @@ const { t } = useI18n();
 type Filter = "all" | "local" | "cloud";
 type RemoveMode = "unfav" | "delete";
 const FILTERS: readonly Filter[] = ["all", "local", "cloud"];
-const PAGE_SIZE = 24;
+const TIERS: readonly DedupTier[] = ["deletable", "version", "review"];
+const TITLE_PAGE_SIZE = 24;
 
 const status = ref<FavoriteDuplicatesStatus | null>(null);
 const loading = ref(true);
 const error = ref("");
 const scanning = ref(false);
+const actionBusy = ref(false);
 const selected = ref<number[]>([]);
 const locallyIgnored = ref<string[]>([]);
 const confirmOpen = ref(false);
 const removeMode = ref<RemoveMode>("unfav");
+
+const searchDraft = ref("");
+const deleteDialogOpen = ref(false);
+const deleteTargets = ref<DedupDeleteTarget[]>([]);
+const deleting = ref(false);
+const deleteResultOpen = ref(false);
+const deleteResultSummary = ref<DedupDeleteRunSummary | null>(null);
+const deleteResultTitles = ref<Record<number, string>>({});
+const unfavDialogOpen = ref(false);
+const unfavTargets = ref<Array<{ gid: number; title: string }>>([]);
+
+let seq = 0;
 
 function first(value: unknown): string {
   if (Array.isArray(value)) return value[0] ?? "";
   return value === null || value === undefined ? "" : String(value);
 }
 
+const isContentEngine = computed(() => status.value?.engine === "content");
+
 const filter = computed<Filter>(() => {
   const value = first(route.query.filter);
   return value === "local" || value === "cloud" ? value : "all";
 });
+
+const tier = computed<DedupTier>(() => {
+  const value = first(route.query.tier);
+  return TIERS.includes(value as DedupTier) ? (value as DedupTier) : "deletable";
+});
+
+const searchQuery = computed(() => first(route.query.q).trim());
+
 const page = computed(() => {
   const parsed = Number.parseInt(first(route.query.page), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
@@ -83,20 +130,71 @@ function applyFilter(groups: FavoriteDuplicateGroup[]): FavoriteDuplicateGroup[]
     .filter((group) => group.items.length > 0);
 }
 
-const groups = computed(() => applyFilter(status.value?.groups ?? []));
-const totalPages = computed(() => Math.max(1, Math.ceil(groups.value.length / PAGE_SIZE)));
-const pageGroups = computed(() =>
-  groups.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+const titleGroups = computed(() => applyFilter(status.value?.groups ?? []));
+const titleTotalPages = computed(() =>
+  Math.max(1, Math.ceil(titleGroups.value.length / TITLE_PAGE_SIZE)),
 );
-const itemCount = computed(() =>
-  groups.value.reduce((sum, group) => sum + group.items.length, 0),
+const titlePageGroups = computed(() =>
+  titleGroups.value.slice((page.value - 1) * TITLE_PAGE_SIZE, page.value * TITLE_PAGE_SIZE),
 );
-const summary = computed(() =>
-  t("maintenance.duplicates.favorites.found", {
-    groups: groups.value.length,
-    items: itemCount.value,
-  }),
+const titleItemCount = computed(() =>
+  titleGroups.value.reduce((sum, group) => sum + group.items.length, 0),
 );
+
+const contentGroups = computed(() => status.value?.groups ?? []);
+const contentTotalGroups = computed(
+  () => status.value?.total_groups ?? status.value?.group_count ?? contentGroups.value.length,
+);
+const contentPageSize = computed(
+  () => status.value?.page_size ?? DEDUP_CONTENT_PAGE_SIZE,
+);
+const contentTotalPages = computed(() =>
+  Math.max(1, Math.ceil(contentTotalGroups.value / Math.max(1, contentPageSize.value))),
+);
+const tierCounts = computed(() => ({
+  deletable: status.value?.counts?.deletable ?? 0,
+  version: status.value?.counts?.version ?? 0,
+  review: status.value?.counts?.review ?? 0,
+}));
+const tierTabs = computed<TabItem[]>(() => [
+  {
+    value: "deletable",
+    label: t("maintenance.duplicates.content.tier.deletable", { n: tierCounts.value.deletable }),
+  },
+  {
+    value: "version",
+    label: t("maintenance.duplicates.content.tier.version", { n: tierCounts.value.version }),
+  },
+  {
+    value: "review",
+    label: t("maintenance.duplicates.content.tier.review", { n: tierCounts.value.review }),
+  },
+]);
+const contentTotalAllTiers = computed(
+  () => tierCounts.value.deletable + tierCounts.value.version + tierCounts.value.review,
+);
+
+const headerCount = computed(() =>
+  isContentEngine.value ? contentTotalAllTiers.value : titleItemCount.value,
+);
+const summary = computed(() => {
+  if (isContentEngine.value) {
+    const key =
+      tier.value === "review"
+        ? "maintenance.duplicates.content.summaryPairs"
+        : "maintenance.duplicates.content.summaryGroups";
+    return t(key, {
+      total: contentTotalGroups.value,
+      page: page.value,
+      pages: contentTotalPages.value,
+    });
+  }
+  return t("maintenance.duplicates.favorites.found", {
+    groups: titleGroups.value.length,
+    items: titleItemCount.value,
+  });
+});
+
 const filterOptions = computed<SegmentedOption[]>(() =>
   FILTERS.map((item) => ({
     value: item,
@@ -109,6 +207,25 @@ const filterOptions = computed<SegmentedOption[]>(() =>
   })),
 );
 const selectedCount = computed(() => selected.value.length);
+
+const selectedContentDeleteTargets = computed<DedupDeleteTarget[]>(() => {
+  if (!isContentEngine.value || tier.value !== "deletable") return [];
+  const chosen = new Set(selected.value);
+  const targets: DedupDeleteTarget[] = [];
+  const seen = new Set<number>();
+  for (const group of contentGroups.value) {
+    for (const item of group.items) {
+      if (!chosen.has(item.gid) || seen.has(item.gid)) continue;
+      if (!isRedundantItem(group, item) || !isLocalItem(item)) continue;
+      const target = buildDeleteTarget(group, item);
+      if (target) {
+        targets.push(target);
+        seen.add(item.gid);
+      }
+    }
+  }
+  return targets;
+});
 
 function groupTitle(group: FavoriteDuplicateGroup): string {
   const item = group.items[0];
@@ -141,7 +258,52 @@ function setFilter(next: string): void {
   });
 }
 
+function buildContentQuery(patch: {
+  tier?: DedupTier;
+  q?: string;
+  page?: number;
+} = {}): Record<string, string> {
+  const nextTier = patch.tier ?? tier.value;
+  const nextQ = patch.q !== undefined ? patch.q.trim() : searchQuery.value;
+  const nextPage = patch.page ?? page.value;
+  const query: Record<string, string> = {};
+  if (nextTier !== "deletable") query.tier = nextTier;
+  if (nextQ) query.q = nextQ;
+  if (nextPage > 1) query.page = String(nextPage);
+  return query;
+}
+
+function setTier(next: string): void {
+  if (!TIERS.includes(next as DedupTier) || next === tier.value) return;
+  selected.value = [];
+  void router.push({
+    name: "favorites-manage",
+    query: buildContentQuery({ tier: next as DedupTier, page: 1 }),
+  });
+}
+
+function submitSearch(): void {
+  selected.value = [];
+  void router.push({
+    name: "favorites-manage",
+    query: buildContentQuery({ q: searchDraft.value, page: 1 }),
+  });
+}
+
+function clearSearch(): void {
+  searchDraft.value = "";
+  if (searchQuery.value) submitSearch();
+}
+
 function goPage(next: number): void {
+  if (isContentEngine.value) {
+    selected.value = [];
+    void router.push({
+      name: "favorites-manage",
+      query: buildContentQuery({ page: next }),
+    });
+    return;
+  }
   void router.push({
     name: "favorites-manage",
     query: {
@@ -169,6 +331,17 @@ function toggleGroup(group: FavoriteDuplicateGroup): void {
     : [...new Set([...selected.value, ...gids])];
 }
 
+function selectGroupRedundant(group: ContentDupGroup): void {
+  const gids = group.items
+    .filter((item) => isRedundantItem(group, item) && isLocalItem(item))
+    .map((item) => item.gid);
+  if (!gids.length) return;
+  const allSelected = gids.every((gid) => selected.value.includes(gid));
+  selected.value = allSelected
+    ? selected.value.filter((gid) => !gids.includes(gid))
+    : [...new Set([...selected.value, ...gids])];
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -182,14 +355,50 @@ function applyStatus(next: FavoriteDuplicatesStatus): void {
 }
 
 async function load(): Promise<void> {
+  const token = ++seq;
   loading.value = true;
   error.value = "";
   try {
-    applyStatus(await fetchFavoriteDuplicatesStatus());
+    const knownTitle = status.value !== null && status.value.engine !== "content";
+    let next: FavoriteDuplicatesStatus;
+    if (knownTitle) {
+      next = await fetchFavoriteDuplicatesStatus();
+    } else {
+      next = await fetchFavoriteDuplicatesStatus({
+        tier: tier.value,
+        q: searchQuery.value || undefined,
+        page: page.value,
+        page_size: DEDUP_CONTENT_PAGE_SIZE,
+      });
+      if (
+        next.engine !== "content" &&
+        next.total_groups != null &&
+        next.total_groups > (next.groups?.length ?? 0)
+      ) {
+        next = await fetchFavoriteDuplicatesStatus();
+      }
+    }
+    if (token !== seq) return;
+    applyStatus(next);
+    if (next.engine === "content") {
+      const fallback = resolveEmptyPageFallback({
+        page: page.value,
+        pageSize: next.page_size ?? DEDUP_CONTENT_PAGE_SIZE,
+        groupCount: next.groups?.length ?? 0,
+        totalGroups: next.total_groups,
+      });
+      if (fallback !== null) {
+        void router.replace({
+          name: "favorites-manage",
+          query: buildContentQuery({ page: fallback }),
+        });
+      }
+    }
   } catch (cause) {
+    if (token !== seq) return;
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
-    loading.value = false;
+    if (token === seq) loading.value = false;
   }
 }
 
@@ -198,6 +407,11 @@ async function scan(): Promise<void> {
   scanning.value = true;
   try {
     await scanFavoriteDuplicates();
+    if (isContentEngine.value) {
+      ui.success(t("maintenance.duplicates.content.scanStarted"));
+      await load();
+      return;
+    }
     for (let index = 0; index < 120; index += 1) {
       await delay(600);
       const next = await fetchFavoriteDuplicatesStatus();
@@ -205,7 +419,12 @@ async function scan(): Promise<void> {
       if (!next.running) break;
     }
   } catch (cause) {
-    ui.error(cause instanceof Error ? cause.message : String(cause));
+    const code = apiErrorCode(cause);
+    if (code === "worker_disabled") {
+      ui.error(t("maintenance.duplicates.content.workerDisabled"));
+    } else {
+      ui.error(cause instanceof Error ? cause.message : String(cause));
+    }
   } finally {
     scanning.value = false;
   }
@@ -253,7 +472,12 @@ async function confirmRemove(): Promise<void> {
       };
     }
   } catch (cause) {
-    ui.error(cause instanceof Error ? cause.message : String(cause));
+    if (isDeleteUncertainError(cause)) {
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      return;
+    }
+    ui.error(formatDeleteError(cause, t));
   }
 }
 
@@ -284,6 +508,195 @@ async function ignoreSelected(): Promise<void> {
   ui.success(t("maintenance.duplicates.favorites.ignoredOk", { n: ok }));
 }
 
+const selectedContentFavoritedTargets = computed<Array<{ gid: number; title: string }>>(() =>
+  selectedContentDeleteTargets.value
+    .filter((target) => target.favorited)
+    .map((target) => ({ gid: target.gid, title: target.title })),
+);
+
+function openContentUnfav(item: ContentDupItem): void {
+  if (!item.favorited) return;
+  unfavTargets.value = [{ gid: item.gid, title: contentItemTitle(item) }];
+  unfavDialogOpen.value = true;
+}
+
+function openSelectedContentUnfav(): void {
+  if (!selectedContentFavoritedTargets.value.length) return;
+  unfavTargets.value = [...selectedContentFavoritedTargets.value];
+  unfavDialogOpen.value = true;
+}
+
+async function confirmContentUnfav(): Promise<void> {
+  if (actionBusy.value || !unfavTargets.value.length) return;
+  const gids = unfavTargets.value.map((entry) => entry.gid);
+  unfavDialogOpen.value = false;
+  unfavTargets.value = [];
+  actionBusy.value = true;
+  try {
+    const result = await removeFavorites(gids, false);
+    const outcome = describeContentUnfavOutcome(result, gids.length, t);
+    if (outcome.kind === "success") ui.success(outcome.message);
+    else ui.error(outcome.message);
+    selected.value = [];
+    await load();
+  } catch (cause) {
+    if (isDeleteUncertainError(cause)) {
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      return;
+    }
+    ui.error(formatDeleteError(cause, t));
+  } finally {
+    actionBusy.value = false;
+  }
+}
+
+const contentUnfavBody = computed(() => {
+  if (unfavTargets.value.length === 1) {
+    return t("maintenance.duplicates.content.unfavDialog.bodyOne", {
+      title: unfavTargets.value[0].title,
+    });
+  }
+  return t("maintenance.duplicates.content.unfavDialog.bodyMany", {
+    n: unfavTargets.value.length,
+  });
+});
+
+function openContentDelete(targets: DedupDeleteTarget[]): void {
+  if (!targets.length) return;
+  deleteTargets.value = targets;
+  deleteDialogOpen.value = true;
+}
+
+function openSelectedContentDelete(): void {
+  if (!selectedContentDeleteTargets.value.length) {
+    ui.error(t("maintenance.duplicates.favorites.selectRequired"));
+    return;
+  }
+  openContentDelete(selectedContentDeleteTargets.value);
+}
+
+async function runContentDelete(
+  targets: DedupDeleteTarget[],
+  removeFavorite: boolean,
+): Promise<void> {
+  if (deleting.value || !targets.length) return;
+  deleting.value = true;
+  const titles: Record<number, string> = { ...deleteResultTitles.value };
+  for (const target of targets) {
+    titles[target.gid] = target.title;
+  }
+  try {
+    const result = await executeDedupDeletes(targets, { removeFavorite });
+    deleteDialogOpen.value = false;
+    deleteTargets.value = [];
+    selected.value = [];
+
+    const stoppedEarly = result.timedOut || result.deleteBusy || Boolean(result.errorMessage);
+    if (stoppedEarly) {
+      await load();
+      if (result.timedOut) {
+        ui.info(t("maintenance.duplicates.content.deleteDialog.timeoutNotice"));
+      } else if (result.deleteBusy) {
+        ui.error(t("common.deleteBusy"));
+      } else if (result.errorMessage) {
+        ui.error(result.errorMessage);
+      }
+      if (result.results.length > 0) {
+        deleteResultTitles.value = titles;
+        deleteResultSummary.value = result;
+        deleteResultOpen.value = true;
+      } else {
+        deleteResultOpen.value = false;
+      }
+      return;
+    }
+
+    if (result.rejected > 0 || result.failed > 0) {
+      deleteResultTitles.value = titles;
+      deleteResultSummary.value = result;
+      deleteResultOpen.value = true;
+    } else if (result.deleted > 0) {
+      deleteResultOpen.value = false;
+      ui.success(
+        t("maintenance.duplicates.content.deleteDialog.deletedOk", { n: result.deleted }),
+      );
+    }
+    await load();
+  } finally {
+    deleting.value = false;
+  }
+}
+
+async function confirmContentDelete(payload: { removeFavorite: boolean }): Promise<void> {
+  await runContentDelete([...deleteTargets.value], payload.removeFavorite);
+}
+
+async function retryContentDelete(payload: {
+  targets: DedupDeleteTarget[];
+  removeFavorite: boolean;
+}): Promise<void> {
+  await runContentDelete(payload.targets, payload.removeFavorite);
+}
+
+async function dismissContentGroup(group: ContentDupGroup): Promise<void> {
+  if (actionBusy.value) return;
+  actionBusy.value = true;
+  try {
+    await submitDedupDecision({
+      verdict: "distinct",
+      group_key: group.key,
+      scope: "favorites",
+      member_count: group.items.length,
+    });
+    ui.success(t("maintenance.duplicates.content.decision.groupDismissed"));
+    await load();
+  } catch (cause) {
+    const code = apiErrorCode(cause);
+    if (code === "group_changed") {
+      ui.info(t("maintenance.duplicates.content.decision.groupChanged"));
+      await load();
+    } else if (code === "group_not_found") {
+      ui.info(t("maintenance.duplicates.content.decision.groupNotFound"));
+      await load();
+    } else {
+      ui.error(cause instanceof Error ? cause.message : String(cause));
+    }
+  } finally {
+    actionBusy.value = false;
+  }
+}
+
+async function decideReviewPair(payload: {
+  group: ContentDupGroup;
+  verdict: "distinct" | "same";
+  gids: number[];
+}): Promise<void> {
+  if (actionBusy.value || payload.gids.length < 2) return;
+  actionBusy.value = true;
+  try {
+    await submitDedupDecision({
+      verdict: payload.verdict,
+      gids: payload.gids,
+    });
+    ui.success(
+      payload.verdict === "same"
+        ? t("maintenance.duplicates.content.decision.markedSame")
+        : t("maintenance.duplicates.content.decision.markedDistinct"),
+    );
+    await load();
+  } catch (cause) {
+    ui.error(cause instanceof Error ? cause.message : String(cause));
+  } finally {
+    actionBusy.value = false;
+  }
+}
+
+function goLibraryDuplicates(): void {
+  deleteResultOpen.value = false;
+  void router.push({ name: "duplicates" });
+}
+
 function clearSelection(): void {
   selected.value = [];
 }
@@ -299,16 +712,34 @@ const confirmBody = computed(() =>
     : t("maintenance.duplicates.favorites.confirmUnfavBody", { n: selectedCount.value }),
 );
 
-onMounted(load);
+watch(
+  () => [tier.value, searchQuery.value, page.value] as const,
+  ([, q]) => {
+    searchDraft.value = q;
+    if (isContentEngine.value) {
+      selected.value = [];
+      void load();
+    }
+  },
+);
+
+onMounted(() => {
+  searchDraft.value = searchQuery.value;
+  void load();
+});
 </script>
 
 <template>
   <section class="favdup" data-testid="dupfav-view">
     <PageHeader
       :title="t('maintenance.duplicates.favorites.title')"
-      :count="itemCount"
+      :count="headerCount"
       :count-label="summary"
-      :subtitle="t('maintenance.duplicates.favorites.subtitle')"
+      :subtitle="
+        isContentEngine
+          ? t('maintenance.duplicates.content.subtitleFavorites')
+          : t('maintenance.duplicates.favorites.subtitle')
+      "
       testid="dupfav-header"
     >
       <template #actions>
@@ -318,9 +749,37 @@ onMounted(load);
       </template>
     </PageHeader>
 
-    <MaintenanceNav />
+    <MaintenanceTabs />
 
     <Toolbar class="favdup__actions" testid="dupfav-toolbar">
+      <ToolbarGroup v-if="isContentEngine">
+        <Input
+          v-model="searchDraft"
+          type="search"
+          icon="search"
+          :placeholder="t('maintenance.duplicates.content.searchPlaceholder')"
+          :aria-label="t('maintenance.duplicates.content.searchPlaceholder')"
+          data-testid="dupfav-search"
+          @enter="submitSearch"
+        />
+        <Button
+          variant="outlined"
+          icon="search"
+          data-testid="dupfav-search-submit"
+          @click="submitSearch"
+        >
+          {{ t("legacy.search") }}
+        </Button>
+        <Button
+          v-if="searchQuery"
+          variant="text"
+          icon="clear"
+          data-testid="dupfav-search-clear"
+          @click="clearSearch"
+        >
+          {{ t("maintenance.duplicates.content.searchClear") }}
+        </Button>
+      </ToolbarGroup>
       <ToolbarGroup end>
         <Button icon="favorites" :loading="scanning" data-testid="dupfav-scan" @click="scan">
           {{
@@ -332,7 +791,31 @@ onMounted(load);
       </ToolbarGroup>
     </Toolbar>
 
-    <Toolbar class="favdup__filters" size="sm" testid="dupfav-filters">
+    <template v-if="isContentEngine">
+      <Tabs
+        :model-value="tier"
+        :items="tierTabs"
+        :label="t('maintenance.duplicates.content.tierLabel')"
+        testid="dupfav-tiers"
+        @update:model-value="setTier"
+      />
+
+      <p class="favdup__tier-desc" data-testid="dupfav-tier-desc">
+        {{ t(`maintenance.duplicates.content.tierDesc.${tier}`) }}
+      </p>
+
+      <div
+        v-if="status?.stale"
+        class="favdup__stale"
+        role="status"
+        data-testid="dedup-stale-banner"
+      >
+        <Icon name="status-warning" size="dense" aria-hidden="true" />
+        <span>{{ t("maintenance.duplicates.content.staleNotice") }}</span>
+      </div>
+    </template>
+
+    <Toolbar v-else class="favdup__filters" size="sm" testid="dupfav-filters">
       <ToolbarGroup>
         <SegmentedControl
           :model-value="filter"
@@ -346,7 +829,7 @@ onMounted(load);
 
     <p class="favdup__summary" data-testid="dupfav-summary">{{ summary }}</p>
 
-    <p class="favdup__summary" data-testid="dupfav-persisted">
+    <p v-if="!isContentEngine" class="favdup__summary" data-testid="dupfav-persisted">
       {{ t("maintenance.duplicates.persisted") }}
     </p>
 
@@ -371,6 +854,45 @@ onMounted(load);
     </div>
 
     <SelectionBar
+      v-if="isContentEngine && tier === 'deletable'"
+      :count="selectedContentDeleteTargets.length"
+      :label="t('maintenance.shared.selected', { n: selectedContentDeleteTargets.length })"
+      testid="dupfav-selection"
+      @clear="clearSelection"
+    >
+      <Button
+        v-if="selectedContentFavoritedTargets.length"
+        variant="outlined"
+        icon="favorite-outline"
+        :disabled="actionBusy || deleting"
+        data-testid="dupfav-content-unfav-selected"
+        @click="openSelectedContentUnfav"
+      >
+        {{
+          t("maintenance.duplicates.content.action.unfavSelected", {
+            n: selectedContentFavoritedTargets.length,
+          })
+        }}
+      </Button>
+      <template #danger>
+        <Button
+          variant="filled"
+          danger
+          icon="delete"
+          data-testid="dupfav-content-delete-selected"
+          @click="openSelectedContentDelete"
+        >
+          {{
+            t("maintenance.duplicates.content.action.deleteSelected", {
+              n: selectedContentDeleteTargets.length,
+            })
+          }}
+        </Button>
+      </template>
+    </SelectionBar>
+
+    <SelectionBar
+      v-else-if="!isContentEngine"
       :count="selectedCount"
       :label="t('maintenance.shared.selected', { n: selectedCount })"
       testid="dupfav-selection"
@@ -411,82 +933,125 @@ onMounted(load);
         {{ status.last_error }}
       </p>
 
-      <EmptyState
-        v-if="!groups.length"
-        icon="favorites"
-        :title="status ? t('maintenance.duplicates.favorites.empty') : t('maintenance.duplicates.favorites.hint')"
-        :body="t('maintenance.duplicates.favorites.emptyBody')"
-        :action-label="t('maintenance.duplicates.favorites.scan')"
-        testid="dupfav-empty"
-        @action="scan"
-      />
+      <template v-if="isContentEngine">
+        <EmptyState
+          v-if="!contentGroups.length"
+          icon="favorites"
+          :title="t(`maintenance.duplicates.content.emptyTier.${tier}`)"
+          :body="t(`maintenance.duplicates.content.emptyTier.${tier}Body`)"
+          :action-label="
+            searchQuery
+              ? t('maintenance.duplicates.content.searchClear')
+              : t('maintenance.duplicates.favorites.scan')
+          "
+          testid="dupfav-empty"
+          @action="searchQuery ? clearSearch() : scan()"
+        />
+
+        <template v-else>
+          <DedupContentGroups
+            :groups="contentGroups"
+            :tier="tier"
+            status="open"
+            :selected-gids="selected"
+            :busy="actionBusy || deleting"
+            testid-prefix="dupfav"
+            @toggle-select="toggle"
+            @select-group-redundant="selectGroupRedundant"
+            @request-delete="openContentDelete"
+            @request-unfav="openContentUnfav"
+            @dismiss-group="dismissContentGroup"
+            @decide-pair="decideReviewPair"
+          />
+
+          <Pager
+            v-if="contentTotalPages > 1"
+            :page="page"
+            :total-pages="contentTotalPages"
+            testid="dupfav-pager"
+            @update:page="goPage"
+          />
+        </template>
+      </template>
 
       <template v-else>
-        <DuplicateGroupCard
-          v-for="group in pageGroups"
-          :key="group.key"
-          :title="groupTitle(group)"
-          :muted="isIgnored(group)"
-          :testid="`dupfav-group-${group.key}`"
-        >
-          <template #badges>
-            <DuplicateBadge size="sm" tone="primary">{{ group.items.length }}</DuplicateBadge>
-            <DuplicateBadge v-if="group.artist" size="sm">{{ group.artist }}</DuplicateBadge>
-            <DuplicateBadge v-if="isIgnored(group)" size="sm" tone="warning">
-              {{ t("maintenance.duplicates.favorites.ignored") }}
-            </DuplicateBadge>
-          </template>
-          <template #actions>
-            <Button
-              variant="outlined"
-              size="sm"
-              data-testid="dupfav-select-group"
-              @click="toggleGroup(group)"
-            >
-              {{ t("maintenance.shared.select") }}
-            </Button>
-          </template>
-
-          <DuplicateCopyRow
-            v-for="item in group.items"
-            :key="item.gid"
-            :title="itemTitle(item)"
-            :thumb="itemThumb(item)"
-            :to="itemTo(item)"
-            :href="isLocal(item) ? null : item.url"
-            :tags="item.tags ?? []"
-            :testid="`dupfav-item-${item.gid}`"
-          >
-            <template #leading>
-              <Checkbox
-                :model-value="selected.includes(item.gid)"
-                :aria-label="t('maintenance.shared.select')"
-                :data-testid="`dupfav-select-${item.gid}`"
-                @change="toggle(item.gid)"
-              />
-            </template>
-            <template #meta>
-              <DuplicateBadge>
-                {{
-                  isLocal(item)
-                    ? t("maintenance.duplicates.library.current")
-                    : t("maintenance.duplicates.favorites.filterCloud")
-                }}
-              </DuplicateBadge>
-              <DuplicateBadge v-if="item.favcat != null">#{{ item.favcat }}</DuplicateBadge>
-              <DuplicateBadge v-if="item.posted_at">{{ formatDate(item.posted_at) }}</DuplicateBadge>
-              <DuplicateBadge v-if="item.file_size">{{ formatBytes(item.file_size) }}</DuplicateBadge>
-            </template>
-          </DuplicateCopyRow>
-        </DuplicateGroupCard>
-
-        <Pager
-          v-if="groups.length > PAGE_SIZE"
-          :page="page"
-          :total-pages="totalPages"
-          testid="dupfav-pager"
-          @update:page="goPage"
+        <EmptyState
+          v-if="!titleGroups.length"
+          icon="favorites"
+          :title="status ? t('maintenance.duplicates.favorites.empty') : t('maintenance.duplicates.favorites.hint')"
+          :body="t('maintenance.duplicates.favorites.emptyBody')"
+          :action-label="t('maintenance.duplicates.favorites.scan')"
+          testid="dupfav-empty"
+          @action="scan"
         />
+
+        <template v-else>
+          <DuplicateGroupCard
+            v-for="group in titlePageGroups"
+            :key="group.key"
+            :title="groupTitle(group)"
+            :muted="isIgnored(group)"
+            :testid="`dupfav-group-${group.key}`"
+          >
+            <template #badges>
+              <DuplicateBadge size="sm" tone="primary">{{ group.items.length }}</DuplicateBadge>
+              <DuplicateBadge v-if="group.artist" size="sm">{{ group.artist }}</DuplicateBadge>
+              <DuplicateBadge v-if="isIgnored(group)" size="sm" tone="warning">
+                {{ t("maintenance.duplicates.favorites.ignored") }}
+              </DuplicateBadge>
+            </template>
+            <template #actions>
+              <Button
+                variant="outlined"
+                size="sm"
+                data-testid="dupfav-select-group"
+                @click="toggleGroup(group)"
+              >
+                {{ t("maintenance.shared.select") }}
+              </Button>
+            </template>
+
+            <DuplicateCopyRow
+              v-for="item in group.items"
+              :key="item.gid"
+              :title="itemTitle(item)"
+              :thumb="itemThumb(item)"
+              :to="itemTo(item)"
+              :href="isLocal(item) ? null : item.url"
+              :tags="item.tags ?? []"
+              :testid="`dupfav-item-${item.gid}`"
+            >
+              <template #leading>
+                <Checkbox
+                  :model-value="selected.includes(item.gid)"
+                  :aria-label="t('maintenance.shared.select')"
+                  :data-testid="`dupfav-select-${item.gid}`"
+                  @change="toggle(item.gid)"
+                />
+              </template>
+              <template #meta>
+                <DuplicateBadge>
+                  {{
+                    isLocal(item)
+                      ? t("maintenance.duplicates.library.current")
+                      : t("maintenance.duplicates.favorites.filterCloud")
+                  }}
+                </DuplicateBadge>
+                <DuplicateBadge v-if="item.favcat != null">#{{ item.favcat }}</DuplicateBadge>
+                <DuplicateBadge v-if="item.posted_at">{{ formatDate(item.posted_at) }}</DuplicateBadge>
+                <DuplicateBadge v-if="item.file_size">{{ formatBytes(item.file_size) }}</DuplicateBadge>
+              </template>
+            </DuplicateCopyRow>
+          </DuplicateGroupCard>
+
+          <Pager
+            v-if="titleGroups.length > TITLE_PAGE_SIZE"
+            :page="page"
+            :total-pages="titleTotalPages"
+            testid="dupfav-pager"
+            @update:page="goPage"
+          />
+        </template>
       </template>
     </template>
 
@@ -504,6 +1069,38 @@ onMounted(load);
       @confirm="confirmRemove"
       @cancel="confirmOpen = false"
     />
+
+    <DedupDeleteDialog
+      :open="deleteDialogOpen"
+      :targets="deleteTargets"
+      :default-remove-favorite="true"
+      :show-remove-favorite="true"
+      :busy="deleting"
+      testid="dupfav-content-delete-dialog"
+      @confirm="confirmContentDelete"
+      @cancel="deleteDialogOpen = false"
+    />
+
+    <DedupDeleteResultDialog
+      :open="deleteResultOpen"
+      :summary="deleteResultSummary"
+      :titles="deleteResultTitles"
+      :busy="deleting"
+      testid="dupfav-content-delete-result"
+      @close="deleteResultOpen = false"
+      @open-duplicates="goLibraryDuplicates"
+      @retry="retryContentDelete"
+    />
+
+    <ConfirmDialog
+      :open="unfavDialogOpen"
+      :title="t('maintenance.duplicates.content.unfavDialog.title')"
+      :body="contentUnfavBody"
+      :confirm-label="t('maintenance.duplicates.content.unfavDialog.confirm')"
+      testid="dupfav-content-unfav-dialog"
+      @confirm="confirmContentUnfav"
+      @cancel="unfavDialogOpen = false; unfavTargets = []"
+    />
   </section>
 </template>
 
@@ -516,9 +1113,21 @@ onMounted(load);
   margin: 0 auto;
 }
 
-.favdup__summary {
+.favdup__summary,
+.favdup__tier-desc {
   margin: 0;
   color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-small);
+}
+
+.favdup__stale {
+  display: flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+  padding: var(--gv-space-2) var(--gv-space-3);
+  border-radius: var(--gv-radius-sm);
+  background: var(--gv-color-warning-container);
+  color: var(--gv-color-on-warning-container);
   font: var(--gv-type-body-small);
 }
 

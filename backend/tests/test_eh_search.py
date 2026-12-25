@@ -1,5 +1,3 @@
-"""Batch 3: ExHentai discover search — parse, classify, badges, cache."""
-
 from __future__ import annotations
 
 import httpx
@@ -143,7 +141,6 @@ def test_parse_search_prev_cursor_reads_uprev_link() -> None:
     )
     assert parse_search_prev_cursor(body) == "111111-1760000000"
     assert parse_search_prev_cursor(SEARCH_LIST_HTML) is None
-    # The first page's "last" link also carries `prev=1`; only #uprev counts.
     first_page = '<a id="ulast" href="https://exhentai.org/?f_search=test&amp;prev=1">'
     assert parse_search_prev_cursor(first_page) is None
 
@@ -604,7 +601,7 @@ async def test_eh_search_cache_key_distinguishes_prev_and_date_jump() -> None:
             jump="1m",
         )
         assert calls["n"] == 1
-        assert first is not second  # cached payload is copied per request
+        assert first is not second
         await eh_search(
             q="test",
             category=None,

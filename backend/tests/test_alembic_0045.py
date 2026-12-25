@@ -1,10 +1,3 @@
-"""T5.1: migration 0045 creates ``duplicate_groups`` and backfills legacy state.
-
-Uses a throwaway schema so the real test database is untouched. Skipped
-automatically when no database is reachable (host runs); the container
-acceptance requires 0 skipped.
-"""
-
 import importlib.util
 import uuid
 from pathlib import Path
@@ -180,7 +173,6 @@ async def test_alembic_0045_duplicate_groups_table_and_backfill():
                 ("favorites", "artist|work", "dismissed", False, True, "Work", True),
             ]
 
-            # The legacy tables are kept intact until T5.3 switches the readers.
             legacy_counts = (
                 await conn.execute(
                     text(

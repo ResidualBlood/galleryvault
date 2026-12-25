@@ -1,23 +1,3 @@
-"""Local-library reading progress and history endpoints.
-
-The six handlers were moved out of the ``galleries`` package ``__init__``
-verbatim; the package re-exports them and includes :data:`router` at the
-registration position they occupied before the split, so URL paths, the
-response shapes, the route resolution order (``DELETE /api/galleries/progress``
-must precede ``DELETE /api/galleries/{identifier}``), the OpenAPI snapshot and
-``monkeypatch.setattr(galleries, ...)`` all keep working.
-
-Test-patched collaborators (``GalleryRepository``, ``db_error``,
-``get_session``, ``resolve_session``, ``display_title``) stay on the
-``galleries`` package and are resolved at call time through :func:`_gal` and
-injected into :mod:`galleryvault.services.reading.progress`.
-
-Progress endpoints never load the page list: :func:`_gallery_page_count`
-resolves the gallery row and asks the repository for ``page_count(id)``, so
-saving/reading progress costs one ``COUNT(*)`` instead of fetching every page
-row (including manifests).
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -43,7 +23,6 @@ router = APIRouter()
 
 
 def _gal() -> Any:
-    """Return the ``galleries`` package for runtime attribute lookup (no import cycle)."""
     from . import galleries
 
     return galleries
@@ -52,7 +31,6 @@ def _gal() -> Any:
 async def _gallery_page_count(
     identifier: int, session: AsyncSession | None = None
 ) -> tuple[Any, int]:
-    """Resolve a gallery and count its pages without loading the page list."""
     gal = _gal()
     if session is None:
         if not app_state.session_factory:
@@ -76,7 +54,6 @@ async def _gallery_page_count(
 
 
 def _deps() -> ReadingDeps:
-    """Build the use-case collaborators from the package's current globals."""
     gal = _gal()
     return ReadingDeps(
         gallery_repo=gal.GalleryRepository,

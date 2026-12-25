@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { formatDate } from "@/stores/library";
+import { formatPosted } from "@/views/gallery/format";
 import {
   ONLINE_TABLE_COLUMNS,
   appendEhTagQuery,
@@ -97,5 +99,18 @@ describe("posted normalisation", () => {
     expect(normalizePosted(0)).toBeNull();
     expect(normalizePosted(1970)).toBeNull();
     expect(normalizePosted("garbage")).toBeNull();
+  });
+
+  it("preserves account-timezone wall-clock posted strings without shifting date across timezones", () => {
+    const normalized = normalizePosted("2026-11-12 20:19");
+    expect(normalized).toBe("2026-11-12 20:19");
+    expect(formatDate(normalized)).toBe("2026-11-12");
+    expect(formatDate("2026-11-12")).toBe("2026-11-12");
+    expect(formatPosted("2026-11-12 20:19", "en-US")).toBe("Nov 12, 2026");
+    expect(formatPosted("2026-11-12 20:19", "zh-CN")).toBe("2026年11月12日");
+    expect(formatPosted("2026-11-12", "en-US")).toBe("Nov 12, 2026");
+    expect(normalizePosted("2026-02-30 10:00")).toBeNull();
+    expect(formatDate("2026-02-30")).toBe("");
+    expect(formatPosted("2026-11-12 25:00", "en-US")).toBe("");
   });
 });

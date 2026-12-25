@@ -1,5 +1,3 @@
-"""T8.5: supervised worker registry and bounded shutdown."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +10,6 @@ from galleryvault.app.workers import WorkerRegistry
 
 
 async def test_always_worker_restarts_after_normal_return(caplog: pytest.LogCaptureFixture) -> None:
-    """A long-lived loop that returns must be restarted and warned about."""
     caplog.set_level(logging.WARNING)
     registry = WorkerRegistry()
     calls = 0
@@ -46,7 +43,6 @@ async def test_always_worker_restarts_after_normal_return(caplog: pytest.LogCapt
 
 
 async def test_favorites_poll_restarts_after_exception(caplog: pytest.LogCaptureFixture) -> None:
-    """A crashed favorites poll loop must not stay permanently stopped."""
     caplog.set_level(logging.WARNING)
     registry = WorkerRegistry()
     calls = 0
@@ -99,7 +95,6 @@ async def test_once_worker_is_not_restarted() -> None:
 async def test_cancel_swallowing_worker_does_not_restart(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A loop that swallows CancelledError and returns must not be restarted."""
     caplog.set_level(logging.WARNING)
     registry = WorkerRegistry()
     started = asyncio.Event()
@@ -127,7 +122,6 @@ async def test_cancel_swallowing_worker_does_not_restart(
 
 
 async def test_backoff_resets_after_healthy_run(caplog: pytest.LogCaptureFixture) -> None:
-    """A long healthy run resets the restart delay to the initial value."""
     caplog.set_level(logging.WARNING)
     registry = WorkerRegistry()
     calls = 0
@@ -172,7 +166,6 @@ async def test_backoff_resets_after_healthy_run(caplog: pytest.LogCaptureFixture
 async def test_shutdown_returns_within_timeout_when_worker_hangs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A worker that ignores cancellation cannot block shutdown forever."""
     caplog.set_level(logging.WARNING)
     registry = WorkerRegistry()
     started = asyncio.Event()
@@ -183,7 +176,6 @@ async def test_shutdown_returns_within_timeout_when_worker_hangs(
             try:
                 await asyncio.sleep(3600)
             except asyncio.CancelledError:
-                # Ignore the first cancellation; the registry must stop waiting.
                 await asyncio.sleep(3600)
 
     registry.register(
@@ -203,6 +195,5 @@ async def test_shutdown_returns_within_timeout_when_worker_hangs(
     assert elapsed < 1.0, "shutdown must return once the bounded wait expires"
     assert "did not stop within shutdown timeout" in caplog.text
 
-    # Clean up the stubborn task; the second cancellation is not swallowed.
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)

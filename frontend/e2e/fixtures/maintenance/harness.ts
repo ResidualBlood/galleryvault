@@ -1,10 +1,3 @@
-/**
- * Standalone harness for the maintenance views.
- *
- * The application routes are wired by the integration batch, so this fixture
- * mounts the real views with the real router / Pinia / i18n / design tokens.
- * The route names and paths mirror `src/router/routes.ts`.
- */
 import { createApp, h } from "vue";
 import { createPinia } from "pinia";
 import { RouterView, createRouter, createWebHashHistory } from "vue-router";
@@ -22,8 +15,6 @@ import "@/styles/tokens.css";
 import "@/styles/base.css";
 
 const params = new URLSearchParams(location.search);
-// `shotMatrix` drives the theme through `localStorage.gv_theme`; the query
-// parameter remains the fallback for explicit loops.
 const storedTheme = (() => {
   try {
     return localStorage.getItem("gv_theme");

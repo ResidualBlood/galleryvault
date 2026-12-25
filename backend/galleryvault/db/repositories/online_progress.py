@@ -1,18 +1,3 @@
-"""Persistence for reading progress of online galleries absent from the library.
-
-Online galleries have no ``galleries`` row, so they cannot use
-``reading_progress`` (primary key ``gallery_id`` foreign-keyed to
-``galleries.id``). ``online_reading_progress`` is keyed by ExHentai ``gid`` and
-stores only the page counter plus identity/thumbnail metadata: resolved
-page-image URLs are short-lived per-request values and must never be persisted.
-
-``save`` mirrors ``GalleryProgressMixin.advance_progress`` so the online reader
-and the local reader agree on the page rule: the stored page never moves
-backwards, which makes late debounced writes harmless. ``updated_at`` is only
-refreshed when the incoming page is at least the stored page, so a stale write
-cannot reorder the online history list.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -25,8 +10,6 @@ from .galleries_common import _dialect_insert, _session_dialect
 
 
 class OnlineProgressRepository:
-    """Online reading progress/history backed by ``online_reading_progress``."""
-
     def __init__(self, session: Any) -> None:
         self.session = session
 
@@ -64,11 +47,6 @@ class OnlineProgressRepository:
         title: str | None = None,
         thumb: str | None = None,
     ) -> tuple[OnlineReadingProgress, bool]:
-        """Upsert progress without ever moving the stored page backwards.
-
-        Returns the persisted row and whether this request's page was accepted
-        (i.e. the stored page is at least the requested one).
-        """
         if not callable(getattr(self.session, "execute", None)) or not _session_dialect(
             self.session
         ):
@@ -156,11 +134,6 @@ class OnlineProgressRepository:
         title: str | None,
         thumb: str | None,
     ) -> tuple[OnlineReadingProgress, bool]:
-        """Fallback for fake sessions without a usable bind/dialect.
-
-        Production sessions always take the atomic upsert above; this keeps the
-        same monotonic contract for unit-test doubles.
-        """
         row = await self.session.get(OnlineReadingProgress, gid)
         now = datetime.now(UTC)
         if row is None:

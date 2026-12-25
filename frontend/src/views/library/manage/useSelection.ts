@@ -10,11 +10,6 @@ export interface GallerySelection {
   list: ComputedRef<number[]>;
 }
 
-/**
- * Selection state for the library grid. It lives in the view (not the store)
- * so route-query changes do not clear the user's selection, and it survives
- * infinite scrolling because ids are additive.
- */
 export function useGallerySelection(): GallerySelection {
   const state: Ref<Set<number>> = ref(new Set());
   const ids = computed<ReadonlySet<number>>(() => state.value);

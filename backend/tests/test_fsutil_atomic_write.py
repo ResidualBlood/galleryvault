@@ -1,13 +1,3 @@
-"""Characterization tests for ``galleryvault.fsutil.write_atomic``.
-
-The helper replaces three near-identical "unique temp file + ``replace()``"
-writers (favorites cover cache, online image cache and the favorites router).
-These tests pin the behaviour they all relied on: temp file naming/directory,
-one rename, no fsync, private permissions, failure cleanup and per-call
-uniqueness under concurrency.  The three old function names stay as thin
-wrappers, so their naming conventions are pinned here too.
-"""
-
 from __future__ import annotations
 
 import os

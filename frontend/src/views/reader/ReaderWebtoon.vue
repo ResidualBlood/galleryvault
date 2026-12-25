@@ -121,8 +121,6 @@ function onLoad(info: { page: number; width: number; height: number }): void {
   if (info.width > 0 && info.height > 0) {
     ratios.value = { ...ratios.value, [info.page]: info.height / info.width };
   }
-  // Heights are measured after mount, so the initial jump used estimated
-  // offsets. Re-anchor the current page once its real height is known.
   if (info.page === props.currentPage) {
     void nextTick(() => scrollToPage(props.currentPage));
   }

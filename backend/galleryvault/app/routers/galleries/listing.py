@@ -1,12 +1,3 @@
-"""Gallery collection endpoints: list, recycle views and bulk restore/purge.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim.
-The package re-exports them and includes :data:`router` / :data:`bulk_router` at
-the registration positions they occupied before the split.  Test-patched
-collaborators (``GalleryRepository``, ``delete_galleries_local``, ...) stay on the
-package and are resolved through :func:`_gal` at call time.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -20,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ....db.models import Gallery
 from ....db.repository import _chunked
 from ....db.session import safe_transaction
+from ....services.deletion import local_delete_lock
 from ....services.library import LibraryDeps, list_galleries_page
 from ...dependencies import db_error, get_session, release_session
 from ...params import _IMAGE_QUALITY, _tags_for_galleries
@@ -31,7 +23,6 @@ bulk_router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)
@@ -202,8 +193,6 @@ async def redownload_expunged(
     queued = 0
     skipped_no_gid = 0
     skipped_no_token = 0
-    # Capture plain values now: releasing the session before the network phase
-    # expires ORM instances, so later access to ``row.title`` would fail.
     valid_targets: list[tuple[int, str, str | None]] = []
 
     for gid_id in unique_ids:
@@ -218,8 +207,6 @@ async def redownload_expunged(
         valid_targets.append((int(row.gid), str(token), row.title))
 
     if valid_targets:
-        # Read phase finished: return the pooled connection before prepare_galleries
-        # performs the EH network calls.
         await release_session(session)
         pairs = [(gid, token) for gid, token, _ in valid_targets]
         prepared_list = await _gal("prepare_galleries")(pairs)
@@ -258,7 +245,6 @@ async def redownload_expunged(
         "skipped_no_token": skipped_no_token,
     }
 
-# ``restore``/``purge``/``random`` were registered after the integrity endpoints.
 @bulk_router.post("/api/galleries/restore", status_code=200)
 async def restore_galleries(
     body: BulkDeleteRequest,
@@ -286,14 +272,15 @@ async def purge_galleries(
     try:
         unique_ids = list(dict.fromkeys(ids))
         results: list[dict] = []
-        for chunk in _chunked(unique_ids):
-            batch_results = await _gal("delete_galleries_local")(
-                chunk,
-                delete_files=body.delete_files,
-                delete_all_copies=body.delete_all_copies,
-                trash=False,
-            )
-            results.extend(batch_results)
+        async with local_delete_lock():
+            for chunk in _chunked(unique_ids):
+                batch_results = await _gal("delete_galleries_local")(
+                    chunk,
+                    delete_files=body.delete_files,
+                    delete_all_copies=body.delete_all_copies,
+                    trash=False,
+                )
+                results.extend(batch_results)
         purged = sum(1 for r in results if r.get("db_removed"))
         failed = [p for r in results for p in r.get("failed_paths", [])]
         _gal("_record_gallery_delete_log")(results, body.delete_files)

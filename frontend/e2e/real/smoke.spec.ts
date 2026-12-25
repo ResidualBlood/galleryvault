@@ -1,10 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { sessionEp } from "../../src/api/auth";
 
-/**
- * @smoke — read-only smoke test for the shared test environment.
- * Writers must not run this (PLAN §5.2); the tester runs it after integration.
- */
 test("smoke: shell loads and the session endpoint responds @smoke", async ({ page }) => {
   const password = process.env.GV_E2E_PASSWORD;
   const base = process.env.GV_E2E_BASE;

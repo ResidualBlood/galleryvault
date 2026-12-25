@@ -1,10 +1,3 @@
-"""Module-level helpers extracted from ``galleries.py`` (behaviour-preserving move).
-
-``db.repositories.galleries`` re-exports every name defined here, so existing
-import sites (``services.integrity_worker``, ``services.tag_sync``) and the
-module-attribute monkeypatches in the test suite keep working unchanged.
-"""
-
 from collections.abc import Sequence
 from typing import Any
 
@@ -14,13 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Gallery, GalleryTag, Tag
 
-# Cache title sort column per display mode (japanese/english/directory).
-# Lazily computed to avoid per-call recomputation when title_display hasn't changed.
 _TITLE_SORT_COL_CACHE: dict[str, object] = {}
 
 
 def _title_sort_column(title_display: str | None = None) -> object:
-    """Return column/expression for title sorting per title_display setting."""
     try:
         if title_display:
             mode = title_display.lower()
@@ -52,7 +42,6 @@ def _is_valid_page_header(header: bytes) -> bool:
 
 
 def _session_dialect(session: AsyncSession) -> str:
-    """Best-effort bind dialect name (PostgreSQL in prod, SQLite in tests)."""
     try:
         bind = session.get_bind()
     except Exception:  # noqa: BLE001
@@ -61,12 +50,6 @@ def _session_dialect(session: AsyncSession) -> str:
 
 
 def _dialect_insert(session: AsyncSession, model: Any) -> tuple[Any, Any]:
-    """Return ``(insert_ctor, greatest)`` for the session's dialect.
-
-    The upserts below rely on ``INSERT .. ON CONFLICT DO UPDATE``.  PostgreSQL
-    exposes ``GREATEST``; SQLite (used by the unit-test suite) only has the
-    two-argument scalar ``max`` and needs its own insert flavour.
-    """
     if _session_dialect(session) == "sqlite":
         from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -77,7 +60,6 @@ def _dialect_insert(session: AsyncSession, model: Any) -> tuple[Any, Any]:
 async def _upsert_uploader_tag(
     session: AsyncSession, pairs: Sequence[tuple[int, str | None]]
 ) -> None:
-    """Ensure galleries have tags(namespace='uploader') and matching gallery_tags."""
     valid_pairs = [
         (gid, str(uploader).strip())
         for gid, uploader in pairs

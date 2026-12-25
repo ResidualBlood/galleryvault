@@ -59,7 +59,6 @@ function listPage(state: LibraryMockState, params: URLSearchParams) {
   for (let id = start + 1; id <= Math.min(state.total, start + pageSize); id += 1) {
     ids.push(id);
   }
-  // A title sort reverses the fixture order, making the request observable.
   const ordered = params.get("order_by") === "title_asc" ? [...ids].reverse() : ids;
   const tier = params.get("storage_tier");
   return {
@@ -82,7 +81,6 @@ function listPage(state: LibraryMockState, params: URLSearchParams) {
   };
 }
 
-// Neutral placeholder cover so light/dark screenshots stay readable.
 const COVER_SVG = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="213" viewBox="0 0 160 213">' +
     '<rect width="160" height="213" fill="#6b7478"/>' +
@@ -98,10 +96,6 @@ async function fulfillJson(route: Route, body: unknown): Promise<void> {
   });
 }
 
-/**
- * Deterministic mocked list backend for @library. Registered after the shell
- * fixture, so Playwright runs these handlers first.
- */
 export async function installLibraryMock(
   page: Page,
   options: InstallOptions = {},

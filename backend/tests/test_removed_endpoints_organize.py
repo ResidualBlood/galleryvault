@@ -1,17 +1,9 @@
-"""T2.7: dead organize GET routes are gone, write routes stay reachable.
-
-Q4 keeps list rename/delete, manual series items, and tag-sync status/refresh
-(their front-end entries land in T2.9). Only the two unused detail GET routes
-are removed, so the retained handlers must still be registered.
-"""
-
 from __future__ import annotations
 
 from galleryvault.app.main import app
 
 REMOVED: tuple[tuple[str, str], ...] = (
     ("GET", "/api/lists/{list_id}"),
-    ("GET", "/api/series/{series_id}"),
 )
 
 KEPT: tuple[tuple[str, str], ...] = (
@@ -22,6 +14,7 @@ KEPT: tuple[tuple[str, str], ...] = (
     ("POST", "/api/lists/{list_id}/items"),
     ("POST", "/api/lists/{list_id}/items/remove"),
     ("GET", "/api/series"),
+    ("GET", "/api/series/{series_id}"),
     ("POST", "/api/series"),
     ("PATCH", "/api/series/{series_id}"),
     ("DELETE", "/api/series/{series_id}"),
@@ -33,8 +26,6 @@ KEPT: tuple[tuple[str, str], ...] = (
 
 
 def _registered_routes() -> set[tuple[str, str]]:
-    # FastAPI lazily mounts included routers, so the OpenAPI schema is the
-    # authoritative view of what the running API actually exposes.
     registered: set[tuple[str, str]] = set()
     for path, operations in app.openapi()["paths"].items():
         for method in operations:

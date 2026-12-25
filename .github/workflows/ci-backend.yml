@@ -10,8 +10,6 @@ on:
     paths:
       - "backend/**"
       - "!backend/docs/**"
-      # The contract tests read frontend/src/api/*.ts; a frontend-only change can
-      # declare an endpoint the backend does not serve.
       - "frontend/src/api/**"
       - ".github/workflows/ci-backend.yml"
   pull_request:
@@ -43,7 +41,7 @@ jobs:
           if [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -q '^0\+$'; then
             if files=$(git diff --name-only "$BEFORE" "$SHA"); then
               echo "$files"
-              if ! echo "$files" | grep -qE '^(backend/galleryvault/|backend/alembic/|backend/Dockerfile|backend/alembic.ini|backend/entrypoint.sh|backend/pyproject.toml|backend/requirements.txt|backend/\.dockerignore|backend/README.md|\.github/workflows/ci-backend\.yml)'; then
+              if ! echo "$files" | grep -qE '^(backend/galleryvault/|backend/tests/|backend/alembic/|backend/Dockerfile|backend/alembic.ini|backend/entrypoint.sh|backend/pyproject.toml|backend/requirements.txt|backend/\.dockerignore|backend/README.md|\.github/workflows/ci-backend\.yml)'; then
                 image=false
               fi
             fi
@@ -128,11 +126,7 @@ jobs:
           PYTHONPATH: backend
           DATABASE_URL: postgresql+asyncpg://galleryvault:galleryvault@localhost:5432/galleryvault
         run: |
-          # Actions' default shell is `bash -e` (no pipefail): without this the
-          # pipeline would report tee's status and swallow a pytest failure.
           set -o pipefail
-          # Repository-root context so frontend/src/api is visible; the module
-          # skips when it is absent, which would silently drop this gate.
           test -d frontend/src/api
           pytest -q -p no:cacheprovider backend/tests/contract -rs | tee /tmp/contract.log
           if grep -q "skipped" /tmp/contract.log; then

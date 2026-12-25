@@ -1,18 +1,6 @@
-/**
- * In-page GM shim for the companion userscript E2E.
- *
- * Real extension behaviour emulated here:
- *  - `GM_getValue` / `GM_setValue` (sync, persisted in localStorage per page);
- *  - `GM_xmlhttpRequest` running outside the page (no CORS, no page cookies):
- *    the request is forwarded to the Node-side binding registered with
- *    `page.exposeFunction("__gvGmRequest", ...)`.
- *
- * The function is serialized by Playwright, so it must stay self-contained.
- */
 export interface GmShimOptions {
   base: string;
   token: string;
-  /** Seed `GM_setValue` with base + token, otherwise the panel asks for them. */
   configured: boolean;
 }
 

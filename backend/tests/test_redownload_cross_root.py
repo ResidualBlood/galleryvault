@@ -1,13 +1,3 @@
-"""T2.4: redownload/supersede must not cross the download-root boundary.
-
-The original-quality upgrade used to remove the previous copy without passing
-the configured scan roots. A gallery stored under a (possibly read-only)
-library root was therefore deleted silently; a copy outside every root had its
-rmtree error swallowed. The fix keeps library copies, registers them as a
-duplicate group for the cleanup page, and makes the API require an explicit
-``allow_copy=true`` before writing a second copy outside ``download_root``.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -25,8 +15,6 @@ from galleryvault.services.download_worker import ingest_downloaded_gallery
 
 
 class _FakeSession:
-    """Minimal async session double for the ingest path."""
-
     def __init__(self, prev=None, duplicate=None):
         self._prev = prev
         self._duplicate = duplicate

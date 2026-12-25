@@ -2,21 +2,42 @@
   "quota": {
     "cached": "cached",
     "error": "Quota unavailable",
-    "near": "Image limit {current}/{limit} — nearing the cap"
+    "near": "Image limit {current}/{limit} — nearing the cap",
+    "unavailable": "Unavailable"
   },
+  "archivePackDiffers": "Cold storage already holds a different copy. Scan the library, then pick which one to keep on the Duplicates page.",
   "poll": {
     "hidden": "Refresh pauses while this page is hidden"
   },
   "progress": {
-    "speed": "Speed",
+    "speed": "Avg",
     "eta": "ETA",
     "enumerating": "Reading page count…",
-    "retryCount": "Retry {n}"
+    "retryCount": "Retry {n}",
+    "backoffUntil": "Next retry {time}"
   },
   "batch": {
     "summary": "Queued {queued} · skipped {skipped} · gone {gone} · failed {failed}",
     "empty": "No gallery links recognised",
-    "archiveTier": "Archive quality"
+    "archiveTier": "Archive quality",
+    "singlePlaceholder": "Paste gallery URL or gid/token (multi-line auto-expands)…",
+    "toggleBatch": "Batch paste",
+    "collapseBatch": "Single line"
+  },
+  "kpi": {
+    "active": "Active / Queued",
+    "concurrency": "Concurrency {active} / {limit}",
+    "schedulerRunning": "Scheduler active",
+    "schedulerPaused": "Scheduler paused",
+    "completed": "Completed",
+    "ingestingHint": "{n} ingesting",
+    "completedSub": "Completed task records",
+    "failed": "Failed",
+    "failedFilterHint": "Click to filter failed",
+    "ingestFailedHint": "{n} ingest failures",
+    "noneFailed": "No failed tasks",
+    "imageLimit": "Image limit",
+    "cancelledSub": "{n} cancelled"
   },
   "page": {
     "selectTask": "Select task {title}",
@@ -31,11 +52,14 @@
     "shown": "Showing {shown} of {total}",
     "expand": "Expand the add panel",
     "collapse": "Collapse the add panel",
-    "open": "Open"
+    "open": "Read",
+    "retryFailed": "Retry failed ({n})",
+    "retryFailedTitle": "Retry failed tasks",
+    "retryFailedConfirm": "Re-queue all {n} failed tasks. Manually cancelled tasks will not be restarted."
   },
   "ingest": {
     "pending": "Ingesting",
-    "failed": "Ingest failed",
+    "failed": "Ingest failed (retry ingest only)",
     "retry": "Retry ingest",
     "retrying": "Re-ingesting",
     "retryQueued": "re-ingest queued"

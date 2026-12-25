@@ -6,13 +6,21 @@
     "random": "Random",
     "randomFailed": "Could not open a random gallery. Try again later.",
     "viewAllTags": "View all",
-    "tagCount": "{count} tags"
+    "tagCount": "{count} tags",
+    "allCategories": "All",
+    "scrollPrev": "Scroll left",
+    "scrollNext": "Scroll right"
   },
   "continueReading": {
     "title": "Continue reading",
     "viewAll": "View all history",
     "readNow": "Continue",
-    "progress": "Progress {current}/{total}"
+    "progress": "Progress {current}/{total}",
+    "justNow": "Just now",
+    "minutesAgo": "{n}m ago",
+    "hoursAgo": "{n}h ago",
+    "yesterday": "Yesterday",
+    "daysAgo": "{n}d ago"
   },
   "page": {
     "eyebrow": "LOCAL LIBRARY",
@@ -37,6 +45,8 @@
     "loading": "Loading…",
     "scrollRestored": "Restored your previous position",
     "clearFilters": "Clear filters",
+    "reset": "Reset",
+    "quickFiltersLabel": "Quick filters",
     "filters": "Filters",
     "filtersTitle": "Filters",
     "activeFiltersLabel": "Active filters",

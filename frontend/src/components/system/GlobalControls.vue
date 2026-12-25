@@ -5,18 +5,19 @@ import Icon from "@/components/icons/Icon.vue";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import {
-  fetchPause,
   fetchScanStatus,
   purgeArchivedSources,
-  setPaused,
   triggerScan,
   type ScanState,
 } from "@/api/system";
 import { ApiError } from "@/api/client";
+import { useDownloadsStore } from "@/stores/downloads";
 import "./messages";
 
 const { t } = useI18n();
-const paused = ref(false);
+const downloads = useDownloadsStore();
+const paused = computed(() => downloads.paused);
+const pauseBusy = computed(() => downloads.pauseBusy);
 const scan = ref<ScanState>({});
 const busy = ref(false);
 const error = ref("");
@@ -25,11 +26,17 @@ const purgeBusy = ref(false);
 let timer: number | null = null;
 
 const scanning = computed(() => Boolean(scan.value.running));
+const scanButtonLabel = computed(() => {
+  if (!scanning.value) return t("system.global.scan");
+  const count = typeof scan.value.scanned === "number" ? scan.value.scanned : 0;
+  return count > 0
+    ? t("system.global.scanningCount", { n: count })
+    : t("system.global.scanning");
+});
 
 async function load(silent = false): Promise<void> {
   try {
-    const [pause, scanState] = await Promise.all([fetchPause(), fetchScanStatus()]);
-    paused.value = pause.paused;
+    const [, scanState] = await Promise.all([downloads.loadPause(), fetchScanStatus()]);
     scan.value = scanState;
     if (!silent) error.value = "";
   } catch (cause) {
@@ -51,7 +58,7 @@ function schedule(): void {
 async function togglePause(): Promise<void> {
   busy.value = true;
   try {
-    paused.value = (await setPaused(!paused.value)).paused;
+    await downloads.togglePause();
     error.value = "";
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t("system.global.pauseFailed");
@@ -96,7 +103,7 @@ onBeforeUnmount(() => {
     <div class="global__row" data-gv-toolbar>
       <Button
         :variant="paused ? 'tonal' : 'outlined'"
-        :disabled="busy"
+        :disabled="busy || pauseBusy"
         :data-testid="paused ? 'global-resume' : 'global-pause'"
         @click="togglePause"
       >
@@ -111,7 +118,7 @@ onBeforeUnmount(() => {
         @click="scanNow"
       >
         <Icon v-if="!scanning" name="retry" size="md" />
-        {{ scanning ? t('system.global.scanning') : t('system.global.scan') }}
+        {{ scanButtonLabel }}
       </Button>
       <Button variant="outlined" data-testid="global-purge" @click="purgeOpen = true">
         <Icon name="delete" size="md" />
@@ -161,8 +168,6 @@ onBeforeUnmount(() => {
   gap: var(--gv-space-2);
 }
 
-/* Below 600 there is no room for three labelled buttons on one line: stack them
-   as full-width rows so each row still holds a single control-ladder step. */
 @media (max-width: 599px) {
   .global__row {
     flex-wrap: wrap;

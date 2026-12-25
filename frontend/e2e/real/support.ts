@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -11,14 +11,6 @@ import {
 } from "@playwright/test";
 import { REAL_BASE_URL, REAL_STORAGE_STATE, requireRealPassword } from "./storage";
 
-/**
- * Shared real-environment harness for the C3 parity gate.
- *
- * Writers do not run these specs; the tester runs them against
- * `/mnt/Exhentai/docker-compose.yml` (:8200). The password is only read from
- * `GV_E2E_PASSWORD`; a missing value is a hard failure (never a skip), so a
- * misconfigured CI job cannot silently produce a green gate.
- */
 export const BASE_URL = REAL_BASE_URL;
 export { requireRealPassword as requirePassword };
 export const SHOT_DIR =
@@ -51,7 +43,6 @@ export interface App {
   page: Page;
   context: BrowserContext;
   api: JsonApi;
-  /** Screenshot to `$GV_SHOTS/<id>.png` (checked by the C3 report). */
   shot(id: string, options?: { fullPage?: boolean }): Promise<void>;
 }
 
@@ -104,7 +95,6 @@ function jsonApi(context: BrowserContext): JsonApi {
   };
 }
 
-/** Sign in through the real form endpoint and fail loudly if the session is not usable. */
 export async function apiLogin(context: BrowserContext): Promise<void> {
   const password = requireRealPassword();
   const login = await context.request.post("/login", {
@@ -124,10 +114,6 @@ export async function apiLogin(context: BrowserContext): Promise<void> {
   }
 }
 
-/**
- * Reuse the session captured by global-setup. Only a genuinely expired/absent
- * session triggers POST /login, so nginx's 10r/m login limit is not at risk.
- */
 export async function ensureSession(context: BrowserContext): Promise<void> {
   const session = await context.request.get("/api/auth/session", {
     failOnStatusCode: false,
@@ -171,7 +157,6 @@ export const test = base.extend<{ app: App }>({
 
 export { expect };
 
-/** Shared API request context for tests that need a sample before opening the UI. */
 export async function newApiContext(
   playwright: PlaywrightWorkerArgs["playwright"],
 ): Promise<APIRequestContext> {

@@ -108,7 +108,22 @@ function isSprite(item: OnlinePreviewItem): boolean {
 }
 
 function readerHref(page: number): string {
-  return `#/online/g/${props.gid}/${props.token}/read/${page}`;
+  const suffix = page === 0 ? "?exact=1" : "";
+  return `#/online/g/${props.gid}/${props.token}/read/${page}${suffix}`;
+}
+
+function onThumbClick(event: MouseEvent, page: number): void {
+  if (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return;
+  }
+  event.preventDefault();
+  emit("select", page);
 }
 
 function spriteViewBox(item: OnlinePreviewItem): string {
@@ -142,7 +157,7 @@ onBeforeUnmount(() => {
       :data-page="item.index + 1"
       :href="readerHref(item.index)"
       :aria-label="t('online.detail.openPage', { page: item.index + 1 })"
-      @click.prevent="emit('select', item.index)"
+      @click="onThumbClick($event, item.index)"
     >
       <svg
         v-if="isSprite(item) && item.thumb"

@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * Row actions for the reading history.
- *
- * Both controls come from the shared Button so the height matches the other
- * collection rows. Below 600px the labels collapse to icons to keep the row
- * inside the viewport (audit HS-06); the accessible names never change.
- */
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -15,7 +8,6 @@ import type { GalleryItem } from "@/api/library";
 const props = defineProps<{
   item: GalleryItem;
   readPage?: number;
-  /** Grid cards and table rows only have room for the icon buttons. */
   iconOnly?: boolean;
 }>();
 

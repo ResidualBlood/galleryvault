@@ -6,17 +6,9 @@ import {
 } from "./data";
 
 export interface GalleryMockOptions {
-  /** Override the saved page per gallery id. */
   progress?: Record<number, number>;
 }
 
-/**
- * Detail/progress/thumbnail responses for the gallery fixtures.
- *
- * Registered after the shared `** /api/**` mock, so Playwright resolves this
- * handler first; unrelated paths fall back to the shared mock (session,
- * notifications, ...). Never touches the test containers.
- */
 export async function mockGalleryBackend(
   page: Page,
   options: GalleryMockOptions = {},

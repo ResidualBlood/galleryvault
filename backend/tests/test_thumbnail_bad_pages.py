@@ -1,9 +1,3 @@
-"""Undecodable source pages must not be re-seeded forever.
-
-A gallery holding one zero-byte page used to be re-queued by every hourly seed,
-fail again, and report an ever-growing ``fail N``.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -52,7 +46,6 @@ class _Session:
 
 @pytest.fixture
 def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """A folder gallery with one good page and one zero-byte page."""
     source = tmp_path / "12345-broken"
     source.mkdir()
     Image.new("RGB", (32, 32), "red").save(source / "0001.jpg")
@@ -151,7 +144,6 @@ async def test_manual_seed_retries_undecodable_pages(library: SimpleNamespace) -
 
 @pytest.mark.asyncio
 async def test_read_error_stays_eligible_for_retry(library: SimpleNamespace) -> None:
-    """A missing file may come back, so it must not be remembered as undecodable."""
     (library.source / "0002.jpg").unlink()
     assert await thumbnail_worker.thumbnail_gallery(1) == (1, 1, 1)
 
@@ -173,7 +165,6 @@ async def test_known_bad_page_is_skipped_when_another_page_is_missing(
 async def test_zero_byte_placeholder_from_old_version_is_retried(
     library: SimpleNamespace,
 ) -> None:
-    """Older versions left one after any error, including transient ones."""
     placeholder = library.service.cache_path(1, 1)
     placeholder.parent.mkdir(parents=True)
     placeholder.touch()
@@ -183,7 +174,6 @@ async def test_zero_byte_placeholder_from_old_version_is_retried(
 
 @pytest.mark.asyncio
 async def test_failure_does_not_follow_the_page_index(library: SimpleNamespace) -> None:
-    """After a rescan another file may take over the bad page's index."""
     await thumbnail_worker.thumbnail_gallery(1)
     library.service.cache_path(1, 0).unlink()
     library.pages[0].member_name, library.pages[1].member_name = "0002.jpg", "0001.jpg"
@@ -242,7 +232,7 @@ async def test_unreadable_marker_does_not_abort_seeding(
     await thumbnail_worker.thumbnail_gallery(1)
     marker = library.service.failure_path(1, 1)
     marker.unlink()
-    marker.mkdir()  # reading it raises OSError
+    marker.mkdir()
 
     assert await _seed(library) == [1]
 
@@ -312,7 +302,6 @@ def _patch_worker(
 
 @pytest.mark.asyncio
 async def test_run_counters_do_not_accumulate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each recorded run reports only its own galleries."""
     reasons: list[str] = []
     queue: list[tuple[int, int]] = []
 

@@ -3,10 +3,26 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import (
+    and_,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import aliased
 
 from ..models import (
+    DuplicateDecision,
+    DuplicateLink,
     FavoriteItem,
     Gallery,
     GalleryMetadata,
@@ -16,6 +32,8 @@ from ..models import (
     SeriesCloudItem,
     SeriesExclusion,
     SeriesItem,
+    SeriesItemRemoval,
+    SeriesTombstone,
     Tag,
 )
 from .base import BaseRepository, count_select
@@ -24,217 +42,267 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
+_INSERT_CHUNK = 5000
+_COMICS_CATEGORIES = ("doujinshi", "manga")
+_WHOLE_BOOK_KINDS = ("identical", "chain")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _held_cloud() -> Any:
+    return or_(SeriesCloudItem.source == "manual", Series.match_key.is_(None))
+
+
+def _placeable() -> tuple[Any, ...]:
+    in_hand_made = exists().where(
+        SeriesItem.gallery_id == Gallery.id,
+        SeriesItem.series_id == Series.id,
+        Series.match_key.is_(None),
+    )
+    listed_by_hand = exists().where(
+        SeriesCloudItem.gid == Gallery.gid,
+        SeriesCloudItem.series_id == Series.id,
+        Series.match_key.is_(None),
+    )
+    return (
+        Gallery.trashed.is_(False),
+        ~exists().where(SeriesExclusion.gallery_id == Gallery.id),
+        ~in_hand_made,
+        ~listed_by_hand,
+    )
+
+
 class SeriesRepository(BaseRepository[Series]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, Series)
-
-    async def list_all(self) -> list[tuple[Series, int, list[Any]]]:
-        """List all series with their gallery count and member galleries."""
-        series_rows = list(
-            (
-                await self.session.scalars(
-                    select(Series).order_by(Series.id.desc())
-                )
-            ).all()
-        )
-        if not series_rows:
-            return []
-
-        item_rows = (
-            await self.session.execute(
-                select(SeriesItem.series_id, Gallery, FavoriteItem.favcat)
-                .join(Gallery, Gallery.id == SeriesItem.gallery_id)
-                .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
-                .order_by(SeriesItem.series_id.desc(), Gallery.id.asc())
-            )
-        ).all()
-
-        members_by_series: dict[int, list[Any]] = {}
-        seen_local: set[tuple[int, int]] = set()
-        for sid, gallery, favcat in item_rows:
-            if (sid, gallery.id) in seen_local:
-                continue
-            seen_local.add((sid, gallery.id))
-            gallery.favcat = favcat
-            gallery.is_local = True
-            members_by_series.setdefault(sid, []).append(gallery)
-
-        cloud_rows = (
-            await self.session.execute(
-                select(
-                    SeriesCloudItem.series_id,
-                    SeriesCloudItem.gid,
-                    FavoriteItem.favcat,
-                    FavoriteItem.token,
-                    FavoriteItem.title,
-                    FavoriteItem.url,
-                    FavoriteItem.thumb,
-                    GalleryMetadata.category,
-                    GalleryMetadata.file_count,
-                    GalleryMetadata.tags,
-                )
-                .outerjoin(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
-                .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
-                .order_by(SeriesCloudItem.series_id.desc(), SeriesCloudItem.gid.asc())
-            )
-        ).all()
-
-        seen_cloud: set[tuple[int, int]] = set()
-        for sid, gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
-            if (sid, gid) in seen_cloud:
-                continue
-            seen_cloud.add((sid, gid))
-            c_item = {
-                "is_local": False,
-                "gallery_id": None,
-                "id": None,
-                "gid": gid,
-                "favcat": favcat,
-                "token": token,
-                "url": url or (f"https://e-hentai.org/g/{gid}/{token}/" if token else None),
-                "title": title or f"gid {gid}",
-                "category": category or "other",
-                "page_count": file_count or 0,
-                "cover_url": (
-                    f"/api/favorites/cover?gid={int(gid)}&token={token}"
-                    if gid and token
-                    else None
-                ),
-                "tags": tags or [],
-            }
-            members_by_series.setdefault(sid, []).append(c_item)
-
-        return [
-            (s, len(members_by_series.get(s.id, [])), members_by_series.get(s.id, []))
-            for s in series_rows
-        ]
 
     async def list_paged(
         self,
         page: int = 1,
         page_size: int = 25,
         show_all: bool = False,
-    ) -> tuple[list[tuple[Series, int, list[Any]]], int]:
-        """List series with backend group filtering and pagination.
+        *,
+        q: str | None = None,
+        category: str | None = None,
+        sort: str = "updated",
+    ) -> tuple[list[dict[str, Any]], int]:
+        resolved_category = category if category is not None else ("all" if show_all else "comics")
+        need_comics_flag = resolved_category in {"comics", "other"}
 
-        Default (show_all=False):
-        - Only series with at least one gallery of category doujinshi/manga are returned.
-        - Member galleries are filtered to doujinshi/manga only.
-        show_all=True:
-        - All series and all member gallery categories are returned.
-        """
-        series_query = select(Series)
-        if not show_all:
-            valid_local_sids = (
-                select(SeriesItem.series_id)
-                .join(Gallery, Gallery.id == SeriesItem.gallery_id)
-                .where(func.lower(Gallery.category).in_(["doujinshi", "manga"]))
+        local_cols: list[Any] = [
+            SeriesItem.series_id.label("series_id"),
+            func.count(SeriesItem.gallery_id).label("local_count"),
+            func.max(Gallery.created_at).label("local_latest"),
+        ]
+        if need_comics_flag:
+            local_cols.append(
+                func.bool_or(func.lower(Gallery.category).in_(_COMICS_CATEGORIES)).label(
+                    "local_has_comics"
+                )
             )
-            valid_cloud_sids = (
-                select(SeriesCloudItem.series_id)
-                .join(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
-                .where(func.lower(GalleryMetadata.category).in_(["doujinshi", "manga"]))
-            )
-            valid_sids_subq = valid_local_sids.union(valid_cloud_sids).subquery()
-            series_query = series_query.where(Series.id.in_(select(valid_sids_subq.c.series_id)))
+        local_stats = (
+            select(*local_cols)
+            .join(Gallery, Gallery.id == SeriesItem.gallery_id)
+            .group_by(SeriesItem.series_id)
+            .cte("series_local_stats")
+        )
 
-        total = await count_select(self.session, series_query)
+        cloud_cols: list[Any] = [
+            SeriesCloudItem.series_id.label("series_id"),
+            func.count(SeriesCloudItem.gid).label("cloud_count"),
+            func.max(GalleryMetadata.posted_at).label("cloud_latest"),
+        ]
+        if need_comics_flag:
+            cloud_cols.append(
+                func.bool_or(
+                    func.lower(GalleryMetadata.category).in_(_COMICS_CATEGORIES)
+                ).label("cloud_has_comics")
+            )
+        cloud_stats = (
+            select(*cloud_cols)
+            .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
+            .group_by(SeriesCloudItem.series_id)
+            .cte("series_cloud_stats")
+        )
+
+        local_count_expr = func.coalesce(local_stats.c.local_count, 0).label("local_count")
+        cloud_count_expr = func.coalesce(cloud_stats.c.cloud_count, 0).label("cloud_count")
+        total_count_expr = (
+            func.coalesce(local_stats.c.local_count, 0)
+            + func.coalesce(cloud_stats.c.cloud_count, 0)
+        ).label("member_count")
+        updated_at_expr = func.coalesce(
+            local_stats.c.local_latest,
+            cloud_stats.c.cloud_latest,
+            Series.created_at,
+        ).label("updated_at")
+
+        shared_names = (
+            select(Series.name.label("name"))
+            .group_by(Series.name)
+            .having(func.count() > 1)
+            .cte("series_shared_names")
+        )
+
+        base_query = (
+            select(
+                Series,
+                local_count_expr,
+                cloud_count_expr,
+                total_count_expr,
+                updated_at_expr,
+                shared_names.c.name.is_not(None).label("name_shared"),
+            )
+            .outerjoin(local_stats, local_stats.c.series_id == Series.id)
+            .outerjoin(cloud_stats, cloud_stats.c.series_id == Series.id)
+            .outerjoin(shared_names, shared_names.c.name == Series.name)
+        )
+
+        if q and q.strip():
+            pattern = f"%{_escape_like(q.strip())}%"
+            base_query = base_query.where(Series.name.ilike(pattern, escape="\\"))
+
+        if resolved_category == "comics":
+            has_comics_expr = or_(
+                func.coalesce(local_stats.c.local_has_comics, False),
+                func.coalesce(cloud_stats.c.cloud_has_comics, False),
+            )
+            base_query = base_query.where(has_comics_expr)
+        elif resolved_category == "other":
+            has_comics_expr = or_(
+                func.coalesce(local_stats.c.local_has_comics, False),
+                func.coalesce(cloud_stats.c.cloud_has_comics, False),
+            )
+            base_query = base_query.where(~has_comics_expr)
+
+        total = await count_select(self.session, base_query)
         if total == 0:
             return [], 0
 
+        if sort == "count":
+            ordered_query = base_query.order_by(total_count_expr.desc(), Series.id.desc())
+        elif sort == "name":
+            ordered_query = base_query.order_by(func.lower(Series.name).asc(), Series.id.asc())
+        else:
+            ordered_query = base_query.order_by(updated_at_expr.desc(), Series.id.desc())
+
         offset = (page - 1) * page_size
-        series_page_query = (
-            series_query.order_by(Series.id.desc())
-            .offset(offset)
-            .limit(page_size)
-        )
-        paged_series = list((await self.session.scalars(series_page_query)).all())
-        if not paged_series:
+        page_rows = (
+            await self.session.execute(ordered_query.offset(offset).limit(page_size))
+        ).all()
+        if not page_rows:
             return [], total
 
-        paged_sids = [s.id for s in paged_series]
-        local_stmt = (
-            select(SeriesItem.series_id, Gallery, FavoriteItem.favcat)
-            .join(Gallery, Gallery.id == SeriesItem.gallery_id)
-            .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
-            .where(SeriesItem.series_id.in_(paged_sids))
-        )
-        if not show_all:
-            local_stmt = local_stmt.where(
-                func.lower(Gallery.category).in_(["doujinshi", "manga"])
+        items: list[dict[str, Any]] = []
+        for series_row, local_count, cloud_count, member_count, updated_at, name_shared in page_rows:
+            items.append(
+                {
+                    "id": series_row.id,
+                    "name": series_row.name,
+                    "match_key": series_row.match_key,
+                    "name_manual": series_row.name_manual,
+                    "name_shared": bool(name_shared),
+                    "count": int(member_count or 0),
+                    "local_count": int(local_count or 0),
+                    "cloud_count": int(cloud_count or 0),
+                    "cover_url": None,
+                    "created_at": (
+                        series_row.created_at.isoformat() if series_row.created_at else None
+                    ),
+                    "updated_at": updated_at.isoformat() if updated_at else None,
+                }
             )
-        local_stmt = local_stmt.order_by(SeriesItem.series_id.desc(), Gallery.id.asc())
-        local_rows = (await self.session.execute(local_stmt)).all()
-
-        members_by_series: dict[int, list[Any]] = {}
-        seen_local_ids: set[tuple[int, int]] = set()
-        for sid, gallery, favcat in local_rows:
-            if (sid, gallery.id) in seen_local_ids:
-                continue
-            seen_local_ids.add((sid, gallery.id))
-            gallery.favcat = favcat
-            gallery.is_local = True
-            members_by_series.setdefault(sid, []).append(gallery)
-
-        cloud_stmt = (
-            select(
-                SeriesCloudItem.series_id,
-                SeriesCloudItem.gid,
-                FavoriteItem.favcat,
-                FavoriteItem.token,
-                FavoriteItem.title,
-                FavoriteItem.url,
-                FavoriteItem.thumb,
-                GalleryMetadata.category,
-                GalleryMetadata.file_count,
-                GalleryMetadata.tags,
-            )
-            .outerjoin(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
-            .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
-            .where(SeriesCloudItem.series_id.in_(paged_sids))
-        )
-        if not show_all:
-            cloud_stmt = cloud_stmt.where(
-                func.lower(GalleryMetadata.category).in_(["doujinshi", "manga"])
-            )
-        cloud_stmt = cloud_stmt.order_by(
-            SeriesCloudItem.series_id.desc(), SeriesCloudItem.gid.asc()
-        )
-        cloud_rows = (await self.session.execute(cloud_stmt)).all()
-
-        seen_cloud_gids: set[tuple[int, int]] = set()
-        for sid, gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
-            if (sid, gid) in seen_cloud_gids:
-                continue
-            seen_cloud_gids.add((sid, gid))
-            c_item = {
-                "is_local": False,
-                "gallery_id": None,
-                "id": None,
-                "gid": gid,
-                "favcat": favcat,
-                "token": token,
-                "url": url or (f"https://e-hentai.org/g/{gid}/{token}/" if token else None),
-                "title": title or f"gid {gid}",
-                "category": category or "other",
-                "page_count": file_count or 0,
-                "cover_url": (
-                    f"/api/favorites/cover?gid={int(gid)}&token={token}"
-                    if gid and token
-                    else None
-                ),
-                "tags": tags or [],
-            }
-            members_by_series.setdefault(sid, []).append(c_item)
-
-        items = [
-            (s, len(members_by_series.get(s.id, [])), members_by_series.get(s.id, []))
-            for s in paged_series
-        ]
         return items, total
+
+    async def get_cover_candidates(self, series_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+        if not series_ids:
+            return {}
+        by_series: dict[int, list[dict[str, Any]]] = {}
+
+        local_rows = (
+            await self.session.execute(
+                select(
+                    SeriesItem.series_id,
+                    Gallery.id,
+                    Gallery.title,
+                    Gallery.title_jpn,
+                    Gallery.posted_at,
+                    Gallery.page_count,
+                )
+                .join(Gallery, Gallery.id == SeriesItem.gallery_id)
+                .where(SeriesItem.series_id.in_(series_ids))
+            )
+        ).all()
+        for sid, gallery_id, title, title_jpn, posted_at, page_count in local_rows:
+            by_series.setdefault(sid, []).append(
+                {
+                    "is_local": True,
+                    "gallery_id": gallery_id,
+                    "gid": None,
+                    "title": title,
+                    "title_jpn": title_jpn,
+                    "posted_at": posted_at,
+                    "cover_url": f"/api/galleries/{gallery_id}/thumb/0" if page_count else None,
+                }
+            )
+
+        cloud_rows = (
+            await self.session.execute(
+                select(
+                    SeriesCloudItem.series_id,
+                    SeriesCloudItem.gid,
+                    FavoriteItem.token,
+                    FavoriteItem.title,
+                    GalleryMetadata.title_jpn,
+                    GalleryMetadata.posted_at,
+                )
+                .outerjoin(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
+                .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
+                .where(SeriesCloudItem.series_id.in_(series_ids))
+            )
+        ).all()
+        seen_cloud: set[tuple[int, int]] = set()
+        for sid, gid, token, title, title_jpn, posted_at in cloud_rows:
+            if (sid, gid) in seen_cloud:
+                continue
+            seen_cloud.add((sid, gid))
+            by_series.setdefault(sid, []).append(
+                {
+                    "is_local": False,
+                    "gallery_id": None,
+                    "gid": gid,
+                    "token": token,
+                    "title": title or f"gid {gid}",
+                    "title_jpn": title_jpn,
+                    "posted_at": posted_at,
+                    "cover_url": (
+                        f"/api/favorites/cover?gid={int(gid)}&token={token}"
+                        if gid and token
+                        else None
+                    ),
+                }
+            )
+        return by_series
 
     async def get(self, series_id: int) -> Series | None:
         return await self.session.get(Series, series_id)
+
+    async def get_for_gallery(self, gallery_id: int) -> tuple[int, str, bool] | None:
+        namesake = aliased(Series)
+        name_shared = exists().where(namesake.name == Series.name, namesake.id != Series.id)
+        row = (
+            await self.session.execute(
+                select(Series.id, Series.name, name_shared)
+                .join(SeriesItem, SeriesItem.series_id == Series.id)
+                .where(SeriesItem.gallery_id == gallery_id)
+                .limit(1)
+            )
+        ).first()
+        if row is None:
+            return None
+        return int(row[0]), str(row[1]), bool(row[2])
 
     async def get_with_galleries(self, series_id: int) -> tuple[Series, list[Any]] | None:
         row = await self.get(series_id)
@@ -242,7 +310,7 @@ class SeriesRepository(BaseRepository[Series]):
             return None
         local_rows = (
             await self.session.execute(
-                select(Gallery, FavoriteItem.favcat)
+                select(Gallery, FavoriteItem.favcat, SeriesItem.source)
                 .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
                 .outerjoin(FavoriteItem, FavoriteItem.gid == Gallery.gid)
                 .where(SeriesItem.series_id == series_id)
@@ -251,11 +319,12 @@ class SeriesRepository(BaseRepository[Series]):
         ).all()
         seen_local_ids = set()
         members: list[Any] = []
-        for gallery, favcat in local_rows:
+        for gallery, favcat, source in local_rows:
             if gallery.id in seen_local_ids:
                 continue
             seen_local_ids.add(gallery.id)
             gallery.favcat = favcat
+            gallery.series_source = source
             gallery.is_local = True
             members.append(gallery)
 
@@ -263,6 +332,7 @@ class SeriesRepository(BaseRepository[Series]):
             await self.session.execute(
                 select(
                     SeriesCloudItem.gid,
+                    SeriesCloudItem.source,
                     FavoriteItem.favcat,
                     FavoriteItem.token,
                     FavoriteItem.title,
@@ -271,6 +341,9 @@ class SeriesRepository(BaseRepository[Series]):
                     GalleryMetadata.category,
                     GalleryMetadata.file_count,
                     GalleryMetadata.tags,
+                    GalleryMetadata.posted_at,
+                    GalleryMetadata.title_jpn,
+                    GalleryMetadata.updated_at,
                 )
                 .outerjoin(FavoriteItem, FavoriteItem.gid == SeriesCloudItem.gid)
                 .outerjoin(GalleryMetadata, GalleryMetadata.gid == SeriesCloudItem.gid)
@@ -279,11 +352,26 @@ class SeriesRepository(BaseRepository[Series]):
             )
         ).all()
         seen_cloud_gids = set()
-        for gid, favcat, token, title, url, thumb, category, file_count, tags in cloud_rows:
+        for (
+            gid,
+            source,
+            favcat,
+            token,
+            title,
+            url,
+            thumb,
+            category,
+            file_count,
+            tags,
+            posted_at,
+            title_jpn,
+            updated_at,
+        ) in cloud_rows:
             if gid in seen_cloud_gids:
                 continue
             seen_cloud_gids.add(gid)
             c_item = {
+                "source": _cloud_source(row, source),
                 "is_local": False,
                 "gallery_id": None,
                 "id": None,
@@ -292,8 +380,11 @@ class SeriesRepository(BaseRepository[Series]):
                 "token": token,
                 "url": url or (f"https://e-hentai.org/g/{gid}/{token}/" if token else None),
                 "title": title or f"gid {gid}",
+                "title_jpn": title_jpn,
                 "category": category or "other",
                 "page_count": file_count or 0,
+                "posted_at": posted_at,
+                "updated_at": updated_at,
                 "cover_url": (
                     f"/api/favorites/cover?gid={int(gid)}&token={token}"
                     if gid and token
@@ -350,12 +441,22 @@ class SeriesRepository(BaseRepository[Series]):
         if not valid_ids:
             return 0
 
-        # Un-exclude if explicitly added back
         await self.session.execute(
             delete(SeriesExclusion).where(SeriesExclusion.gallery_id.in_(valid_ids))
         )
+        await self._forget_removals(
+            series_id,
+            list(
+                (
+                    await self.session.scalars(
+                        select(Gallery.gid).where(
+                            Gallery.id.in_(valid_ids), Gallery.gid.is_not(None)
+                        )
+                    )
+                ).all()
+            ),
+        )
 
-        # Upsert: if already in another series, move to this series
         rows = [
             {"series_id": series_id, "gallery_id": gid, "source": source}
             for gid in valid_ids
@@ -376,20 +477,141 @@ class SeriesRepository(BaseRepository[Series]):
         ids = [int(gid) for gid in gallery_ids if gid]
         if not ids:
             return 0
-        result = await self.session.execute(
-            delete(SeriesItem).where(
-                SeriesItem.series_id == series_id, SeriesItem.gallery_id.in_(ids)
+        removed = (
+            await self.session.scalars(
+                delete(SeriesItem)
+                .where(SeriesItem.series_id == series_id, SeriesItem.gallery_id.in_(ids))
+                .returning(SeriesItem.gallery_id)
+            )
+        ).all()
+        row = await self.get(series_id)
+        if removed and row is not None and row.match_key is not None:
+            await self.session.execute(
+                pg_insert(SeriesItemRemoval)
+                .from_select(
+                    ["series_id", "gid"],
+                    select(literal(series_id), Gallery.gid)
+                    .where(Gallery.id.in_(removed), Gallery.gid.is_not(None))
+                    .distinct(),
+                )
+                .on_conflict_do_nothing(index_elements=["series_id", "gid"])
+            )
+            excluded = await self.session.scalars(
+                pg_insert(SeriesExclusion)
+                .from_select(
+                    ["gallery_id"],
+                    select(Gallery.id).where(
+                        Gallery.id.in_(removed), Gallery.gid.is_(None)
+                    ),
+                )
+                .on_conflict_do_nothing(index_elements=["gallery_id"])
+                .returning(SeriesExclusion.gallery_id)
+            )
+            if excluded.all():
+                row.name_manual = True
+        await self.session.flush()
+        return len(removed)
+
+    async def _forget_removals(self, series_id: int, gids: list[int]) -> None:
+        if not gids:
+            return
+        for model in (SeriesItemRemoval, SeriesCloudExclusion):
+            await self.session.execute(
+                delete(model).where(model.series_id == series_id, model.gid.in_(gids))
+            )
+        await self.session.execute(
+            delete(SeriesCloudItem).where(
+                SeriesCloudItem.series_id == series_id,
+                SeriesCloudItem.gid.in_(
+                    select(Gallery.gid).where(
+                        Gallery.gid.in_(gids), Gallery.trashed.is_(False)
+                    )
+                ),
             )
         )
-        # Write to series_exclusions (manual removal should prevent rescan from re-adding)
-        excl_rows = [{"gallery_id": gid, "created_at": datetime.now(UTC)} for gid in ids]
-        await self.session.execute(
-            pg_insert(SeriesExclusion)
-            .values(excl_rows)
-            .on_conflict_do_nothing(index_elements=["gallery_id"])
+
+    async def get_removals(self) -> set[tuple[int, int]]:
+        rows = (
+            await self.session.execute(
+                select(SeriesItemRemoval.series_id, SeriesItemRemoval.gid).union(
+                    select(SeriesCloudExclusion.series_id, SeriesCloudExclusion.gid)
+                )
+            )
+        ).all()
+        return {(series_id, gid) for series_id, gid in rows}
+
+    async def add_tombstone(self, series: Series) -> bool:
+        local = (
+            select(Gallery.gid)
+            .join(SeriesItem, SeriesItem.gallery_id == Gallery.id)
+            .where(SeriesItem.series_id == series.id, Gallery.gid.is_not(None))
+        )
+        cloud = select(SeriesCloudItem.gid).where(SeriesCloudItem.series_id == series.id)
+        removed = [
+            select(model.gid).where(model.series_id == series.id)
+            for model in (SeriesItemRemoval, SeriesCloudExclusion)
+        ]
+        gids = (await self.session.scalars(local.union(cloud, *removed))).all()
+        if not gids:
+            return False
+        self.session.add(
+            SeriesTombstone(match_key=series.match_key, member_gids=sorted(gids))
         )
         await self.session.flush()
-        return int(result.rowcount or 0)
+        return True
+
+    async def list_tombstones(self) -> list[SeriesTombstone]:
+        return list(
+            (
+                await self.session.scalars(
+                    select(SeriesTombstone).order_by(
+                        SeriesTombstone.deleted_at.desc(), SeriesTombstone.id.desc()
+                    )
+                )
+            ).all()
+        )
+
+    async def delete_tombstone(self, tombstone_id: int) -> bool:
+        result = await self.session.execute(
+            delete(SeriesTombstone).where(SeriesTombstone.id == tombstone_id)
+        )
+        return bool(result.rowcount)
+
+    async def get_version_pairs(self) -> list[tuple[int, int]]:
+        pages = (
+            select(Gallery.gid, func.max(Gallery.page_count).label("pages"))
+            .where(Gallery.gid.is_not(None))
+            .group_by(Gallery.gid)
+            .cte("series_version_pages")
+        )
+        side_a, side_b = pages.alias("side_a"), pages.alias("side_b")
+        rows = (
+            await self.session.execute(
+                select(DuplicateLink.gid_a, DuplicateLink.gid_b)
+                .outerjoin(side_a, side_a.c.gid == DuplicateLink.gid_a)
+                .outerjoin(side_b, side_b.c.gid == DuplicateLink.gid_b)
+                .where(
+                    DuplicateLink.tier.in_(["deletable", "version"]),
+                    DuplicateLink.kind != "contained",
+                    DuplicateLink.inside_gid.is_(None),
+                    or_(
+                        DuplicateLink.kind.in_(_WHOLE_BOOK_KINDS),
+                        and_(
+                            side_a.c.pages.is_not(None),
+                            side_b.c.pages.is_not(None),
+                            func.least(side_a.c.pages, side_b.c.pages) * 4
+                            >= func.greatest(side_a.c.pages, side_b.c.pages) * 3,
+                        ),
+                    ),
+                    ~exists().where(
+                        DuplicateDecision.gid_a == DuplicateLink.gid_a,
+                        DuplicateDecision.gid_b == DuplicateLink.gid_b,
+                        DuplicateDecision.verdict == "distinct",
+                    ),
+                )
+            )
+        ).all()
+        return [(gid_a, gid_b) for gid_a, gid_b in rows]
 
     async def get_auto_series(self) -> list[Series]:
         return list(
@@ -402,96 +624,199 @@ class SeriesRepository(BaseRepository[Series]):
             ).all()
         )
 
-    async def get_auto_series_gids(self, series_ids: list[int]) -> dict[int, set[int]]:
+    async def get_auto_series_members(
+        self, series_ids: list[int]
+    ) -> dict[int, dict[int, str]]:
         if not series_ids:
             return {}
         rows = (
             await self.session.execute(
-                select(SeriesItem.series_id, SeriesItem.gallery_id).where(
+                select(SeriesItem.series_id, SeriesItem.gallery_id, SeriesItem.source).where(
                     SeriesItem.series_id.in_(series_ids)
                 )
             )
         ).all()
-        result: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            result.setdefault(sid, set()).add(gid)
+        result: dict[int, dict[int, str]] = {}
+        for sid, gallery_id, source in rows:
+            result.setdefault(sid, {})[gallery_id] = source
         return result
 
-    async def get_auto_series_cloud_gids(self, series_ids: list[int]) -> dict[int, set[int]]:
+    async def get_auto_series_cloud(
+        self, series_ids: list[int]
+    ) -> dict[int, dict[int, str]]:
         if not series_ids:
             return {}
         rows = (
             await self.session.execute(
-                select(SeriesCloudItem.series_id, SeriesCloudItem.gid).where(
-                    SeriesCloudItem.series_id.in_(series_ids)
-                )
+                select(
+                    SeriesCloudItem.series_id, SeriesCloudItem.gid, SeriesCloudItem.source
+                ).where(SeriesCloudItem.series_id.in_(series_ids))
             )
         ).all()
-        result: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            result.setdefault(sid, set()).add(gid)
+        result: dict[int, dict[int, str]] = {}
+        for sid, gid, source in rows:
+            result.setdefault(sid, {})[gid] = source
         return result
 
-    async def get_rebuild_candidate_galleries(self) -> list[Gallery]:
-        """Fetch candidates for series rebuild: unassigned or in auto series,
-
-        excluding manual series members and exclusions via left anti-joins.
-        """
-        manual_subq = (
-            select(SeriesItem.gallery_id.label("gallery_id"))
-            .join(Series, Series.id == SeriesItem.series_id)
-            .where(Series.match_key.is_(None))
-            .distinct()
-            .subquery()
-        )
-
-        stmt = (
-            select(Gallery)
-            .outerjoin(manual_subq, manual_subq.c.gallery_id == Gallery.id)
-            .outerjoin(SeriesExclusion, SeriesExclusion.gallery_id == Gallery.id)
-            .outerjoin(SeriesItem, SeriesItem.gallery_id == Gallery.id)
-            .outerjoin(Series, Series.id == SeriesItem.series_id)
-            .where(
-                Gallery.trashed.is_(False),
-                manual_subq.c.gallery_id.is_(None),
-                SeriesExclusion.gallery_id.is_(None),
-                or_(
-                    SeriesItem.gallery_id.is_(None),
-                    Series.match_key.is_not(None),
-                ),
+    async def convert_downloaded_cloud_members(self) -> int:
+        rows = (
+            await self.session.execute(
+                select(
+                    SeriesCloudItem.series_id,
+                    SeriesCloudItem.gid,
+                    Gallery.id,
+                    SeriesItem.series_id,
+                    SeriesItem.source,
+                )
+                .join(Series, Series.id == SeriesCloudItem.series_id)
+                .join(
+                    Gallery,
+                    (Gallery.gid == SeriesCloudItem.gid)
+                    & Gallery.trashed.is_(False)
+                    & Gallery.expunged.is_not(True),
+                )
+                .outerjoin(SeriesItem, SeriesItem.gallery_id == Gallery.id)
+                .where(_held_cloud())
+                .with_for_update(
+                    read=True, key_share=True, skip_locked=True, of=Gallery
+                )
+                .order_by(SeriesCloudItem.gid, SeriesCloudItem.series_id, Gallery.id)
             )
-            .distinct()
-            .order_by(Gallery.id.asc())
-        )
+        ).all()
+        galleries: dict[int, int] = {}
+        held: dict[int, set[int]] = {}
+        wanted: dict[int, set[int]] = {}
+        for series_id, gid, gallery_id, home, source in rows:
+            wanted.setdefault(gid, set()).add(series_id)
+            if source == "manual":
+                held.setdefault(gid, set()).add(home)
+            else:
+                galleries.setdefault(gid, gallery_id)
+        converted: list[dict[str, Any]] = []
+        done: list[tuple[int, int]] = []
+        for gid, series_ids in wanted.items():
+            homes = held.get(gid)
+            if not homes:
+                homes = {min(series_ids)}
+                converted.append(
+                    {"series_id": min(series_ids), "gallery_id": galleries[gid], "source": "manual"}
+                )
+            done.extend((series_id, gid) for series_id in sorted(series_ids & homes))
+        if converted:
+            stmt = pg_insert(SeriesItem).values(converted)
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["gallery_id"],
+                    set_={"series_id": stmt.excluded.series_id, "source": "manual"},
+                )
+            )
+        if done:
+            await self.session.execute(
+                delete(SeriesCloudItem).where(
+                    tuple_(SeriesCloudItem.series_id, SeriesCloudItem.gid).in_(done)
+                )
+            )
+        return len(converted)
+
+    async def get_rebuild_candidate_galleries(self) -> list[Gallery]:
+        stmt = select(Gallery).where(*_placeable()).order_by(Gallery.id.asc())
         return list((await self.session.scalars(stmt)).all())
+
+    async def get_placeable_gallery_ids(self, gallery_ids: list[int]) -> set[int]:
+        found: set[int] = set()
+        for start in range(0, len(gallery_ids), _INSERT_CHUNK):
+            found.update(
+                await self.session.scalars(
+                    select(Gallery.id).where(
+                        Gallery.id.in_(gallery_ids[start : start + _INSERT_CHUNK]),
+                        *_placeable(),
+                    )
+                )
+            )
+        return found
+
+    async def lock_galleries(self, gallery_ids: list[int]) -> set[int]:
+        held: set[int] = set()
+        for start in range(0, len(gallery_ids), _INSERT_CHUNK):
+            held.update(
+                await self.session.scalars(
+                    select(Gallery.id)
+                    .where(Gallery.id.in_(gallery_ids[start : start + _INSERT_CHUNK]))
+                    .with_for_update(read=True, key_share=True, skip_locked=True)
+                )
+            )
+        return held
+
+    async def get_held_cloud_gids(self) -> set[int]:
+        rows = await self.session.scalars(
+            select(SeriesCloudItem.gid)
+            .join(Series, Series.id == SeriesCloudItem.series_id)
+            .where(_held_cloud())
+        )
+        return set(rows)
+
+    async def lock_for_rebuild(self) -> None:
+        await self.session.execute(
+            text("LOCK TABLE series, series_items, series_cloud_items IN SHARE ROW EXCLUSIVE MODE")
+        )
 
     async def clear_auto_series_items(self, series_ids: list[int]) -> None:
         if not series_ids:
             return
         await self.session.execute(
-            delete(SeriesItem).where(SeriesItem.series_id.in_(series_ids))
-        )
-        await self.session.execute(
-            delete(SeriesCloudItem).where(SeriesCloudItem.series_id.in_(series_ids))
-        )
-        await self.session.flush()
-
-    async def add_cloud_items(self, series_id: int, gids: list[int]) -> int:
-        unique_gids = sorted({int(g) for g in gids if g})
-        if not unique_gids:
-            return 0
-        rows = [{"series_id": series_id, "gid": g} for g in unique_gids]
-        stmt = (
-            pg_insert(SeriesCloudItem)
-            .values(rows)
-            .on_conflict_do_update(
-                index_elements=["series_id", "gid"],
-                set_={"series_id": series_id},
+            delete(SeriesItem).where(
+                SeriesItem.series_id.in_(series_ids), SeriesItem.source != "manual"
             )
         )
-        await self.session.execute(stmt)
-        await self.session.flush()
-        return len(unique_gids)
+        await self.session.execute(
+            delete(SeriesCloudItem).where(
+                SeriesCloudItem.series_id.in_(series_ids), SeriesCloudItem.source != "manual"
+            )
+        )
+        await self.session.execute(
+            update(Series).where(Series.id.in_(series_ids)).values(match_key=None)
+        )
+
+    async def delete_series_many(self, series_ids: list[int]) -> None:
+        if series_ids:
+            await self.session.execute(delete(Series).where(Series.id.in_(series_ids)))
+
+    async def update_series(self, rows: list[dict[str, Any]]) -> None:
+        if rows:
+            await self.session.execute(update(Series), sorted(rows, key=len))
+
+    async def create_series_many(self, rows: list[dict[str, Any]]) -> dict[str, int]:
+        if not rows:
+            return {}
+        result = await self.session.execute(
+            insert(Series).returning(Series.match_key, Series.id), rows
+        )
+        return {match_key: series_id for match_key, series_id in result.all()}
+
+    async def insert_items(self, rows: list[dict[str, Any]]) -> None:
+        await self._insert_arrays(SeriesItem, rows)
+
+    async def insert_cloud_items(self, rows: list[dict[str, Any]]) -> None:
+        await self._insert_arrays(SeriesCloudItem, rows)
+
+    async def _insert_arrays(self, model: Any, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        table = model.__table__
+        names = list(rows[0])
+        await self.session.execute(
+            insert(model).from_select(
+                names,
+                select(
+                    *(
+                        func.unnest(
+                            literal([row[name] for row in rows], ARRAY(table.c[name].type))
+                        )
+                        for name in names
+                    )
+                ),
+            )
+        )
 
     async def get_cloud_candidates(
         self, series_id: int, q: str | None = None, limit: int = 50
@@ -562,6 +887,7 @@ class SeriesRepository(BaseRepository[Series]):
         unique_gids = sorted({int(g) for g in gids if g and int(g) > 0})
         if not unique_gids:
             return {"added_local": 0, "added_cloud": 0, "skipped": 0}
+        await self._forget_removals(series_id, unique_gids)
 
         local_gallery_rows = (
             await self.session.execute(
@@ -579,12 +905,6 @@ class SeriesRepository(BaseRepository[Series]):
             await self.session.execute(
                 delete(SeriesExclusion).where(
                     SeriesExclusion.gallery_id.in_(local_gallery_ids)
-                )
-            )
-            await self.session.execute(
-                delete(SeriesCloudExclusion).where(
-                    SeriesCloudExclusion.series_id == series_id,
-                    SeriesCloudExclusion.gid.in_(local_gids),
                 )
             )
             rows = [
@@ -621,21 +941,16 @@ class SeriesRepository(BaseRepository[Series]):
             skipped = len(rem_gids) - len(valid_cloud_gids)
 
             if valid_cloud_gids:
-                await self.session.execute(
-                    delete(SeriesCloudExclusion).where(
-                        SeriesCloudExclusion.series_id == series_id,
-                        SeriesCloudExclusion.gid.in_(valid_cloud_gids),
-                    )
-                )
                 cloud_rows = [
-                    {"series_id": series_id, "gid": g} for g in valid_cloud_gids
+                    {"series_id": series_id, "gid": g, "source": "manual"}
+                    for g in valid_cloud_gids
                 ]
                 cloud_stmt = (
                     pg_insert(SeriesCloudItem)
                     .values(cloud_rows)
                     .on_conflict_do_update(
                         index_elements=["series_id", "gid"],
-                        set_={"series_id": series_id},
+                        set_={"source": "manual"},
                     )
                 )
                 await self.session.execute(cloud_stmt)
@@ -670,26 +985,6 @@ class SeriesRepository(BaseRepository[Series]):
         await self.session.flush()
         return int(res.rowcount or 0)
 
-    async def get_series_cloud_exclusions(self) -> dict[int, set[int]]:
-        rows = (
-            await self.session.execute(
-                select(SeriesCloudExclusion.series_id, SeriesCloudExclusion.gid)
-            )
-        ).all()
-        res: dict[int, set[int]] = {}
-        for sid, gid in rows:
-            res.setdefault(sid, set()).add(gid)
-        return res
-
-    async def delete_cloud_items_for_local_galleries(self) -> int:
-        local_gids_subq = select(Gallery.gid).where(
-            Gallery.gid.is_not(None), Gallery.trashed.is_(False)
-        )
-        stmt = delete(SeriesCloudItem).where(SeriesCloudItem.gid.in_(local_gids_subq))
-        res = await self.session.execute(stmt)
-        await self.session.flush()
-        return int(res.rowcount or 0)
-
     async def get_rebuild_candidate_cloud_items(self) -> list[dict[str, Any]]:
         local_gids_subq = (
             select(Gallery.gid.label("gid"))
@@ -706,7 +1001,15 @@ class SeriesRepository(BaseRepository[Series]):
             )
             .outerjoin(GalleryMetadata, GalleryMetadata.gid == FavoriteItem.gid)
             .outerjoin(local_gids_subq, local_gids_subq.c.gid == FavoriteItem.gid)
-            .where(local_gids_subq.c.gid.is_(None))
+            .where(
+                local_gids_subq.c.gid.is_(None),
+                ~exists()
+                .where(
+                    SeriesCloudItem.gid == FavoriteItem.gid,
+                    SeriesCloudItem.series_id == Series.id,
+                    _held_cloud(),
+                ),
+            )
             .order_by(FavoriteItem.gid.asc())
         )
         rows = (await self.session.execute(stmt)).all()
@@ -729,7 +1032,6 @@ class SeriesRepository(BaseRepository[Series]):
     async def get_tags_for_galleries(
         self, gallery_ids: list[int], chunk_size: int = 1000
     ) -> dict[int, list[tuple[str, str]]]:
-        """Fetch tags for candidate galleries, filtered to artist/group/parody/other."""
         if not gallery_ids:
             return {}
         unique_ids = sorted(set(gallery_ids))
@@ -749,3 +1051,7 @@ class SeriesRepository(BaseRepository[Series]):
             for gid, ns, name in rows:
                 result.setdefault(gid, []).append((ns, name))
         return result
+
+
+def _cloud_source(series: Series, source: str) -> str:
+    return "manual" if series.match_key is None else source

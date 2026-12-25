@@ -1,12 +1,3 @@
-"""Gallery response models (list, recycle bin, integrity, detail).
-
-These models are the single declaration of the gallery payload shape.  The
-routers build the payloads with ``serialize_gallery_summary()`` /
-``serialize_gallery_detail()`` and FastAPI validates/filters them through these
-models, so a field can never be dropped or renamed by accident.  The key set is
-pinned by ``tests/contract/golden/*.json``.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -16,11 +7,15 @@ from pydantic import BaseModel, Field
 
 
 class GalleryTag(BaseModel):
-    """Tag preview attached to a gallery row or a resolved query."""
-
     namespace: str | None = None
     name: str
     display: str
+
+
+class GallerySeriesRef(BaseModel):
+    id: int
+    name: str
+    author: str | None = None
 
 
 class GalleryPageItem(BaseModel):
@@ -123,6 +118,7 @@ class GalleryDetail(BaseModel):
     source_meta: dict[str, Any] = Field(default_factory=dict)
     tags: list[GalleryTag] = Field(default_factory=list)
     tags_synced_at: datetime | None = None
+    series: GallerySeriesRef | None = None
     pages: list[GalleryPageItem] = Field(default_factory=list)
 
 

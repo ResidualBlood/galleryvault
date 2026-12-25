@@ -60,7 +60,7 @@ docker compose up -d
 
 Pre-built Docker Hub images are distributed as multi-arch manifests (`linux/amd64` and `linux/arm64`), which automatically pull the architecture matching your host.
 
-> Open `http://<host-ip>:8000` with the default password **`p1a2s3s4`**. Login goes to the `#/welcome` wizard; you must change the password before the main UI. The shipped compose sets `TZ: Asia/Shanghai` (notification timestamps follow the container TZ). The default password only works while no administrator password is configured; once one is set it is always rejected. OPDS HTTP Basic authentication also does not accept the default password when no password is configured.
+> Open `http://<host-ip>:8000` with the default password **`p1a2s3s4`**. Login lands on `#/browse`, and the login and settings pages remind you to change the default password (no forced redirect); you can also open `#/welcome` manually to walk through the first-run wizard. The shipped compose sets `TZ: Asia/Shanghai` (notification timestamps follow the container TZ). The default password only works while no administrator password is configured; once one is set it is always rejected. OPDS HTTP Basic authentication also does not accept the default password when no password is configured.
 
 ---
 
@@ -102,7 +102,7 @@ To mount multiple storage pools on your NAS, use existing download directories a
    - Single-volume threshold is **500 pages and 2GiB** (packaged as CBZ only when both limits are respected). Exceeding either limit results in a directory-based cold archive rather than a multi-volume CBZ.
 5. **Safe Source Purge (`purge-archived-sources`)**:
    - After galleries are archived to cold storage, click **Purge archived sources** in *Settings → Storage* (`POST /api/system/purge-archived-sources`).
-   - The system verifies gallery GIDs between hot and cold storage, actively skips tasks in `pending` or `downloading` states, and deletes loose image folders from the download root to reclaim disk space.
+   - The system verifies gallery GIDs between hot and cold storage, actively skips tasks in `pending` or `downloading` states, and deletes loose image folders from the download root to reclaim disk space. Folders holding content the cold copy lacks are kept (see [Manage](Manage-EN)).
 
 ---
 
@@ -209,11 +209,11 @@ The shipped `docker-compose.yml` already comments these backend env vars: `PUID`
 ## Tuning & Concurrency Safeguards
 
 ### 1. Trusted Proxies (TRUSTED_PROXIES)
-To prevent spoofed `X-Forwarded-For` headers from bypassing brute-force login throttles, only loopback addresses are trusted by default. Behind an external reverse proxy, explicitly define your proxy network range:
+To prevent spoofed `X-Forwarded-For` headers from bypassing brute-force login throttles, only loopback addresses are trusted by default. Behind an external reverse proxy, list only the specific reverse proxy host IP (e.g. `/32`) rather than the entire client LAN subnet (e.g. `/24`), so LAN clients accessing nginx directly cannot spoof `X-Forwarded-For` to bypass IP rate limiting or lock out other IPs:
 
 ```yaml
     environment:
-      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.0/24
+      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.10/32
 ```
 
 ### 2. Concurrency Tuning Guide
@@ -279,12 +279,28 @@ Alembic schema migrations execute automatically during backend container initial
 
 To roll back to an older image when database migrations lie between the two versions, prefer restoring a database backup taken on the target version. Alternatively downgrade the database with the newer image before switching back (the image's default entrypoint upgrades first, so override it):
 
+The revision depends on the version you are going back to:
+
+| Going back to | Downgrade to |
+|---|---|
+| v1.14.0 | `0046_task_runs` |
+| a `dev` image with `0047` from before the content-dedup migration `0048_dedup_content` | `0047_update_confirmed_at` |
+| v1.13.5 | `0041_backfill_gallery_uploader` |
+
+For any other version ask its own image; the line marked `(head)` is the revision. Versions too old to have migration scripts need a backup taken on that version:
+
 ```bash
-docker compose stop backend
-docker compose run --rm --entrypoint alembic backend downgrade <revision of the old version>
+docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-For example, rolling back from 1.14.0 to v1.13.5 uses `0041_backfill_gallery_uploader`; older versions need a backup taken on that version. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
+If the database has the content-dedup migration, export your manual data **before** downgrading, or duplicate decisions, series edits and hand-added members are lost. Follow the upgrade notes in the [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/main/CHANGELOG.md). Without that migration, downgrade directly:
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <revision from the table>
+```
+
+Without the downgrade the older image fails to start on the unknown revision. Downgrading drops the tables and columns added by the newer version: online reading progress, duplicate-group state and task history are lost.
 
 ---
 
@@ -293,41 +309,42 @@ For example, rolling back from 1.14.0 to v1.13.5 uses `0041_backfill_gallery_upl
 To clean up legacy issues from multi-device migrations (such as overlong filenames or stacked GID contamination), built-in Python maintenance scripts can be executed directly inside the backend container or on the host:
 
 ### 1. Cold Archive & Local Directory Repair (repair_cold_archives.py)
-- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), queries upstream official GData APIs in chunks, and updates `.galleryvault.json` sidecar indexes. Successful renames also update the database `path_hash` and the affected `duplicate_records` paths/keys so duplicate tracking does not become stale.
+- **Function**: Detects and strips duplicate leading GIDs (e.g. `[12345] 12345-Title`), updates the titles in the database from cached metadata or the official GData API (queried in batches), then renames the files and directories on disk. It does not rewrite the `.galleryvault.json` inside a gallery. Successful renames also update the database `path_hash` and the copy paths/keys recorded in `duplicate_groups` so duplicate tracking does not become stale.
 - **Parameters**:
-  - `--archive-dir`: Target cold archive or gallery root directory path to scan and repair;
-  - `--dry-run`: Simulation mode; prints planned changes without writing to disk;
-  - `--batch-size`: Batch size for querying the upstream GData API (default 25).
+  - Preview only by default (same as `--dry-run`): neither disk nor database is touched. Pass `--execute` to rename files and update the database. Files are renamed one by one and the database is committed once at the end, so do not interrupt it;
+  - `--cold-root`: Force a different cold storage root. Leave it out normally: without it every gallery stays under the root it is already in and is only renamed. With another directory plus `--execute`, every cold gallery processed is moved under that directory;
+  - `--no-fix-titles` / `--no-fix-cold` / `--no-fix-local`: Skip the title, cold CBZ or local directory repair;
+  - `--limit`: Maximum number of galleries to process; `--db-url`: Database to use (defaults to `DATABASE_URL`).
 - **Execution**:
   - **Host Execution** (local development or host Python environment):
     ```bash
     # Dry-run preview:
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive --dry-run
+    python backend/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # Execute cleanup:
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive
+    python backend/galleryvault/scripts/repair_cold_archives.py --execute
     ```
   - **Container Execution** (standard production deployment):
     ```bash
-    # Dry-run preview (replace /archive with the mounted container path):
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+    # Dry-run preview:
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # Execute cleanup:
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
     ```
 
 ### 2. CBZ Filename 243-Byte Boundary Alignment (repair_cbz_filenames.py)
-- **Function**: Scans target directories and truncates legacy CBZ filenames to 243 bytes, resolving filesystem boundary errors.
+- **Function**: Finds galleries stored in cold storage, recomputes their filenames with the current naming rules (243-byte CBZ base name), renames the ones that differ and updates `storage_path` in the database. Entries whose target already exists or whose source is missing are skipped.
 - **Environment Requirement**: Located at repository root `scripts/repair_cbz_filenames.py`, **not packaged into the Docker container image**; must be run on the host.
 - **Parameters**:
-  - `--target-dir`: Target directory containing legacy CBZ archives;
-  - `--max-bytes`: Maximum filename length in bytes (default 243 bytes);
-  - `--dry-run`: Simulation mode; prints planned truncations only.
+  - Preview only by default (same as `--dry-run`); pass `--execute` to rename files and update the database. Files are renamed one by one and the database is committed once at the end, so do not interrupt it;
+  - `--cold-root`: Force a different cold storage root. Leave it out normally: without it every gallery stays under the root it is already in and is only renamed. With another directory plus `--execute`, every cold gallery processed is moved under that directory;
+  - `--limit`: Maximum number of galleries to process; `--db-url`: Database to use (defaults to `DATABASE_URL`).
 - **Host Execution**:
   ```bash
   # Dry-run preview:
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
+  python scripts/repair_cbz_filenames.py --dry-run
 
   # Execute truncation:
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --execute
   ```

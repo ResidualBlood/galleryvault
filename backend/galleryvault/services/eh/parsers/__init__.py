@@ -1,10 +1,3 @@
-"""Pure ExHentai parsers, split by domain.
-
-Every module here is transport-free (no ``httpx``, no client, no app/db
-imports).  ``galleryvault.services.eh_parsers`` re-exports all of them under
-the historical import path; its ``__all__`` stays the public surface.
-"""
-
 from __future__ import annotations
 
 from .archive import *

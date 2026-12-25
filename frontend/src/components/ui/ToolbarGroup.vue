@@ -4,11 +4,8 @@ import { TOOLBAR_CONTEXT, type ToolbarContext } from "./Toolbar.vue";
 
 const props = withDefaults(
   defineProps<{
-    /** Push this group to the trailing edge of the toolbar. */
     end?: boolean;
-    /** Hide below 600px and move the group into the toolbar "More" menu. */
     collapsible?: boolean;
-    /** Optional label used by the overflow menu. */
     label?: string;
     testid?: string;
   }>(),

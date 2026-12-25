@@ -2,14 +2,15 @@
 
 > [中文](Screenshots) · English
 
-Screenshots of key pages in both English and Chinese, along with links to the corresponding documentation chapters. The interface language can be switched anytime in the top-right corner. Gallery covers, titles, artists and tags in the screenshots are pixelated.
+Screenshots of key pages in both English and Chinese, along with links to the corresponding documentation chapters. The interface language can be switched anytime at the bottom of the left sidebar. Screenshots use synthetic test data and procedurally generated abstract covers.
 
 | Page | English UI | Chinese UI |
 |------|------------|------------|
 | [**Browse**](Library-EN#browse-browse) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/browse_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/browse_zh.png" width="420"> |
 | [**Online**](Online-Reading-EN#online-browsing-online) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/online_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/online_zh.png" width="420"> |
 | [**Library**](Library-EN#library-library) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/library_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/library_zh.png" width="420"> |
-| [**Series**](Library-EN#series-series) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_zh.png" width="420"> |
+| [**Series**](Library-EN#series-series--seriesid) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_zh.png" width="420"> |
+| [**Series detail**](Library-EN#series-series--seriesid) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_detail_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_detail_zh.png" width="420"> |
 | [**Tags**](Library-EN#tags-tags) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/tags_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/tags_zh.png" width="420"> |
 | [**History**](Library-EN#history-history) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/history_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/history_zh.png" width="420"> |
 | [**Favorites**](Favorites-EN#favorites-favorites) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/favorites_en.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/favorites_zh.png" width="420"> |

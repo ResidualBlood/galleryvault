@@ -10,13 +10,6 @@ from .base import _chunked
 
 
 class BackgroundJobsRepository:
-    """Persistent queue behind the thumbnail / tag-sync background workers.
-
-    Callers wrap operations in a ``session.begin()`` transaction; ``claim``
-    uses ``FOR UPDATE SKIP LOCKED`` so concurrent workers (or a future
-    multi-process deployment) never hand out the same job twice.
-    """
-
     JOB_THUMB = "thumb"
     JOB_TAG_SYNC = "tag-sync"
 
@@ -24,7 +17,6 @@ class BackgroundJobsRepository:
         self.session = session
 
     async def enqueue(self, job_type: str, gallery_id: int, *, next_attempt_at=None) -> bool:
-        """Queue ``gallery_id``; no-op when an identical job is already queued."""
         stmt = (
             pg_insert(BackgroundJob)
             .values(
@@ -39,7 +31,6 @@ class BackgroundJobsRepository:
         return int(result.rowcount or 0) > 0
 
     async def enqueue_many(self, job_type: str, gallery_ids: Sequence[int]) -> int:
-        """Batch-queue many galleries; returns how many rows were actually added."""
         if not gallery_ids:
             return 0
         stmt = (
@@ -63,7 +54,6 @@ class BackgroundJobsRepository:
         next_attempt_at: datetime | None = None,
         increment_attempts: bool = True,
     ) -> None:
-        """Return a claimed job to ``pending`` (retry / hold), bumping attempts."""
         values: dict[str, object] = {
             "status": "pending",
             "lease_until": None,
@@ -81,7 +71,6 @@ class BackgroundJobsRepository:
             .values(**values)
         )
         if int(result.rowcount or 0) == 0:
-            # The row was completed (deleted) meanwhile: re-create as pending.
             await self.enqueue(
                 job_type,
                 gallery_id,
@@ -89,8 +78,6 @@ class BackgroundJobsRepository:
             )
 
     async def release(self, job_type: str, held: Mapping[int, datetime]) -> None:
-        """Make due the pending jobs still deferred to the time given in ``held``."""
-        # Chunked: one statement takes at most 32767 bind arguments.
         for chunk in _chunked(list(held.items())):
             await self.session.execute(
                 update(BackgroundJob)
@@ -110,7 +97,6 @@ class BackgroundJobsRepository:
         lease_seconds: int = 600,
         now: datetime | None = None,
     ) -> list[tuple[int, int]]:
-        """Claim up to ``limit`` due jobs, returning ``(gallery_id, attempts)``."""
         now = now or datetime.now(UTC)
         dialect = ""
         try:
@@ -168,7 +154,6 @@ class BackgroundJobsRepository:
         return [(int(gallery_id), int(attempts)) for gallery_id, attempts in rows]
 
     async def complete(self, job_type: str, gallery_id: int) -> None:
-        """Drop a finished job so the table stays small."""
         await self.session.execute(
             delete(BackgroundJob).where(
                 BackgroundJob.job_type == job_type,
@@ -177,7 +162,6 @@ class BackgroundJobsRepository:
         )
 
     async def mark_stale(self, now: datetime | None = None) -> int:
-        """Reopen claimed jobs whose lease expired (worker died mid-job)."""
         now = now or datetime.now(UTC)
         result = await self.session.execute(
             update(BackgroundJob)
@@ -190,14 +174,12 @@ class BackgroundJobsRepository:
         return int(result.rowcount or 0)
 
     async def clear(self, job_type: str) -> int:
-        """Drop every queued/claimed job of a type (used by the cancel API)."""
         result = await self.session.execute(
             delete(BackgroundJob).where(BackgroundJob.job_type == job_type)
         )
         return int(result.rowcount or 0)
 
     async def count(self, job_type: str) -> int:
-        """Number of not-yet-started jobs of a type (the UI's ``queued``)."""
         return int(
             await self.session.scalar(
                 select(func.count())

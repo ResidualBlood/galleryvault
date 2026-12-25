@@ -1,11 +1,3 @@
-"""Image-quality tracking: inference, superseded-copy cleanup, endpoints.
-
-Covers the original-upgrade feature: the ``image_quality`` inference from
-local size vs the ExHentai original size, the automatic removal of the old
-resampled copy after an original download, and the gallery-detail download
-endpoint (page-by-page and archive forms).
-"""
-
 from types import SimpleNamespace
 
 import pytest
@@ -41,23 +33,19 @@ class _Res:
         return self._rows[0] if self._rows else None
 
 
-# --- inference --------------------------------------------------------------
-
-
 def test_infer_image_quality_original_when_close_to_original_size():
     assert infer_image_quality(1000, 1100) == "original"
-    assert infer_image_quality(935, 1000) == "original"  # ratio 0.935
+    assert infer_image_quality(935, 1000) == "original"
 
 
 def test_infer_image_quality_resample_when_smaller():
     assert infer_image_quality(500, 1000) == "resample"
-    assert infer_image_quality(840, 1000) == "resample"  # ratio 0.84
+    assert infer_image_quality(840, 1000) == "resample"
 
 
 def test_infer_image_quality_cbz_uses_looser_threshold():
-    assert infer_image_quality(820, 1000, "cbz") == "original"  # 0.82
+    assert infer_image_quality(820, 1000, "cbz") == "original"
     assert infer_image_quality(790, 1000, "cbz") == "resample"
-    # A non-cbz copy at the same ratio is still resample.
     assert infer_image_quality(820, 1000, "ehviewer_dir") == "resample"
 
 
@@ -65,9 +53,6 @@ def test_infer_image_quality_returns_none_without_data():
     assert infer_image_quality(None, 1000) is None
     assert infer_image_quality(1000, None) is None
     assert infer_image_quality(0, 1000) is None
-
-
-# --- superseded-copy removal ------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -134,12 +119,7 @@ async def test_remove_superseded_copy_is_best_effort_on_errors(tmp_path, monkeyp
     assert old.exists()
 
 
-# --- ingest marking ---------------------------------------------------------
-
-
 class _FakeSession:
-    """Minimal settings-session double for ingest_downloaded_gallery."""
-
     def __init__(self, prev_row):
         self._prev = prev_row
         self.ingested = []
@@ -251,16 +231,12 @@ async def test_ingest_downloaded_gallery_skips_removal_for_resample(
 async def test_ingest_downloaded_gallery_prunes_merged_stale_pages(
     tmp_path, monkeypatch
 ):
-    """In-place original upgrade: stale resampled pages with a different
-    extension (old .webp) must be pruned before ingest, keeping the new
-    original .jpg per page."""
     merged = tmp_path / "merged"
     merged.mkdir()
     new_jpg = merged / "00000001.jpg"
     new_jpg.write_bytes(b"new")
     stale_webp = merged / "00000001.webp"
     stale_webp.write_bytes(b"old")
-    # Page 2: same-extension overwrite (no duplicate to prune).
     (merged / "00000002.jpg").write_bytes(b"new")
     (merged / "00000002.jpg").write_bytes(b"new")
 
@@ -298,7 +274,6 @@ async def test_ingest_downloaded_gallery_prunes_merged_stale_pages(
 async def test_ingest_downloaded_gallery_collapses_same_stem_for_resample(
     tmp_path, monkeypatch
 ):
-    """When legal original exists, resample ingest keeps original and folds away webp."""
     merged = tmp_path / "merged"
     merged.mkdir()
     a = merged / "00000001.jpg"
@@ -338,8 +313,6 @@ async def test_ingest_downloaded_gallery_collapses_same_stem_for_resample(
 async def test_ingest_downloaded_gallery_collapses_double_format_on_original_repair(
     tmp_path, monkeypatch
 ):
-    """Gallery 9359 scenario: 34 jpg + 34 webp on original repair (or all-skipped).
-    After collapse, exactly 34 files remain (all jpg), and page_count=34."""
     gallery_dir = tmp_path / "2586458-art"
     gallery_dir.mkdir()
     for i in range(1, 35):
@@ -361,7 +334,6 @@ async def test_ingest_downloaded_gallery_collapses_double_format_on_original_rep
     monkeypatch.setattr(download_worker, "GalleryIngestService", _FakeIngest)
     monkeypatch.setattr(download_worker, "registry", SimpleNamespace(for_path=lambda p: _FakeScanner()))
 
-    # Repair with original quality and all pages already existing (new_files=())
     result = SimpleNamespace(
         gid=2586458, path=str(gallery_dir), title="GSUS", title_jpn=None, token="tok",
         category="misc", quality="original", pages=34, tags=[],
@@ -377,9 +349,6 @@ async def test_ingest_downloaded_gallery_collapses_double_format_on_original_rep
     assert ingested[0].file_count == 34
     assert all(p.name.endswith(".jpg") for p in ingested[0].pages)
     assert not list(gallery_dir.glob("*.webp"))
-
-
-# --- detail endpoint --------------------------------------------------------
 
 
 async def test_gallery_detail_exposes_image_quality(monkeypatch):
@@ -398,8 +367,12 @@ async def test_gallery_detail_exposes_image_quality(monkeypatch):
     async def _tags(_gallery_id):
         return []
 
+    async def _series(_gallery_id, session=None):
+        return None
+
     monkeypatch.setattr(galleries_router, "_gallery_lookup", _gallery)
     monkeypatch.setattr(galleries_router, "_gallery_tags_lookup", _tags)
+    monkeypatch.setattr(galleries_router, "_gallery_series", _series)
     orig_settings = app_state.settings
     app_state.settings = Settings(
         exhentai_base_url="https://exhentai.org", title_display="japanese"
@@ -410,9 +383,6 @@ async def test_gallery_detail_exposes_image_quality(monkeypatch):
         assert data["image_quality"] == "original"
     finally:
         app_state.settings = orig_settings
-
-
-# --- download-original endpoint ---------------------------------------------
 
 
 class _FakeCreateRepo:
@@ -700,7 +670,6 @@ async def test_redownload_gallery_explicit_quality_overrides_gallery_image_quali
 
 
 async def test_ingest_downloaded_gallery_handles_tuple_tags(tmp_path, monkeypatch):
-    """Ensure tuple tags (from Downloader.execute) ingest correctly without AttributeError."""
     from galleryvault.services.downloader import DownloadResult
 
     new = tmp_path / "4161431-gallery"
@@ -747,9 +716,6 @@ async def test_ingest_downloaded_gallery_handles_tuple_tags(tmp_path, monkeypatc
         {"namespace": "female", "name": "sole female"},
     ]
     assert ingested[0].file_count == 2
-
-
-# --- favorites download-selected endpoint ----------------------------------
 
 
 async def test_favorites_download_selected_original_upgrades_resample(monkeypatch):
@@ -822,12 +788,10 @@ async def test_favorites_download_selected_original_upgrades_resample(monkeypatc
     monkeypatch.setattr(favorites_router, "get_session", _fake_session)
     monkeypatch.setattr(favorites_router, "FavoriteDownloadQueue", _FakeQueue)
 
-    # 1. quality="original", archive=False
     req = DownloadSelectedRequest(gids=[101, 102, 103, 104, 105, 106], quality="original")
     resp = await favorites_router.favorites_download_selected(req)
     assert resp == {"queued": 4, "skipped": 2}
 
-    # Verify enqueued modes and qualities
     assert enqueued == [
         (101, "tok101", "cloud_only", "favorite", "original"),
         (103, "tok103", "local_resample", "gallery", "original"),
@@ -914,10 +878,6 @@ async def test_favorites_download_selected_archive_original_upgrades_resample(mo
     resp = await favorites_router.favorites_download_selected(req)
     assert resp == {"queued": 4, "skipped": 2}
 
-    # 101: cloud-only -> favorite_archive, original
-    # 102: local original -> skipped
-    # 103, 104, 105: local non-original -> gallery_archive, original
-    # 106: missing token -> skipped
     assert enqueued == [
         (101, "tok101", "cloud_only", "favorite_archive", "original"),
         (103, "tok103", "local_resample", "gallery_archive", "original"),
@@ -975,7 +935,6 @@ async def test_favorites_download_selected_non_original_skips_all_local(monkeypa
     monkeypatch.setattr(favorites_router, "get_session", _fake_session)
     monkeypatch.setattr(favorites_router, "FavoriteDownloadQueue", _FakeQueue)
 
-    # 1. regular download (quality=None, archive=False): local skipped, quality defaults to settings
     enqueued.clear()
     resp_regular = await favorites_router.favorites_download_selected(
         DownloadSelectedRequest(gids=[101, 102, 103])
@@ -983,7 +942,6 @@ async def test_favorites_download_selected_non_original_skips_all_local(monkeypa
     assert resp_regular == {"queued": 1, "skipped": 2}
     assert enqueued == [(101, "tok101", "cloud_only", "favorite", "resample")]
 
-    # 2. regular download with resample: local skipped
     enqueued.clear()
     resp_resample = await favorites_router.favorites_download_selected(
         DownloadSelectedRequest(gids=[101, 102, 103], quality="resample")
@@ -991,7 +949,6 @@ async def test_favorites_download_selected_non_original_skips_all_local(monkeypa
     assert resp_resample == {"queued": 1, "skipped": 2}
     assert enqueued == [(101, "tok101", "cloud_only", "favorite", "resample")]
 
-    # 3. archive download with resample: local skipped (clause 4)
     enqueued.clear()
     resp_archive_resample = await favorites_router.favorites_download_selected(
         DownloadSelectedRequest(gids=[101, 102, 103], archive=True, quality="resample")
@@ -999,7 +956,6 @@ async def test_favorites_download_selected_non_original_skips_all_local(monkeypa
     assert resp_archive_resample == {"queued": 1, "skipped": 2}
     assert enqueued == [(101, "tok101", "cloud_only", "favorite_archive", "resample")]
 
-    # 4. archive download with default/None quality: local skipped
     enqueued.clear()
     resp_archive_default = await favorites_router.favorites_download_selected(
         DownloadSelectedRequest(gids=[101, 102, 103], archive=True)
@@ -1007,7 +963,6 @@ async def test_favorites_download_selected_non_original_skips_all_local(monkeypa
     assert resp_archive_default == {"queued": 1, "skipped": 2}
     assert enqueued == [(101, "tok101", "cloud_only", "favorite_archive", "resample")]
 
-    # 5. regular download when settings.download_quality="original": local still skipped, unarchived enqueued as "original"
     orig_settings = app_state.settings
     try:
         app_state.settings = Settings(download_quality="original")

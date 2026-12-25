@@ -1,11 +1,3 @@
-"""``image_download_timeout_seconds`` is an end-to-end image download deadline.
-
-The per-chunk budget check can only fire after bytes arrive, so a node that
-never answers the request (or stalls mid-body) used to hold a download worker
-far beyond the configured budget.  These tests pin the wall-clock deadline
-around the whole ``client.stream`` call, including the response-header wait.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -36,8 +28,6 @@ def _client(handler: Any, settings: Settings) -> EhClient:
 
 
 class _StallingStream(httpx.AsyncByteStream):
-    """Yields a few chunks, then hangs until the deadline cancels the read."""
-
     def __init__(self, chunks: int = 2, chunk_size: int = 64) -> None:
         self._chunks = chunks
         self._chunk_size = chunk_size
@@ -66,11 +56,6 @@ class _ChunkedStream(httpx.AsyncByteStream):
 
 
 async def _download_expecting_deadline(eh: EhClient) -> float:
-    """Call the download and fail fast (3s) if no deadline is enforced.
-
-    The outer ``wait_for`` keeps the regression test bounded on code without
-    the end-to-end deadline, where the download would otherwise hang forever.
-    """
     started = time.monotonic()
     with pytest.raises(EhImageSlowError, match="deadline"):
         await asyncio.wait_for(eh.download_image_with_metadata(IMAGE_URL), 3.0)
@@ -79,7 +64,6 @@ async def _download_expecting_deadline(eh: EhClient) -> float:
 
 @pytest.mark.asyncio
 async def test_deadline_covers_response_header_wait() -> None:
-    """A request that never returns headers must fail at the deadline."""
     hang = asyncio.Event()
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -87,23 +71,17 @@ async def test_deadline_covers_response_header_wait() -> None:
         return httpx.Response(200, content=b"never reached")
 
     settings = _settings()
-    # 0.3s is below ``Settings`` validation (>= 1) on purpose: production
-    # values are whole seconds, the test needs a sub-second deadline.  The
-    # in-loop budget keeps its own ``max(1, ...)`` clamp, so only the new
-    # end-to-end deadline sees this value.
     settings.image_download_timeout_seconds = 0.3
     eh = _client(handler, settings)
 
     elapsed = await _download_expecting_deadline(eh)
 
     assert elapsed <= 1.0
-    # Cancellation must release the in-flight accounting.
     assert eh.in_flight_requests == 0
 
 
 @pytest.mark.asyncio
 async def test_deadline_covers_stalled_body_after_chunks() -> None:
-    """A body that stalls after a few chunks fails at the deadline, closed."""
     stream = _StallingStream()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -142,7 +120,6 @@ async def test_small_image_within_deadline_still_succeeds() -> None:
 
 @pytest.mark.asyncio
 async def test_chunked_body_within_deadline_still_succeeds() -> None:
-    """Normal chunk delivery across the read window is not cut short."""
     stream = _ChunkedStream()
 
     def handler(request: httpx.Request) -> httpx.Response:

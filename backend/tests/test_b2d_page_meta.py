@@ -1,5 +1,3 @@
-"""B2-D #15: /pages/{i}/meta must not swallow errors and return 200."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -30,8 +28,6 @@ def _page() -> SimpleNamespace:
 
 @pytest.fixture
 def patched_page(monkeypatch: pytest.MonkeyPatch):
-    """Patch gallery lookup and return an installer for the scanner error."""
-
     monkeypatch.setattr(
         galleries,
         "_invoke_gallery",

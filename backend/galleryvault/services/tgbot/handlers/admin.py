@@ -1,10 +1,9 @@
-"""Admin and operational maintenance commands (/ping, /status, /cookie, /quota, /storage, /scan)."""
-
 from __future__ import annotations
 
 import time
 
 from galleryvault.app.state import app_state
+from galleryvault.redaction import mask_sensitive
 from galleryvault.services.messages import (
     bot_cookie_health,
     bot_pong,
@@ -23,7 +22,6 @@ router = CommandRouter()
 
 @router.command(["ping"], description="Test connection latency")
 async def cmd_ping(ctx: BotContext) -> None:
-    """Respond to /ping with pong and latency."""
     latency_ms: float | None = None
     msg_date = ctx.update.get("message", {}).get("date")
     if msg_date:
@@ -36,11 +34,7 @@ async def cmd_ping(ctx: BotContext) -> None:
 
 @router.command(["status"], description="Query system status and download queue overview")
 async def cmd_status(ctx: BotContext) -> None:
-    """Show system and download status."""
-    paused = bool(
-        getattr(ctx.settings, "global_paused", False)
-        or getattr(app_state.settings, "global_paused", False)
-    )
+    paused = bool(getattr(app_state.settings, "global_paused", False))
     uptime_seconds: float | None = None
     try:
         started_at = getattr(app_state, "started_at", None)
@@ -79,7 +73,6 @@ async def cmd_status(ctx: BotContext) -> None:
 
 @router.command(["cookie"], description="Check E-Hentai cookie health")
 async def cmd_cookie(ctx: BotContext) -> None:
-    """Probe and check E-Hentai cookie validity."""
     try:
         from galleryvault.services.eh_client import probe_cookie_health
 
@@ -91,12 +84,11 @@ async def cmd_cookie(ctx: BotContext) -> None:
             bot_cookie_health(state, detail=detail, checked_at=checked_at, lang=ctx.lang)
         )
     except Exception as exc:  # noqa: BLE001
-        await ctx.reply_text(bot_cookie_health("failed", detail=str(exc), lang=ctx.lang))
+        await ctx.reply_text(bot_cookie_health("failed", detail=mask_sensitive(str(exc)), lang=ctx.lang))
 
 
 @router.command(["quota"], description="Check E-Hentai image quota")
 async def cmd_quota(ctx: BotContext) -> None:
-    """Query E-Hentai image download quota and GP balance."""
     try:
         from galleryvault.services.quota import get_quota
 
@@ -113,12 +105,11 @@ async def cmd_quota(ctx: BotContext) -> None:
             err = res.get("error") or "Quota unavailable"
             await ctx.reply_text(bot_quota(detail=str(err), lang=ctx.lang))
     except Exception as exc:  # noqa: BLE001
-        await ctx.reply_text(bot_quota(detail=str(exc), lang=ctx.lang))
+        await ctx.reply_text(bot_quota(detail=mask_sensitive(str(exc)), lang=ctx.lang))
 
 
 @router.command(["storage"], description="Check storage usage and disk capacity")
 async def cmd_storage(ctx: BotContext) -> None:
-    """Query storage usage for library, downloads, cache and underlying disk."""
     try:
         from galleryvault.services.storage_usage import system_storage
 
@@ -178,14 +169,10 @@ async def cmd_storage(ctx: BotContext) -> None:
 
 @router.command(["scan"], description="Trigger library scan")
 async def cmd_scan(ctx: BotContext) -> None:
-    """Check library scan state and trigger scan if idle."""
     from galleryvault.app.dependencies import get_task_manager, spawn_task
     from galleryvault.services.scan_worker import run_scan
 
-    paused = bool(
-        getattr(ctx.settings, "global_paused", False)
-        or getattr(app_state.settings, "global_paused", False)
-    )
+    paused = bool(getattr(app_state.settings, "global_paused", False))
     if paused:
         await ctx.reply_text(bot_scan_triggered("paused", lang=ctx.lang))
         return

@@ -1,14 +1,3 @@
-"""T9.2d: two concurrent first progress writes on a real PostgreSQL.
-
-``advance_progress`` / ``record_history`` are single ``INSERT .. ON CONFLICT DO
-UPDATE`` statements.  With no existing rows both requests race to insert the
-same ``gallery_id``; PostgreSQL must resolve the conflict (one waits for the
-other's commit) instead of raising ``IntegrityError``, and the furthest page
-plus exactly one history row must survive.
-
-Requires the test PostgreSQL; skipped where it is unreachable (host runs).
-"""
-
 from __future__ import annotations
 
 import asyncio

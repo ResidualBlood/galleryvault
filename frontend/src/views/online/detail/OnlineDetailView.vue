@@ -76,7 +76,10 @@ const coverUrl = computed(() => {
 });
 
 const posted = computed(() =>
-  formatPosted(gallery.value?.posted, locale.value === "zh" ? "zh-CN" : "en-US"),
+  formatPosted(
+    gallery.value?.posted_text || gallery.value?.posted,
+    locale.value === "zh" ? "zh-CN" : "en-US",
+  ),
 );
 const size = computed(() => formatBytes(gallery.value?.file_size));
 const rating = computed(() => {
@@ -98,8 +101,6 @@ const officialUrl = computed(() =>
   gallery.value ? officialGalleryUrl(gallery.value.gid, gallery.value.token) : "",
 );
 
-/* Quick-action stores win over the load-time snapshot so a favourite / download
-   started here keeps the header, badges and reader consistent. */
 const favoriteEntry = computed(() => favorites.entries[gallery.value?.gid ?? 0]);
 const favorited = computed(
   () => favoriteEntry.value?.favorited ?? Boolean(gallery.value?.favorited),
@@ -111,8 +112,6 @@ const inLibrary = computed(
   () => downloads.entries[gallery.value?.gid ?? 0]?.inLibrary ?? Boolean(gallery.value?.in_library),
 );
 
-/* OD-01 / OD-02: unknown fields are dropped (no "未知" filler) and the rating
-   carries the star glyph; the layout keeps the grid from orphaning a cell. */
 const meta = computed<DetailMetaItem[]>(() => {
   const item = gallery.value;
   if (!item) return [];
@@ -147,6 +146,7 @@ function openPage(page: number): void {
   void router.push({
     name: "online-reader",
     params: { gid: item.gid, token: item.token, page },
+    ...(page === 0 ? { query: { exact: "1" } } : {}),
   });
 }
 
@@ -369,9 +369,6 @@ onBeforeUnmount(() => {
   font: var(--gv-type-label-small);
 }
 
-/* OD-12: the two navigation entries keep their native link semantics (href /
-   target / rel are part of the contract) but are laid out on the same
-   control-lg step as every Button in the action row. */
 .online-detail__newer,
 .online-actions__link {
   display: inline-flex;

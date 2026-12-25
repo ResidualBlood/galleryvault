@@ -34,7 +34,9 @@
     "pages": "{count}P",
     "progress": "{current}/{total}P",
     "tagsLabel": "Tag preview",
-    "readNow": "Read"
+    "readNow": "Read",
+    "hotBadge": "Hot",
+    "openTags": "View tags"
   },
   "list": {
     "pages": "{count}P",

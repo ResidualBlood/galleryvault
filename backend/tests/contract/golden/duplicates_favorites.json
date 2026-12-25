@@ -1,5 +1,7 @@
 {
+  "counts": "<value>",
   "done": "<value>",
+  "engine": "<value>",
   "group_count": "<value>",
   "groups": [
     {
@@ -27,7 +29,11 @@
   "ignored": [],
   "item_count": "<value>",
   "last_error": "<value>",
+  "page": "<value>",
+  "page_size": "<value>",
   "running": "<value>",
   "stage": "<value>",
-  "total": "<value>"
+  "stale": "<value>",
+  "total": "<value>",
+  "total_groups": "<value>"
 }

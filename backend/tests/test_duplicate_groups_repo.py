@@ -1,9 +1,3 @@
-"""T5.1: duplicate_group merge rules, tested as a pure DB-free planner.
-
-``plan_sync`` is the single write path used by ``DuplicateGroupRepository.sync``;
-keeping the merge rules pure lets these tests run on the host without Postgres.
-"""
-
 from datetime import UTC, datetime
 
 import pytest
@@ -39,7 +33,6 @@ def test_sync_keeps_dismissed_when_key_drifts():
     existing = [
         _row(1, "favorites", "alice|old", "dismissed", [1, 2], legacy_keys=["alice|legacy"])
     ]
-    # Case A: same gid set, new display key, shared legacy key.
     plan = plan_sync(
         "favorites",
         [_group("alice|new", [2, 1], legacy_keys=["alice|legacy"])],
@@ -55,7 +48,6 @@ def test_sync_keeps_dismissed_when_key_drifts():
     assert update.member_gids == [1, 2]
     assert update.dismissed_at == existing[0]["dismissed_at"]
 
-    # Case B: no legacy overlap but the new members are a subset of the old row.
     plan = plan_sync("favorites", [_group("alice|drifted", [1])], existing)
     assert len(plan.upserts) == 1
     assert plan.upserts[0].row_id == 1
@@ -75,7 +67,6 @@ def test_sync_keeps_dismissed_when_group_disappears_and_returns():
     assert gone.status == "dismissed"
     assert gone.group_key == "a|b"
 
-    # A dismissed, absent row must stay dismissed when the same group returns.
     returning = [_row(1, "cross_gid", "a|b", "dismissed", [5, 6], present=False)]
     plan = plan_sync("cross_gid", [_group("a|b", [6, 5])], returning)
     assert plan.deletes == []
@@ -84,7 +75,6 @@ def test_sync_keeps_dismissed_when_group_disappears_and_returns():
     assert back.present is True
     assert back.status == "dismissed"
 
-    # An open group that disappears is removed instead of lingering.
     plan = plan_sync("cross_gid", [], [_row(2, "cross_gid", "c|d", "open", [7, 8])])
     assert plan.deletes == [2]
     assert plan.upserts == []
@@ -110,13 +100,11 @@ def test_kinds_are_isolated():
         _row(1, "favorites", "a|b", "dismissed", [1, 2]),
         _row(2, "cross_gid", "a|b", "open", [3, 4]),
     ]
-    # The favorites ignore must not dismiss the cross_gid group with the same key.
     plan = plan_sync("cross_gid", [_group("a|b", [3, 4])], existing)
     assert [u.row_id for u in plan.upserts] == [2]
     assert plan.upserts[0].status == "open"
     assert plan.deletes == []
 
-    # Emptying cross_gid only removes cross_gid rows.
     plan = plan_sync("cross_gid", [], existing)
     assert plan.deletes == [2]
     assert plan.upserts == []

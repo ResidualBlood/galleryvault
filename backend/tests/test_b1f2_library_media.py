@@ -1,5 +1,3 @@
-"""Regression tests for worktree B1-F2: library consistency and media caches."""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,18 +43,12 @@ def _existing(path: Path, signature: str, gid: int = 100) -> dict[str, ExistingG
     }
 
 
-# ---------------------------------------------------------------------------
-# 05 P2-6: directory signature must notice in-place page edits
-# ---------------------------------------------------------------------------
-
-
 def test_directory_signature_changes_when_page_rewritten(tmp_path: Path) -> None:
     gallery_dir = _make_ehviewer_dir(tmp_path / "100-gallery")
     galleries, _ = LibraryService([tmp_path]).scan()
     assert len(galleries) == 1
     first_signature = galleries[0].storage_signature
 
-    # Rewrite a page without touching the directory entry or mtime.
     (gallery_dir / "00000001.jpg").write_bytes(b"y" * 25)
 
     service = LibraryService([tmp_path], existing=_existing(gallery_dir, first_signature))
@@ -68,18 +60,12 @@ def test_directory_signature_changes_when_page_rewritten(tmp_path: Path) -> None
 
 
 def test_legacy_scanner_signature_still_skips(tmp_path: Path) -> None:
-    """Rows written before the page-stat digest existed keep skipping."""
     gallery_dir = _make_ehviewer_dir(tmp_path / "100-gallery")
     legacy = EhviewerDirScanner().fingerprint(gallery_dir)
 
     _, counters = LibraryService([tmp_path], existing=_existing(gallery_dir, legacy)).scan()
 
     assert counters.skipped == 1
-
-
-# ---------------------------------------------------------------------------
-# 05 P3-5: root priority must compare resolved roots
-# ---------------------------------------------------------------------------
 
 
 def test_root_priority_resolves_symlinked_root(tmp_path: Path) -> None:
@@ -91,11 +77,6 @@ def test_root_priority_resolves_symlinked_root(tmp_path: Path) -> None:
     gallery_dir.mkdir()
 
     assert _root_priority([link], gallery_dir) == 0
-
-
-# ---------------------------------------------------------------------------
-# 05 P2-13: symlinked files pointing outside the root are not candidates
-# ---------------------------------------------------------------------------
 
 
 def test_candidates_skip_symlink_archive_outside_root(tmp_path: Path) -> None:
@@ -125,18 +106,11 @@ def test_candidates_keep_symlink_archive_inside_root(tmp_path: Path) -> None:
     assert (library / "link.cbz") in paths
 
 
-# ---------------------------------------------------------------------------
-# 05 P3-13: scan roots are normalized before dedupe
-# ---------------------------------------------------------------------------
-
-
 def test_scan_roots_dedupes_trailing_slash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from galleryvault.app.state import app_state
     from galleryvault.config import Settings
     from galleryvault.services.scan_worker import _scan_roots
 
-    # The ambient environment (e.g. the test stack) may define a cold storage
-    # root; keep this test hermetic.
     monkeypatch.setenv("COLD_STORAGE_ROOT", "")
     library = tmp_path / "library"
     library.mkdir()
@@ -150,11 +124,6 @@ def test_scan_roots_dedupes_trailing_slash(tmp_path: Path, monkeypatch: pytest.M
     roots = _scan_roots()
 
     assert roots == [str(library.resolve())]
-
-
-# ---------------------------------------------------------------------------
-# 05 P3-6: a failed gdata round stops the backfill instead of skipping rows
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -214,11 +183,6 @@ async def _no_sleep(_seconds: float) -> None:
     return None
 
 
-# ---------------------------------------------------------------------------
-# 05 P2-9: zero-byte placeholders must not count as cached thumbnails
-# ---------------------------------------------------------------------------
-
-
 def test_zero_byte_placeholder_is_reported_missing(tmp_path: Path) -> None:
     service = ThumbnailService(tmp_path)
     placeholder = service.cache_path(7, 0)
@@ -229,11 +193,6 @@ def test_zero_byte_placeholder_is_reported_missing(tmp_path: Path) -> None:
 
     placeholder.write_bytes(b"jpeg")
     assert service.has_missing_pages(7, 1) is False
-
-
-# ---------------------------------------------------------------------------
-# 05 P2-10: duplicate-copy thumbnail dirs are pruned
-# ---------------------------------------------------------------------------
 
 
 def test_prune_dup_cache_removes_stale_keys(tmp_path: Path) -> None:
@@ -250,11 +209,6 @@ def test_prune_dup_cache_removes_stale_keys(tmp_path: Path) -> None:
     assert removed == 1
     assert keep.is_file()
     assert not stale.parent.exists()
-
-
-# ---------------------------------------------------------------------------
-# 05 P2-11: sidecar writes are atomic
-# ---------------------------------------------------------------------------
 
 
 def test_sidecar_write_keeps_original_on_failure(
@@ -278,11 +232,6 @@ def test_sidecar_write_keeps_original_on_failure(
     assert read_galleryvault_json(target)["title"] == "T"
 
 
-# ---------------------------------------------------------------------------
-# 02 P3-7: sidecar gid/token validation
-# ---------------------------------------------------------------------------
-
-
 def test_parse_sidecar_rejects_invalid_gid_and_token() -> None:
     parsed = parse_galleryvault_json({"gid": 0, "token": "../../etc/passwd"})
     assert parsed["gid"] is None
@@ -293,11 +242,6 @@ def test_parse_sidecar_rejects_invalid_gid_and_token() -> None:
     valid = parse_galleryvault_json({"gid": 123, "token": "abcdef1234"})
     assert valid["gid"] == 123
     assert valid["token"] == "abcdef1234"
-
-
-# ---------------------------------------------------------------------------
-# 05 P3-7 / P3-8: storage measurement dedupes hard links and caps du output
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -322,11 +266,6 @@ async def test_read_capped_reports_truncation() -> None:
 
     assert truncated is True
     assert len(data) >= 10
-
-
-# ---------------------------------------------------------------------------
-# 05 P2-12: repair script keeps path_hash / duplicate records in sync
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

@@ -1,20 +1,3 @@
-"""The frontend may only call endpoints the backend actually serves.
-
-Every endpoint is declared once with ``ep("METHOD", "/api/...")`` in
-``frontend/src/api/*.ts`` (see ``client.ts``).  This test compares those
-declarations against the route table FastAPI registered, so a rename or a
-removed handler fails at test time instead of as a 404 in the browser.
-
-Path parameter *names* are irrelevant to routing (``{gid}`` and
-``{identifier}`` describe the same shape), and a literal segment may legitimately
-fill a path parameter (``/api/logs/archive/cancel`` targets
-``/api/logs/{task}/cancel``).  Both are accepted; a path that no route template
-can match is not.
-
-The container image has no ``frontend/`` checkout, so this module skips there.
-CI runs it from the repository root (T7.3), where the frontend sources exist.
-"""
-
 from __future__ import annotations
 
 import re
@@ -32,13 +15,10 @@ _EP_PATTERN = re.compile(
     r"""\bep\(\s*["'](GET|POST|PUT|PATCH|DELETE)["']\s*,\s*["']([^"']+)["']"""
 )
 
-# Deliberate exceptions, keyed by (METHOD, declared path).  Empty on purpose:
-# the contract is that the frontend never calls a route the backend lacks.
 ENDPOINT_EXEMPTIONS: dict[tuple[str, str], str] = {}
 
 
 def _iter_routes(routes: Iterable[Any]) -> Iterator[Any]:
-    """Flatten FastAPI's lazily included routers into leaf routes."""
     for route in routes:
         original = getattr(route, "original_router", None)
         if original is not None:
@@ -64,7 +44,6 @@ def _registered_operations() -> set[tuple[str, str]]:
 
 
 def _route_matcher(route_path: str) -> re.Pattern[str]:
-    """Compile a route template so any one path segment can fill a parameter."""
     parts: list[str] = []
     for segment in route_path.split("/"):
         if segment.startswith("{") and segment.endswith("}"):
@@ -77,9 +56,6 @@ def _route_matcher(route_path: str) -> re.Pattern[str]:
 def _matches(method: str, declared: str, operations: set[tuple[str, str]]) -> bool:
     if (method, declared) in operations:
         return True
-    # A literal segment is a valid value for a path parameter.  Normalising the
-    # parameter name alone would reject e.g. /api/logs/archive/cancel, which the
-    # server routes to /api/logs/{task}/cancel.
     return any(
         op_method == method and _route_matcher(op_path).fullmatch(declared)
         for op_method, op_path in operations

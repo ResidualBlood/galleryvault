@@ -8,6 +8,8 @@ import httpx
 
 from ..config import Settings, get_settings
 from ..logging import log_extra
+from ..redaction import mask_sensitive
+from .http_client import proxied_client
 from .messages import (
     archive_batch_result,
     archive_fail,
@@ -33,15 +35,10 @@ class TelegramNotifier:
         self.settings = settings or get_settings()
         self._owned = client is None and bool(self.settings.telegram_bot_token)
         self.client = client or (
-            httpx.AsyncClient(
-                timeout=httpx.Timeout(45.0), proxy=self.settings.socks5_proxy or self.settings.http_proxy
-            )
+            proxied_client(self.settings, timeout=httpx.Timeout(45.0))
             if self._owned
             else None
         )
-        # Buffered download outcomes as ``(title, detail)`` pairs so the digest
-        # is rendered with the *current* language at flush time (a language
-        # switch mid-buffer never leaks stale wording into a summary).
         self._ok: list[tuple[str, str | None]] = []
         self._fail: list[tuple[str, str | None]] = []
         self._last_event_at: float = 0.0
@@ -51,7 +48,6 @@ class TelegramNotifier:
 
     @property
     def message_lang(self) -> str:
-        """Language used for Telegram notification copy (``telegram_notify_lang``)."""
         return normalize_lang(getattr(self.settings, "telegram_notify_lang", "zh"))
 
     async def aclose(self) -> None:
@@ -60,11 +56,9 @@ class TelegramNotifier:
 
     @property
     def pending_events(self) -> bool:
-        """Whether a download digest is buffered and waiting to be flushed."""
         return bool(self._ok or self._fail)
 
     def events_stale(self, interval: float) -> bool:
-        """Whether the buffered digest has received no new events for ``interval``."""
         return bool(self._ok or self._fail) and (
             time.monotonic() - self._last_event_at
         ) >= interval
@@ -72,19 +66,9 @@ class TelegramNotifier:
     async def record_download_outcome(
         self, kind: str, title: str, detail: str | None = None
     ) -> None:
-        """Record a download terminal event for Telegram.
-
-        ``kind`` is ``"ok"`` or ``"fail"``. Behaviour follows
-        ``telegram_notify_level``:
-
-        - ``immediate``: send right away (old per-event behaviour);
-        - ``summary`` (default): buffer into a digest, flushed by the caller
-          when the download queue is idle (plus a timer and buffer cap);
-        - ``failures_only``: only failures are sent, immediately;
-        - ``off``: nothing is sent to Telegram (in-app ring still records).
-        """
         from .notifications import notify_download
 
+        detail = mask_sensitive(detail)
         notify_download(kind, title, detail)
         token = self.settings.telegram_bot_token
         if not token or self.settings.telegram_notify_level == "off":
@@ -110,7 +94,6 @@ class TelegramNotifier:
             await self.flush_summary()
 
     async def flush_summary(self) -> bool:
-        """Send the buffered download digest and clear it."""
         if not (self._ok or self._fail):
             return False
         ok, fail = self._ok, self._fail
@@ -127,11 +110,9 @@ class TelegramNotifier:
 
     @property
     def pending_archive_events(self) -> bool:
-        """Whether an archive digest is buffered and waiting to be flushed."""
         return bool(self._archive_ok or self._archive_fail)
 
     def archive_events_stale(self, interval: float) -> bool:
-        """Whether the buffered archive digest has received no new events for ``interval``."""
         return bool(self._archive_ok or self._archive_fail) and (
             time.monotonic() - self._last_archive_event_at
         ) >= interval
@@ -139,14 +120,7 @@ class TelegramNotifier:
     async def record_archive_outcome(
         self, kind: str, title: str, detail: str | None = None, *, ring: bool = True
     ) -> None:
-        """Record a single-gallery archive terminal event (ok or fail).
-
-        Follows telegram_notify_level:
-        - off: nothing sent
-        - failures_only: only fail sent (immediately)
-        - immediate: sent immediately
-        - summary: buffered, flushed when idle or cap reached
-        """
+        detail = mask_sensitive(detail)
         if ring:
             from .notifications import notify_archive
 
@@ -172,7 +146,6 @@ class TelegramNotifier:
             await self.send_message(text)
             return
 
-        # summary mode: buffer into digest
         if is_fail:
             self._archive_fail.append((title, detail))
         else:
@@ -182,7 +155,6 @@ class TelegramNotifier:
             await self.flush_archive_summary()
 
     async def flush_archive_summary(self) -> bool:
-        """Send the buffered archive digest and clear it."""
         if not (self._archive_ok or self._archive_fail):
             return False
         ok, fail = self._archive_ok, self._archive_fail
@@ -202,14 +174,6 @@ class TelegramNotifier:
         failed: int = 0,
         error: str | None = None,
     ) -> None:
-        """Send Telegram notifications for batch cold archive operations.
-
-        Follows telegram_notify_level:
-        - off: nothing sent
-        - failures_only: only fail sent (start and clean success suppressed)
-        - immediate: start and finish sent immediately
-        - summary: finish sent as summary, start suppressed
-        """
         token = self.settings.telegram_bot_token
         level = getattr(self.settings, "telegram_notify_level", "summary")
         if not token or level == "off":
@@ -222,7 +186,6 @@ class TelegramNotifier:
             await self.send_message(text)
             return
 
-        # Terminal event (ok / fail)
         has_failure = failed > 0 or bool(error)
         if level == "failures_only" and not has_failure:
             return
@@ -245,13 +208,7 @@ class TelegramNotifier:
     def _get_client(self, call_timeout: httpx.Timeout) -> tuple[httpx.AsyncClient, bool]:
         if self.client is not None:
             return self.client, True
-        return (
-            httpx.AsyncClient(
-                timeout=call_timeout,
-                proxy=self.settings.socks5_proxy or self.settings.http_proxy,
-            ),
-            False,
-        )
+        return proxied_client(self.settings, timeout=call_timeout), False
 
     async def send_message(
         self,
@@ -558,7 +515,6 @@ class TelegramNotifier:
                 await client.aclose()
 
     async def set_my_commands(self, commands: list[dict[str, str]]) -> bool:
-        """Register bot commands via Telegram Bot API ``/setMyCommands``."""
         token = self.settings.telegram_bot_token
         if not token:
             logger.debug("Telegram set_my_commands skipped: not configured")

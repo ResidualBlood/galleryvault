@@ -19,10 +19,7 @@ def upgrade() -> None:
     op.add_column("galleries", sa.Column("trashed_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("idx_galleries_trashed", "galleries", ["trashed"], unique=False)
     op.create_index("idx_galleries_expunged", "galleries", ["expunged"], unique=False)
-    # Backfill: ensure existing rows have trashed=false
     op.execute(sa.text("UPDATE galleries SET trashed = false WHERE trashed IS NULL"))
-    # Drop default after backfill (keep column default false for future inserts)
-    # server_default remains false, no need to drop
 
 
 def downgrade() -> None:

@@ -30,7 +30,6 @@ const emit = defineEmits<{
   interaction: [];
 }>();
 
-/** The slider speaks 1-based page numbers; the shell contract stays 0-based. */
 const sliderValue = computed(() => props.page + 1);
 const sliderMax = computed(() => Math.max(1, props.total));
 
@@ -126,8 +125,6 @@ function onSeek(value: number): void {
   transition: transform var(--gv-motion-duration-medium) var(--gv-motion-ease-standard);
 }
 
-/* One ladder step for the whole row: the shared slider is 44px tall by
-   default, so pin it to the lg step here (the thumb keeps its 20px size). */
 .reader-bottombar__slider {
   flex: 1 1 auto;
   min-width: 40px;
@@ -146,8 +143,6 @@ function onSeek(value: number): void {
 }
 
 @media (max-width: 599.98px) {
-  /* The slideshow lives in the settings sheet on a phone so the row keeps its
-     breathing room (RD-07 / OR-09). */
   .reader-bottombar__slideshow {
     display: none;
   }

@@ -50,8 +50,6 @@ describe("locale key sets", () => {
       const legacy = readJson(join(LOCALES, lang, "legacy.json"));
       const keys = leafKeys(legacy);
       expect(keys.size, `${lang} legacy leaf count`).toBe(763);
-      // `ns.*` / `groups.*` are intentionally nested objects; every *flat*
-      // legacy key must have been converted from dots to underscores.
       for (const key of Object.keys(legacy as Record<string, Json>)) {
         if (key === "ns" || key === "groups") continue;
         expect(key.includes("."), `${lang} legacy key "${key}" still contains a dot`).toBe(false);

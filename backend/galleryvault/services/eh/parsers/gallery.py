@@ -1,5 +1,3 @@
-"""Gallery data classes and gallery detail / listing-preview HTML parsing."""
-
 from __future__ import annotations
 
 import html
@@ -17,7 +15,7 @@ __all__ = [
     '_AVERAGE_RATING_RE',
     '_COVER_RE',
     '_LENGTH_RE',
-    '_NEWER_HINT',
+    '_NEWER_BLOCK',
     '_PARENT_RE',
     '_POSTED_RE',
     '_PREVIEW_ANCHOR_RE',
@@ -38,6 +36,7 @@ __all__ = [
     '_parse_pages',
     '_parse_parent_gid',
     '_parse_posted',
+    '_parse_posted_text',
     '_parse_tags',
     '_sprite_thumb',
     '_tags_from_gdata',
@@ -50,7 +49,6 @@ __all__ = [
 
 
 GALLERY_RE = re.compile(r"/(?:g|gallery)/(?P<gid>\d+)/(?P<token>[A-Za-z0-9]+)/?")
-# Legacy 3-segment viewer URL: /s/<gid>/<ptoken>/<page-token>/
 
 
 IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
@@ -85,13 +83,6 @@ class GalleryData:
 
 @dataclass(frozen=True)
 class OnlineGalleryDetail:
-    """Everything the online detail page needs, from one gallery HTML fetch.
-
-    ``gdata`` only fills fields the HTML page does not expose reliably (or as
-    typed values), so the dataclass is transport-agnostic and testable from a
-    saved page.
-    """
-
     gid: int
     token: str
     title: str
@@ -106,12 +97,11 @@ class OnlineGalleryDetail:
     tags: list[dict[str, str]] = field(default_factory=list)
     newer: tuple[int, str] | None = None
     parent_gid: int | None = None
+    posted_text: str | None = None
 
 
 @dataclass(frozen=True)
 class PageThumb:
-    """One gallery page thumbnail cut out of the H@H sprite sheet."""
-
     index: int
     url: str
     x: int
@@ -122,39 +112,21 @@ class PageThumb:
 
 @dataclass(frozen=True)
 class PreviewItem:
-    """One viewer page on a preview page; ``thumb`` is None when unparsable."""
-
     index: int
     thumb: PageThumb | None
 
 
 @dataclass(frozen=True)
 class PreviewPage:
-    """One ExHentai gallery ``?p=`` preview page.
-
-    ``ptokens`` maps page index → viewer token.  It must stay server-side: the
-    public pages response only exposes ``index`` and the sprite ``thumb``.
-    ``items`` keeps an entry (with ``thumb=None``) for every viewer link, so a
-    sprite/markup change degrades to a placeholder instead of a missing page.
-    """
-
     total: int | None
     items: list[PreviewItem]
     ptokens: dict[int, str]
 
 
 def parse_gallery_url(value: str, base_url: str = "https://exhentai.org") -> tuple[int, str]:
-    # Host validation to avoid SSRF via user-supplied evil.com/g/... URLs.
-    # fetch_gallery builds its own URL from gid/token + base_url, but callers
-    # that blindly use the parsed gid/token could be misled; reject non-ExHentai hosts early.
     raw = value.strip()
     host = (urlparse(raw).hostname or "").lower()
     if not host and not raw.startswith(("/", "?", "#")):
-        # Schemeless absolute form ("evil.com/g/1/abc/"): urlparse() puts the
-        # whole string in ``path`` and reports no host, so the check above would
-        # be skipped. Re-parse with an authority marker and validate a
-        # host-looking first segment (a plain "123/abcdef" gid/token pair is
-        # kept valid).
         candidate = urlparse("//" + raw)
         candidate_host = (candidate.hostname or "").lower()
         if "." in candidate_host or ":" in candidate_host:
@@ -165,7 +137,7 @@ def parse_gallery_url(value: str, base_url: str = "https://exhentai.org") -> tup
             raise ValueError("gallery URL must be on exhentai.org / e-hentai.org")
     match = GALLERY_RE.search(value)
     if not match:
-        compact = re.fullmatch(r"\s*/*\s*(\d+)\s*/\s*([0-9a-fA-F]+)\s*/*\s*", value)
+        compact = re.fullmatch(r"\s*(?:/+\s*)?(\d+)\s*/\s*([0-9a-fA-F]+)\s*(?:/+\s*)?", value)
         if compact:
             return int(compact.group(1)), compact.group(2)
     if not match:
@@ -180,29 +152,16 @@ def _text(value: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", value))).strip()
 
 
-_NEWER_HINT = re.compile(
-    r"replaced with a newer version|newer version of (?:this |the )?gallery|"
-    r"a newer version is available|listing is no longer available|"
-    r"新しいバージョン",
-    re.IGNORECASE,
+_NEWER_BLOCK = re.compile(
+    r"<div\b[^>]*\bid=[\"']gnd[\"'][^>]*>(.*?)</div>", re.IGNORECASE | re.DOTALL
 )
 
 
 def parse_newer_gallery(body: str, current_gid: int) -> tuple[int, str] | None:
-    """Return ``(gid, token)`` of a replacement gallery advertised on the page.
-
-    ExHentai shows a banner plus a ``/g/<gid>/<token>/`` link when a listing has
-    been replaced. Parent (older) links are ignored by requiring the hint text
-    and skipping ``current_gid``. Only the hint block and the nearest gallery
-    URL after the hint are considered.
-    """
-    if not body:
+    block = _NEWER_BLOCK.search(body or "")
+    if not block:
         return None
-    hint = _NEWER_HINT.search(body)
-    if not hint:
-        return None
-    rest = body[hint.start() :]
-    for match in GALLERY_RE.finditer(rest):
+    for match in GALLERY_RE.finditer(block[1]):
         gid = int(match["gid"])
         if gid != int(current_gid):
             return gid, match["token"]
@@ -240,7 +199,6 @@ _COVER_RE = re.compile(
 
 
 def _parse_pages(body: str) -> int | None:
-    """Gallery image count from the info table's ``Length: N pages`` row."""
     match = _LENGTH_RE.search(body or "")
     if not match:
         return None
@@ -250,12 +208,7 @@ def _parse_pages(body: str) -> int | None:
         return None
 
 
-def _parse_posted(body: str) -> int | None:
-    """Unix timestamp from the detail page's ``Posted:`` row.
-
-    ExHentai renders the time in the account's configured timezone, so the
-    value is only a fallback; ``gdata``'s ``posted`` is authoritative.
-    """
+def _parse_posted_text(body: str) -> str | None:
     match = _POSTED_RE.search(body or "")
     if not match:
         return None
@@ -269,6 +222,14 @@ def _parse_posted(body: str) -> int | None:
         parsed = datetime(*(int(part) for part in parts.groups()), tzinfo=UTC)
     except ValueError:
         return None
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+def _parse_posted(body: str) -> int | None:
+    posted_text = _parse_posted_text(body)
+    if not posted_text:
+        return None
+    parsed = datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
     return int(parsed.timestamp())
 
 
@@ -305,7 +266,6 @@ def _tags_from_gdata(raw: object) -> list[dict[str, str]]:
 
 
 def _sprite_thumb(inner: str, index: int) -> PageThumb | None:
-    """Cut one sprite cell out of an anchor's inner markup (None on drift)."""
     style_match = _SPRITE_STYLE_RE.search(inner or "")
     if not style_match:
         return None
@@ -327,12 +287,6 @@ def _sprite_thumb(inner: str, index: int) -> PageThumb | None:
 
 
 def parse_gallery_preview(body: str, gid: int) -> PreviewPage:
-    """Parse one gallery preview page: total, page indices and sprite thumbs.
-
-    Viewer links are the page index source (``/s/<ptoken>/<gid>-<n>``); each
-    link's sprite cell is parsed independently so a markup change only nulls
-    that page's thumbnail.  ``ptokens`` never leaves the server boundary.
-    """
     items: dict[int, PreviewItem] = {}
     ptokens: dict[int, str] = {}
     for match in _PREVIEW_ANCHOR_RE.finditer(body or ""):
@@ -362,12 +316,6 @@ def parse_online_gallery(
     *,
     gdata: dict[str, object] | None = None,
 ) -> OnlineGalleryDetail:
-    """Compose the online detail payload from gallery HTML (+ optional gdata).
-
-    The detail HTML is the required source (title/tags/category/newer/thumb and
-    every table row); ``gdata`` supersedes only fields where it has typed or
-    more reliable values (posted epoch, rating, file count, uploader, parent).
-    """
     data = gdata or {}
     title, title_jpn = _parse_gallery_titles(body)
     gdata_title = data.get("title")
@@ -389,6 +337,7 @@ def parse_online_gallery(
     uploader = _text(uploader_match.group(1)) if uploader_match else None
     if data.get("uploader"):
         uploader = str(data.get("uploader"))
+    posted_text = _parse_posted_text(body)
     posted_value = data.get("posted")
     posted = int(posted_value) if posted_value else None
     if posted is None:
@@ -429,15 +378,11 @@ def parse_online_gallery(
         tags=tags,
         newer=parse_newer_gallery(body, int(gid)),
         parent_gid=parent_gid,
+        posted_text=posted_text,
     )
 
 
 def _parse_gallery_titles(body: str) -> tuple[str, str | None]:
-    """Return (display_title, japanese_title) from a gallery detail page.
-
-    ExHentai exposes the romaji/English title in ``#gn`` and the Japanese title
-    in ``#gj``. Ehviewer defaults to showing the Japanese title.
-    """
     gn = re.search(r'id=["\']gn["\'][^>]*>(.*?)</h1>', body, re.IGNORECASE | re.DOTALL)
     gj = re.search(r'id=["\']gj["\'][^>]*>(.*?)</h1>', body, re.IGNORECASE | re.DOTALL)
     title = _text(gn.group(1)) if gn else ""
@@ -454,7 +399,6 @@ def _parse_gallery_titles(body: str) -> tuple[str, str | None]:
 
 
 def _parse_tags(body: str) -> list[dict[str, str]]:
-    """Parse current ExHentai tag link ids with a fallback for older markup."""
     tags = [
         {"namespace": match.group("namespace"), "name": _text(match.group("name"))}
         for match in TAG_ANCHOR_RE.finditer(body)

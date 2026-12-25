@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""scripts/fix_corrupted_gallery_pages.py.
-
-Maintenance script to inspect and repair corrupted gallery pages:
-  - Scans gallery CBZ archives or directories for truncated/corrupted images
-    using magic byte verification, JPEG EOI marker detection, and PIL Image.verify().
-  - Re-downloads corrupted pages from ExHentai via EhClient and replaces them.
-  - Re-packs CBZ archives via pack_directory_cbz with atomic replace.
-  - Supports `--dry-run` to detect issues without modifying files or downloading.
-"""
 
 from __future__ import annotations
 
@@ -23,7 +14,6 @@ import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-# Add backend directory to sys.path so galleryvault can be imported directly
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _BACKEND_DIR = _SCRIPT_DIR.parent
 if str(_BACKEND_DIR) not in sys.path:
@@ -55,10 +45,6 @@ _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
 
 
 def check_image_integrity(data: bytes) -> tuple[bool, str]:
-    """Check image data integrity using magic prefix, JPEG EOI and PIL verify.
-
-    Returns (is_valid, reason).
-    """
     if not data:
         return False, "image is empty (0 bytes)"
     if data[:20].lstrip().lower().startswith((b"<html", b"<!doctype")):
@@ -85,7 +71,6 @@ def check_image_integrity(data: bytes) -> tuple[bool, str]:
 
 
 def resolve_gallery_path(storage_path: str, settings: Settings) -> Path | None:
-    """Resolve storage_path (absolute, relative or cold: prefix) to local Path."""
     raw = (storage_path or "").strip()
     if not raw:
         return None
@@ -103,7 +88,6 @@ def resolve_gallery_path(storage_path: str, settings: Settings) -> Path | None:
     if p.exists():
         return p
 
-    # Try relative to download_root or library_roots
     if settings.download_root:
         candidate = Path(settings.download_root) / raw
         if candidate.exists():
@@ -124,7 +108,6 @@ async def redownload_page_image(
     cached_gallery_data: GalleryData | None,
     showkey: ShowkeyState,
 ) -> tuple[bytes, str, GalleryData]:
-    """Redownload a single page image and return verified bytes and extension."""
     if cached_gallery_data is None:
         cached_gallery_data = await client.fetch_gallery(gid, token, resolve_urls=False)
 
@@ -164,7 +147,6 @@ async def redownload_page_image(
 
 
 def clean_thumbnail_cache(gallery_id: int, page_indexes: Sequence[int], settings: Settings) -> None:
-    """Remove cached thumbnail files for repaired pages so fresh ones can be generated."""
     thumb_dir = Path(settings.thumbnail_cache_dir) / str(gallery_id)
     if not thumb_dir.is_dir():
         return
@@ -187,7 +169,6 @@ async def repair_cbz(
     settings: Settings | None = None,
     dry_run: bool = False,
 ) -> tuple[int, int]:
-    """Scan and repair corrupted images inside a CBZ archive."""
     with zipfile.ZipFile(cbz_path, "r") as zf:
         infolist = zf.infolist()
         image_infos = [
@@ -278,7 +259,6 @@ async def repair_cbz(
             logger.warning("No pages could be repaired for %s", cbz_path.name)
             return len(corrupted), 0
 
-        # Re-pack CBZ atomically using pack_directory_cbz
         temp_cbz = cbz_path.with_name(f".tmp_{cbz_path.name}")
         current_images = [
             p
@@ -294,7 +274,6 @@ async def repair_cbz(
         ]
         pack_directory_cbz(tmp_dir, pages_spec, temp_cbz)
 
-        # Preserve non-image metadata files (e.g. .galleryvault.json, ComicInfo.xml)
         with zipfile.ZipFile(temp_cbz, "a", compression=zipfile.ZIP_STORED) as zf_out:
             for extra_file in tmp_dir.rglob("*"):
                 if (
@@ -323,7 +302,6 @@ async def repair_dir(
     settings: Settings | None = None,
     dry_run: bool = False,
 ) -> tuple[int, int]:
-    """Scan and repair corrupted images inside a gallery directory."""
     images = [
         p
         for p in dir_path.iterdir()

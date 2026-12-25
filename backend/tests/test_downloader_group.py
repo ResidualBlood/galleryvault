@@ -1,5 +1,3 @@
-"""Unified downloader test suite: execution, formats, resume, cancellation, speed budget, and pause handling."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,10 +32,6 @@ from galleryvault.services.settings_service import update_runtime_settings
 
 VALID_JPG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 20
 VALID_WEBP_BYTES = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 20
-
-# ==============================================================================
-# 1. Page File Quality & Format Resolution
-# ==============================================================================
 
 
 def test_existing_page_file_respects_original_quality(tmp_path: Path) -> None:
@@ -108,11 +102,6 @@ async def test_downloader_original_skips_when_valid_jpg_exists(tmp_path: Path) -
     result = await downloader.execute(task)
     assert len(client.image_calls) == 0
     assert (result.path / "00000001.jpg").exists()
-
-
-# ==============================================================================
-# 2. Downloader Core Execution, Retries & Magic Header Verification
-# ==============================================================================
 
 
 class FakeDownloadClient:
@@ -325,11 +314,6 @@ async def test_downloader_uses_download_title_setting(tmp_path: Path) -> None:
     assert "Japanese Title" in result.path.name
 
 
-# ==============================================================================
-# 3. Downloader Resilience, 403 Healing, 509 Abort & Skip-H@H
-# ==============================================================================
-
-
 @pytest.mark.asyncio
 async def test_persistent_downloader_does_not_retry_inside_downloader(tmp_path: Path) -> None:
     client = FakeDownloadClient()
@@ -507,11 +491,6 @@ async def test_downloader_retries_with_skip_hath_on_throttled_node(tmp_path: Pat
     assert client.skip_hath_flags == [False, True]
 
 
-# ==============================================================================
-# 4. Image Downloading Stream, Speed Budget & Content-Length
-# ==============================================================================
-
-
 @pytest.mark.asyncio
 async def test_download_image_streams_with_content_length_check() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -634,11 +613,6 @@ async def test_download_image_rejects_509_placeholder_url() -> None:
         eh = EhClient(Settings(exhentai_base_url="https://exhentai.org"), client=client)
         with pytest.raises(EhQuotaExceededError, match="509"):
             await eh.download_image_with_metadata("https://node.hath.network/509.gif")
-
-
-# ==============================================================================
-# 5. Cancellation Race Conditions & Worker Status
-# ==============================================================================
 
 
 class _CancelRow:
@@ -783,8 +757,6 @@ async def test_success_path_when_no_cancel(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
     await run_download(DownloadTask(7, "token", "t", id=44))
-    # T2.1: files on disk only park the task for ingest; ``success`` and the
-    # ok notification are written by the ingest pump.
     assert row.status == "downloading"
     assert row.ingest_status == "pending"
     assert row.target_path == "/tmp/dl"
@@ -883,11 +855,6 @@ async def test_worker_pending_cancelled_task_skips_download(monkeypatch: pytest.
     assert row.status == "cancelled"
     assert not app_state.task_manager.is_cancelled(101)
     assert notifications == []
-
-
-# ==============================================================================
-# 6. Pause Settings & State Handling
-# ==============================================================================
 
 
 @pytest.mark.asyncio

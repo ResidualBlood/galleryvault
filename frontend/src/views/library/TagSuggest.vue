@@ -1,19 +1,10 @@
 <script setup lang="ts">
-/**
- * Tag-aware search field shared by browse and the local library.
- *
- * It is the shared `Input` control (one control-ladder step, no hand-written
- * field chrome) plus a suggestions popover. The popover is a listbox of
- * `Button`s, so keyboard / hover states come from the design system rather than
- * ad-hoc background rules.
- *
- * The inner input is owned by `Input`, which does not forward listeners to it;
- * key handling therefore sits on the wrapper and reads the bubbled keydown.
- */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
+import type { IconName } from "@/components/icons/registry";
+import type { ControlSizeProp } from "@/components/ui/control-size";
 import { fetchTagSuggestions, type TagSuggestion } from "@/api/library";
 
 const props = withDefaults(
@@ -22,17 +13,26 @@ const props = withDefaults(
     label?: string;
     placeholder?: string;
     testid?: string;
+    icon?: IconName;
+    clearable?: boolean;
+    shortcut?: string;
+    size?: ControlSizeProp;
   }>(),
   {
     label: "",
     placeholder: "",
     testid: "tag-suggest",
+    icon: "search",
+    clearable: true,
+    shortcut: "",
+    size: "default",
   },
 );
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   select: [tag: TagSuggestion];
+  clear: [];
 }>();
 
 const { t } = useI18n();
@@ -127,7 +127,6 @@ function onKeydown(event: KeyboardEvent): void {
       choose(suggestions.value[activeIndex.value]);
       return;
     }
-    // `Input` prevents the native Enter submit; keep the form working here.
     const form = (event.target as HTMLElement | null)?.closest("form");
     if (form) {
       event.preventDefault();
@@ -139,6 +138,14 @@ function onKeydown(event: KeyboardEvent): void {
 function onDocumentPointer(event: Event): void {
   if (!root.value?.contains(event.target as Node)) open.value = false;
 }
+
+function focus(): void {
+  const input = root.value?.querySelector<HTMLInputElement>("input");
+  input?.focus();
+  input?.select();
+}
+
+defineExpose({ focus });
 
 watch(
   () => props.modelValue,
@@ -176,11 +183,23 @@ onBeforeUnmount(() => {
     <Input
       :model-value="modelValue"
       class="tag-suggest__field"
+      :icon="icon"
+      :size="size"
+      :clearable="clearable"
+      :clear-label="t('app.actions.clear')"
       :placeholder="placeholder"
-      :aria-label="label || placeholder || t('library.page.search')"
+      :aria-label="label || placeholder || t('app.actions.search')"
       autocomplete="off"
       @update:model-value="onValue"
+      @clear="emit('clear')"
     />
+    <kbd
+      v-if="shortcut && !modelValue"
+      class="tag-suggest__shortcut"
+      aria-hidden="true"
+    >
+      {{ shortcut }}
+    </kbd>
     <div v-if="open" :id="listId" class="tag-suggest__menu" role="listbox">
       <Button
         v-for="(tag, index) in suggestions"
@@ -212,6 +231,20 @@ onBeforeUnmount(() => {
 
 .tag-suggest__field {
   width: 100%;
+}
+
+.tag-suggest__shortcut {
+  position: absolute;
+  top: 50%;
+  right: var(--gv-space-3);
+  padding: 2px var(--gv-space-2);
+  border: 1px solid var(--gv-color-outline-variant);
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-surface-container-high);
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-small);
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .tag-suggest__menu {

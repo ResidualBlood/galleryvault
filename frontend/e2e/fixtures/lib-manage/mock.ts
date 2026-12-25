@@ -81,7 +81,7 @@ const SERIES: SeriesGroupFixture[] = [
     name: "Alpha Collection",
     match_key: null,
     name_manual: true,
-    count: 2,
+    count: 4,
     created_at: "2026-01-02T00:00:00Z",
     galleries: [
       {
@@ -109,6 +109,34 @@ const SERIES: SeriesGroupFixture[] = [
         title: "Alpha Cloud One",
         category: "manga",
         page_count: 31,
+        cover_url: null,
+        tags: [],
+      },
+      {
+        id: 12,
+        gallery_id: 12,
+        is_local: true,
+        gid: 100012,
+        favcat: null,
+        token: "tok-12",
+        url: "https://e-hentai.org/g/100012/tok-12/",
+        title: "Alpha Local Two",
+        category: "doujinshi",
+        page_count: 26,
+        cover_url: api("/galleries/12/thumb/0"),
+        tags: [],
+      },
+      {
+        id: null,
+        gallery_id: null,
+        is_local: false,
+        gid: 200013,
+        favcat: 3,
+        token: "tok-c13",
+        url: "https://e-hentai.org/g/200013/tok-c13/",
+        title: "Alpha Cloud Two",
+        category: "manga",
+        page_count: 15,
         cover_url: null,
         tags: [],
       },
@@ -254,13 +282,6 @@ function int(value: string | null, fallback = 0): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/**
- * Mock backend for the library-management batch (saved searches, lists,
- * batch/filtered delete, series, tags, gallery manage actions).
- *
- * Registered *after* the shared shell/library fixtures; unknown paths fall
- * through so those keep serving browse/library data.
- */
 export async function installLibManageMock(page: Page): Promise<LibManageState> {
   const state: LibManageState = {
     savedSearches: [
@@ -306,6 +327,11 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     tagQueries: [],
   };
 
+  const seriesList: SeriesGroupFixture[] = SERIES.map((group) => ({
+    ...group,
+    galleries: [...group.galleries],
+  }));
+
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -319,7 +345,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       }
     })() as Record<string, unknown> | null;
 
-    /* saved searches */
     if (path === api("/saved-searches") && method === "GET") {
       await json(route, { items: state.savedSearches });
       return;
@@ -341,7 +366,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* lists */
     if (path === api("/lists") && method === "GET") {
       await json(route, { items: state.lists });
       return;
@@ -398,7 +422,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* bulk + filtered delete */
     if (path === api("/galleries/delete-bulk") && method === "POST") {
       const ids = (body?.ids as number[]) ?? [];
       state.deletedBulk.push({
@@ -439,7 +462,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* favourite categories + batch add */
     if (path === api("/favorites/categories") && method === "GET") {
       state.favoritesCategoriesRequests += 1;
       await json(
@@ -488,7 +510,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* tags */
     if (path === api("/tags/search") && method === "GET") {
       state.tagQueries.push(url.searchParams);
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -534,8 +555,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
     }
     if (path === api("/tag-sync/status") && method === "GET") {
       state.categoryRefreshPolls += 1;
-      // First poll reports "running", the next one completes so the UI can
-      // render the in-progress label and then the completion toast.
       const running = state.categoryRefreshRunning && state.categoryRefreshPolls < 2;
       if (!running) state.categoryRefreshRunning = false;
       await json(route, {
@@ -547,31 +566,108 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* series */
     if (path === api("/series") && method === "GET") {
       const page = Math.max(1, int(url.searchParams.get("page"), 1));
       const pageSize = Math.max(1, int(url.searchParams.get("page_size"), 25));
+      const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const category = url.searchParams.get("category") ?? (url.searchParams.get("show_all") === "1" ? "all" : "comics");
+      const sort = url.searchParams.get("sort") ?? "updated";
+      let filtered = seriesList.filter((item) => {
+        if (q && !item.name.toLowerCase().includes(q)) return false;
+        const hasComics = item.galleries.some((m) =>
+          ["doujinshi", "manga"].includes((m.category ?? "").toLowerCase()),
+        );
+        if (category === "comics") return hasComics;
+        if (category === "other") return !hasComics;
+        return true;
+      });
+      if (sort === "count") filtered = [...filtered].sort((a, b) => b.count - a.count || b.id - a.id);
+      else if (sort === "name") filtered = [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+      else filtered = [...filtered].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || b.id - a.id);
       const start = (page - 1) * pageSize;
+      const cards = filtered.slice(start, start + pageSize).map((item) => {
+        const localCount = item.galleries.filter((m) => m.is_local).length;
+        const cover = item.galleries.find((m) => m.cover_url)?.cover_url ?? null;
+        return {
+          id: item.id,
+          name: item.name,
+          match_key: item.match_key,
+          name_manual: item.name_manual,
+          count: item.count,
+          local_count: localCount,
+          cloud_count: item.count - localCount,
+          cover_url: cover,
+          created_at: item.created_at,
+          updated_at: item.created_at,
+        };
+      });
       await json(route, {
-        items: SERIES.slice(start, start + pageSize),
-        total: SERIES.length,
+        items: cards,
+        total: filtered.length,
         page,
         page_size: pageSize,
       });
       return;
     }
+    if (path === api("/series/tombstones") && method === "GET") {
+      await json(route, []);
+      return;
+    }
+    if (new RegExp(`^${API_ROOT}/series/\\d+$`).test(path) && method === "GET") {
+      const id = Number(path.split("/")[3]);
+      const found = seriesList.find((item) => item.id === id);
+      if (!found) {
+        await json(route, { detail: "series not found" }, 404);
+        return;
+      }
+      const page = Math.max(1, int(url.searchParams.get("page"), 1));
+      const pageSize = Math.max(1, int(url.searchParams.get("page_size"), 24));
+      const start = (page - 1) * pageSize;
+      const localCount = found.galleries.filter((m) => m.is_local).length;
+      await json(route, {
+        id: found.id,
+        name: found.name,
+        match_key: found.match_key,
+        name_manual: found.name_manual,
+        count: found.count,
+        local_count: localCount,
+        cloud_count: found.count - localCount,
+        cover_url: found.galleries.find((m) => m.cover_url)?.cover_url ?? null,
+        created_at: found.created_at,
+        updated_at: found.created_at,
+        total: found.galleries.length,
+        page,
+        page_size: pageSize,
+        galleries: found.galleries.slice(start, start + pageSize),
+      });
+      return;
+    }
     if (path === api("/series") && method === "POST") {
-      state.seriesCreates.push(String(body?.name ?? ""));
+      const name = String(body?.name ?? "");
+      state.seriesCreates.push(name);
+      const created: SeriesGroupFixture = {
+        id: 99,
+        name,
+        match_key: null,
+        name_manual: true,
+        count: 0,
+        created_at: "2026-01-05T00:00:00Z",
+        galleries: [],
+      };
+      seriesList.push(created);
       await json(
         route,
         {
-          id: 99,
-          name: String(body?.name ?? ""),
+          id: created.id,
+          name: created.name,
           match_key: null,
           name_manual: true,
           count: 0,
-          created_at: null,
-          galleries: [],
+          local_count: 0,
+          cloud_count: 0,
+          cover_url: null,
+          created_at: created.created_at,
+          updated_at: created.created_at,
         },
         201,
       );
@@ -636,7 +732,6 @@ export async function installLibManageMock(page: Page): Promise<LibManageState> 
       return;
     }
 
-    /* gallery detail + manage actions */
     const galleryMatch = path.match(new RegExp(`^${API_ROOT}/galleries/(\\d+)(/.*)?$`));
     if (galleryMatch) {
       const id = Number(galleryMatch[1]);

@@ -7,14 +7,6 @@ import { useModalHost } from "@/composables/useModalHost";
 import NavLink from "./NavLink.vue";
 import { navFixed, navGroups } from "./navigation";
 
-/**
- * Full-height navigation sheet for < 840px.
- *
- * The audit (SH-04) found nine destinations with no entry point below 840 and
- * no way to reach settings except through the cookie banner. The sheet renders
- * every destination from the shared table, keeps the current page highlighted
- * through RouterLink's active state, and pins settings / logs at the bottom.
- */
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 

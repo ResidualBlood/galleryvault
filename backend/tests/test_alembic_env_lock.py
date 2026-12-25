@@ -1,23 +1,10 @@
-"""T6.4: alembic online migrations serialise on a PostgreSQL advisory lock.
-
-Every replica runs ``alembic upgrade head`` from ``entrypoint.sh``; without a
-lock two replicas can race on the same DDL.  ``run_migrations_online`` must
-therefore acquire a session-level advisory lock on its migration connection
-*before* configuring/running migrations, bound the wait with a configurable
-timeout (default 120s), and release it afterwards.  Offline mode is unchanged.
-
-These tests are DB-free: they load ``alembic/env.py`` under a fake
-``alembic.context`` and a fake connection that records the SQL it executes.
-The real PostgreSQL behaviour (contention, lock timeout) is covered by the
-container acceptance commands.
-"""
-
 import importlib.util
 import uuid
 from pathlib import Path
 
 import alembic.context as alembic_context
 import pytest
+from sqlalchemy.exc import InvalidRequestError
 
 ENV_PATH = Path(__file__).resolve().parent.parent / "alembic" / "env.py"
 
@@ -42,12 +29,12 @@ class _AsyncContextManager:
 
 
 class FakeConnection:
-    """Records ``execute`` statements; ``run_sync`` calls the callback inline."""
-
     def __init__(self, events):
         self.events = events
+        self._in_tx = False
 
     async def execute(self, statement, parameters=None):
+        self._in_tx = True
         self.events.append(("execute", str(statement), parameters))
         return FakeResult()
 
@@ -55,9 +42,15 @@ class FakeConnection:
         return fn(self)
 
     async def commit(self):
+        self._in_tx = False
         self.events.append(("commit",))
 
     def begin(self):
+        if self._in_tx:
+            raise InvalidRequestError(
+                "A transaction is already begun on this Connection"
+            )
+        self.events.append(("begin",))
         return _AsyncContextManager(self)
 
 
@@ -67,8 +60,6 @@ class FakeResult:
 
 
 class _TimeoutConnection(FakeConnection):
-    """Fails the first execute with the PostgreSQL statement-timeout error."""
-
     async def execute(self, statement, parameters=None):
         self.events.append(("execute", str(statement), parameters))
         raise RuntimeError("canceling statement due to statement timeout")
@@ -97,13 +88,6 @@ class FakeConfig:
 
 
 def _load_env(monkeypatch, *, offline=True, keep_bootstrap=False):
-    """Import env.py with a fake alembic context.
-
-    ``offline=True`` keeps the module-level bootstrap from creating a real
-    engine; online behaviour is exercised by calling ``run_migrations_online``
-    explicitly with a fake engine factory.  The bootstrap's own context calls
-    are dropped unless the caller is testing offline mode (``keep_bootstrap``).
-    """
     events = []
     configure_calls = []
 
@@ -171,13 +155,38 @@ def test_lock_timeout_does_not_leak_into_migration_ddl(monkeypatch):
     module.run_migrations_online()
 
     executed = _executed(events)
-    # The acquisition timeout is set as a connection startup parameter; it is
-    # reset once the lock is held so lengthy migration DDL is not bounded by it.
-    reset = [event for event in executed if "lock_timeout" in event[1].lower()]
-    assert reset, "lock_timeout was not reset after acquiring the lock"
-    reset_index = events.index(reset[0])
+    reset_lock = [
+        event for event in executed if event[1].strip().lower() == "reset lock_timeout"
+    ]
+    reset_stmt = [
+        event
+        for event in executed
+        if event[1].strip().lower() == "reset statement_timeout"
+    ]
+    assert reset_lock, "lock_timeout was not reset after acquiring the lock"
+    assert reset_stmt, "statement_timeout was not reset after acquiring the lock"
+
+    lock_index = events.index(executed[0])
+    reset_lock_index = events.index(reset_lock[0])
+    reset_stmt_index = events.index(reset_stmt[0])
+    begin_index = events.index(("begin",))
     migration_index = events.index(("run_migrations",))
-    assert reset_index < migration_index
+    unlock_index = events.index(executed[-1])
+
+    commits_before_begin = [
+        idx
+        for idx, event in enumerate(events)
+        if event == ("commit",) and max(reset_lock_index, reset_stmt_index) < idx < begin_index
+    ]
+    commits_after_unlock = [
+        idx for idx, event in enumerate(events) if event == ("commit",) and idx > unlock_index
+    ]
+
+    assert lock_index < reset_stmt_index < begin_index
+    assert lock_index < reset_lock_index < begin_index
+    assert commits_before_begin, "autobegin transaction was not committed before connection.begin()"
+    assert begin_index < migration_index < unlock_index
+    assert commits_after_unlock, "unlock transaction was not committed"
 
 
 def test_unlock_runs_when_migration_fails(monkeypatch):
@@ -186,7 +195,6 @@ def test_unlock_runs_when_migration_fails(monkeypatch):
     def boom():
         raise RuntimeError("migration failed")
 
-    # Patch after import so the module-level offline bootstrap is unaffected.
     monkeypatch.setattr(alembic_context, "run_migrations", boom)
     connection = FakeConnection(events)
     module.async_engine_from_config = lambda *args, **kwargs: FakeConnectable(

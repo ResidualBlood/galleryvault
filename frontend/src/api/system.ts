@@ -1,7 +1,5 @@
 import { ep, request } from "./client";
 
-/* ------------------------------------------------------------ notifications */
-
 export const notificationsEp = ep("GET", "/api/notifications");
 export const readNotificationsEp = ep("POST", "/api/notifications/read");
 export const clearNotificationsEp = ep("POST", "/api/notifications/clear");
@@ -18,7 +16,6 @@ export interface NotificationItem {
 export interface NotificationList {
   items: NotificationItem[];
   unread_count?: number;
-  /** Legacy field kept for callers written before the backend settled on unread_count. */
   unread?: number;
 }
 
@@ -33,8 +30,6 @@ export function markNotificationsRead(): Promise<NotificationList> {
 export function clearNotifications(): Promise<NotificationList> {
   return request<NotificationList>(clearNotificationsEp, { body: {} });
 }
-
-/* ------------------------------------------------------------ task activity */
 
 export const logsEp = ep("GET", "/api/logs");
 export const cancelLogTaskEp = ep("POST", "/api/logs/{id}/cancel");
@@ -70,8 +65,6 @@ export function fetchBackgroundLogs(signal?: AbortSignal): Promise<BackgroundLog
 export function cancelBackgroundTask(task: string): Promise<unknown> {
   return request<unknown>({ method: cancelLogTaskEp.method, path: cancelLogTaskEp.path.replace("{id}", encodeURIComponent(task)) }, { body: {} });
 }
-
-/* ---------------------------------------------------------------- syslog */
 
 export const systemLogsEp = ep("GET", "/api/system/logs");
 export const downloadSystemLogsEp = ep("GET", "/api/system/logs/download");
@@ -129,8 +122,6 @@ export function clearSystemLogs(): Promise<{ status?: string }> {
   return request<{ status?: string }>(clearSystemLogsEp);
 }
 
-/* ------------------------------------------------------- global controls */
-
 export const scanStatusEp = ep("GET", "/api/scan");
 export const triggerScanEp = ep("POST", "/api/scan");
 export const pauseEp = ep("GET", "/api/pause");
@@ -140,6 +131,8 @@ export const purgeArchivedSourcesEp = ep("POST", "/api/system/purge-archived-sou
 export interface ScanState {
   running?: boolean;
   status?: string;
+  scanned?: number;
+  persisted?: number;
   last?: string | null;
   started_at?: string | null;
   completed_at?: string | null;

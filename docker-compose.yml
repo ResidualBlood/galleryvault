@@ -23,7 +23,7 @@ services:
       # PGID: 1000
       # ENCRYPTION_KEY: change-me-to-a-long-random-string
       # AUTH_SECRET: change-me-to-a-random-secret
-      # TRUSTED_PROXIES: 127.0.0.1,192.168.1.0/24
+      # TRUSTED_PROXIES: 127.0.0.1,192.168.1.10/32
     ports: ["127.0.0.1:8001:8001"]
     volumes:
       - ./library:/library

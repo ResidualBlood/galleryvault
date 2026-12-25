@@ -1,16 +1,3 @@
-"""T4.2: cold-library visibility.
-
-DB-free tests for the storage-tier dimension:
-
-* ``GET /api/galleries?storage_tier=hot|cold`` filters in SQL and rejects any
-  other value with 422;
-* list rows and the detail payload expose ``storage_tier`` / ``cold_at``;
-* ``GET /api/system/storage`` aggregates cold rows by ``storage_tier`` instead
-  of a single path prefix;
-* ``POST /api/galleries/delete-filtered`` accepts the same ``storage_tier``
-  filter so "what you see is what gets deleted".
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -32,8 +19,6 @@ class _Rows:
 
 
 class _RecordingSession:
-    """Fake async session that records the compiled PostgreSQL SQL."""
-
     def __init__(self, total=0, rows=()):
         self.total = total
         self.rows = list(rows)
@@ -242,8 +227,6 @@ async def test_delete_filtered_rejects_unknown_tier(monkeypatch) -> None:
 
 
 class _AggregateSession:
-    """Returns one tuple per aggregate statement, recording compiled SQL."""
-
     def __init__(self) -> None:
         self.sql: list[str] = []
 
@@ -277,6 +260,6 @@ async def test_storage_aggregates_use_tier() -> None:
     library_sql = session.sql[1].lower()
     assert "galleries.storage_tier = 'cold'" in cold_sql
     assert "galleries.storage_path" not in cold_sql
-    assert "trashed" not in cold_sql  # cold consumption includes trash-listed rows
+    assert "trashed" not in cold_sql
     assert "galleries.storage_tier != 'cold'" in library_sql
     assert "galleries.trashed is false" in library_sql

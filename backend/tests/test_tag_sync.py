@@ -35,25 +35,21 @@ async def test_gallery_repository_update_titles() -> None:
     session = FakeSession(gallery)
     repo = GalleryRepository(session)  # type: ignore[arg-type]
 
-    # 1. Update with clean title and valid title_jpn
     changed = await repo.update_titles(1, "Clean Title", "日文タイトル")
     assert changed is True
     assert gallery.title == "Clean Title"
     assert gallery.title_jpn == "日文タイトル"
     assert session.flushed is True
 
-    # 2. Update with identical values -> changed is False
     session.flushed = False
     changed_again = await repo.update_titles(1, "Clean Title", "日文タイトル")
     assert changed_again is False
     assert session.flushed is False
 
-    # 3. Numeric title_jpn is rejected and does not overwrite valid title_jpn
     changed_num = await repo.update_titles(1, "Clean Title", "2849972")
     assert changed_num is False
     assert gallery.title_jpn == "日文タイトル"
 
-    # 4. Unknown gallery id -> False
     assert await repo.update_titles(999, "Clean Title", "日文") is False
 
 
@@ -143,7 +139,6 @@ async def test_tag_sync_apply_plan_updates_uploader(monkeypatch: pytest.MonkeyPa
     fake_repo = FakeTagRepo(gallery)
     service = TagSyncService(MagicMock(), fake_repo)  # type: ignore[arg-type]
 
-    # 1. 有效 uploader 写入 gallery.uploader，并调用 _upsert_uploader_tag
     plan = {
         "source": "network",
         "gid": 2849972,
@@ -154,7 +149,6 @@ async def test_tag_sync_apply_plan_updates_uploader(monkeypatch: pytest.MonkeyPa
     assert gallery.uploader == "uploader_person"
     assert upsert_calls == [[(42, "uploader_person")]]
 
-    # 2. 空白 plan uploader 保留旧有效 uploader，且依然同步标签
     upsert_calls.clear()
     plan_empty = {
         "source": "cache",
@@ -166,7 +160,6 @@ async def test_tag_sync_apply_plan_updates_uploader(monkeypatch: pytest.MonkeyPa
     assert gallery.uploader == "uploader_person"
     assert upsert_calls == [[(42, "uploader_person")]]
 
-    # 3. 若旧值为空且 plan 为空，则不更新也不触发 _upsert_uploader_tag
     upsert_calls.clear()
     gallery.uploader = None
     plan_none = {
@@ -240,7 +233,6 @@ async def test_tag_sync_sync_updates_titles_from_cache_and_network(
 
     fake_repo = FakeSyncRepo(gallery)
 
-    # 1. Test cache hit path
     fake_repo.cached_meta = {
         "gid": 12345,
         "title": "Cached Title",
@@ -258,7 +250,6 @@ async def test_tag_sync_sync_updates_titles_from_cache_and_network(
     assert res_cache.source == "cache"
     assert fake_repo.updated_titles == (10, "Cached Title", "キャッシュタイトル")
 
-    # 2. Test network fetch path via gdata (HTML must not be called)
     fake_repo.cached_meta = None
     fake_repo.updated_titles = None
 
@@ -360,7 +351,6 @@ async def test_tag_sync_fetch_plan_prefers_gdata_and_extracts_all_fields(
 
     service = TagSyncService(client, repo)  # type: ignore[arg-type]
 
-    # 1. Cache miss: calls gdata, NOT HTML
     plan_net = await service.fetch_plan(7)
     assert plan_net["source"] == "network"
     assert plan_net["uploader"] == "author_bob"
@@ -371,7 +361,6 @@ async def test_tag_sync_fetch_plan_prefers_gdata_and_extracts_all_fields(
     assert len(refresh_gdata_calls) == 1
     assert refresh_gdata_calls[0]["force"] is False
 
-    # 2. Cache hit: no network call at all
     refresh_gdata_calls.clear()
     repo.cached = {
         "title": "Cached Title",
@@ -386,7 +375,6 @@ async def test_tag_sync_fetch_plan_prefers_gdata_and_extracts_all_fields(
     assert len(refresh_gdata_calls) == 0
     assert client.fetch_gallery_metadata.call_count == 0
 
-    # 3. Force refresh: bypasses cache and calls gdata with force=True
     plan_forced = await service.fetch_plan(7, force=True)
     assert plan_forced["source"] == "network"
     assert plan_forced["uploader"] == "author_bob"
@@ -396,12 +384,72 @@ async def test_tag_sync_fetch_plan_prefers_gdata_and_extracts_all_fields(
 
 
 @pytest.mark.asyncio
+async def test_tag_sync_fetch_plan_preserves_posted_at_from_refresh_gdata_and_int_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    gallery = Gallery(id=8, gid=888, token="tok888", title="Gallery 888")
+    expected_dt = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    class FakeSession:
+        async def scalars(self, _stmt):
+            class _Empty:
+                def all(self):
+                    return []
+
+            return _Empty()
+
+    class FakeRepo:
+        def __init__(self, with_session: bool) -> None:
+            self.session = FakeSession() if with_session else None
+
+        async def get_for_tag_sync(self, ident: int):
+            return gallery
+
+        async def metadata_for_gid(self, gid: int):
+            return None
+
+    async def fake_refresh(session, pairs, client=None, force=False):
+        return {
+            888: {
+                "title": "Gdata Title",
+                "category": "Manga",
+                "posted_at": expected_dt,
+                "tags": [("artist", "alice")],
+            }
+        }
+
+    monkeypatch.setattr("galleryvault.services.tag_sync.refresh_gdata", fake_refresh)
+    client = MagicMock()
+    client.fetch_gmetadata = AsyncMock(
+        return_value={
+            888: {
+                "title": "Raw Gdata Title",
+                "category": "Manga",
+                "posted": int(expected_dt.timestamp()),
+                "tags": [("artist", "alice")],
+            }
+        }
+    )
+
+    plan_from_refresh = await TagSyncService(client, FakeRepo(True)).fetch_plan(8)  # type: ignore[arg-type]
+    assert plan_from_refresh["posted_at"] == expected_dt
+
+    from galleryvault.app.state import app_state
+
+    monkeypatch.setattr(app_state, "worker_session_factory", None)
+    monkeypatch.setattr(app_state, "session_factory", None)
+    plan_from_raw = await TagSyncService(client, FakeRepo(False)).fetch_plan(8)  # type: ignore[arg-type]
+    assert plan_from_raw["posted_at"] == expected_dt
+
+
+@pytest.mark.asyncio
 async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
     cold_root = tmp_path / "cold"
     cbz_dir = cold_root / "cbz" / "12" / "34"
     cbz_dir.mkdir(parents=True)
 
-    # Source file with double GID in filename
     gid = 12345
     dirty_filename = f"{gid}-{gid}-Some Title.cbz"
     dirty_file = cbz_dir / dirty_filename
@@ -439,13 +487,20 @@ async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
 
             return _Result(self.items)
 
+        async def get(self, model, ident):
+            if model is Gallery:
+                return next((g for g in self.items if g.id == ident), None)
+            return None
+
         async def commit(self):
             self.committed = True
+
+        async def rollback(self):
+            pass
 
     def session_factory():
         return FakeSession([gallery])
 
-    # 1. Dry run mode: does NOT modify disk or DB
     summary_dry = await repair_cold_archives(
         session_factory,  # type: ignore[arg-type]
         execute=False,
@@ -457,7 +512,6 @@ async def test_repair_cold_archives_dry_run_and_execute(tmp_path: Path) -> None:
     assert summary_dry["repaired"] == 0
     assert dirty_file.exists()
 
-    # 2. Execute mode: renames disk file and updates DB storage_path
     summary_exec = await repair_cold_archives(
         session_factory,  # type: ignore[arg-type]
         execute=True,

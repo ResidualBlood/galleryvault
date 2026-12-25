@@ -34,7 +34,6 @@ async function mountMenu(source: "local" | "online" = "local") {
   return { wrapper, router };
 }
 
-/** Mount without stubbing Teleport so the modal-host target is observable. */
 async function mountTeleportedMenu() {
   const router = makeRouter();
   await router.push("/browse");
@@ -49,7 +48,6 @@ async function mountTeleportedMenu() {
   return { wrapper, router };
 }
 
-/** Dispatch a key like a real user: from the focused element, bubbling to document. */
 function press(key: string): void {
   const target = document.activeElement ?? document.body;
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
@@ -178,7 +176,6 @@ describe("TagMenu", () => {
     const { wrapper } = await mountTeleportedMenu();
     const menu = inner.querySelector<HTMLElement>('[data-testid="tag-menu"]');
     expect(menu).not.toBeNull();
-    // Not a direct child of body: the modal subtree is the only clickable place.
     expect(menu?.parentElement).toBe(inner);
 
     menu?.querySelector<HTMLElement>('[data-testid="tag-menu-copy"]')?.click();

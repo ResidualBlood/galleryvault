@@ -9,15 +9,6 @@ import { installMaintenanceMock } from "./fixtures/maintenance/mock";
 import { mockSettingsBackend } from "./fixtures/settings-sys/mock";
 import { freePort } from "./support/polish";
 
-/**
- * Regression coverage for the four product defects found by the C3 gate
- * (test-c3.md): V-04 reader tap zones, V-12 legacy favcat mode save, V-18
- * empty/summary coexistence and G-07 not_configured cookie banner.
- *
- * The harnesses and mocks are the same ones the feature suites use, so these
- * tests exercise the real components and API clients rather than a copy.
- */
-
 const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 let vite: ViteDevServer;
@@ -69,8 +60,6 @@ test.afterAll(async () => {
 });
 
 test.describe("C3 gate fixes @c3fix", () => {
-  // Harnesses load TypeScript modules from `/src/api/*`; the shared mock fixture
-  // matches `**/api/**` and would answer those module requests with JSON.
   test.beforeEach(async ({ page }) => {
     await page.route("**/src/**", (route) => route.continue());
   });
@@ -84,8 +73,6 @@ test.describe("C3 gate fixes @c3fix", () => {
     await expect(page.getByTestId("reader-loading")).toHaveCount(0);
     await expect(shell).toHaveAttribute("data-bars", "hidden");
 
-    // The C3 gate failed here: the zone was pointer-events:none, so the click
-    // reached the page <img> and Playwright timed out waiting for hit target.
     await page.getByTestId("reader-zone-center").click();
     await expect(shell).toHaveAttribute("data-bars", "visible");
     await expect(page.getByTestId("reader-topbar")).toBeVisible();
@@ -103,8 +90,6 @@ test.describe("C3 gate fixes @c3fix", () => {
     await expect(page.getByTestId("favorites-view")).toBeVisible();
     const row = page.locator('[data-testid="favcat-row"][data-favcat="0"]');
     await expect(row).toBeVisible();
-    // GET returned mode:"gallery"; the old frontend's <select> fell back to the
-    // first option, so "incremental" is the expected displayed/edited value.
     await expect(row.getByTestId("favcat-mode").locator("select")).toHaveValue("incremental");
 
     await row.getByTestId("favcat-enabled").click();
@@ -127,7 +112,6 @@ test.describe("C3 gate fixes @c3fix", () => {
 
   test("V-18 empty integrity list renders without the scan summary @c3fix", async ({ page }) => {
     await installMaintenanceMock(page, { integrityEmpty: true });
-    // The maintenance harness reads the hash path, so the route is `#/integrity`.
     await page.goto(`${HARNESS_ROOT}/maintenance/harness.html?theme=dark#/integrity`);
 
     await expect(page.getByTestId("integrity-empty")).toBeVisible();
@@ -157,14 +141,11 @@ test.describe("C3 round 2 fixes @c3r2", () => {
     await page.goto(harnessUrl("fav-dl", { view: "downloads" }));
     await expect(page.getByTestId("downloads-view")).toBeVisible();
 
-    // An empty batch must be rejected with the locale hint, not open a dialog.
-    // DownloadsView passes these ids as the Dialog `testid` prop; the root is a
-    // Teleport target, so a plain `data-testid` attribute never reaches the DOM.
     await page.getByTestId("downloads-add-archive").click();
     await expect(page.locator(".toast").filter({ hasText: "没有识别到画廊链接" })).toBeVisible();
     await expect(page.getByTestId("downloads-archive-dialog")).toHaveCount(0);
 
-    await page.getByTestId("downloads-urls").locator("textarea").fill("123456/abcdef");
+    await page.getByTestId("downloads-urls").fill("123456/abcdef");
     await page.getByTestId("downloads-add-archive").click();
     const archive = page.getByTestId("downloads-archive-dialog");
     await expect(archive).toBeVisible();
@@ -193,8 +174,6 @@ test.describe("C3 round 2 fixes @c3r2", () => {
     await expect(page.getByTestId("reader-settings-panel")).toBeVisible();
     await expect(shell).toHaveAttribute("data-page", "0");
 
-    // Dispatch both keydowns in the same task so the 80 ms window is exercised
-    // deterministically: Escape must not refresh the page-turn timestamp.
     await page.evaluate(() => {
       for (const key of ["Escape", "ArrowRight"]) {
         window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));

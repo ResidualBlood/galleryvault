@@ -1,5 +1,3 @@
-"""Cold archive restore: extract cold packs back into the download root."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,6 +21,7 @@ from ...db.repositories.base import path_hash
 from ...metadata.sidecar import read_galleryvault_json
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key
 from ...storage_paths import is_under_cold, resolve_archive_roots
+from ..deletion import LocalDeleteBusy, LocalDeleteLockLost, local_delete_lock
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs, page_archive_name
 from .orchestrate import (
     _active_gids,
@@ -38,12 +37,6 @@ logger = logging.getLogger("galleryvault.services.cold_archive")
 
 
 def _extract_cold_pack(cold_path: Path, partial_dir: Path) -> list[str]:
-    """Extract a cold CBZ/directory into ``partial_dir`` using canonical page names.
-
-    Cold packs are self-contained (``0001.ext`` pages plus ``ComicInfo.xml`` and
-    ``.galleryvault.json``), so restoring re-normalises the page names instead of
-    trying to recover the original hot filenames. Returns the sorted page names.
-    """
     if partial_dir.exists():
         shutil.rmtree(partial_dir, ignore_errors=True)
     partial_dir.mkdir(parents=True, exist_ok=True)
@@ -94,8 +87,9 @@ def _extract_cold_pack(cold_path: Path, partial_dir: Path) -> list[str]:
     return pages
 
 
-def _remove_cold_pack(cold_path: Path, keep: Path) -> bool:
-    """Drop the cold pack only when the restored ``keep`` copy provably covers it."""
+def _remove_cold_pack(
+    cold_path: Path, keep: Path, confirm_held: Callable[[], None] | None = None
+) -> bool:
     if not may_delete_copy(keep, cold_path):
         logger.warning(
             "Refusing to remove cold pack %s: restored copy %s cannot be verified to cover it",
@@ -103,6 +97,8 @@ def _remove_cold_pack(cold_path: Path, keep: Path) -> bool:
             keep,
         )
         return False
+    if confirm_held is not None:
+        confirm_held()
     if cold_path.is_dir():
         shutil.rmtree(cold_path)
     elif cold_path.exists():
@@ -225,7 +221,7 @@ async def _do_unarchive_locked(
     partial = target.parent / f"{target.name}.partial"
     try:
         page_names = await asyncio.to_thread(_extract_cold_pack, cold_path, partial)
-        expected_pages = _count_source_image_pages(cold_path)
+        expected_pages = await asyncio.to_thread(_count_source_image_pages, cold_path)
         if expected_pages is not None and len(page_names) != expected_pages:
             raise ColdStorageError(
                 f"Extracted page count {len(page_names)} != cold pack {expected_pages}"
@@ -306,9 +302,15 @@ async def _do_unarchive_locked(
             shutil.rmtree(target, ignore_errors=True)
             raise
 
-    # DB commit succeeded: the move is now durable, drop the cold copy.
     try:
-        _remove_cold_pack(cold_path, target)
+        async with local_delete_lock() as lock:
+            await asyncio.to_thread(
+                _remove_cold_pack, cold_path, target, lock.ensure_held_from_thread
+            )
+    except LocalDeleteBusy:
+        logger.warning("Delete lock busy; keeping cold pack %s after unarchive", cold_path)
+    except LocalDeleteLockLost:
+        logger.warning("Delete lock lost; keeping cold pack %s after unarchive", cold_path)
     except OSError as exc:
         logger.warning("Failed to remove cold pack %s after unarchive: %s", cold_path, exc)
 
@@ -336,15 +338,6 @@ async def unarchive_one(
     cold_root: Path | str | None = None,
     session_factory: Callable[[], AsyncSession] | None = None,
 ) -> Path | None:
-    """Move a cold gallery back to the download root (Q8: move, not copy).
-
-    Preconditions (tier cold, cold root online, no active download/archive for
-    the same gid, writable download root, free space, target free) are checked
-    before any disk write. Extraction happens in ``<target>.partial``; the DB
-    pointer is switched in one short transaction and only then is the cold pack
-    removed. Any failure before the commit leaves both the cold pack and the DB
-    row untouched.
-    """
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
     if not roots:
         logger.warning("Cold storage root not configured, cannot unarchive gallery %s", gallery_id)
@@ -416,7 +409,6 @@ async def run_unarchive(
     session_factory: Callable[[], AsyncSession] | None = None,
     task_manager: Any = None,
 ) -> None:
-    """Batch cold→hot restore, cancellable between galleries."""
     ids = list(dict.fromkeys(int(gid) for gid in gallery_ids))
     if task_manager is None:
         from ...app.dependencies import get_task_manager

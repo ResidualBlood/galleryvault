@@ -28,7 +28,6 @@ def test_resolve_keep_first_prefers_existing_then_root_order() -> None:
     group = resolve_group(100, [a, b], "keep_first")
     assert group.winner is a and group.losers == [b]
 
-    # No existing row: lowest root priority wins.
     c = _copy("/c/100-z", 100, pages=9, priority=2)
     group = resolve_group(100, [b, c], "keep_first")
     assert group.winner is b and group.losers == [c]
@@ -39,6 +38,10 @@ def test_resolve_prefer_more_pages() -> None:
     b = _copy("/b/100-y", 100, pages=8)
     group = resolve_group(100, [a, b], "prefer_more_pages")
     assert group.winner is b
+
+    tied_a = _copy("/b/100-second", 100, pages=8, priority=1)
+    tied_b = _copy("/a/100-first", 100, pages=8, priority=0)
+    assert resolve_group(100, [tied_a, tied_b], "prefer_more_pages").winner is tied_b
 
 
 def test_resolve_prefer_larger_and_smaller() -> None:
@@ -53,7 +56,6 @@ def test_resolve_prefer_newer() -> None:
     b = _copy("/b/100-y", 100, posted=datetime(2022, 6, 1, tzinfo=UTC))
     unknown = _copy("/c/100-z", 100, posted=None)
     assert resolve_group(100, [a, b], "prefer_newer").winner is b
-    # Missing posted date loses against a dated copy.
     assert resolve_group(100, [unknown, a], "prefer_newer").winner is a
 
 
@@ -134,7 +136,6 @@ def test_scan_folds_existing_row_into_duplicate_group(tmp_path) -> None:
         duplicate_policy="prefer_more_pages",
     )
     galleries, _ = svc.scan()
-    # The new (larger) copy wins and repoints the DB row.
     assert len(galleries) == 1
     assert "new" in str(galleries[0].path)
     assert len(svc.last_duplicates) == 1
@@ -142,8 +143,6 @@ def test_scan_folds_existing_row_into_duplicate_group(tmp_path) -> None:
     assert svc.last_duplicates[0].winner.is_current is False
     assert len(svc.last_duplicates[0].losers) == 1
     assert svc.last_duplicates[0].losers[0].is_current is True
-    # The folded-in existing row must carry its Japanese title through to the
-    # duplicate-copy record, or the cleanup page falls back to the romaji title.
     existing_record = svc.last_duplicates[0].losers[0].as_record()
     assert existing_record["title_jpn"] == "既存の日本語タイトル"
 

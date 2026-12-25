@@ -3,6 +3,8 @@
   "nav": {
     "browse": "浏览",
     "aria": "主导航",
+    "primary": "主区",
+    "explore": "探索",
     "online": "在线",
     "library": "本机库",
     "favorites": "收藏",
@@ -13,6 +15,7 @@
     "more": "更多",
     "manage": "管理",
     "updates": "更新",
+    "maintenance": "维护中心",
     "duplicates": "查重",
     "recycle": "回收站",
     "integrity": "完整性",
@@ -30,7 +33,12 @@
     "notifications": "通知",
     "read": "阅读",
     "close": "关闭",
-    "menu": "菜单"
+    "menu": "菜单",
+    "search": "搜索",
+    "searchPlaceholder": "搜索画廊或标签…",
+    "clear": "清除",
+    "random": "随机一本",
+    "randomFailed": "获取随机画廊失败"
   },
   "placeholder": {
     "badge": "未迁移",

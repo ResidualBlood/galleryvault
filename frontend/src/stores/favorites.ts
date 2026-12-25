@@ -9,7 +9,6 @@ import {
   type FavoriteCategory,
 } from "@/api/favorites";
 
-/** Legacy-compatible quick-action preference (PLAN §4.2 group 4). */
 export const DEFAULT_FAVCAT_KEY = "gv_default_favcat";
 
 export interface FavoriteEntry {
@@ -59,14 +58,6 @@ function emptyEntry(): FavoriteEntry {
   return { favorited: false, favcat: null, note: null, pending: false };
 }
 
-/**
- * Quick favorite state, keyed by gid and shared by cards / detail / reader.
- *
- * Hard rule (PLAN §4.1): no optimistic updates. `add` / `move` / `remove` /
- * `note` only mutate local state after the backend reports the gid in
- * `successful_gids` (i.e. ExHentai confirmed the change). HTTP errors leave
- * state untouched and are re-thrown for the caller to surface as a toast.
- */
 export const useFavoritesStore = defineStore("favorites", () => {
   const entries = reactive<Record<number, FavoriteEntry>>({});
   const categories = ref<FavoriteCategory[]>([]);

@@ -10,12 +10,9 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    /** Accessible name; also the hover title. Required by design. */
     label: string;
-    /** Icon to render; the default slot remains supported for legacy callers. */
     name?: IconName;
     variant?: "standard" | "tonal" | "filled";
-    /** `lg` / `md` / `sm`; legacy `default` inherits, `small` maps to `sm`. */
     size?: ControlSizeProp;
     disabled?: boolean;
     selected?: boolean;
@@ -77,10 +74,6 @@ const iconSize = computed(() => controlIconSize(size.value));
     color var(--gv-motion-duration-short) var(--gv-motion-ease-standard);
 }
 
-/* Keep the visual square at the ladder step (40 at lg) while the hit area
-   reaches --gv-size-touch (44). The pseudo-element never affects layout, so
-   rows stay equal-height; consumers must leave >= 4px between buttons so two
-   expanded targets cannot paint over each other (see DESIGN.md C12). */
 .icon-btn::before {
   content: "";
   position: absolute;

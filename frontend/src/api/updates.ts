@@ -1,7 +1,5 @@
 import { ep, request } from "./client";
 
-/* ------------------------------------------------------------- updates list */
-
 export const updatesEp = ep("GET", "/api/updates");
 export const updatesIgnoredEp = ep("GET", "/api/updates/ignored");
 export const updatesStatusEp = ep("GET", "/api/updates/status");
@@ -36,13 +34,10 @@ export interface GalleryUpdate {
   detected_at?: string | null;
   updated_at?: string | null;
   cover_url?: string | null;
-  /** Why the row matched: official parent/newer chain or normalized title. */
   match_source?: UpdateMatchSource;
-  /** Current title of the re-uploaded gid (favorites/metadata). */
   new_title?: string | null;
   old_page_count?: number | null;
   new_page_count?: number | null;
-  /** True when the same new gid matched more than one local gallery. */
   ambiguous?: boolean;
   ambiguous_count?: number | null;
 }
@@ -74,7 +69,6 @@ export interface UpdatesStatus {
 export interface UpdateRunOptions {
   archive?: boolean;
   quality?: "original" | "resample";
-  /** Explicit per-row confirmation (process a title-only ambiguous match). */
   force?: boolean;
 }
 
@@ -104,7 +98,6 @@ export function fetchUpdates(
   );
 }
 
-/** Legacy loads the ignored page unpaginated (500 is the backend cap). */
 export function fetchIgnoredUpdates(signal?: AbortSignal): Promise<UpdatesPage> {
   return request<UpdatesPage>(
     {

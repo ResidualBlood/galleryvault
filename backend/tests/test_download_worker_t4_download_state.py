@@ -1,14 +1,3 @@
-"""Task T4: download state machine, cancellation and worker supervision.
-
-Covers:
-- a replaced gallery whose retarget fails must not stay ``downloading``;
-- 302 challenges use their own budget and keep the retry budget intact;
-- a download finishing during a full scan is deferred, not silently dropped;
-- cancelling a page batch leaves no orphan writer touching ``.gv-<gid>``;
-- the delete endpoint waits for an active worker before removing the temp dir;
-- the supervisor restarts a crashed worker with backoff.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -208,7 +197,6 @@ async def test_challenge_budget_is_separate_and_capped(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_completed_download_during_scan_is_deferred(monkeypatch) -> None:
-    """T2.1: the deferred ingest queue lives in the DB, so a restart resumes it."""
     from types import SimpleNamespace
 
     tm = _FakeTaskManager(scan_running=True)
@@ -254,8 +242,6 @@ async def test_completed_download_during_scan_is_deferred(monkeypatch) -> None:
 
     monkeypatch.setattr(ingest_pump, "_notify_ingested", _fake_notify)
 
-    # The pump loop skips this call while a scan is running; the row stays in
-    # the DB queue either way, which is what survives a restart.
     assert ingest_pump._scan_running() is True
     assert await ingest_pump.run_pending_ingest_once() is True
     assert [getattr(r, "gid", None) for r in ingested] == [42]

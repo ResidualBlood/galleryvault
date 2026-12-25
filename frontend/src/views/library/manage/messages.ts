@@ -4,7 +4,6 @@ import zhLibraryManage from "@/locales/zh/library-manage.json";
 
 let registered = false;
 
-/** Merge the library-management namespace exactly once per session. */
 export function ensureLibraryManageMessages(): void {
   if (registered) return;
   registered = true;

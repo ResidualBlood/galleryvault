@@ -17,10 +17,6 @@ from ..duplicate_resolver import (
     ResolvedGroup,
     resolve_group,
 )
-
-# Public surface for the router layer (T11.3): the listing/deletion use-cases
-# live in submodules, but callers import them from the package so that
-# ``galleryvault.services.library.*`` internals stay private.
 from .deletion import FilteredDeleteRefused as FilteredDeleteRefused
 from .deletion import run_filtered_delete as run_filtered_delete
 from .deps import LibraryDeps as LibraryDeps
@@ -28,12 +24,6 @@ from .listing import list_galleries_page as list_galleries_page
 
 logger = logging.getLogger(__name__)
 
-# Process-wide record of files whose scan failed, keyed by
-# ``(path_hash, signature)``.  A broken archive is then reported (error log +
-# error counter) once per process instead of on every scan.  Repairing or
-# replacing the file changes its signature, which makes the next scan retry.
-# Only regular files are cached: a directory gallery failing on a transient
-# IO error must stay retryable even when its stat signature does not change.
 _KNOWN_BAD_FILES: OrderedDict[tuple[str, str], None] = OrderedDict()
 _KNOWN_BAD_LIMIT = 1024
 
@@ -56,7 +46,6 @@ def _forget_bad_file(path_hash: str) -> None:
 
 
 def reset_known_bad_files() -> None:
-    """Clear the process-wide failed-file cache (used by tests / manual repair)."""
     _KNOWN_BAD_FILES.clear()
 
 
@@ -102,11 +91,6 @@ def _root_priority(roots: list[Path], path: Path) -> int:
 
 
 def _page_stat_digest(path: Path) -> str:
-    """Digest of the page files' ``name:size:mtime_ns`` inside a directory gallery.
-
-    Stat-only (never reads page contents) so an in-place page overwrite that
-    does not touch the directory mtime still changes the signature.
-    """
     digest = hashlib.sha256()
     try:
         entries = sorted(
@@ -129,12 +113,6 @@ def _page_stat_digest(path: Path) -> str:
 
 
 def _scan_signature(scanner: Any, path: Path) -> tuple[str, str]:
-    """Return ``(base, augmented)`` fingerprints for ``path``.
-
-    Directory galleries embed a page-stat digest in ``augmented`` so editing a
-    page in place invalidates the cached signature. Archive files keep the
-    scanner signature unchanged.
-    """
     base = scanner.fingerprint(path)
     if not path.is_dir():
         return base, base
@@ -162,10 +140,6 @@ class LibraryService:
         self.last_duplicates: list[ResolvedGroup] = []
         self.seen_path_hashes: set[str] = set()
         self._seen_signatures: set[tuple[str, str]] = set()
-        # Roots that could not be fully traversed (missing, unreadable, walk
-        # error or no candidates at all).  ``scan_worker`` must not expunge
-        # rows when this is non-empty, otherwise an unmounted root would mark
-        # the whole library as deleted.
         self.incomplete_roots: set[str] = set()
 
     @property
@@ -173,7 +147,6 @@ class LibraryService:
         return bool(self.incomplete_roots)
 
     def _root_has_known_rows(self, root: Path) -> bool:
-        """Whether the DB has active rows under ``root`` (used for empty roots)."""
         try:
             resolved_root = root.resolve()
         except OSError:
@@ -217,24 +190,17 @@ class LibraryService:
 
             try:
                 for dirpath, dirnames, filenames in os.walk(root, onerror=_on_walk_error):
-                    # Exclude hidden directories (e.g. .git, .gv-*)
                     dirnames[:] = [d for d in dirnames if not d.startswith(".")]
                     current_path = Path(dirpath)
-                    # Check if current directory is an Ehviewer gallery directory
                     if current_path != root and (
                         (current_path / ".ehviewer").is_file()
                         or (current_path / ".galleryvault.json").is_file()
                         or _BARE_DIR_NAME.match(current_path.name)
                     ):
-                        # A bare-directory name is only a hint; confirm the
-                        # registry really has a scanner for it before yielding
-                        # and pruning, otherwise nested galleries would be
-                        # silently skipped.
                         if registry.for_path(current_path) is None:
                             continue
                         found += 1
                         yield current_path, priority
-                        # Prune: do not traverse into gallery directory's subdirectories
                         dirnames.clear()
                         continue
                     for fname in filenames:
@@ -243,10 +209,6 @@ class LibraryService:
                         fpath = current_path / fname
                         if fpath.suffix.casefold() in archive_exts:
                             if fpath.is_symlink():
-                                # A symlinked file may point outside the root;
-                                # ingesting it would create a row whose resolved
-                                # path_hash is outside the library and therefore
-                                # can never be expunged.
                                 try:
                                     target = fpath.resolve()
                                 except OSError:
@@ -266,26 +228,10 @@ class LibraryService:
                 )
                 self.incomplete_roots.add(str(root))
             if found == 0 and self._root_has_known_rows(root):
-                # An existing but empty root that still has DB rows is the
-                # classic unmounted-volume shape; treat it as unverified rather
-                # than "everything gone".  A genuinely empty new root (no rows)
-                # stays complete so expunge keeps working for other roots.
                 logger.warning("library root yielded no candidates", extra=log_extra(root=str(root)))
                 self.incomplete_roots.add(str(root))
 
     def scan_batches(self, should_stop=None) -> Iterator[list[GalleryMeta]]:
-        """Two-phase scan: collect every copy first, then resolve duplicates.
-
-        Phase 1 walks the roots and gathers each candidate as a ``Copy``,
-        folding in rows already in the DB (so a skipped-by-signature copy still
-        counts).  Phase 2 groups copies by gid and lets ``duplicate_policy``
-        pick a winner per group; only the winners and gid-less copies are
-        yielded for ingestion.  The losers are reported in ``last_duplicates``
-        so the caller can persist them for the cleanup page.
-
-        ``should_stop`` (optional callable) is checked before every candidate so
-        a long scan can be cancelled between galleries.
-        """
         counters = ScanCounters()
         copies_by_gid: dict[int, list[Copy]] = {}
         non_gid: list[GalleryMeta] = []
@@ -295,9 +241,6 @@ class LibraryService:
             if should_stop is not None and should_stop():
                 logger.info("library scan cancelled", extra=log_extra(processed=counters.scanned))
                 break
-            # Normalize once so the scanner-produced GalleryMeta.path (which is
-            # persisted as storage_path) matches path_hash, which is always
-            # built from Path.resolve().
             path = Path(path).resolve()
             counters.scanned += 1
             key = _path_key(path)
@@ -308,9 +251,6 @@ class LibraryService:
             known = self.existing.get(key)
             base_signature, signature = _scan_signature(scanner, path)
             if known is not None and known.signature in {base_signature, signature}:
-                # ``base_signature`` keeps rows written by older releases
-                # (scanner fingerprint only) skipping as before; fresh scans
-                # persist ``signature`` below so page edits are detected.
                 counters.skipped += 1
                 if known.gid is not None:
                     copies_by_gid.setdefault(known.gid, []).append(
@@ -318,8 +258,6 @@ class LibraryService:
                     )
                 continue
             if path.is_file() and _is_known_bad(key, signature):
-                # This exact file version already failed in this process; do not
-                # parse it again and do not repeat the error log/counter.
                 counters.skipped += 1
                 logger.debug(
                     "library scan skip known bad file",
@@ -328,7 +266,7 @@ class LibraryService:
                 continue
             try:
                 gallery = scanner.scan(path)
-            except Exception as exc:  # noqa: BLE001 - one bad gallery must not abort a full scan
+            except Exception as exc:  # noqa: BLE001
                 counters.errors += 1
                 if path.is_file():
                     _remember_bad_file(key, signature)
@@ -338,8 +276,6 @@ class LibraryService:
             gallery.storage_signature = signature
             seen_key = (key, gallery.storage_signature)
             if seen_key in self._seen_signatures:
-                # Same content already collected on this instance (re-scan of an
-                # unchanged library without the DB ``existing`` map).
                 counters.skipped += 1
                 continue
             self._seen_signatures.add(seen_key)
@@ -355,16 +291,12 @@ class LibraryService:
                 if copies[0].meta is not None:
                     winners.append(copies[0].meta)
                     counters.success += 1
-                # An existing-only single copy was already counted as skipped in
-                # phase 1; do not double-count it here.
                 continue
             resolved = resolve_group(gid, copies, self.duplicate_policy)
             self.last_duplicates.append(resolved)
             if resolved.winner is not None and resolved.winner.meta is not None:
                 winners.append(resolved.winner.meta)
                 counters.success += 1
-            # Losers that were freshly scanned are counted as skipped here;
-            # existing losers were already counted in phase 1.
             counters.skipped += sum(1 for copy in resolved.losers if copy.meta is not None)
         batch: list[GalleryMeta] = []
         for gallery in winners:
@@ -388,7 +320,6 @@ class LibraryService:
 
     def scan(self) -> tuple[list[GalleryMeta], ScanCounters]:
         result: list[GalleryMeta] = []
-        # Compatibility API; callers needing bounded memory should consume scan_batches().
         for batch in self.scan_batches():
             result.extend(batch)
         return result, self.last_counters

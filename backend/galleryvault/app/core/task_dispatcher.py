@@ -1,5 +1,3 @@
-"""Task dispatcher and background audit execution coordinator."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,8 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class TaskDispatcher:
-    """Dispatches background tasks, coordinates audit history, and tracks task lifecycle."""
-
     def __init__(
         self,
         task_manager_getter: Callable[[], Any] | None = None,
@@ -38,8 +34,6 @@ class TaskDispatcher:
         coroutine: Coroutine[Any, Any, Any],
         operation: str = "background_operation",
     ) -> asyncio.Task[Any] | None:
-        """Safely spawn a fire-and-forget coroutine with error logging and lifetime tracking."""
-
         async def guarded() -> None:
             try:
                 await coroutine
@@ -84,7 +78,6 @@ class TaskDispatcher:
         entity_id: Any | None = None,
         **kwargs: Any,
     ) -> None:
-        """Record an audit task and trigger history persistence."""
         tm = self.task_manager
         if tm is None:
             return
@@ -157,7 +150,6 @@ class TaskDispatcher:
         entity_id: Any | None = None,
         **kwargs: Any,
     ) -> asyncio.Task[Any] | None:
-        """Spawn task recording and history persistence in the background non-blockingly."""
         return self.spawn(
             self.record_task_and_persist(
                 task_type,
@@ -179,7 +171,6 @@ class TaskDispatcher:
         operation_name: str,
         details: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Context manager to automatically record start, success, or failure audit history."""
         context_details = dict(details or {})
         try:
             yield context_details

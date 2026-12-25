@@ -6,7 +6,7 @@ GIN index on each title column turns that into an index-assisted bitmap OR at
 large library sizes (100k+ galleries).
 """
 
-import sqlalchemy as sa  # noqa: F401  (import order guard)
+import sqlalchemy as sa  # noqa: F401
 
 from alembic import op
 

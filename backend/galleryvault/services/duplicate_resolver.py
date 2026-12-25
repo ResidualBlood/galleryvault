@@ -1,17 +1,3 @@
-"""Library duplicate-copy resolution.
-
-The same ExHentai gallery (same ``gid``) can exist as several physical copies
-under different scan roots (an EhViewer download directory, a CBZ archive, a
-second copy the user dropped in).  The library scan collects every copy it can
-see — freshly scanned paths plus rows already in the DB — and this module picks
-a winner per ``duplicate_policy`` and reports the losers, so the UI can offer
-manual cleanup.
-
-Only copies that carry a ``gid`` participate in resolution; gid-less copies
-(e.g. a CBZ whose ExHentai id lives in an external sidecar file) are ingested
-as separate path-keyed rows and bypass duplicate detection entirely.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -20,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..scanners.base import GalleryMeta
+from .dedup.copies import suggest_deletion
 
 DUPLICATE_POLICIES = (
     "keep_first",
@@ -32,23 +19,18 @@ DUPLICATE_POLICIES = (
 
 DEFAULT_DUPLICATE_POLICY = "keep_first"
 
-# ``posted_at`` is stored with a timezone; comparing against a naive ``min``
-# would raise.  Use this sentinel instead of ``datetime.min``.
 _NEVER = datetime.min.replace(tzinfo=UTC)
 
 
 def duplicate_key(path: Path) -> str:
-    """Stable copy key (sha256 of the resolved path), shared with path_hash."""
     return hashlib.sha256(str(path.resolve()).encode()).hexdigest()
 
 
 @dataclass
 class Copy:
-    """One physical copy of a gallery in a duplicate group."""
-
     path: Path
     gid: int
-    gallery_id: int | None = None  # DB row id when this copy is already ingested
+    gallery_id: int | None = None
     storage_type: str = ""
     title: str = ""
     title_jpn: str = ""
@@ -56,13 +38,13 @@ class Copy:
     file_size: int | None = None
     posted_at: datetime | None = None
     signature: str = ""
-    root_priority: int = 0  # 0 = highest-priority scan root
-    is_current: bool = False  # True when this copy is the DB row
+    root_priority: int = 0
+    is_current: bool = False
     is_starred: bool = False
     rating: int = 0
     has_custom_tags: bool = False
     tags: list[dict[str, str]] = field(default_factory=list)
-    meta: GalleryMeta | None = None  # present for freshly scanned copies
+    meta: GalleryMeta | None = None
 
     @classmethod
     def from_meta(cls, gallery: GalleryMeta, root_priority: int) -> Copy:
@@ -153,12 +135,11 @@ class Copy:
 
 @dataclass
 class ResolvedGroup:
-    """Outcome of resolving one duplicate group (copies of one gid)."""
-
     gid: int
     policy: str
-    winner: Copy | None  # None under the "manual" policy
+    winner: Copy | None
     losers: list[Copy]
+    suggestion: dict[str, object] | None = None
 
     def record(self) -> dict[str, object]:
         return {
@@ -166,6 +147,7 @@ class ResolvedGroup:
             "policy": self.policy,
             "winner_path": str(self.winner.path) if self.winner else None,
             "copies": [copy.as_record() for copy in self.all_copies()],
+            "suggestion": self.suggestion,
         }
 
     def all_copies(self) -> list[Copy]:
@@ -176,7 +158,6 @@ class ResolvedGroup:
 
 
 def _tie_rank(copy: Copy) -> tuple[object, ...]:
-    """Deterministic fallback: prefer starred, high rating (>=4), custom tags, current row, root order, path."""
     has_star = 0 if copy.is_starred else 1
     has_rating = 0 if (copy.rating or 0) >= 4 else 1
     has_custom = 0 if copy.has_custom_tags else 1
@@ -185,7 +166,6 @@ def _tie_rank(copy: Copy) -> tuple[object, ...]:
 
 
 def _better(a: Copy, b: Copy, policy: str) -> bool:
-    """True if ``a`` beats ``b`` on the policy's primary metric."""
     if policy == "prefer_more_pages":
         return (a.page_count or 0) > (b.page_count or 0)
     if policy == "prefer_newer":
@@ -202,27 +182,24 @@ def _resolve_winner(copies: list[Copy], policy: str) -> Copy:
         return min(copies, key=_tie_rank)
     best = copies[0]
     for candidate in copies[1:]:
-        if _better(candidate, best, policy):
-            best = candidate
-        elif not _better(best, candidate, policy) and _tie_rank(candidate) < _tie_rank(best):
-            # Tied on the primary metric: fall back to the deterministic rank.
+        if _better(candidate, best, policy) or (
+            not _better(best, candidate, policy)
+            and _tie_rank(candidate) < _tie_rank(best)
+        ):
             best = candidate
     return best
 
 
 def resolve_group(gid: int, copies: list[Copy], policy: str) -> ResolvedGroup:
-    """Pick a winner among ``copies`` of ``gid`` according to ``policy``.
-
-    Under "manual" nothing is resolved automatically: all copies are reported
-    as losers and the UI decides.  Every other policy keeps the winner (whose
-    metadata is ingested by the caller) and reports the rest.
-    """
     if not copies:
         return ResolvedGroup(gid, policy, None, [])
     if policy not in DUPLICATE_POLICIES:
         policy = DEFAULT_DUPLICATE_POLICY
-    if policy == "manual":
-        return ResolvedGroup(gid, policy, winner=None, losers=list(copies))
-    winner = _resolve_winner(copies, policy)
+    winner = None if policy == "manual" else _resolve_winner(copies, policy)
     losers = [copy for copy in copies if copy is not winner]
-    return ResolvedGroup(gid, policy, winner=winner, losers=losers)
+    group = ResolvedGroup(gid, policy, winner=winner, losers=losers)
+    if len(copies) > 1:
+        preferred = [winner] if winner is not None else []
+        preferred += sorted(losers, key=lambda copy: str(copy.path))
+        group.suggestion = suggest_deletion([(c.path, c.storage_type) for c in preferred])
+    return group

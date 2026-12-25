@@ -13,24 +13,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-library polish gate (audit defects LB-01 … LB-14).
- *
- *   - LB-01 / LB-02 page skeleton: header → one-line toolbar → chips → content;
- *     at 390 nothing but the collapsed toolbar stands between the top bar and
- *     the first cover (first card top < 50% of the viewport height).
- *   - LB-03 / LB-04 / LB-06 / LB-14 one control-ladder step per row: toolbar
- *     and panel controls are all 40px and share a centre line.
- *   - LB-05 / LB-13 batch actions moved into the SelectionBar, which only
- *     exists while something is selected.
- *   - LB-07 / LB-08 / LB-09 / LB-10 / LB-11 / LB-12 come from the polished
- *     GalleryCard: independent corners, actions outside the title, tag overlay
- *     on hover, 4 + N tags in list rows.
- *   - view switch (grid / list / table) is per page and survives a reload;
- *     the table sorts on the server; every list request carries tags_limit=0.
- *   - tag clicks append `tags=ns:name` + `tag_mode=and`, chips remove them.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 test.beforeAll(() => {
@@ -94,15 +76,12 @@ test("@polish-library toolbar and panel use one control step and aligned rows", 
     tolerance: 1,
   });
 
-  // LB-03: every toolbar control shares one row (top edges within 1px).
   const tops = await rowTops(page, "[data-testid='library-toolbar']");
   expect(tops.length).toBeGreaterThanOrEqual(4);
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
 
-  // LB-02: the first cover is inside the first 1280x900 viewport.
   expect(await firstCardTop(page)).toBeLessThan(450);
 
-  // LB-04 / LB-06 / LB-14: the panel is one grid of equal 40px controls.
   await page.getByTestId("advanced-toggle").click();
   const panel = page.getByTestId("advanced-filters");
   await expect(panel).toBeVisible();
@@ -111,7 +90,6 @@ test("@polish-library toolbar and panel use one control step and aligned rows", 
   expect(panelTops.length).toBeGreaterThan(6);
   await expect(page.getByTestId("filtered-delete")).toBeVisible();
 
-  // LB-01: 390 shows a cover in the first screen, with the panel collapsed.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.getByTestId("library-grid")).toBeVisible({ timeout: 20_000 });
@@ -143,7 +121,6 @@ test("@polish-library filter button badge equals the active condition count", as
   await expect(page.getByTestId("gv-filter-badge")).toHaveText("2");
   await expect(page).toHaveURL(/page_min=20/);
 
-  // Removing one chip drops the condition from the URL and the count.
   await page.getByTestId("active-filter-chip").first().click();
   await expect(page.getByTestId("active-filter-chip")).toHaveCount(1);
   await expect(page.getByTestId("gv-filter-badge")).toHaveText("1");
@@ -165,21 +142,17 @@ test("@polish-library view mode is per page, survives reload and falls back at 3
   const tableRow = page.getByTestId("gallery-table-row").first();
   await expect(tableRow).toBeVisible();
   await expect(page.getByTestId("library-grid")).toHaveAttribute("data-variant", "table");
-  // LB-12: table rows keep 3 tags + N even with the selection / action columns.
   expect(await tableRow.locator(".tag-list .tag-chip").count()).toBeLessThanOrEqual(3);
   await expect(tableRow.getByTestId("tag-more")).toHaveText("+2");
 
   await page.reload();
   await expect(page.getByTestId("gallery-table-row").first()).toBeVisible({ timeout: 20_000 });
 
-  // Every list request asks for the full tag list (be-list-tags).
   expect(state.requests.length).toBeGreaterThan(0);
   for (const request of state.requests) {
     expect(request.get("tags_limit")).toBe("0");
   }
 
-  // 390 cannot render a table: it falls back to list without overwriting the
-  // stored preference.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.getByTestId("gallery-list-row").first()).toBeVisible({ timeout: 20_000 });
@@ -200,7 +173,6 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
   const row = page.getByTestId("gallery-list-row").first();
   await expect(row).toBeVisible();
 
-  // LB-12: tags are inline in list rows, capped at 4 with a +N chip.
   const chips = row.locator(".tag-list .tag-chip");
   expect(await chips.count()).toBe(4);
   await expect(row.getByTestId("tag-more")).toHaveText("+1");
@@ -217,7 +189,6 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
   await expect(page.getByTestId("active-filter-chip")).toHaveCount(1);
   await expect(page.getByTestId("gv-filter-badge")).toHaveText("1");
 
-  // Second tag click appends instead of replacing (AND).
   const secondRow = page.getByTestId("gallery-list-row").first();
   await expect(secondRow).toBeVisible({ timeout: 20_000 });
   const secondChip = secondRow.locator(".tag-list .tag-chip").nth(1);
@@ -229,7 +200,6 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
   expect(last?.get("tags")).toContain("male:");
   expect(last?.get("tag_mode")).toBe("and");
 
-  // Language switch re-renders the chip from `display` without a new request.
   const before = state.requests.length;
   const chip = page.getByTestId("active-filter-chip").first();
   const beforeText = (await chip.innerText()).trim();
@@ -238,7 +208,6 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
   expect(afterText).not.toBe(beforeText);
   expect(state.requests.length).toBe(before);
 
-  // Removing the first tag chip drops that condition from the next request.
   await page.getByTestId("active-filter-chip").first().click();
   await expect(page.getByTestId("active-filter-chip")).toHaveCount(1);
   await expect
@@ -246,18 +215,19 @@ test("@polish-library list tags are translated, clickable and cap at 4 + N", asy
     .not.toContain("female:");
 });
 
-test("@polish-library grid tags stay in a hover overlay (LB-12)", async ({ page }) => {
+test("@polish-library grid tags open via bottom quickbar trigger without covering artwork (LB-12)", async ({ page }) => {
   await openLibrary(page, { total: 12 });
   const card = page.getByTestId("gallery-card").first();
   await expect(card).toBeVisible();
   await expect(card.getByTestId("tag-list")).toHaveCount(0);
 
   await card.hover();
-  const overlay = card.getByTestId("card-tag-overlay");
-  await expect(overlay).toBeVisible();
-  expect(await overlay.locator(".tag-chip").count()).toBeGreaterThan(0);
-  await expect(overlay.getByTestId("tag-list")).toHaveAttribute("data-layout", "wrap");
-  await expectTagChipsReadable(overlay.locator(".tag-chip"));
+  await expect(card.getByTestId("card-quickbar")).toBeVisible();
+  await card.getByTestId("card-tags-trigger").click();
+  const sheet = page.getByTestId("card-tag-sheet");
+  await expect(sheet).toBeVisible();
+  expect(await sheet.locator(".tag-chip").count()).toBeGreaterThan(0);
+  await expectTagChipsReadable(sheet.locator(".tag-chip"));
 });
 
 test("@polish-library card corners never overlap and actions stay off the title", async ({
@@ -265,8 +235,6 @@ test("@polish-library card corners never overlap and actions stay off the title"
 }) => {
   await openLibrary(page, { total: 12 });
 
-  // LB-07 / LB-10: the selection checkbox and the page badge use different
-  // corners; no two corner boxes intersect.
   await page.getByTestId("library-card").first().hover();
   const corners = await page
     .getByTestId("gallery-card")
@@ -300,7 +268,6 @@ test("@polish-library card corners never overlap and actions stay off the title"
     }
   }
 
-  // LB-08: 390 card actions sit above the title instead of over it.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.getByTestId("library-grid")).toBeVisible({ timeout: 20_000 });
@@ -349,7 +316,6 @@ test("@polish-library table header sorting maps to order_by", async ({ page }) =
   await expect
     .poll(() => state.requests.at(-1)?.get("order_by"), { timeout: 10_000 })
     .toBe("file_size_desc");
-  // The URL keeps the sort so a reload restores it.
   await expect(page).toHaveURL(/order_by=file_size_desc/);
 });
 
@@ -364,6 +330,55 @@ test("@polish-library empty result keeps the table header and an exit", async ({
   await expect(page.getByTestId("advanced-filters")).toBeVisible();
   await page.getByTestId("library-clear-filters").click();
   await expect(page.getByTestId("active-filter-chip")).toHaveCount(0);
+});
+
+test("@polish-library card footer never clips uploader into a one-letter stump at 1440", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openLibrary(page, { total: 24 });
+
+  const metrics = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="gallery-card"]')].slice(
+      0,
+      7,
+    );
+    return cards.map((card) => {
+      const name = card.querySelector<HTMLElement>(".gallery-card__meta-name");
+      const facts = card.querySelector<HTMLElement>(".gallery-card__meta-facts");
+      const nameStyle = name ? getComputedStyle(name) : null;
+      const nameRect = name ? name.getBoundingClientRect() : null;
+      const factsRect = facts ? facts.getBoundingClientRect() : null;
+      const visible = Boolean(
+        name &&
+          nameStyle &&
+          nameStyle.display !== "none" &&
+          nameStyle.visibility !== "hidden" &&
+          nameRect &&
+          nameRect.width > 0 &&
+          nameRect.height > 0,
+      );
+      const overlapX =
+        visible && nameRect && factsRect
+          ? Math.min(nameRect.right, factsRect.right) - Math.max(nameRect.left, factsRect.left)
+          : 0;
+      return {
+        visible,
+        nameWidth: nameRect ? Math.round(nameRect.width) : 0,
+        factsWidth: factsRect ? Math.round(factsRect.width) : 0,
+        overlapX: Math.round(overlapX),
+      };
+    });
+  });
+
+  expect(metrics.length).toBeGreaterThan(0);
+  for (const item of metrics) {
+    expect(item.factsWidth).toBeGreaterThan(40);
+    expect(item.overlapX).toBeLessThanOrEqual(0);
+    if (item.visible) {
+      expect(item.nameWidth).toBeGreaterThanOrEqual(48);
+    }
+  }
 });
 
 test("@polish-library four-variant screenshots", async ({ page }) => {

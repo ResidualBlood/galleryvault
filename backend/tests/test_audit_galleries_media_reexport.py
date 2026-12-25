@@ -1,12 +1,3 @@
-"""Audit: media helpers/endpoints live in their own modules and are re-exported.
-
-``media_probe`` owns the pure duration probes; ``galleries_media`` owns the page
-streaming / page meta / CBZ export / thumbnail endpoints. Every pre-split caller (``galleries``
-itself and the endpoint tests) must keep working through those re-exports, and the
-moved handlers must keep resolving test-patched helpers from ``galleries`` at call
-time. ``media_probe`` must stay importable without FastAPI/SQLAlchemy.
-"""
-
 from __future__ import annotations
 
 import io
@@ -19,7 +10,7 @@ from galleryvault.app.routers import galleries, galleries_media, media_probe
 
 
 class _Sentinel(Exception):
-    """Raised by fake lookups to prove the moved handler reached them."""
+    pass
 
 _EXPECTED_EXPORTS = (
     "_fast_parse_gif_duration",
@@ -137,8 +128,6 @@ def test_legacy_page_aliases_point_at_media_handlers() -> None:
 def test_media_router_paths_are_included_at_the_tail() -> None:
     assert set(_route_paths(galleries_media.router)) == _MEDIA_PATHS
     assert _MEDIA_PATHS <= set(_route_paths(galleries.router))
-    # The include must run after every pre-split route so registration order and
-    # ``DELETE /api/galleries/progress`` matching are unchanged.
     last = galleries.router.routes[-1]
     included = getattr(last, "original_router", None)
     if included is not None:
@@ -237,11 +226,6 @@ def test_thumb_file_response_reuses_etag_for_conditional_requests(
 async def test_moved_get_thumbnail_uses_runtime_gallery_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Patching ``galleries._gallery`` must flip the handler onto the lookup branch.
-
-    The identity check reads ``_gallery``/``_default_gallery`` from the
-    ``galleries`` module object at call time; a bound import would freeze it.
-    """
     calls: list[int] = []
 
     async def fake_gallery(identifier: int):

@@ -1,37 +1,4 @@
 #!/usr/bin/env node
-/**
- * GalleryVault design guard.
- *
- *   node scripts/check-design.mjs --tokens-only   # required tokens + contrast
- *   node scripts/check-design.mjs                 # tokens + src scan, strict
- *   node scripts/check-design.mjs --strict        # explicit alias (compatibility)
- *
- * Dependency-free. Exit 0 = clean, 1 = violations.
- *
- * Token mode:
- *   - every global token is defined in :root;
- *   - every themed token is defined in both dark and light role blocks;
- *   - the duplicated light blocks (data-theme and prefers-color-scheme) agree;
- *   - every contrast pair listed in tokens.required.json meets its ratio.
- *
- * Scan mode (src/**\/*.{vue,css,ts}, tokens.css excluded):
- *   - no raw color literals (#hex / rgb() / hsl());
- *   - no literal font-size values;
- *   - no non-token border-radius values.
- *
- * Polish rules (files on the polish surface, i.e. src/views/** and
- * src/components/{actions,system,gallery}/**, plus AppShell / ThemeToggle /
- * LangToggle):
- *   - no Unicode symbol-range characters used as icons (U+00D7, arrows,
- *     misc technical, geometric shapes, dingbats, misc symbols and arrows);
- *     "·" is whitelisted as a text separator;
- *   - no native <button> / <input> / <select> / <textarea> in templates;
- *   - `~icons/` imports only from src/components/icons/.
- * A file whose first lines contain `<!-- gv-polish:pending -->` is still exempt
- * from the glyph / native-control rules, kept for future page-by-page work, but
- * the guard now fails whenever any marker remains. `--strict` is a no-op alias
- * kept so existing CI invocations keep working.
- */
 
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -58,14 +25,10 @@ default        also scan src/**/*.{vue,css,ts} for raw design literals,
   process.exit(0);
 }
 const tokensOnly = argv.includes("--tokens-only");
-// Marker removals are complete; the guard is strict by default. `--strict` is
-// accepted as a compatibility alias so existing gate commands keep working.
 const strict = true;
 const errors = [];
 const notes = [];
 let pendingFiles = 0;
-
-/* ------------------------------------------------------------------ CSS parse */
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
@@ -128,8 +91,6 @@ function parseDeclarations(body) {
   return out;
 }
 
-/* -------------------------------------------------------------- color / wcag */
-
 function parseFile(file, label) {
   let css;
   try {
@@ -143,9 +104,6 @@ function parseFile(file, label) {
     if (block.selector.startsWith("@")) continue;
     if (block.body.includes("{")) continue;
     const theme = classifyTheme(block.stack);
-    // An @media override may legally change a global value (e.g. the coarse
-    // pointer control ladder). Themed duplicates must still agree in both the
-    // data-theme and prefers-color-scheme copies.
     const isOverride = block.stack.some((entry) => /^@(media|supports)/.test(entry));
     for (const [name, value] of parseDeclarations(block.body)) {
       const prev = maps[theme].get(name);
@@ -233,7 +191,7 @@ function contrastRatio(fg, bg) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/* ------------------------------------------------------------------ token mode */
+let definedTokens = new Set();
 
 function checkTokens() {
   let required;
@@ -246,6 +204,12 @@ function checkTokens() {
 
   const maps = parseFile(TOKENS_PATH, relative(PROJECT_ROOT, TOKENS_PATH) || "tokens.css");
   if (!maps) process.exit(1);
+
+  definedTokens = new Set([
+    ...maps.global.keys(),
+    ...maps.dark.keys(),
+    ...maps.light.keys(),
+  ]);
 
   const global = required.required?.global ?? [];
   const themed = required.required?.themed ?? [];
@@ -303,12 +267,8 @@ function checkTokens() {
   }
 }
 
-/* ------------------------------------------------------------------- src scan */
-
 const COLOR_RE = /(?:^|[^\w-])(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()/;
 const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
-
-/* ----------------------------------------------------------- polish surface */
 
 const PENDING_MARKER = "gv-polish:pending";
 const PENDING_FILES = [
@@ -323,24 +283,16 @@ const POLISH_DIRS = [
   "src/components/gallery/",
 ];
 
-/** Where the polish rules apply (the surface being converted page by page). */
 function isPolishSurface(rel) {
   return PENDING_FILES.includes(rel) || POLISH_DIRS.some((dir) => rel.startsWith(dir));
 }
 
-/** The marker lives in one of the first five lines of the file. */
 function hasPendingMarker(source) {
   return source
     .split(/\r?\n/, 5)
     .some((line) => line.includes(PENDING_MARKER));
 }
 
-/**
- * Character-icon detector. Ranges follow the audit's Unicode scan:
- * multiplication sign, arrows, misc technical, geometric shapes, dingbats,
- * misc symbols and arrows, plus the three technical/math glyphs that the old
- * templates used (≡ ≣ ⧉). `·` stays legal as a text separator.
- */
 const GLYPH_RE =
   /[\u00D7\u2039\u203A\u2190-\u21FF\u2300-\u23FF\u25A0-\u27BF\u2900-\u2BFF\u2261\u2263\u29C9\u{1F300}-\u{1FAFF}]/u;
 const GLYPH_SEPARATORS = /[·•–—…]/g;
@@ -349,7 +301,6 @@ function hasGlyphIcon(text) {
   return GLYPH_RE.test(text.replace(GLYPH_SEPARATORS, ""));
 }
 
-/** Remove comments before reading .ts string literals (doc arrows are fine). */
 function stripTsComments(source) {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "))
@@ -421,6 +372,13 @@ function scanFile(file) {
   const rel = relative(PROJECT_ROOT, file).split(sep).join("/");
   if (rel.endsWith("src/styles/tokens.css")) return;
   const source = readFileSync(file, "utf8");
+  const localTokens = new Set();
+  for (const match of source.matchAll(/(--gv-[a-zA-Z0-9_-]+)\s*:/g)) {
+    localTokens.add(match[1]);
+  }
+  for (const match of source.matchAll(/['"](--gv-[a-zA-Z0-9_-]+)['"]\s*:/g)) {
+    localTokens.add(match[1]);
+  }
   const lines = source.split(/\r?\n/);
   lines.forEach((line, index) => {
     const where = `${rel}:${index + 1}`;
@@ -431,6 +389,16 @@ function scanFile(file) {
       trimmed.startsWith("*") ||
       trimmed.startsWith("<!--");
     if (inComment) return;
+
+    for (const varMatch of line.matchAll(/var\(\s*(--gv-[a-zA-Z0-9_-]+)\s*([,)])/g)) {
+      const token = varMatch[1];
+      const delim = varMatch[2];
+      if (token.endsWith("-")) continue;
+      if (delim === ",") continue;
+      if (!definedTokens.has(token) && !localTokens.has(token)) {
+        errors.push(`${where}: undefined CSS token "${token}" — define it in tokens.css or use an existing --gv-* token`);
+      }
+    }
 
     const color = line.match(COLOR_RE);
     if (color) {
@@ -465,8 +433,6 @@ function scanFile(file) {
     }
   });
 
-  /* ------------------------------------------------- polish rules (opt-out) */
-
   if (/from\s+["']~icons\/|import\(\s*["']~icons\//.test(source) && !rel.startsWith("src/components/icons/")) {
     errors.push(
       `${rel}: imports from "~icons/" outside src/components/icons/ — register the icon in the registry instead`,
@@ -499,8 +465,6 @@ function scanSrc() {
   }
   notes.push(`scan: ${scanned} file(s) under src/ (tokens.css excluded)`);
 }
-
-/* ---------------------------------------------------------------------- main */
 
 checkTokens();
 if (!tokensOnly) scanSrc();

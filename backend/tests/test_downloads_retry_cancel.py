@@ -1,13 +1,3 @@
-"""INV-DL-2: download retry/cancel conflicts must surface as real 409s.
-
-Covers the three defects fixed in batch 28:
-- retrying a task whose gid already has an active task must not become a 503;
-- an IntegrityError (constraint conflict) maps to 409, not "Database is unavailable";
-- cancelling a finished task returns 409 carrying the real status;
-- Telegram ``/retry all`` uses ``DownloadRepository.retry_all`` instead of
-  re-implementing the reset loop (which had no gid de-duplication).
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -62,7 +52,6 @@ class _RepoSession:
 
 @pytest.mark.asyncio
 async def test_retry_active_gid_returns_409() -> None:
-    """Same gid already active -> 409, and the row stays untouched."""
     row = _Task(status="failed")
     session = _RetrySession(row, active_id=99)
 

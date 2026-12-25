@@ -1,19 +1,3 @@
-"""Telegram notification message templates (zh / en).
-
-All Telegram notification copy lives here so the backend has exactly one place
-that decides both the *language* (driven by the ``telegram_notify_lang``
-setting) and the *format* (Telegram HTML: bold titles, ``<code>`` gids, and a
-consistent emoji prefix per event type).
-
-Every user-supplied value (titles, gids, errors, category names) is HTML
-escaped before being interpolated, because ``send_message`` uses
-``parse_mode="HTML"`` and an unescaped ``<`` / ``&`` would make Telegram reject
-the whole message.
-
-Only the outer "shell" text is translated; gallery titles come from ExHentai
-and are never translated, only escaped.
-"""
-
 from __future__ import annotations
 
 import re
@@ -21,8 +5,6 @@ import re
 LANGS = ("zh", "en")
 GONE_DETAIL = "gallery deleted or not found (404)"
 HOPS_DETAIL = "replacement chain exceeded maximum hops (5)."
-# Single downloads list their title; larger batches only show counts for the
-# success side (failures are always listed, capped to the Telegram 4096 limit).
 LIST_TITLES_LIMIT = 5
 MAX_MESSAGE_CHARS = 4096
 
@@ -397,7 +379,6 @@ def normalize_lang(lang: object) -> str:
 
 
 def esc(value: object) -> str:
-    """HTML-escape a value for Telegram ``parse_mode="HTML"`` messages."""
     text = str(value)
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -407,17 +388,12 @@ def _t(lang: str, key: str) -> str:
 
 
 def bot_text(lang: str, key: str, **kwargs: object) -> str:
-    """Look up a bot UI string and optionally interpolate HTML-safe values."""
     text = _t(lang, key)
     return text.format(**kwargs) if kwargs else text
 
 
 def _plain_len(text: str) -> int:
-    """Length of the rendered text (Telegram counts this, not HTML markup)."""
     return len(_TAG_RE.sub("", text))
-
-
-# --- downloads --------------------------------------------------------------
 
 
 def _entry_ok(title: str, pages: str | None, lang: str) -> str:
@@ -435,7 +411,6 @@ def _entry_fail(title: str, detail: str | None, lang: str) -> str:
 
 
 def download_ok(title: str, pages: str | None = None, lang: str = "zh") -> str:
-    """Single successful-download message."""
     return "✅ " + _t(lang, "download_ok_verb") + _entry_ok(title, pages, lang)
 
 
@@ -451,14 +426,12 @@ def is_gone_detail(detail: str | None) -> bool:
 
 
 def download_fail(title: str, detail: str | None = None, lang: str = "zh") -> str:
-    """Single failed-download message."""
     if is_gone_detail(detail):
         return _t(lang, "download_gone").format(title=esc(title))
     return "❌ " + _t(lang, "download_fail_verb") + _entry_fail(title, detail, lang)
 
 
 def download_ingest_fail_detail(error: object, lang: str = "zh") -> str:
-    """Localized detail for a download that landed but could not be imported."""
     return _t(lang, "download_ingest_fail_detail").format(error=error)
 
 
@@ -471,7 +444,6 @@ def download_summary(
     fail_entries: list[tuple[str, str | None]],
     lang: str = "zh",
 ) -> str:
-    """Digest of a download batch; collapses into a single message."""
     ok, fail = len(ok_entries), len(fail_entries)
     if ok == 1 and fail == 0:
         return download_ok(*ok_entries[0], lang)
@@ -502,9 +474,6 @@ def download_summary(
     return text
 
 
-# --- library scan -----------------------------------------------------------
-
-
 def scan_summary(
     persisted: int, expunged: int, duplicates: int, duplicate_gids: list[int], lang: str = "zh"
 ) -> str:
@@ -520,9 +489,6 @@ def scan_summary(
 
 def scan_failed(error: object, lang: str = "zh") -> str:
     return _t(lang, "scan_failed").format(error=esc(error))
-
-
-# --- favorites --------------------------------------------------------------
 
 
 def category_label(favcat: int, name: object = None, lang: str = "zh") -> str:
@@ -547,11 +513,7 @@ def favorites_summary(favcat: int, name: object, new: int, queued: int, lang: st
     )
 
 
-# --- Telegram bot replies ---------------------------------------------------
-
-
 def format_bytes(size: float | None) -> str:
-    """Format bytes into a human readable string."""
     if size is None:
         return "N/A"
     try:
@@ -910,14 +872,8 @@ def bot_kill_result(
     return _t(lang, "bot_kill_ok").format(task=esc(task), status=esc(status))
 
 
-# --- misc -------------------------------------------------------------------
-
-
 def test_message(lang: str = "zh") -> str:
     return _t(lang, "test")
-
-
-# --- cold archive -----------------------------------------------------------
 
 
 def archive_start(total: int, lang: str = "zh") -> str:

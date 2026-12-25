@@ -1,12 +1,3 @@
-/**
- * Reader helpers that are independent of Vue and the DOM.
- *
- * They are the TypeScript port of `frontend/assets/views/reader.js`:
- * keyboard throttling, zoom clamping, failed-page cache, placeholder copy,
- * spread navigation and preload selection. Keeping them here lets the Vitest
- * suite cover the same behaviour the legacy node:test suite covered.
- */
-
 export const READER_PAGE_FAILURE_TTL = 60_000;
 
 export type ReaderMode = "ltr" | "rtl" | "double" | "double-rtl" | "webtoon";
@@ -22,7 +13,6 @@ export const READER_MODES: readonly ReaderMode[] = [
 
 export const READER_FITS: readonly ReaderFit[] = ["height", "width", "original"];
 
-/** OS key-repeat is dropped; two deliberate presses closer than 80 ms collapse. */
 export function shouldHandleReaderKey(
   now: number,
   last: number,
@@ -34,11 +24,6 @@ export function shouldHandleReaderKey(
   return now - last >= threshold;
 }
 
-/**
- * Keys that turn pages in the current mode. Only these keys feed the 80 ms
- * throttle: closing the settings sheet with Escape must not swallow an
- * immediately following page turn.
- */
 export function isReaderPageKey(key: string, mode: ReaderMode): boolean {
   switch (key) {
     case "ArrowLeft":
@@ -91,7 +76,6 @@ export type ReaderTranslate = (
   params?: Record<string, unknown>,
 ) => string;
 
-/** 1-based placeholder copy; Vue escapes it when rendered. */
 export function pagePlaceholderLabel(
   page: number,
   translate?: ReaderTranslate,
@@ -107,7 +91,6 @@ export function pagePlaceholderLabel(
 export interface ReaderNav {
   prevPage: number | null;
   nextPage: number | null;
-  /** Normalised spread start (even pages snap to the previous odd page). */
   curPage: number;
   pages: number[];
 }
@@ -134,7 +117,6 @@ export function normalizeReaderPage(
   return clamped;
 }
 
-/** Page 0 is a single cover; pages 1+ are spreads [1,2], [3,4], ... */
 export function getReaderNav(
   page: number,
   total: number,
@@ -164,7 +146,6 @@ export function getReaderNav(
   return { prevPage, nextPage, curPage, pages };
 }
 
-/** Preload the next two pages (the legacy paged reader used three). */
 export function selectPreloadPages(
   page: number,
   total: number,
@@ -188,10 +169,6 @@ export function selectPreloadPages(
   return out.slice(0, 2);
 }
 
-/**
- * Estimated offsets for the vertical webtoon strip. `heights` are measured
- * pixel heights keyed by page; missing pages use `estimate`.
- */
 export function buildWebtoonOffsets(
   total: number,
   heights: Record<number, number>,
@@ -210,10 +187,6 @@ export interface WebtoonWindow {
   end: number;
 }
 
-/**
- * Visible slice with overscan, hard-capped so a 500-page gallery never puts
- * hundreds of <img> nodes in the DOM.
- */
 export function computeWebtoonWindow(
   offsets: number[],
   total: number,
@@ -235,7 +208,6 @@ export function computeWebtoonWindow(
   return { start, end };
 }
 
-/** Which page owns the top third of the webtoon viewport. */
 export function webtoonPageAt(
   offsets: number[],
   total: number,

@@ -1,6 +1,3 @@
-"""B2-D #17/#23: batch endpoints reject a second run and heavy seeding no
-longer blocks the HTTP request."""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -22,7 +19,6 @@ def task_manager(monkeypatch: pytest.MonkeyPatch) -> TaskManager:
 
 
 def _consume_spawn(coro: object, operation: str) -> object:
-    """Stand-in for spawn_task that closes the coroutine to avoid warnings."""
     close = getattr(coro, "close", None)
     if callable(close):
         close()

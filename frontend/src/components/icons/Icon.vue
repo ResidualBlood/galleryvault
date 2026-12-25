@@ -2,11 +2,6 @@
 import { computed } from "vue";
 import { iconRegistry, type IconName } from "./registry";
 
-/**
- * One inline SVG icon, addressed by semantic name. Dimensions come from the
- * `--gv-size-icon-*` tokens (16 / 18 / 20 / 24) and colour from
- * `currentColor`; no inline styles and no runtime icon requests.
- */
 const props = withDefaults(
   defineProps<{
     name: IconName;
@@ -44,8 +39,6 @@ const icon = computed(() => iconRegistry[props.name]);
   height: var(--gv-size-icon-sm);
 }
 
-/* `--gv-size-icon-dense` is not in tokens.css yet; the fallback keeps the
-   18px dense step local to the icon component until it is promoted. */
 .gv-icon--dense {
   width: var(--gv-size-icon-dense, 18px);
   height: var(--gv-size-icon-dense, 18px);

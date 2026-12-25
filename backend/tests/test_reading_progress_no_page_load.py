@@ -1,11 +1,3 @@
-"""T9.2d: local reading progress costs a page count, not the page list.
-
-``GET/PUT /api/galleries/{identifier}/progress`` used to call
-``GalleryRepository.get_pages`` just to know ``len(pages)``.  The repository now
-exposes ``page_count`` (``SELECT COUNT(*)`` on ``gallery_pages``); these tests
-fail on the old implementation because its lookup path reaches ``get_pages``.
-"""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -21,8 +13,6 @@ from galleryvault.app.schemas import ProgressRequest
 
 
 class _NoPageLoadRepo:
-    """Gallery repository double whose ``get_pages`` must never be reached."""
-
     calls: ClassVar[list[object]] = []
     page_total: ClassVar[int] = 3
 
@@ -96,8 +86,6 @@ async def test_save_progress_validates_and_defaults_against_count() -> None:
 
 
 async def test_save_progress_rejects_page_at_count_not_max_index() -> None:
-    # Sparse page indexes used to make ``max(page_index)`` look larger than the
-    # real page count; ``current_page == count`` is still outside the gallery.
     with pytest.raises(HTTPException) as exc:
         await reading_router.save_gallery_progress(
             7, ProgressRequest(current_page=3), session=_session()

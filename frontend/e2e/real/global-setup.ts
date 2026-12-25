@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import { readFileSync, rmSync } from "node:fs";
 import { request } from "@playwright/test";
 import {
@@ -8,18 +8,8 @@ import {
   requireRealPassword,
 } from "./storage";
 
-/**
- * Sign in once per run and persist cookies/CSRF for every real spec.
- *
- * The shared test environment sits behind `limit_req zone=login rate=10r/m
- * burst=5`; per-test logins produced nginx 503s in the 36-case parity run.
- * Tests call `ensureSession()` instead, which only re-authenticates when the
- * stored session has actually expired.
- */
 export default async function globalSetup(): Promise<void> {
   if (!process.env.GV_E2E_PASSWORD) {
-    // Keep `--list` and password-less skipped runs working; a test that really
-    // needs auth fails in `ensureSession()` with the explicit env message.
     ensureStorageStateFile();
     return;
   }
@@ -47,8 +37,6 @@ export default async function globalSetup(): Promise<void> {
     await api.dispose();
   }
 
-  // CSRF is issued alongside the session cookie; fail early if it is absent so
-  // mutation tests do not start with a context that cannot write.
   const state = readFileSync(REAL_STORAGE_STATE, "utf8");
   const cookies = (JSON.parse(state) as { cookies?: Array<{ name: string }> }).cookies ?? [];
   if (!cookies.some((cookie) => cookie.name === "galleryvault_csrf")) {

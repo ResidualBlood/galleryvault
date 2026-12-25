@@ -1,5 +1,3 @@
-"""Library search and browsing commands (/search, /info, /random, /redownload)."""
-
 from __future__ import annotations
 
 import hashlib
@@ -39,7 +37,6 @@ _search_query_cache: OrderedDict[str, str] = OrderedDict()
 
 
 def _search_token(query: str) -> str:
-    """Store the full search query and return a short callback token."""
     token = hashlib.sha256(query.encode("utf-8")).hexdigest()[:12]
     if token in _search_query_cache:
         _search_query_cache.move_to_end(token)
@@ -58,7 +55,6 @@ def _search_query_from_token(token: str) -> str | None:
 
 
 def _fit_html_caption(caption: str, limit: int = 1024) -> str:
-    """Truncate HTML caption without slicing through tags."""
     if len(caption) <= limit:
         return caption
     cut = caption[: max(0, limit - 32)]
@@ -78,7 +74,6 @@ def _fit_html_caption(caption: str, limit: int = 1024) -> str:
 
 
 def _extract_gid(raw: str) -> int | None:
-    """Extract integer GID from pure digits or gallery URL string."""
     clean = raw.strip()
     if not clean:
         return None
@@ -91,7 +86,6 @@ def _extract_gid(raw: str) -> int | None:
 
 
 async def _fetch_gallery_tags(session: Any, gallery_id: int, limit: int = 15) -> list[str]:
-    """Fetch associated tags for a gallery."""
     try:
         stmt = (
             select(Tag.namespace, Tag.name)
@@ -117,7 +111,6 @@ def _format_gallery_info(
     tags: list[str] | None = None,
     lang: str = "zh",
 ) -> tuple[str, dict[str, Any]]:
-    """Format full gallery detail caption and inline buttons."""
     title = (
         resolve_display_title(gallery.title, gallery.title_jpn) or gallery.title or str(gallery.gid)
     )
@@ -191,7 +184,6 @@ def _format_gallery_info(
 
 
 async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
-    """Retrieve gallery cover bytes with 5-stage Web parity fallback."""
     thumb_svc = getattr(app_state, "thumbnail_service", None)
     if thumb_svc is None:
         try:
@@ -204,7 +196,6 @@ async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
         except Exception:  # noqa: BLE001
             thumb_svc = None
 
-    # 1) Check ThumbnailService.cached_remote_cover(gallery.gid)
     if gallery.gid:
         try:
             cached_remote = None
@@ -222,7 +213,6 @@ async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Failed reading cached remote cover: %s", exc)
 
-    # 2) If no cache and gid + token exist, try await ThumbnailService.get_remote_cover(gallery.gid, gallery.token)
     if gallery.gid and gallery.token:
         try:
             remote_cover = None
@@ -240,7 +230,6 @@ async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Failed getting remote cover: %s", exc)
 
-    # 3) Fallback to local cached thumbnail ThumbnailService.cached(gallery.id, 0)
     try:
         local_cover = None
         if thumb_svc is not None:
@@ -257,7 +246,6 @@ async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed reading local cached thumbnail: %s", exc)
 
-    # 4) If still none and gallery.storage_path exists and is valid
     if gallery.storage_path:
         try:
             storage_path = Path(gallery.storage_path)
@@ -308,7 +296,6 @@ async def _get_gallery_cover_bytes(gallery: Gallery) -> bytes | None:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Failed generating thumbnail from storage_path: %s", exc)
 
-    # 5) If all failed, return None
     return None
 
 
@@ -318,7 +305,6 @@ async def _send_gallery_card(
     tags: list[str] | None = None,
     extra_buttons: list[dict[str, Any]] | None = None,
 ) -> bool:
-    """Send gallery info card, attempting photo first with fallback to text."""
     caption, kb = _format_gallery_info(gallery, tags=tags, lang=ctx.lang)
     if extra_buttons:
         kb = {"inline_keyboard": [*kb.get("inline_keyboard", []), list(extra_buttons)]}
@@ -347,7 +333,6 @@ async def _send_gallery_card(
 async def _execute_search(
     ctx: BotContext, query: str, page: int = 1, is_edit: bool = False
 ) -> None:
-    """Query galleries matching keyword and reply or edit message with paginated list."""
     clean_query = query.strip()
     if not clean_query:
         await ctx.reply_text(bot_text(ctx.lang, "bot_search_usage"))
@@ -438,7 +423,6 @@ async def _execute_search(
     )
 
     rows_kb: list[list[dict[str, Any]]] = []
-    # Place info buttons 3 per row
     for i in range(0, len(info_buttons), 3):
         rows_kb.append(info_buttons[i : i + 3])
     if page_row:
@@ -454,13 +438,11 @@ async def _execute_search(
 
 @router.command(["search"], description="Search local galleries: /search <query>")
 async def cmd_search(ctx: BotContext) -> None:
-    """Search local galleries by title, uploader, or gid."""
     await _execute_search(ctx, ctx.args.strip(), page=1, is_edit=False)
 
 
 @router.command(["info"], description="View gallery details: /info <gid>")
 async def cmd_info(ctx: BotContext) -> None:
-    """Display gallery details and cover photo."""
     gid = _extract_gid(ctx.args)
     if gid is None:
         await ctx.reply_text(bot_text(ctx.lang, "bot_info_usage"))
@@ -482,7 +464,6 @@ async def cmd_info(ctx: BotContext) -> None:
 
 @router.command(["random"], description="Pick a random gallery")
 async def cmd_random(ctx: BotContext) -> None:
-    """Randomly pick a gallery from local library."""
     if not app_state.session_factory:
         await ctx.reply_text(bot_text(ctx.lang, "bot_db_not_ready"))
         return
@@ -508,7 +489,6 @@ async def cmd_random(ctx: BotContext) -> None:
 
 @router.command(["redownload"], description="Redownload gallery: /redownload <gid>")
 async def cmd_redownload(ctx: BotContext) -> None:
-    """Queue redownload of a gallery by gid."""
     gid = _extract_gid(ctx.args)
     if gid is None:
         await ctx.reply_text(bot_text(ctx.lang, "bot_redownload_usage"))
@@ -557,12 +537,8 @@ async def cmd_redownload(ctx: BotContext) -> None:
     await ctx.reply_text(bot_text(ctx.lang, "bot_redownload_queued", title=esc(title), gid=gid))
 
 
-# --- Callback query handlers ---
-
-
 @router.callback(r"^lib:p:(.*):p:(\d+)$")
 async def cb_search_page(ctx: BotContext) -> None:
-    """Handle pagination callback for /search results."""
     match = ctx.extra.get("match")
     if not match:
         await ctx.answer_callback()
@@ -579,7 +555,6 @@ async def cb_search_page(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:info:(\d+)$")
 async def cb_gallery_info(ctx: BotContext) -> None:
-    """Handle gallery detail click from search list."""
     match = ctx.extra.get("match")
     gid = int(match.group(1)) if match else None
     await ctx.answer_callback()
@@ -598,14 +573,12 @@ async def cb_gallery_info(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:random$")
 async def cb_random_again(ctx: BotContext) -> None:
-    """Handle 'Random Again' button click."""
     await ctx.answer_callback()
     await cmd_random(ctx)
 
 
 @router.callback(r"^lib:redownload:(\d+)$")
 async def cb_redownload(ctx: BotContext) -> None:
-    """Handle inline redownload button click."""
     match = ctx.extra.get("match")
     gid = int(match.group(1)) if match else None
     await ctx.answer_callback(bot_text(ctx.lang, "bot_cb_redownloading"))
@@ -617,5 +590,4 @@ async def cb_redownload(ctx: BotContext) -> None:
 
 @router.callback(r"^lib:.*noop.*$")
 async def cb_noop(ctx: BotContext) -> None:
-    """Handle noop pagination indicator buttons."""
     await ctx.answer_callback()

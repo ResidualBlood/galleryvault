@@ -28,7 +28,7 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 | `scanners/` | 文件系统扫描（Ehviewer 目录、CBZ/RAR/7z/PDF） | `scanners/` |
 | `metadata/` | SpiderInfo / sidecar 元数据解析 | `metadata/` |
 | `scripts/` | 运维/导出脚本（含 `export_openapi.py`） | `scripts/` |
-| `alembic/` | 数据库迁移（46 个版本） | `alembic/versions/` |
+| `alembic/` | 数据库迁移（47 个版本） | `alembic/versions/` |
 
 `services/` 是按领域拆包后的业务层；旧的平铺模块通过 re-export 保留兼容。`services/tgbot/` 是 Telegram Bot 控制面。
 
@@ -38,6 +38,32 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 - **全局状态**：`app_state`（`app/state.py`）持有 settings、engine、task_manager、eh_client 等单例；`create_app()` 时装配。
 - **后台 worker**：`app/workers.py` + `services/tasks.py` 的任务管理器；下载/标签同步/收藏检查/缩略图/更新检测等后台任务通过 `app/state.py` 的 `task_manager` 调度。
 - **EH 客户端**：`app/core/eh_client_manager.py` 管理 ExHentai 客户端生命周期；`services/eh/` 实现解析与请求。三套并发预算都在 `services/eh/session.py` 的 `EhSession`（页面 / 图片 / archive 各一，数字见仓根 `AGENTS.md`「限流数字」）；下载解析第一页取 HTML 里的 `showkey`，其余页走 `showpage` API，失败回退 HTML。
+
+### 画廊更新何时可删旧本
+
+- `finalize_gallery_update`（`services/maintain/updates_finalize.py`）是唯一删除旧本的入口，扫描后的立即完结、点击更新、入库钩子、定时循环都走它。同一事务内依次锁定更新行（`GalleryUpdatesRepository.get_for_update`）、旧画廊、新画廊，只有真正删掉旧本才返回 `None`，完成数只计这种情况。
+- 删除前复核（`_refusal`）：行存在且未忽略；旧画廊当前 gid 仍等于 `old_gid`；新画廊按 `new_gid` 查得且未进回收站；新旧不是同一条记录，新本也不在旧本路径之内（`_shares_storage`）；授权仍成立。
+- 授权只有两种：`gallery_updates.confirmed_at` 非空，或 `replacement_chain_pairs` 查到新画廊的 `parent_gid` 等于旧 gid。`parent_gid` 只由官方 API 的 gdata 经 `upsert_metadata` 写入。网页解析出的 `newer_gid`（含历史值）不授权删除。`match_evidence` 的 `parent_chain` 同义。
+- `confirmed_at` 只由 `run_gallery_updates` 经 `mark_confirmed` 写在所选行上，已有下载任务时直接复用该任务，不波及同任务的其他行。`status`、`download_task_id`、任务 `mode` 自动下载也会写，不能当依据。
+- 点击授权（`confirmed_at`）何时有效、何时清空见下表。
+- `parse_newer_gallery` 只认页面官方提示区块 `#gnd` 内的链接，评论里的链接不算；画廊标记失效时 `eh_metadata` 清空 `newer_gid`。解析结果只用于在线详情页的新版跳转链接。
+- 不做：下载自动跟随官方新版。`fetch_gallery` 与 `fetch_gallery_metadata`（`services/eh/gallery.py`）都不填 `replaced_by`（前者记一条日志并返回所请求画廊的全部页），因此 `raise_if_replaced` 的改下、`prepare_galleries` 的链式解析都不触发，`newer_gid` 不写入。启用前要单独设计：归档任务改下会丢掉旧 gid 已付费的临时目录并重新扣 GP；改下后更新行仍指向旧的 `new_gid`，永远完结不了。
+- 迁移 `0047_update_confirmed_at` 只加可空列，旧代码可读写升级后的库；但旧镜像启动时的 `alembic upgrade head` 不认识该修订号，回退镜像前先用新镜像降级到目标版本的 head：v1.14.0 是 `0046_task_runs`（丢掉已记录的点击），带 `0047` 的旧 `dev` 镜像是 `0047_update_confirmed_at`。库里有 `0048_dedup_content` 时先导出人工数据再降级（`CHANGELOG.md`『升级须知』，`dedup-series.md` 7.4）。
+
+| 事件 | `confirmed_at` | 之后新版入库时旧本 | 代码 |
+| :--- | :--- | :--- | :--- |
+| 更新页点更新（含对失败行重试、删任务后再点） | 写入 | 删除 | `mark_confirmed` |
+| 下载失败 | 保留 | 删除 | `mark_failed` |
+| 下载取消（任务还在） | 保留 | 删除 | `mark_failed` |
+| 下载页重试任务 | 保留 | 删除 | `reset_for_retry` |
+| 收藏自动下载接手失败行 | 不变 | 删除（已清空的仍保留） | `attach_download` |
+| 删除该行当前关联的下载任务（定时循环标记失败之前或之后） | 清空 | 保留 | `mark_failed_by_task` |
+| 删除已被新任务接手的旧任务 | 保留 | 删除 | `mark_failed_by_task` |
+| 清理成功记录 | 保留 | 删除 | `delete_success` |
+| 服务重启 | 保留 | 删除 | `recover_orphans` |
+| 忽略 | 清空 | 保留 | `mark_ignored` |
+| 恢复忽略 | 保持为空，需重新点 | 保留 | `unignore` |
+| 画廊 gid 变化，或删除前复核不符（`STALE_MESSAGE`） | 清空 | 保留 | `withdraw_confirmations`、`_refusal` |
 
 ## 后台任务
 
@@ -49,7 +75,7 @@ Browser ── :8001 ──▶ FastAPI (backend/galleryvault/app/main.py + route
 | `cookie_health` | `services/eh_client.py` `cookie_health_loop(1800)`（无里站权限与失效分开报） |
 | `download_worker` | `services/download_worker.py` `download_worker_loop` |
 | `download_ingest_pump` | `services/download_worker.py` `ingest_pump_loop`（下载完成后增量入库） |
-| `gallery_updates_finalize` | `services/updates_worker.py` `gallery_updates_finalize_loop`（新版本入库后才删旧版） |
+| `gallery_updates_finalize` | `services/updates_worker.py` `gallery_updates_finalize_loop`（新版本入库后才删旧版；仅限官方父子关系或用户点过更新的行） |
 | `telegram_flush` | `services/download_worker.py` `telegram_flush_loop` |
 | `tag_sync_worker` | `services/tag_sync_worker.py` `tag_sync_worker_loop`（等收藏夹检查完再走网络同步） |
 | `thumbnail_worker` / `orphan_thumbnail_cleanup` / `thumbnail_periodic_seed` | `services/thumbnail_worker.py` 同名循环 |

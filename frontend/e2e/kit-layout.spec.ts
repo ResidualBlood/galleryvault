@@ -16,7 +16,6 @@ test("layout kit keeps one control ladder per toolbar row @kit-layout", async ({
   await expect(layout).toBeVisible();
   await expect(layout.getByTestId("kit-page-header")).toBeVisible();
 
-  // PageHeader uses the global headline-small step, not a local size.
   const typography = await page.evaluate(() => {
     const heading = document.querySelector('[data-testid="kit-page-header"] h1');
     const root = getComputedStyle(document.documentElement).fontSize;
@@ -27,7 +26,6 @@ test("layout kit keeps one control ladder per toolbar row @kit-layout", async ({
   });
   expect(typography.heading).toBeCloseTo(typography.root * 1.5, 1);
 
-  // Every control in the specimen toolbar is the same height and centreline.
   await expectRowsAligned(page, {
     rowSelector: '[data-testid="kit-layout-toolbar"]',
     requireRows: true,
@@ -39,7 +37,6 @@ test("layout kit keeps one control ladder per toolbar row @kit-layout", async ({
 
   await expect(page.getByTestId("gv-filter-badge")).toHaveText("3");
 
-  // EmptyState delegates to Button, i.e. the control-lg step.
   const controlLg = await page.evaluate(() =>
     parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue("--gv-size-control-lg"),
@@ -48,7 +45,6 @@ test("layout kit keeps one control ladder per toolbar row @kit-layout", async ({
   const emptyButton = await page.getByTestId("kit-empty-action").boundingBox();
   expect(emptyButton?.height ?? 0).toBeCloseTo(controlLg, 0);
 
-  // Pager rejects an out-of-range jump and keeps the current page.
   const jump = page.getByTestId("kit-pager").locator('[data-pager="jump"]');
   await jump.fill("999");
   await jump.press("Enter");
@@ -60,7 +56,6 @@ test("layout kit keeps one control ladder per toolbar row @kit-layout", async ({
   await jump.press("Enter");
   await expect(page.getByTestId("kit-pager-current")).toHaveText("page 3");
 
-  // Segmented control exposes radio semantics.
   const segmented = page.getByTestId("kit-segmented");
   await expect(segmented).toHaveAttribute("role", "radiogroup");
   await segmented.locator('[data-segmented-value="list"]').click();
@@ -83,12 +78,10 @@ test("layout kit collapses groups into More at 390 @kit-layout", async ({ page }
   await page.goto("/#/_kit");
   await expect(page.getByTestId("kit-layout")).toBeVisible();
 
-  // Collapsible groups leave the row; the More trigger replaces them.
   await expect(page.getByTestId("kit-layout-collapsible")).toHaveCount(0);
   const more = page.getByTestId("kit-layout-overflow-trigger");
   await expect(more).toBeVisible();
 
-  // PageHeader actions drop below the title and stay right aligned.
   const geometry = await page.evaluate(() => {
     const header = document.querySelector('[data-testid="kit-page-header"]');
     const title = header?.querySelector("h1")?.getBoundingClientRect();
@@ -103,7 +96,6 @@ test("layout kit collapses groups into More at 390 @kit-layout", async ({ page }
   expect(geometry.actionsTop).toBeGreaterThanOrEqual(geometry.titleBottom);
   expect(geometry.actionsRight).toBeCloseTo(geometry.headerRight, 0);
 
-  // The overflow menu really contains the collapsible group.
   await more.click();
   const sheet = page.getByTestId("kit-layout-overflow-sheet");
   await expect(sheet).toBeVisible();

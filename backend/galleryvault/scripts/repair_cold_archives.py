@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""
-backend/galleryvault/scripts/repair_cold_archives.py
-
-Scans galleries in the database, cleanses contaminated titles (via cache, GData API,
-or strip_gid_prefix), repairs cold archive CBZ files with double GID prefixes, and
-repairs local unarchived gallery directories or files.
-
-Safety:
-  - Defaults to --dry-run mode (read-only preview).
-  - Requires --execute to perform atomic renames and commit DB changes.
-  - Skips safely if destination exists or source is missing.
-"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +43,29 @@ logging.basicConfig(
 logger = logging.getLogger("repair_cold_archives")
 
 EXHENTAI_API_CHUNK_SIZE = 25
+_UNGID_STABLE_RE = re.compile(r"^([0-9a-fA-F]{64})(?:-|$)")
+
+
+@dataclass(frozen=True)
+class _GallerySnap:
+    id: int
+    gid: int | None
+    title: str
+    title_jpn: str | None
+    storage_path: str
+    storage_type: str | None
+    path_hash: str | None
+
+
+def _stable_ungid_key(path_text: str, gallery: Gallery | _GallerySnap) -> str:
+    name = Path(path_text).name
+    stem = name[:-4] if name.lower().endswith(".cbz") else name
+    match = _UNGID_STABLE_RE.match(stem)
+    if match:
+        return match.group(1).lower()
+    if gallery.path_hash:
+        return str(gallery.path_hash)
+    return hashlib.sha256(f"gallery:{gallery.id}".encode()).hexdigest()
 
 
 def parse_cold_storage_info(
@@ -60,7 +73,6 @@ def parse_cold_storage_info(
     configured_cold_roots: list[Path],
     override_cold_root: Path | None = None,
 ) -> tuple[Path | str, str, bool] | None:
-    """Parse cold storage root, sub-scheme and relative components from storage_path."""
     raw = storage_path.strip()
     if not raw:
         return None
@@ -71,6 +83,11 @@ def parse_cold_storage_info(
         if len(parts) >= 4 and parts[0] in {"cbz", "dir", "ungid"}:
             if override_cold_root:
                 return override_cold_root, inner, True
+            for cr in configured_cold_roots:
+                if (cr / inner).exists():
+                    return cr, inner, True
+            if configured_cold_roots:
+                return configured_cold_roots[0], inner, True
             return "cold", inner, True
         return None
 
@@ -103,7 +120,6 @@ async def fetch_gdata_batch(
     client: httpx.AsyncClient | None = None,
     semaphore: asyncio.Semaphore | None = None,
 ) -> dict[int, dict[str, Any]]:
-    """Batch-fetch gallery metadata via the unified EhClient fetch_gmetadata."""
     if not pairs:
         return {}
     settings = get_settings()
@@ -142,19 +158,14 @@ def is_title_contaminated(
     title_jpn: str | None = None,
     gid: int | None = None,
 ) -> bool:
-    """Determine whether gallery title or title_jpn needs cleansing."""
     if not title:
         return False
-    # 1. Leading GID prefix (e.g. {gid}-, {gid}_, {gid} )
     if strip_gid_prefix(title, gid) != title:
         return True
-    # 2. Leading digits followed by delimiter (generic numeric prefix)
     if re.match(r"^\d{4,9}[-\s_]", title):
         return True
-    # 3. Double GID in title
     if gid is not None and (f"{gid}-{gid}-" in title or f"{gid}_{gid}_" in title):
         return True
-    # 4. Scanner fallback: title_jpn is missing but title contains Japanese kana
     return bool(not title_jpn and re.search(r"[\u3040-\u309f\u30a0-\u30ff]", title))
 
 
@@ -163,18 +174,12 @@ def fallback_cleanse_titles(
     title_jpn: str | None = None,
     gid: int | None = None,
 ) -> tuple[str, str | None]:
-    """Fallback title cleansing when cache and GData are not available.
-
-    Uses strip_gid_prefix to strip leading GID, and preserves/fills title_jpn
-    if the cleaned title contains Japanese text and title_jpn was empty.
-    """
     raw_title = (title or "").strip()
     clean_title = strip_gid_prefix(raw_title, gid).strip()
     if not clean_title:
         clean_title = raw_title
 
     clean_jpn = (title_jpn or "").strip() or None
-    # If title_jpn is empty and stripped title has Japanese kana, preserve as title_jpn
     if (
         not clean_jpn
         and re.search(r"[\u3040-\u309f\u30a0-\u30ff]", clean_title)
@@ -188,7 +193,6 @@ def fallback_cleanse_titles(
 def _rewrite_copy_paths(
     copies: list[Any], old_path: str, new_path: str, old_key: str, new_key: str
 ) -> bool:
-    """Point the copies stored at ``old_path`` at ``new_path`` (in place)."""
     touched = False
     for copy in copies:
         if not isinstance(copy, dict):
@@ -203,7 +207,6 @@ def _rewrite_copy_paths(
 
 
 def _rewrite_duplicate_payload(payload: dict[str, Any], old_path: str, new_path: str) -> bool:
-    """Rewrite one duplicate payload for a rename; return whether it changed."""
     old_key = path_hash(Path(old_path))
     new_key = path_hash(Path(new_path))
     copies = list(payload.get("copies") or [])
@@ -216,20 +219,12 @@ def _rewrite_duplicate_payload(payload: dict[str, Any], old_path: str, new_path:
     return touched
 
 
-async def update_duplicate_records_for_rename(
+async def update_duplicate_groups_for_rename(
     session: AsyncSession,
     old_path: str,
     new_path: str,
     updated_rows: list[Any] | None = None,
 ) -> int:
-    """Rewrite a renamed copy's path/key in ``duplicate_groups`` payloads.
-
-    Returns the number of duplicate group rows changed. Pass ``updated_rows``
-    (rows already loaded by the caller) to avoid re-scanning the table for
-    every rename in one script run; a row is either a ``DuplicateGroup`` (its
-    copies live in ``payload``) or an in-memory row exposing ``copies`` and
-    ``winner_path`` directly.
-    """
     if updated_rows is None:
         if session is None or not hasattr(session, "scalars"):
             return 0
@@ -248,7 +243,6 @@ async def update_duplicate_records_for_rename(
             payload = dict(payload)
             if not _rewrite_duplicate_payload(payload, old_path, new_path):
                 continue
-            # Reassign so SQLAlchemy sees the JSONB mutation.
             row.payload = payload
             changed += 1
             continue
@@ -265,6 +259,44 @@ async def update_duplicate_records_for_rename(
     return changed
 
 
+update_duplicate_records_for_rename = update_duplicate_groups_for_rename
+
+
+def _resolve_cold_target(
+    raw_path: str,
+    cold_root: Path | str,
+    sub_or_inner: str,
+    is_prefix: bool,
+    *,
+    gallery: Gallery | _GallerySnap,
+    is_cbz: bool,
+) -> tuple[Path | None, Path | None, str]:
+    disk_root = cold_root.resolve() if isinstance(cold_root, Path) else None
+    stable_key = (
+        _stable_ungid_key(sub_or_inner if is_prefix else raw_path, gallery)
+        if gallery.gid is None
+        else None
+    )
+    compute_root = disk_root if disk_root is not None else Path("/cold_placeholder")
+    computed = compute_cold_path(
+        compute_root,
+        is_cbz=is_cbz,
+        gid=gallery.gid,
+        title=gallery.title,
+        stable=stable_key,
+    )
+    if is_prefix:
+        rel_computed = computed.relative_to(compute_root.resolve()).as_posix()
+        expected_storage_path = f"cold:{rel_computed}"
+        old_disk_path = (disk_root / sub_or_inner) if disk_root is not None else None
+        new_disk_path = computed if disk_root is not None else None
+    else:
+        expected_storage_path = str(computed)
+        old_disk_path = Path(raw_path)
+        new_disk_path = computed
+    return old_disk_path, new_disk_path, expected_storage_path
+
+
 async def repair_cold_archives(
     db_url: str | AsyncEngine | async_sessionmaker[AsyncSession] | Any,
     execute: bool = False,
@@ -276,7 +308,6 @@ async def repair_cold_archives(
     http_client: httpx.AsyncClient | None = None,
     semaphore: asyncio.Semaphore | None = None,
 ) -> dict[str, int]:
-    """Inspect and repair contaminated titles, cold archive CBZ files, and local directories."""
     settings = get_settings()
     configured_roots = resolve_archive_roots()
 
@@ -330,9 +361,6 @@ async def repair_cold_archives(
             galleries = result.scalars().all()
             total_scanned = len(galleries)
 
-            # =========================================================================
-            # Phase 1: DB Title Cleansing (Cache -> GData Batch API -> Fallback Strip)
-            # =========================================================================
             if fix_titles and galleries:
                 contaminated_galleries = [
                     g
@@ -411,13 +439,6 @@ async def repair_cold_archives(
                         if semaphore is not None:
                             eh_client._semaphore = semaphore
                         try:
-                            # Plain (gid, token) values are already copied into
-                            # ``need_gdata_pairs``; no writes are pending here.
-                            # The long-lived session still owns every ORM
-                            # instance this one-shot repair pass uses for later
-                            # writes, so refresh_gdata keeps its pre-T6.1
-                            # behaviour (holds the connection) rather than
-                            # expiring/reloading the whole repair batch.
                             gdata_results = await refresh_gdata(
                                 session,
                                 need_gdata_pairs,
@@ -522,252 +543,320 @@ async def repair_cold_archives(
                                 exc,
                             )
 
-            # =========================================================================
-            # Phase 2: Cold CBZ & Local Directory/CBZ Renaming
-            # =========================================================================
-            for gallery in galleries:
-                raw_path = gallery.storage_path
-                if not raw_path:
-                    continue
+                if execute and titles_cleansed > 0:
+                    await session.commit()
 
-                cold_info = parse_cold_storage_info(
-                    raw_path,
-                    configured_roots,
-                    override_cold_root=cold_root_override,
+            snapshots = [
+                _GallerySnap(
+                    id=int(g.id),
+                    gid=int(g.gid) if g.gid is not None else None,
+                    title=str(g.title or ""),
+                    title_jpn=str(g.title_jpn) if g.title_jpn is not None else None,
+                    storage_path=str(g.storage_path or ""),
+                    storage_type=str(g.storage_type) if g.storage_type is not None else None,
+                    path_hash=str(g.path_hash) if g.path_hash is not None else None,
+                )
+                for g in galleries
+            ]
+
+        for snap in snapshots:
+            raw_path = snap.storage_path
+            if not raw_path:
+                continue
+
+            cold_info = parse_cold_storage_info(
+                raw_path,
+                configured_roots,
+                override_cold_root=cold_root_override,
+            )
+
+            if cold_info:
+                if not fix_cold:
+                    continue
+                cold_archived_count += 1
+                cold_root, sub_or_inner, is_prefix = cold_info
+                is_cbz = (
+                    raw_path.lower().endswith(".cbz")
+                    or snap.storage_type == "cbz"
                 )
 
-                if cold_info:
-                    if not fix_cold:
-                        continue
-                    cold_archived_count += 1
-                    cold_root, _sub_type, is_prefix = cold_info
-                    is_cbz = (
-                        raw_path.lower().endswith(".cbz")
-                        or gallery.storage_type == "cbz"
+                try:
+                    old_p, new_p, expected_storage_path = _resolve_cold_target(
+                        raw_path,
+                        cold_root,
+                        sub_or_inner,
+                        is_prefix,
+                        gallery=snap,
+                        is_cbz=is_cbz,
                     )
+                except (ValueError, TypeError, OSError) as exc:
+                    logger.warning(
+                        "Failed to compute cold path for Gallery ID %d (gid=%s): %s",
+                        snap.id,
+                        snap.gid,
+                        exc,
+                    )
+                    continue
 
+                filename = Path(sub_or_inner if is_prefix else raw_path).name
+                has_double_gid = False
+                if snap.gid is not None:
+                    gid_s = str(snap.gid)
+                    if (
+                        filename.startswith(f"{gid_s}-{gid_s}-")
+                        or f"{gid_s}_{gid_s}_" in filename
+                        or re.match(r"^\d+-\d+-", filename)
+                    ):
+                        has_double_gid = True
+                        double_gid_count += 1
+
+                if expected_storage_path == raw_path:
+                    continue
+
+                needs_repair_count += 1
+
+                tag_log = "[DOUBLE GID]" if has_double_gid else "[PATH MISMATCH]"
+                logger.info(
+                    "%s Gallery ID %d | GID %s\n  Old: %s\n  New: %s",
+                    tag_log,
+                    snap.id,
+                    snap.gid,
+                    raw_path,
+                    expected_storage_path,
+                )
+
+                if not execute:
+                    continue
+
+                if old_p is None or new_p is None or not old_p.exists():
+                    logger.warning(
+                        "[SKIP: SOURCE MISSING] Gallery ID %d: source file not found on disk: %s",
+                        snap.id,
+                        old_p if old_p is not None else raw_path,
+                    )
+                    skipped_missing_source += 1
+                    continue
+
+                if new_p.exists() and new_p != old_p:
+                    logger.error(
+                        "[SKIP: CONFLICT] Gallery ID %d: target file already exists on disk: %s",
+                        snap.id,
+                        new_p,
+                    )
+                    skipped_conflict += 1
+                    continue
+
+                async with session_factory() as item_session:
                     try:
-                        computed = compute_cold_path(
-                            cold_root
-                            if not isinstance(cold_root, str) or cold_root != "cold"
-                            else Path("/cold_placeholder"),
-                            is_cbz=is_cbz,
-                            gid=gallery.gid,
-                            title=gallery.title,
-                            stable=gallery.path_hash,
-                        )
-                    except (ValueError, TypeError, OSError) as exc:
-                        logger.warning(
-                            "Failed to compute cold path for Gallery ID %d (gid=%s): %s",
-                            gallery.id,
-                            gallery.gid,
+                        target = await item_session.get(Gallery, snap.id)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(
+                            "[ERROR] Failed to load Gallery ID %d before rename: %s",
+                            snap.id,
                             exc,
                         )
+                        skipped_error += 1
                         continue
-
-                    if is_prefix and isinstance(cold_root, str) and cold_root == "cold":
-                        rel_computed = computed.relative_to(Path("/cold_placeholder"))
-                        expected_storage_path = f"cold:{rel_computed}"
-                    else:
-                        expected_storage_path = str(computed)
-
-                    filename = Path(raw_path).name
-                    has_double_gid = False
-                    if gallery.gid is not None:
-                        gid_s = str(gallery.gid)
-                        if (
-                            filename.startswith(f"{gid_s}-{gid_s}-")
-                            or f"{gid_s}_{gid_s}_" in filename
-                            or re.match(r"^\d+-\d+-", filename)
-                        ):
-                            has_double_gid = True
-                            double_gid_count += 1
-
-                    if expected_storage_path == raw_path:
-                        continue
-
-                    needs_repair_count += 1
-                    old_p = Path(raw_path)
-                    new_p = Path(expected_storage_path)
-
-                    tag_log = "[DOUBLE GID]" if has_double_gid else "[PATH MISMATCH]"
-                    logger.info(
-                        "%s Gallery ID %d | GID %s\n  Old: %s\n  New: %s",
-                        tag_log,
-                        gallery.id,
-                        gallery.gid,
-                        raw_path,
-                        expected_storage_path,
-                    )
-
-                    if not execute:
-                        continue
-
-                    if not old_p.exists():
-                        logger.warning(
-                            "[SKIP: SOURCE MISSING] Gallery ID %d: source file not found on disk: %s",
-                            gallery.id,
-                            old_p,
-                        )
-                        skipped_missing_source += 1
-                        continue
-
-                    if new_p.exists() and new_p != old_p:
+                    if target is None:
                         logger.error(
-                            "[SKIP: CONFLICT] Gallery ID %d: target file already exists on disk: %s",
-                            gallery.id,
-                            new_p,
+                            "[ERROR] Gallery ID %d missing in DB before rename",
+                            snap.id,
                         )
-                        skipped_conflict += 1
+                        skipped_error += 1
                         continue
-
                     try:
                         new_p.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(old_p, new_p)
-                        gallery.storage_path = expected_storage_path
-                        gallery.path_hash = path_hash(new_p)
-                        # Keep the tier in step with the rewritten archive path
-                        # (a portable ``cold:`` path has no real root to match).
-                        sync_storage_tier(
-                            gallery,
-                            expected_storage_path,
-                            cold_roots=[cold_root] if isinstance(cold_root, Path) else None,
-                        )
-                        duplicates_updated += await update_duplicate_records_for_rename(
-                            session, raw_path, expected_storage_path
-                        )
-                        repaired_count += 1
-                        logger.info(
-                            "[SUCCESS] Renamed on disk and updated DB for Gallery ID %d",
-                            gallery.id,
-                        )
                     except OSError as exc:
                         logger.error(
                             "[ERROR] Failed to rename on disk for Gallery ID %d (%s -> %s): %s",
-                            gallery.id,
+                            snap.id,
                             old_p,
                             new_p,
                             exc,
                         )
                         skipped_error += 1
-
-                else:
-                    # Local unarchived gallery (directory or non-cold CBZ)
-                    if not fix_local or gallery.gid is None:
                         continue
-
-                    old_p = Path(raw_path)
-                    is_cbz = (
-                        raw_path.lower().endswith(".cbz")
-                        or gallery.storage_type == "cbz"
-                    )
-                    download_mode = getattr(settings, "download_title", "japanese")
-
-                    if is_cbz:
-                        expected_name = f"{gallery.gid}-{safe_title(strip_gid_prefix(gallery.title, gallery.gid))}.cbz"
-                    else:
-                        expected_name = gallery_dirname(
-                            gallery.gid,
-                            gallery.title_jpn,
-                            gallery.title,
-                            mode=download_mode,
-                        )
-
-                    has_double_gid = False
-                    gid_s = str(gallery.gid)
-                    if (
-                        old_p.name.startswith(f"{gid_s}-{gid_s}-")
-                        or f"{gid_s}_{gid_s}_" in old_p.name
-                        or re.match(r"^\d+-\d+-", old_p.name)
-                    ):
-                        has_double_gid = True
-
-                    new_p = old_p.parent / expected_name
-                    expected_storage_path = str(new_p)
-
-                    needs_local_repair = has_double_gid or (
-                        expected_storage_path != raw_path
-                        and (
-                            strip_gid_prefix(old_p.name, gallery.gid) != old_p.name
-                            or re.match(r"^\d{4,9}[-\s_]", old_p.name)
-                        )
-                    )
-
-                    if not needs_local_repair or expected_storage_path == raw_path:
-                        continue
-
-                    local_needs_repair_count += 1
-                    tag_log = (
-                        "[LOCAL DOUBLE GID]"
-                        if has_double_gid
-                        else "[LOCAL PATH MISMATCH]"
-                    )
-                    logger.info(
-                        "%s Gallery ID %d | GID %s\n  Old: %s\n  New: %s",
-                        tag_log,
-                        gallery.id,
-                        gallery.gid,
-                        raw_path,
-                        expected_storage_path,
-                    )
-
-                    if not execute:
-                        continue
-
-                    if not old_p.exists():
-                        logger.warning(
-                            "[SKIP: SOURCE MISSING] Local Gallery ID %d: source not found on disk: %s",
-                            gallery.id,
-                            old_p,
-                        )
-                        local_skipped_missing_source += 1
-                        continue
-
-                    if new_p.exists() and new_p != old_p:
-                        logger.error(
-                            "[SKIP: CONFLICT] Local Gallery ID %d: target already exists on disk: %s",
-                            gallery.id,
+                    try:
+                        target.storage_path = expected_storage_path
+                        target.path_hash = path_hash(new_p)
+                        sync_storage_tier(
+                            target,
                             new_p,
+                            cold_roots=[cold_root] if isinstance(cold_root, Path) else None,
                         )
-                        local_skipped_conflict += 1
-                        continue
+                        dup_delta = await update_duplicate_groups_for_rename(
+                            item_session, raw_path, expected_storage_path
+                        )
+                        await item_session.commit()
+                        duplicates_updated += dup_delta
+                        repaired_count += 1
+                        logger.info(
+                            "[SUCCESS] Renamed on disk and committed DB for Gallery ID %d",
+                            snap.id,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        try:
+                            os.replace(new_p, old_p)
+                        except OSError as revert_exc:
+                            logger.error(
+                                "[ERROR] Failed to revert rename for Gallery ID %d (%s -> %s): %s",
+                                snap.id,
+                                new_p,
+                                old_p,
+                                revert_exc,
+                            )
+                        await item_session.rollback()
+                        logger.error(
+                            "[ERROR] DB commit failed after rename for Gallery ID %d; reverted disk rename: %s",
+                            snap.id,
+                            exc,
+                        )
+                        skipped_error += 1
 
+            else:
+                if not fix_local or snap.gid is None:
+                    continue
+
+                old_p = Path(raw_path)
+                is_cbz = (
+                    raw_path.lower().endswith(".cbz")
+                    or snap.storage_type == "cbz"
+                )
+                download_mode = getattr(settings, "download_title", "japanese")
+
+                if is_cbz:
+                    expected_name = f"{snap.gid}-{safe_title(strip_gid_prefix(snap.title, snap.gid))}.cbz"
+                else:
+                    expected_name = gallery_dirname(
+                        snap.gid,
+                        snap.title_jpn,
+                        snap.title,
+                        mode=download_mode,
+                    )
+
+                has_double_gid = False
+                gid_s = str(snap.gid)
+                if (
+                    old_p.name.startswith(f"{gid_s}-{gid_s}-")
+                    or f"{gid_s}_{gid_s}_" in old_p.name
+                    or re.match(r"^\d+-\d+-", old_p.name)
+                ):
+                    has_double_gid = True
+
+                new_p = old_p.parent / expected_name
+                expected_storage_path = str(new_p)
+
+                needs_local_repair = has_double_gid or (
+                    expected_storage_path != raw_path
+                    and (
+                        strip_gid_prefix(old_p.name, snap.gid) != old_p.name
+                        or re.match(r"^\d{4,9}[-\s_]", old_p.name)
+                    )
+                )
+
+                if not needs_local_repair or expected_storage_path == raw_path:
+                    continue
+
+                local_needs_repair_count += 1
+                tag_log = (
+                    "[LOCAL DOUBLE GID]"
+                    if has_double_gid
+                    else "[LOCAL PATH MISMATCH]"
+                )
+                logger.info(
+                    "%s Gallery ID %d | GID %s\n  Old: %s\n  New: %s",
+                    tag_log,
+                    snap.id,
+                    snap.gid,
+                    raw_path,
+                    expected_storage_path,
+                )
+
+                if not execute:
+                    continue
+
+                if not old_p.exists():
+                    logger.warning(
+                        "[SKIP: SOURCE MISSING] Local Gallery ID %d: source not found on disk: %s",
+                        snap.id,
+                        old_p,
+                    )
+                    local_skipped_missing_source += 1
+                    continue
+
+                if new_p.exists() and new_p != old_p:
+                    logger.error(
+                        "[SKIP: CONFLICT] Local Gallery ID %d: target already exists on disk: %s",
+                        snap.id,
+                        new_p,
+                    )
+                    local_skipped_conflict += 1
+                    continue
+
+                async with session_factory() as item_session:
+                    try:
+                        target = await item_session.get(Gallery, snap.id)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(
+                            "[ERROR] Failed to load local Gallery ID %d before rename: %s",
+                            snap.id,
+                            exc,
+                        )
+                        local_skipped_error += 1
+                        continue
+                    if target is None:
+                        logger.error(
+                            "[ERROR] Local Gallery ID %d missing in DB before rename",
+                            snap.id,
+                        )
+                        local_skipped_error += 1
+                        continue
                     try:
                         new_p.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(old_p, new_p)
-                        gallery.storage_path = expected_storage_path
-                        gallery.path_hash = path_hash(new_p)
-                        # The renamed local copy may have left a cold root, so
-                        # clear/fill ``cold_at`` from the new path's tier.
-                        sync_storage_tier(gallery, expected_storage_path)
-                        duplicates_updated += await update_duplicate_records_for_rename(
-                            session, raw_path, expected_storage_path
-                        )
-                        local_repaired_count += 1
-                        logger.info(
-                            "[SUCCESS] Renamed local path and updated DB for Gallery ID %d",
-                            gallery.id,
-                        )
                     except OSError as exc:
                         logger.error(
                             "[ERROR] Failed to rename local path for Gallery ID %d (%s -> %s): %s",
-                            gallery.id,
+                            snap.id,
                             old_p,
                             new_p,
                             exc,
                         )
                         local_skipped_error += 1
-
-            if execute and (
-                repaired_count > 0 or local_repaired_count > 0 or titles_cleansed > 0
-            ):
-                await session.commit()
-                logger.info(
-                    "Successfully committed DB changes (repaired cold: %d, repaired local: %d, cleansed titles: %d).",
-                    repaired_count,
-                    local_repaired_count,
-                    titles_cleansed,
-                )
+                        continue
+                    try:
+                        target.storage_path = expected_storage_path
+                        target.path_hash = path_hash(new_p)
+                        sync_storage_tier(target, new_p)
+                        dup_delta = await update_duplicate_groups_for_rename(
+                            item_session, raw_path, expected_storage_path
+                        )
+                        await item_session.commit()
+                        duplicates_updated += dup_delta
+                        local_repaired_count += 1
+                        logger.info(
+                            "[SUCCESS] Renamed local path and committed DB for Gallery ID %d",
+                            snap.id,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        try:
+                            os.replace(new_p, old_p)
+                        except OSError as revert_exc:
+                            logger.error(
+                                "[ERROR] Failed to revert local rename for Gallery ID %d (%s -> %s): %s",
+                                snap.id,
+                                new_p,
+                                old_p,
+                                revert_exc,
+                            )
+                        await item_session.rollback()
+                        logger.error(
+                            "[ERROR] DB commit failed after local rename for Gallery ID %d; reverted disk rename: %s",
+                            snap.id,
+                            exc,
+                        )
+                        local_skipped_error += 1
     finally:
         if should_dispose:
             await engine.dispose()

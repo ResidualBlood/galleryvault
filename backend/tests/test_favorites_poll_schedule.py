@@ -1,9 +1,3 @@
-"""Batch 26: per-folder favorites polling schedule.
-
-The scheduler must use each folder's own ``poll_interval_seconds`` and re-read
-the rows on every fixed tick instead of sleeping on the legacy global interval.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -101,8 +95,6 @@ async def test_interval_change_takes_effect_on_next_tick(
     await _tick(monkeypatch, folders, calls)
     assert calls == [(FAVCAT_A, True)]
 
-    # Same row, edited through the settings API between two ticks: the first
-    # tick skipped it, the next tick must pick up the new interval.
     folder_b.poll_interval_seconds = 10 * 60
     await _tick(monkeypatch, folders, calls)
 
@@ -121,8 +113,6 @@ async def test_one_minute_interval_is_clamped_to_ten_minutes(
     await _tick(monkeypatch, folders, calls)
     assert calls == []
 
-    # A failed/previous check only recorded last_checked_at; ten minutes later
-    # the clamped interval is due and the folder runs again.
     folder.last_checked_at = NOW - timedelta(minutes=10)
     await _tick(monkeypatch, folders, calls)
     assert calls == [(FAVCAT_A, True)]

@@ -1,5 +1,3 @@
-"""T7: series rebuild must surface failures instead of reporting success."""
-
 from __future__ import annotations
 
 from typing import Any, Self

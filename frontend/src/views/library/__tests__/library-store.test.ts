@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withTagLimit, type GalleryListQuery } from "@/stores/library";
 
-/**
- * `withTagLimit` lives in the shared list store but is what the library page
- * relies on for its inline tags (be-list-tags): every row must carry the full
- * tag list, so the request pins `tags_limit=0` unless a caller overrides it.
- */
 describe("withTagLimit", () => {
   it("pins tags_limit=0 so list rows carry every tag", () => {
     const query: GalleryListQuery = { page_size: 50, tags: "female:x" };

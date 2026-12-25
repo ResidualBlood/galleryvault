@@ -1,5 +1,3 @@
-"""Concurrent, atomic Ehviewer directory downloader."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,27 +45,16 @@ ProgressCallback = "callable[[int, int], object]"
 _ARCHIVE_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
 _TOO_LARGE = "image is too large to verify"
 
-# Number of in-page attempts for a single image. NOTE: AGENTS.md documents
-# "页内重试 3 次" (3 in-page retries) but the shipped behaviour has always been
-# 5 rounds; the count is intentionally kept as-is and the documentation should
-# be updated to match (see P2-7 in the download-worker review).
 _PAGE_ATTEMPTS = 5
 
-# Errors every remaining page would hit too: stop asking the site.
 _STOP_ERRORS = (EhBannedError, EhGpRequiredError, EhQuotaExceededError)
 
-# Live speed/ETA stats are module-level (keyed by gid) instead of per-instance:
-# ``create_services``/settings reload builds a new ``Downloader`` while old
-# in-flight downloads keep using the previous instance, and the downloads API
-# reads stats from ``app_state.downloader``. A per-instance counter made the
-# speed/ETA of those transfers disappear (report 01 P3-5).
 _SPEED_STATS: dict[int, dict[str, object]] = {}
 _SPEED_STATS_LOCK: asyncio.Lock | None = None
 _SPEED_STATS_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 def _get_speed_stats_lock() -> asyncio.Lock:
-    """Return a lock bound to the current loop (never created at import time)."""
     global _SPEED_STATS_LOCK, _SPEED_STATS_LOOP
     loop = asyncio.get_running_loop()
     if _SPEED_STATS_LOCK is None or _SPEED_STATS_LOOP is not loop:
@@ -77,13 +64,6 @@ def _get_speed_stats_lock() -> asyncio.Lock:
 
 
 def _accepts_skip_hath(client: object) -> bool:
-    """Return whether ``client.resolve_page`` supports the ``skip_hath`` keyword.
-
-    The previous code probed support by calling with the keyword and catching
-    ``TypeError`` (report 02 P3-5): a genuine TypeError inside ``resolve_page``
-    silently triggered a second, redundant resolve request. Inspecting the
-    signature once per download avoids both problems.
-    """
     try:
         params = inspect.signature(client.resolve_page).parameters  # type: ignore[attr-defined]
     except (AttributeError, TypeError, ValueError):
@@ -94,15 +74,6 @@ def _accepts_skip_hath(client: object) -> bool:
 
 
 class _ConcurrencyLimiter:
-    """In-flight limit for ``Downloader.execute`` that can follow runtime changes.
-
-    ``asyncio.Semaphore`` fixes its counter at construction, so raising
-    ``download_concurrency`` spawned extra workers that claimed a row and then
-    blocked on the old limit (report 01 P3-5). This limiter is also free of any
-    asyncio primitive at instantiation time, avoiding loop-binding surprises in
-    multi-loop tests (report 01 P3-10).
-    """
-
     def __init__(self, limit: int) -> None:
         self._limit = max(1, int(limit))
         self._in_use = 0
@@ -115,9 +86,6 @@ class _ConcurrencyLimiter:
         self._limit = max(1, int(limit))
 
     async def __aenter__(self) -> None:
-        # No await between the check and the increment, so this is atomic on
-        # the single-threaded event loop. Waiting is cooperative (50 ms) and
-        # only affects callers above the current limit.
         while self._in_use >= self._limit:
             await asyncio.sleep(0.05)
         self._in_use += 1
@@ -127,15 +95,11 @@ class _ConcurrencyLimiter:
 
 
 class DownloadCancelledError(Exception):
-    """Raised when a pending/active download is cancelled mid-flight."""
+    pass
 
 
 class ArchiveNotRetryableError(Exception):
-    """An archive download cannot succeed without user action (no funds, etc.).
-
-    Raised instead of letting the persistent worker burn its automatic retry
-    budget on a condition that will not heal on its own.
-    """
+    pass
 
 
 @dataclass(frozen=True)
@@ -192,14 +156,10 @@ class DownloadClient(Protocol):
 
 
 class ArchiveBadPagesError(Exception):
-    """The archive holds pages that cannot be stored.
-
-    The task fails for the user to decide; there is no page-by-page fallback.
-    """
+    pass
 
 
 def holds_paid_archive(temp: Path) -> bool:
-    """Whether the temp dir still has the link of an archive that GP paid for."""
     try:
         state = json.loads((temp / ".archive.json").read_text(encoding="utf-8"))
         return bool(state["zip_url"])
@@ -208,7 +168,6 @@ def holds_paid_archive(temp: Path) -> bool:
 
 
 def _page_ranges(numbers: list[int]) -> str:
-    """``[2, 3, 4, 9]`` as ``2-4, 9``, so that any number of pages fits a message."""
     spans: list[list[int]] = []
     for number in numbers:
         if spans and number == spans[-1][1] + 1:
@@ -219,7 +178,6 @@ def _page_ranges(numbers: list[int]) -> str:
 
 
 def follow_download_updates(mode: str | None) -> bool:
-    """Page-by-page / archive / favorites follow replacement chains; not 'this copy'."""
     return not str(mode or "").startswith("gallery")
 
 
@@ -245,12 +203,6 @@ def safe_title(title: str) -> str:
 
 
 def _truncate_utf8(value: str, limit: int = 255) -> str:
-    """Truncate ``value`` to at most ``limit`` UTF-8 bytes (filename limit).
-
-    Drops a trailing partial multibyte character so the result is always a
-    valid, decodable string (CJK titles can otherwise exceed the filesystem
-    filename limit).
-    """
     data = value.encode("utf-8")
     if len(data) <= limit:
         return value
@@ -260,14 +212,6 @@ def _truncate_utf8(value: str, limit: int = 255) -> str:
 def gallery_dirname(
     gid: int, title_jpn: str | None, title: str | None, mode: str = "japanese"
 ) -> str:
-    """Ehviewer-style download folder: ``<gid>-<title>``.
-
-    ``mode`` follows the download-title setting: ``japanese`` picks the
-    Japanese title first (the default, matching Ehviewer's ``getSuitableTitle``
-    default), ``english`` the romaji/English title first. The whole name is
-    byte-truncated to 255 UTF-8 bytes so long CJK titles cannot overflow the
-    filesystem filename limit.
-    """
     mode = (mode or "japanese").lower()
     if mode == "english":
         suitable = (title or title_jpn or "").strip()
@@ -281,12 +225,6 @@ def gallery_dirname(
 
 
 def _find_existing_dirname(root: Path, gid: int) -> str | None:
-    """Return the existing download dir for ``gid`` (longest ``<gid>-`` name), or None.
-
-    Mirrors Ehviewer_CN_SXJ's ``findDownloadDirname``: reusing the on-disk
-    folder keeps one directory per gid even when the title setting changes,
-    instead of orphaning or deleting the previous one.
-    """
     prefix = f"{gid}-"
     best: str | None = None
     try:
@@ -306,7 +244,6 @@ IMAGE_MAGIC_PREFIXES = (b"RIFF", b"\xff\xd8\xff", b"\x89PNG", b"GIF8")
 
 
 def _is_valid_image_magic(data: bytes) -> bool:
-    """Validate 20-byte window for image magic (RIFF / JPEG / PNG / GIF) without zero padding."""
     if not data or len(data) < 20:
         return False
     window = data[:20]
@@ -316,16 +253,10 @@ def _is_valid_image_magic(data: bytes) -> bool:
 
 
 def _has_jpeg_end(data: bytes) -> bool:
-    """Whether the end-of-image marker closes the file, ignoring zero padding."""
     return b"\xff\xd9" in data[-1024:] or b"\xff\xd9" in data.rstrip(b"\x00")[-1024:]
 
 
 def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
-    """Rename damaged old files that would shadow a freshly downloaded page.
-
-    Ingest keeps one file per page number and prefers the original formats, so
-    a damaged ``.jpg`` would otherwise win over the new ``.webp``.
-    """
     stems = {Path(name).stem for name in fresh}
     for old in target.iterdir():
         if (
@@ -345,7 +276,6 @@ def _set_aside_damaged(target: Path, fresh: tuple[str, ...]) -> None:
 
 
 def _is_avif(data: bytes) -> bool:
-    """Whether the ``ftyp`` box names AVIF as its major or a compatible brand."""
     if data[4:8] != b"ftyp":
         return False
     end = min(int.from_bytes(data[:4], "big"), len(data))
@@ -354,11 +284,6 @@ def _is_avif(data: bytes) -> bool:
 
 
 def _png_complete(data: bytes) -> bool:
-    """Whether the chunks are intact through ``IEND`` and ``IDAT`` holds every row.
-
-    Pillow accepts a stream or a file that ends early, and refuses to open very
-    large images at all.
-    """
     try:
         width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
         bits = depth * {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
@@ -381,14 +306,13 @@ def _png_complete(data: bytes) -> bool:
             if data[end : end + 4] != zlib.crc32(data[position + 4 : end]).to_bytes(4, "big"):
                 return False
             if kind == b"IEND":
-                return missing <= 0 and inflater.eof  # eof: checksum arrived and matched
+                return missing <= 0 and inflater.eof
             if kind == b"IDAT":
                 chunk = data[position + 8 : end]
-                # Bounded output: a huge image must not be held in memory.
                 while output := inflater.decompress(chunk, 1 << 20):
                     missing -= len(output)
                     if missing < -(1 << 20):
-                        return False  # far more data than the image holds
+                        return False
                     chunk = inflater.unconsumed_tail
             position = end + 4
     except (struct.error, KeyError, zlib.error):
@@ -397,11 +321,6 @@ def _png_complete(data: bytes) -> bool:
 
 
 def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
-    """Why ``data`` cannot be stored as a page image, or ``None`` if it can.
-
-    Payloads of 512 bytes or less only get the magic check unless
-    ``decode_small`` is set.
-    """
     if not data:
         return "image response is invalid: 0 bytes received"
     avif = _is_avif(data)
@@ -420,7 +339,6 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
             expected_len = struct.unpack("<I", data[4:8])[0] + 8
             if len(data) < expected_len:
                 return "image integrity check failed: WebP file is truncated (payload size mismatch)"
-    # A small PNG with a real header is checked too; magic-only stubs are not.
     if large or decode_small or avif or data[12:16] == b"IHDR":
         if data.startswith(b"\x89PNG") and not _png_complete(data):
             return "image integrity check failed: PNG file is truncated or corrupt"
@@ -428,20 +346,17 @@ def _image_problem(data: bytes, *, decode_small: bool = False) -> str | None:
             with truncated_images.strict():
                 with PILImage.open(io.BytesIO(data)) as image:
                     image.verify()
-                # verify() does not read the bitstream of JPEG or WebP.
                 with PILImage.open(io.BytesIO(data)) as image:
                     image.load()
         except PILImage.DecompressionBombError as exc:
-            # Too large to decode. Only a PNG has had its pixels counted above.
             if not data.startswith(b"\x89PNG"):
                 return f"{_TOO_LARGE}: {exc}"
-        except Exception as exc:  # noqa: BLE001 - any decode error means unusable
+        except Exception as exc:  # noqa: BLE001
             return f"image integrity check failed: {exc}"
     return None
 
 
 def _unusable_members(images: list[Path]) -> dict[int, str]:
-    """Extracted archive members that must not be ingested, by page index."""
     bad: dict[int, str] = {}
     for index, image in enumerate(images):
         problem = _image_problem(image.read_bytes(), decode_small=True)
@@ -451,14 +366,6 @@ def _unusable_members(images: list[Path]) -> dict[int, str]:
 
 
 def _verify_image_file(path: Path) -> bool:
-    """Return ``True`` when ``path`` looks like a complete, usable image.
-
-    Resume used to accept any file with a valid magic prefix, so a truncated
-    download (e.g. a 603-byte JPEG) was counted as done forever.  Large files
-    are checked structurally (JPEG EOI / GIF trailer / WebP payload length) and
-    then decoded with Pillow's ``verify()``.  Tiny legacy placeholders and
-    formats Pillow cannot identify fall back to the magic + size > 0 check.
-    """
     try:
         if not path.is_file():
             return False
@@ -496,22 +403,14 @@ def _verify_image_file(path: Path) -> bool:
     except PILImage.UnidentifiedImageError:
         pass
     except OSError:
-        # Tiny fixtures/placeholders may not decode; the download path only
-        # performs deep integrity checks for payloads larger than 512 bytes.
         if size > 512:
             return False
-    except Exception:  # noqa: BLE001 - any decode error means unusable
+    except Exception:  # noqa: BLE001
         return False
     return _is_valid_image_magic(head)
 
 
 def _write_page_atomic(dest: Path, data: bytes) -> None:
-    """Write ``data`` to ``dest`` through a unique ``.partial`` file.
-
-    The payload is written and fsynced to a sibling temp file, then moved into
-    place with :func:`os.replace`, so a crash or write error never leaves a
-    truncated page under the final name.
-    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         dir=dest.parent, prefix=f"{dest.name}.", suffix=".partial"
@@ -534,18 +433,13 @@ def _write_page_atomic(dest: Path, data: bytes) -> None:
 def _existing_page_file(
     directory: Path, index: int, quality: str | None = None
 ) -> Path | None:
-    """Return the already-downloaded page file for ``index`` (0-based) if present."""
     try:
-        # Sorted so a page present as both ``.jpg`` and ``.webp`` always resumes
-        # with the same file instead of depending on directory order.
         matches = sorted(directory.glob(f"{index + 1:08d}.*"))
     except OSError:
         return None
     is_original = (quality or "").lower() == "original"
     stem = f"{index + 1:08d}"
     for candidate in matches:
-        # Only final page names (``00000001.jpg``); temp files from
-        # ``_write_page_atomic`` (``00000001.jpg.<rand>.partial``) are never pages.
         if candidate.stem != stem or candidate.suffix.casefold() == ".partial":
             continue
         if is_original and candidate.suffix.casefold() == ".webp":
@@ -585,7 +479,6 @@ class Downloader:
     async def speed_stats(
         self, gid: int, *, current_page: int = 0, total_pages: int | None = None
     ) -> dict[str, object] | None:
-        """Compute download speed (bytes/s) and ETA (seconds) for ``gid``."""
         import time as _time
 
         stat = _SPEED_STATS.get(int(gid))
@@ -612,7 +505,6 @@ class Downloader:
         _SPEED_STATS.pop(int(gid), None)
 
     def set_concurrency(self, concurrency: int) -> None:
-        """Follow a runtime ``download_concurrency`` change without a rebuild."""
         self.semaphore.set_limit(max(1, int(concurrency)))
 
     @classmethod
@@ -642,7 +534,6 @@ class Downloader:
     ) -> DownloadResult:
         if not await self.enqueue(task):
             raise RuntimeError("an active download already exists for this gid")
-        # Every request of a download spends quota, also one queued before it ran out.
         guard = eh_cooldown.guard.set(partial(eh_cooldown.raise_if_blocked, eh_cooldown.QUOTA))
         try:
             async with self.semaphore:
@@ -655,12 +546,6 @@ class Downloader:
             self._clear_stats(task.gid)
 
     async def wait_idle(self, gid: int, timeout: float = 30.0) -> bool:
-        """Wait until no download for ``gid`` is writing to its temp dir.
-
-        Returns True when idle, False on timeout. Callers that want to remove
-        ``.gv-<gid>`` must use this so cleanup never races an in-flight page
-        writer (cancellation is cooperative and only observed at await points).
-        """
         deadline = asyncio.get_running_loop().time() + max(0.0, timeout)
         while int(gid) in self._gids:
             if asyncio.get_running_loop().time() >= deadline:
@@ -671,12 +556,8 @@ class Downloader:
     async def _execute_with_retries(
         self, task: DownloadTask, progress: ProgressCallback | None = None
     ) -> DownloadResult:
-        # Retry ownership belongs to the persistent DownloadManager. A call to
-        # execute is exactly one attempt, otherwise attempt rows lie after a restart.
         if task.id is not None:
             return await self._download_once(task, progress)
-        # Direct, non-persistent callers retain the small convenience API. The
-        # application worker always supplies a persistent task id above.
         last: Exception | None = None
         for _ in range(min(max(1, task.max_retries), 3)):
             try:
@@ -700,10 +581,6 @@ class Downloader:
             try:
                 return await self._download_archive_once(task, progress)
             except ArchiveNotRetryableError:
-                # The archive channel cannot serve this gallery (no such tier,
-                # insufficient GP, corrupt zip). When enabled, fall back to the
-                # page-by-page channel, which costs no GP and lets H@H carry the
-                # traffic, instead of failing the whole download.
                 settings = getattr(self.client, "settings", None)
                 if not getattr(settings, "archive_fallback_pages", True):
                     raise
@@ -721,9 +598,6 @@ class Downloader:
     async def _download_pages(
         self, task: DownloadTask, progress: ProgressCallback | None = None
     ) -> DownloadResult:
-        # Pass max_pages through to fetch_gallery so a sample download only
-        # resolves the pages it actually needs (otherwise every page's URL is
-        # fetched from ExHentai via showpage before the list is truncated).
         gallery = await self.client.fetch_gallery(
             task.gid,
             task.token,
@@ -743,9 +617,6 @@ class Downloader:
             or "resample"
         ).lower()
         self.root.mkdir(parents=True, exist_ok=True)
-        # Reuse an existing `<gid>-` directory so re-downloads and download-title
-        # changes never orphan (or worse, delete) the previous folder — keeping
-        # one on-disk directory per gid like Ehviewer does.
         existing = _find_existing_dirname(self.root, gallery.gid)
         if existing is not None:
             target = self.root / existing
@@ -758,12 +629,7 @@ class Downloader:
             )
         temp = self.root / f".gv-{task.gid}"
         temp.mkdir(parents=True, exist_ok=True)
-        # A shared showkey holder: resolve_page seeds/refreshes it from the
-        # first viewer HTML and the lightweight showpage API reuses it, so a
-        # gallery does not re-fetch its gallery metadata between pages.
         showkey = ShowkeyState()
-        # Download pages concurrently (like Ehviewer / SXJ) so long galleries
-        # finish faster, bounded so ExHentai is not hammered.
         worker_semaphore = asyncio.Semaphore(self.page_concurrency)
         downloaded: set[int] = set()
         first_error: Exception | None = None
@@ -790,9 +656,6 @@ class Downloader:
             tm = _app_state.task_manager
             return bool(task.id is not None and tm and tm.is_cancelled(task.id))
 
-        # One shared pause gate: while a global pause is active the page tasks
-        # block on the event instead of each waking up every second to poll the
-        # setting (report 01 P3-11). A single watcher keeps it in sync.
         pause_gate = asyncio.Event()
         pause_gate.set()
 
@@ -800,7 +663,7 @@ class Downloader:
             while True:
                 try:
                     paused = _paused()
-                except Exception:  # noqa: BLE001 - never strand waiting page tasks
+                except Exception:  # noqa: BLE001
                     paused = False
                 if paused:
                     pause_gate.clear()
@@ -818,21 +681,15 @@ class Downloader:
             if stop_error is not None:
                 raise stop_error
 
-        # Page tasks inherit this, including the fallbacks inside resolve_page.
         eh_cooldown.guard.set(_refuse)
 
         async def _download_page(index: int, page: GalleryPageData) -> None:
             nonlocal first_error
 
-            # Resume support (Ehviewer / SXJ style): pages already on disk in the
-            # temp dir OR the final target dir are skipped, so a retry only
-            # fetches the pages that failed or were never written.
             existing = _existing_page_file(temp, index, quality)
             if existing is None:
                 existing = _existing_page_file(target, index, quality)
                 if existing is not None:
-                    # Keep the page for the final atomic merge: copy the
-                    # already-downloaded file into the temp dir.
                     shutil.copy2(existing, temp / existing.name)
             if existing is not None:
                 downloaded.add(index)
@@ -860,15 +717,7 @@ class Downloader:
                         return
                     last_error: Exception | None = None
                     current: GalleryPageData = page
-                    # Lazy URL resolution + self-healing retries (mirrors
-                    # Ehviewer_CN_SXJ's 5-round downloadImage loop): every round
-                    # resolves a FRESH keystamp URL right before downloading, so a
-                    # 403 from an expired keystamp is healed by re-resolving the
-                    # page instead of sinking the whole task into exponential
-                    # backoff.  A persistent failure still escalates to the
-                    # task-level retry so the gallery stays complete.
                     for attempt in range(_PAGE_ATTEMPTS):
-                        # Another page may have hit a ban or limit during the backoff.
                         if stop_error is not None:
                             return
                         try:
@@ -883,7 +732,6 @@ class Downloader:
                                 current = await self.client.resolve_page(
                                     gallery.gid, current, showkey
                                 )
-                            # The task may have stopped while this one resolved.
                             if stop_error is not None:
                                 return
                             url = self._resolve_image_url(current, quality)
@@ -927,17 +775,11 @@ class Downloader:
                         except EhImageSlowError as exc:
                             err_msg = str(exc).lower()
                             if "509" in err_msg or "rate limited" in err_msg:
-                                # A 509 placeholder means account or IP quota is exhausted.
-                                # Re-hitting immediately burns slots; surface it so DownloadManager
-                                # applies task-level backoff.
                                 raise
                             last_error = exc
                             if attempt < _PAGE_ATTEMPTS - 1:
                                 await asyncio.sleep(1.5 * (attempt + 1))
-                        except Exception as exc:  # noqa: BLE001 - per-page retry
-                            # Includes EhClientError from a 403/expired keystamp or
-                            # a failed re-resolution: the next round fetches a fresh
-                            # URL and tries again.
+                        except Exception as exc:  # noqa: BLE001
                             last_error = exc
                             if attempt < _PAGE_ATTEMPTS - 1:
                                 await asyncio.sleep(1.5 * (attempt + 1))
@@ -957,7 +799,7 @@ class Downloader:
                 raise
             except _STOP_ERRORS as exc:
                 stop_error = first_error = exc
-            except Exception as exc:  # noqa: BLE001 - record and keep going
+            except Exception as exc:  # noqa: BLE001
                 async with first_error_lock:
                     if first_error is None:
                         first_error = exc
@@ -974,9 +816,6 @@ class Downloader:
         try:
             await asyncio.gather(*page_tasks)
         except BaseException:
-            # Cancellation/error must propagate only after every page writer has
-            # stopped, otherwise orphan tasks keep writing `.gv-<gid>` while the
-            # caller (cancel/delete) removes the directory.
             for page_task in page_tasks:
                 page_task.cancel()
             await asyncio.gather(*page_tasks, return_exceptions=True)
@@ -986,10 +825,6 @@ class Downloader:
             await asyncio.gather(pause_watch_task, return_exceptions=True)
         if first_error is not None:
             raise first_error
-        # Diagnostic resume manifest: only the pages that are still missing are
-        # recorded (the previous code wrote an identical payload in both
-        # branches and then always unlinked the file, i.e. dead code — report
-        # 01 P3-4).
         missing = [index for index in range(len(pages)) if index not in downloaded]
         if missing:
             (temp / ".download-manifest.json").write_text(
@@ -1008,17 +843,7 @@ class Downloader:
         pages: list[GalleryPageData],
         quality: str | None = None,
     ) -> None:
-        """Write the Ehviewer ``.ehviewer`` resume manifest and ``.galleryvault.json``.
-
-        Shared by the page-by-page and archive downloaders so both end up with
-        identical metadata layouts.
-        """
-        # Ehviewer VERSION2 reserves line 2 for the eight-digit start page.
         page_count = len(pages)
-        # Preview metadata must match how ExHentai lays out the gallery page
-        # (20 thumbnails per page) so Ehviewer's pToken lookup computes the
-        # right preview page — with a complete pToken map it is never needed,
-        # but partial downloads still work.
         preview_per_page = 20
         preview_pages = max(1, (page_count + preview_per_page - 1) // preview_per_page)
         lines = [
@@ -1056,7 +881,6 @@ class Downloader:
         pages: list[GalleryPageData],
         quality: str | None = None,
     ) -> DownloadResult:
-        """Merge the staged temp dir into the final ``<gid>-`` folder and return the result."""
         settings = getattr(self.client, "settings", None)
         existing = _find_existing_dirname(self.root, gallery.gid)
         if existing is not None:
@@ -1076,11 +900,7 @@ class Downloader:
             and item.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
         ) if temp.is_dir() else ()
         if target.exists():
-            # Merge into the existing directory (already-downloaded pages were
-            # copied into temp during resume) instead of deleting it, so files
-            # a previous run or the user left behind are preserved.
             await asyncio.to_thread(shutil.copytree, temp, target, dirs_exist_ok=True)
-            # Only after the copy: a failed publish leaves the old files as they were.
             await asyncio.to_thread(_set_aside_damaged, target, new_files)
             await asyncio.to_thread(shutil.rmtree, temp)
         else:
@@ -1105,15 +925,6 @@ class Downloader:
     async def _download_archive_once(
         self, task: DownloadTask, progress: ProgressCallback | None = None
     ) -> DownloadResult:
-        """Download a gallery through the ExHentai archive (zip) channel.
-
-        Uses GP instead of H@H traffic for large galleries.  The flow mirrors
-        Ehviewer_CN_SXJ's ArchiverDownloader / ArchiverDownloadCompleter:
-        read the archive info page, request the zip (charged once), stream the
-        zip with Range resume, unzip, rename by page order, then reuse the
-        standard metadata + merge pipeline.  ``.gv-{gid}/.archive.json`` keeps
-        the requested quality + zip URL so a retry resumes without re-charging.
-        """
         gallery = await self.client.fetch_gallery(
             task.gid, task.token, resolve_urls=False
         )
@@ -1140,23 +951,14 @@ class Downloader:
                     state = loaded
             except (OSError, json.JSONDecodeError):
                 state = {}
-        # A persisted zip URL means the archive was already requested (GP
-        # already spent): a retry resumes the zip without re-checking funds or
-        # re-charging.  Only a fresh request needs the info page + funds gate.
         tier = "original" if quality == "original" else "resample"
 
         def _discard_link() -> None:
-            # With no page fallback a retry has nothing but the paid link.
             if getattr(settings, "archive_fallback_pages", True):
                 state_file.unlink(missing_ok=True)
 
         zip_url = state.get("zip_url")
         if zip_url and state.get("quality") != tier:
-            # The user changed download_quality between attempts. Reusing the
-            # old URL would write resample pages into a task recorded as
-            # ``original`` (and then prune real originals during ingest), so the
-            # stale state and partial zip are discarded and the archive is
-            # requested again for the requested tier (report 01 P2-8).
             logger.warning(
                 "archive quality changed; discarding cached zip url",
                 extra=log_extra(
@@ -1174,15 +976,11 @@ class Downloader:
             cost = getattr(info, "original_cost", None) if tier == "original" else getattr(
                 info, "resample_cost", None
             )
-            # archiver.php no longer exposes the GP balance; fall back to the
-            # GP exchange page when the info page did not include it.
             funds = getattr(info, "funds", None)
             if funds is None and hasattr(self.client, "fetch_gp_balance"):
                 funds = await self.client.fetch_gp_balance()
-            # The balance query swallows errors; a limit it hit must stop here,
-            # before the spend and before falling back to page-by-page.
             eh_cooldown.raise_if_blocked(eh_cooldown.BANNED, eh_cooldown.QUOTA)
-            if cost and funds is not None and funds < cost:
+            if cost is not None and cost > 0 and funds is not None and funds < cost:
                 raise ArchiveNotRetryableError(
                     f"insufficient GP for archive download ({cost} GP needed, {funds} GP available)"
                 )
@@ -1191,6 +989,8 @@ class Downloader:
             )
             if not url:
                 raise ArchiveNotRetryableError("ExHentai archive is unavailable for this gallery")
+            if cost is None:
+                raise ArchiveNotRetryableError("ExHentai archive download cost could not be determined")
             dltype = "org" if tier == "original" else "res"
             zip_url = await self.client.request_archive(url, dltype)
             state = {"quality": tier, "zip_url": zip_url}
@@ -1203,11 +1003,6 @@ class Downloader:
         async def _zip_progress(downloaded: int, total: int | None) -> None:
             nonlocal _last_bytes, _last_done
             current = int(downloaded / total * page_count) if total else 0
-            # Feed the live speed/ETA stats the same way the page-by-page path
-            # does (bytes moved + progress done), or the downloads API would
-            # have no stats and the UI would show no speed for archive tasks.
-            # ``cb`` reports cumulative values; _record_bytes accumulates
-            # increments, so only pass the delta since the last callback.
             byte_delta = max(0, downloaded - _last_bytes)
             done_delta = max(0, current - _last_done)
             _last_bytes, _last_done = downloaded, current
@@ -1215,10 +1010,6 @@ class Downloader:
             if progress is not None:
                 await progress(min(current, page_count), len(pages))
 
-        # A transient network error leaves the partial zip and the persisted zip
-        # URL intact, so the next attempt resumes with a Range request instead
-        # of re-charging GP.  A corrupt/expired archive is caught later at
-        # extraction time, which clears both and re-requests.
         try:
             await self.client.download_archive(str(zip_url), zip_path, cb=_zip_progress)
         except ArchiveExpiredError as exc:
@@ -1244,10 +1035,6 @@ class Downloader:
                 for item in unzip_dir.rglob("*")
                 if item.is_file() and item.suffix.casefold() in _ARCHIVE_IMAGE_SUFFIXES
             ),
-            # Natural sort on the relative path so ``2.jpg`` sorts before ``10.jpg``
-            # and subdirectories do not collapse duplicate basenames. The previous
-            # ``item.name`` order matched only zero-padded names; non-padded
-            # archives (e.g. ``2.jpg`` / ``10.jpg``) would be silently reordered.
             key=lambda item: natural_key(str(item.relative_to(unzip_dir))),
         )
         if not images:
@@ -1257,8 +1044,6 @@ class Downloader:
             raise ArchiveNotRetryableError("archive contained no images")
         bad = await asyncio.to_thread(_unusable_members, images)
         if bad:
-            # Nothing is published: the task fails, and a retry downloads the
-            # zip again from the link already paid for.
             zip_path.unlink(missing_ok=True)
             await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
             numbers = _page_ranges([index + 1 for index in bad])
@@ -1269,7 +1054,7 @@ class Downloader:
                 ),
             )
             message = f"归档有 {len(bad)} 个坏页，未入库：第 {numbers} 页"
-            if len(images) != len(pages):  # numbers follow the archive's order
+            if len(images) != len(pages):
                 message += f"（归档 {len(images)} 页，画廊 {len(pages)} 页）"
             raise ArchiveBadPagesError(message)
         if len(images) != len(pages):
@@ -1285,15 +1070,12 @@ class Downloader:
             image.rename(temp / f"{index + 1:08d}{extension}")
         zip_path.unlink(missing_ok=True)
         await asyncio.to_thread(shutil.rmtree, unzip_dir, True)
-        # The archive state was consumed; drop it so it does not leak into the
-        # final gallery folder (dotfiles are hidden but unnecessary).
         state_file.unlink(missing_ok=True)
         self._write_metadata(temp, gallery, pages, quality)
         return await self._finalize_target(task, temp, gallery, pages, quality)
 
     @staticmethod
     def _extract_zip(zip_path: Path, dest: Path) -> None:
-        """Extract an archive zip into ``dest`` safely without Zip Slip or Symlink escape."""
         import shutil
         import zipfile
         import zlib
@@ -1326,18 +1108,10 @@ class Downloader:
                         with archive.open(member, "r") as src, open(target, "wb") as dst:
                             shutil.copyfileobj(src, dst)
                     except (zipfile.BadZipFile, zlib.error, EOFError):
-                        # One broken member is one bad page, not a reason to buy the
-                        # archive again; the page check rejects the empty file.
                         target.write_bytes(b"")
 
     @staticmethod
     def _resolve_image_url(page, quality: str) -> str:
-        """Pick the final image URL for a page given the configured quality.
-
-        Original quality downloads the full image directly from ExHentai by
-        appending the ``nl`` (skip-H@H) key to the ``fullimg`` link, mirroring
-        Ehviewer's behaviour. Resample uses the viewer ``<img>`` source.
-        """
         if (
             quality == "original"
             and page.origin_url

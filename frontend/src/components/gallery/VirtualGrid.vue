@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * Windowed collection surface shared by every browsing page.
- *
- * Three fixed-row-height variants (DESIGN.md C18):
- *   - `grid`  cover cards, row height = column width * 4/3 + 76 + gutter;
- *   - `list`  one row per gallery, `--gv-size-list-row` (132 below 600px);
- *   - `table` one row per gallery, `--gv-size-table-row`, sticky header.
- *
- * Switching variants keeps the first visible gallery anchored: the previous
- * row height / column count are snapshotted after each render, so the pre-flush
- * watcher can convert the current scroll offset into an item index and back.
- * Infinite scroll and the sentinel keep their previous behaviour.
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import GalleryCard from "./GalleryCard.vue";
@@ -28,6 +15,7 @@ import {
   firstVisibleItemIndex,
   GRID_GAP,
   GRID_MIN_CARD_WIDTH,
+  LIST_ROW_GAP,
   scrollTopForItem,
 } from "@/stores/library";
 import type { GalleryItem } from "@/api/library";
@@ -42,7 +30,6 @@ const props = withDefaults(
     loading?: boolean;
     hasMore?: boolean;
     error?: string | null;
-    /** Consecutive failed loads, owned by the list store (0..5). */
     failures?: number;
     total?: number;
     variant?: CollectionVariant;
@@ -115,6 +102,10 @@ const rowHeight = computed(() =>
   ),
 );
 
+const rowPitch = computed(() =>
+  props.variant === "list" ? rowHeight.value + LIST_ROW_GAP : rowHeight.value,
+);
+
 const gridRowHeight = computed(() =>
   computeRowHeight(containerWidth.value, columnCount.value, props.gap),
 );
@@ -129,25 +120,30 @@ const rows = computed(() => {
 
 const canvasHeight = computed(() => {
   if (rows.value.length === 0) return 0;
-  const gutter = props.variant === "grid" ? props.gap : 0;
-  return rows.value.length * rowHeight.value - gutter;
+  const gutter =
+    props.variant === "grid"
+      ? props.gap
+      : props.variant === "list"
+        ? LIST_ROW_GAP
+        : 0;
+  return rows.value.length * rowPitch.value - gutter;
 });
 
 const visibleRows = computed(() => {
-  const rowHeightValue = rowHeight.value;
-  if (rowHeightValue <= 0) return [];
+  const pitch = rowPitch.value;
+  if (pitch <= 0) return [];
   const firstVisible = Math.floor(
-    Math.max(0, scrollY.value - containerTop.value) / rowHeightValue,
+    Math.max(0, scrollY.value - containerTop.value) / pitch,
   );
   const lastVisible = Math.ceil(
     Math.max(0, scrollY.value + (viewportHeight.value || 0) - containerTop.value) /
-      rowHeightValue,
+      pitch,
   );
   const start = Math.max(0, firstVisible - OVERSCAN_ROWS);
   const end = Math.min(rows.value.length, lastVisible + OVERSCAN_ROWS);
   const out: Array<{ index: number; top: number; items: GalleryItem[] }> = [];
   for (let index = start; index < end; index += 1) {
-    out.push({ index, top: index * rowHeightValue, items: rows.value[index] });
+    out.push({ index, top: index * pitch, items: rows.value[index] });
   }
   return out;
 });
@@ -162,7 +158,6 @@ let observer: IntersectionObserver | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let frame = 0;
 
-/** Last rendered layout, used by the variant switch to keep the anchor. */
 let lastLayout = { rowHeight: 0, columns: 1 };
 
 function measure(): void {
@@ -175,7 +170,7 @@ function measure(): void {
   containerTop.value = anchorRect.top + window.scrollY;
   scrollY.value = window.scrollY;
   viewportHeight.value = window.innerHeight;
-  lastLayout = { rowHeight: rowHeight.value, columns: columnCount.value };
+  lastLayout = { rowHeight: rowPitch.value, columns: columnCount.value };
 }
 
 function onScroll(): void {
@@ -187,19 +182,14 @@ function onScroll(): void {
 }
 
 watch(
-  [rowHeight, columnCount, canvasHeight],
+  [rowPitch, columnCount, canvasHeight],
   async () => {
     await nextTick();
-    lastLayout = { rowHeight: rowHeight.value, columns: columnCount.value };
+    lastLayout = { rowHeight: rowPitch.value, columns: columnCount.value };
   },
   { flush: "post" },
 );
 
-/**
- * Keep the first visible gallery in place across grid / list / table switches.
- * Runs pre-flush, so `lastLayout` still describes the outgoing view while the
- * new template (and its row height) is about to render.
- */
 watch(
   () => props.variant,
   async () => {
@@ -213,8 +203,8 @@ watch(
     );
     await nextTick();
     measure();
-    const target = scrollTopForItem(anchorItem, rowHeight.value, columnCount.value, containerTop.value);
-    window.scrollTo(0, target);
+    const target = scrollTopForItem(anchorItem, rowPitch.value, columnCount.value, containerTop.value);
+    window.scrollTo(0, Math.ceil(target));
     scrollY.value = window.scrollY;
   },
 );
@@ -234,11 +224,6 @@ function sentinelInRange(): boolean {
 
 let lastAutoLoadLength = -1;
 
-/**
- * Legacy `startInfinite` keeps pulling pages while the sentinel is in range,
- * because scroll anchoring can keep the sentinel visible after an append.
- * Without this chain the IntersectionObserver never sees a new transition.
- */
 function chainIfSentinelVisible(): void {
   if (props.loading || !props.hasMore || props.error) return;
   if (props.items.length === lastAutoLoadLength) return;

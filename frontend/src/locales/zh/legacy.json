@@ -171,7 +171,7 @@
   "dlUpdatedCount": "已改下新版 {count} 本",
   "downloading": "下载中",
   "downloadLogs": "导出日志",
-  "downloadMissing": "下载缺失项目",
+  "downloadMissing": "补拉封面与元数据",
   "downloadMissingStarted": "正在补拉封面与标签…",
   "downloadRoot": "下载根目录",
   "downloadRootHint": "下载目录：新从 ExHentai 下载的画廊存放于此，并自动纳入扫描。",

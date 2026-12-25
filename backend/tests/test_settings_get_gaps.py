@@ -1,9 +1,3 @@
-"""``GET /api/settings`` must expose the keys the settings page can save.
-
-``tag_translation_update_interval_minutes`` was POST-writable but absent from the
-GET payload, so the settings page always fell back to the default (720).
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -39,8 +33,6 @@ class _FakeSession:
 
 
 class _Repo:
-    """Settings repository double that persists in memory."""
-
     def __init__(self, session: object, *, stored: dict | None = None) -> None:
         self.session = session
         self.stored = dict(stored or {})

@@ -1,18 +1,9 @@
 <script setup lang="ts">
-/**
- * History list row.
- *
- * History entries have no tags and no cover payload, so the generic
- * GalleryListRow would print an author / size / rating / favourite line full of
- * placeholders. This row keeps exactly the history fields (audit HS-05): a
- * placeholder cover with the category colour, a single-line title, a 4px
- * progress bar with `current / total`, the last-read time and the
- * continue-reading / reset actions.
- */
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import HistoryActions from "./HistoryActions.vue";
+import { coverSrc } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 import type { HistoryEntry } from "@/api/history";
 
@@ -92,6 +83,12 @@ const readAt = computed(() => {
 });
 
 const detailTo = computed(() => ({ name: "gallery", params: { id: props.item.id } }));
+const cover = computed(() => coverSrc(props.item.cover_url));
+const coverFailed = ref(false);
+
+watch(cover, () => {
+  coverFailed.value = false;
+});
 </script>
 
 <template>
@@ -104,12 +101,13 @@ const detailTo = computed(() => ({ name: "gallery", params: { id: props.item.id 
 
     <div class="history-row-card__cover" aria-hidden="true">
       <img
-        v-if="item.cover_url"
+        v-if="cover && !coverFailed"
         class="history-row-card__image"
-        :src="item.cover_url"
+        :src="cover"
         alt=""
         loading="lazy"
         decoding="async"
+        @error="coverFailed = true"
       />
       <template v-else>
         <span class="history-row-card__dot" :style="categoryStyle" />

@@ -9,9 +9,6 @@ interface Messages {
   dismiss: string;
 }
 
-// `?raw` keeps these as plain JSON: the Vue i18n plugin compiles every
-// `src/locales/**` import into message functions, which this DOM-only module
-// cannot render.
 const EN = JSON.parse(enPwaRaw) as Messages;
 const ZH = JSON.parse(zhPwaRaw) as Messages;
 
@@ -67,7 +64,6 @@ function show(): void {
   toast = node;
 }
 
-/** Mount the update prompt and listen for the registration announcement. */
 export function installUpdateToast(): void {
   window.addEventListener(PWA_UPDATE_EVENT, show);
 }

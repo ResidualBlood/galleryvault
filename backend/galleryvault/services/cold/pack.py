@@ -1,10 +1,9 @@
-"""Cold archive packing: source metadata extraction and CBZ/dir writers."""
-
 from __future__ import annotations
 
 import re
 import shutil
 import zipfile
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,34 +19,39 @@ from ...scanners.ehviewer import (
     strip_gid_prefix,
 )
 from ...storage_paths import is_under_cold
-from ._util import _IGNORED_NAMES, ZIP_STORED, logger, page_archive_name
+from ._util import (
+    _IGNORED_NAMES,
+    ZIP_STORED,
+    _file_sig,
+    _is_page_name,
+    _read_copy,
+    logger,
+    page_archive_name,
+)
 from .paths import build_comic_info_xml, build_galleryvault_json, compute_cold_path
 
 _GID_STEM = re.compile(r"^(\d+)(?:-(.*))?$")
 
 
-COLD_ARCHIVE_MAX_CBZ_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+COLD_ARCHIVE_MAX_CBZ_BYTES = 2 * 1024 * 1024 * 1024
 COLD_ARCHIVE_MAX_CBZ_PAGES = 500
 
 
 class ColdStorageError(Exception):
-    """Base exception for cold archive operations."""
+    pass
 
 
 class ColdDestinationExistsError(ColdStorageError, FileExistsError):
-    """Raised when cold storage destination already exists."""
-
     def __init__(self, message: str = "", dest_path: Path | None = None) -> None:
         super().__init__(message)
         self.dest_path = dest_path
 
 
 class ColdAlreadyArchivedError(ColdStorageError):
-    """Raised when source is already located under the cold storage root."""
+    pass
 
 
 def _resolve_base_url(site: str | None = None) -> str:
-    """Resolve download source base URL for ComicInfo Web field."""
     if site:
         s = str(site).strip()
         if s.startswith(("http://", "https://")):
@@ -65,9 +69,7 @@ def _resolve_base_url(site: str | None = None) -> str:
 
 
 def _collect_pages_from_dir(source_dir: Path) -> list[Path]:
-    """Collect image pages from a directory sorted by natural key, excluding ignored files."""
     pages: list[Path] = []
-    # Check flat directory first
     for item in source_dir.iterdir():
         if not item.is_file() or item.name.startswith("."):
             continue
@@ -77,7 +79,6 @@ def _collect_pages_from_dir(source_dir: Path) -> list[Path]:
             pages.append(item)
 
     if not pages:
-        # Fallback to rglob if nested
         for item in source_dir.rglob("*"):
             if not item.is_file() or item.name.startswith("."):
                 continue
@@ -103,7 +104,6 @@ def _extract_source_meta(
     category: str | None = None,
     quality: str | None = None,
 ) -> tuple[int | None, str | None, str, str, list[dict[str, str]], list[str], str, str | None, str | None, str | None]:
-    """Fill missing metadata from source filesystem artifacts if available."""
     current_gid = gid
     current_token = token
     current_title = title
@@ -139,7 +139,6 @@ def _extract_source_meta(
             current_quality = gv_data["quality"]
 
     if source.is_dir():
-        # Check .ehviewer
         eh_path = source / ".ehviewer"
         if eh_path.is_file() and (current_gid is None or not current_token or not current_p_tokens):
             try:
@@ -153,7 +152,6 @@ def _extract_source_meta(
             except (OSError, ValueError):
                 logger.debug("Failed reading .ehviewer from %s", source)
 
-    # Infer gid and title from folder/file name pattern if still missing
     stem = source.stem
     match = _GID_STEM.match(stem)
     if match:
@@ -212,20 +210,7 @@ def cold_pack_gallery(
     file_size: int | None = None,
     max_cbz_bytes: int = COLD_ARCHIVE_MAX_CBZ_BYTES,
     max_cbz_pages: int = COLD_ARCHIVE_MAX_CBZ_PAGES,
-    delete_source: bool = False,
 ) -> Path:
-    """Pack a gallery to cold storage.
-
-    Rules:
-    - If total page bytes <= max_cbz_bytes (2GiB) and page_count <= max_cbz_pages (500)
-      -> ZIP_STORED single CBZ.
-    - Otherwise -> directory structure, big zip forbidden.
-    - Destination paths follow compute_cold_path.
-    - Contents only: 0001.ext... + ComicInfo.xml + .galleryvault.json.
-    - Forbidden: cover.jpg, .ehviewer, JHenTai metadata.
-    - Writes to {dest}.partial before atomic rename; on error, deletes partial, keeps source.
-    - If delete_source=True and packing succeeds, deletes SSD source.
-    """
     src = Path(source).resolve()
     if not src.exists():
         raise FileNotFoundError(f"Gallery source does not exist: {src}")
@@ -266,16 +251,12 @@ def cold_pack_gallery(
     if not src.is_dir() and not is_source_cbz:
         raise ValueError(f"Source must be a directory or CBZ/ZIP file: {src}")
 
-    # Gather pages and total page bytes
     if is_source_cbz:
         with zipfile.ZipFile(src, "r") as zf:
             members = [
                 info
                 for info in zf.infolist()
-                if not info.is_dir()
-                and not Path(info.filename).name.startswith(".")
-                and Path(info.filename).name.lower() not in _IGNORED_NAMES
-                and Path(info.filename).suffix.lower() in IMAGE_EXTENSIONS
+                if not info.is_dir() and _is_page_name(info.filename)
             ]
             members.sort(key=lambda m: natural_key(Path(m.filename).name))
             if not members:
@@ -299,6 +280,9 @@ def cold_pack_gallery(
         stable=res_stable,
     )
 
+    if dest.resolve().is_relative_to(src):
+        raise ColdStorageError(f"Cold storage {c_root} is inside the source {src}")
+
     if dest.exists():
         raise ColdDestinationExistsError(
             f"Cold archive destination already exists: {dest}",
@@ -308,7 +292,6 @@ def cold_pack_gallery(
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial_path = dest.parent / f"{dest.name}.partial"
 
-    # Clean leftover partial if any
     if partial_path.is_dir():
         shutil.rmtree(partial_path, ignore_errors=True)
     elif partial_path.exists():
@@ -376,25 +359,24 @@ def cold_pack_gallery(
             (partial_path / "ComicInfo.xml").write_bytes(comic_xml_bytes)
             (partial_path / ".galleryvault.json").write_bytes(gv_json_bytes)
 
-        # Atomic commit to final location
+        written = _read_copy(partial_path) or {}
+        held = Counter(sig for name, sig in written.items() if _is_page_name(name))
+        if is_source_cbz:
+            expected = Counter((m.file_size, m.CRC) for m in members)
+        else:
+            expected = Counter(_file_sig(p) for p in page_files)
+        if not held or expected - held:
+            raise ColdStorageError(
+                f"Cold pack holds {sum(held.values())} of {page_count} source pages: {src}"
+            )
+
         partial_path.replace(dest)
 
     except Exception:
-        # Failure cleanup: remove partial, never touch source
         if partial_path.is_dir():
             shutil.rmtree(partial_path, ignore_errors=True)
         elif partial_path.exists():
             partial_path.unlink(missing_ok=True)
         raise
-
-    # Only delete source if packing succeeded and explicitly requested
-    if delete_source:
-        try:
-            if src.is_dir():
-                shutil.rmtree(src, ignore_errors=True)
-            elif src.is_file():
-                src.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("Failed to delete source after successful archive: %s", src)
 
     return dest

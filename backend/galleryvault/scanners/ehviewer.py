@@ -22,16 +22,12 @@ from ..metadata.sidecar import (
 from .base import GalleryMeta, GalleryScanner, PageInfo, infer_category
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"}
-# EH gallery ids use at least five digits.  Directory names and archive names
-# share this rule so a short numeric prefix ("2023 - Trip") is never treated
-# as a gallery id.
 GID_MIN_DIGITS = 5
 _GID_DIGITS = rf"\d{{{GID_MIN_DIGITS},}}"
 GID_PREFIX_RE = re.compile(rf"^({_GID_DIGITS})\s*-\s*")
 
 
 def parse_gid_prefix(name: str) -> int | None:
-    """Return the gid encoded as a ``<gid>-<title>`` prefix, if any."""
     match = GID_PREFIX_RE.match(name)
     return int(match.group(1)) if match else None
 
@@ -55,7 +51,6 @@ _JHENTAI_TAG = re.compile(r"^([^:]*):(.*)$")
 
 
 def parse_jhentai_tags(raw: object) -> list[dict[str, str]]:
-    """Parse JHenTai's comma-joined ``namespace:key`` tag string."""
     if not isinstance(raw, str) or not raw.strip():
         return []
     tags: list[dict[str, str]] = []
@@ -90,16 +85,12 @@ def _safe_resolve_page_file(gallery_dir: Path, page_name: str) -> Path:
     return candidate
 
 
-# JHenTai metadata can carry long title/tag strings, so the ``gallery`` key is
-# not guaranteed to appear in the first few kilobytes.  Probe in bounded chunks
-# instead of a fixed 4 KiB head read.
 _JHENTAI_GALLERY_MARKER = b'"gallery"'
 _JHENTAI_PROBE_LIMIT = 4 * 1024 * 1024
 _JHENTAI_PROBE_CHUNK = 64 * 1024
 
 
 def _metadata_has_gallery(metadata: Path) -> bool:
-    """Return True if the bounded head of a JHenTai metadata file has the key."""
     total = 0
     tail = b""
     marker = _JHENTAI_GALLERY_MARKER
@@ -168,14 +159,12 @@ class EhviewerDirScanner(GalleryScanner):
             else:
                 warnings.append("invalid .galleryvault.json")
 
-        # Filename regex gid has priority over sidecar gid; sidecar gid has priority over spider
         gid = parse_gid_prefix(path.name)
         if gid is None and gv_data and gv_data.get("gid") is not None:
             gid = gv_data["gid"]
         if gid is None:
             gid = spider.gid
 
-        # token and p_tokens: sidecar priority, fallback to spider
         token = (gv_data.get("token") if gv_data else None) or spider.token
         if gv_data and gv_data.get("p_tokens"):
             source_meta["p_tokens"] = gv_data["p_tokens"]
@@ -240,16 +229,6 @@ class EhviewerDirScanner(GalleryScanner):
 
 
 class JhentaiDirScanner(GalleryScanner):
-    """Scanner for JHenTai (https://github.com/jiangtian616/JHenTai) downloads.
-
-    JHenTai stores each gallery as ``<gid> - <sanitizedTitle>/`` with the page
-    images named ``<serial>.<ext>`` plus a ``metadata`` JSON file holding a
-    ``gallery`` object (gid/token/title/category/uploader/publishTime/tags) and
-    a JSON-encoded ``images`` list. Parsing the metadata restores the full
-    gallery identity (token, tags, category, uploader, posted date) that a bare
-    folder-name match alone cannot provide.
-    """
-
     storage_type = "jhentai_dir"
     _METADATA_NAME = "metadata"
 
@@ -360,13 +339,6 @@ _DIR_NAME = re.compile(r"^\s*(\d+)\s*[-\s_]\s*(.+?)\s*$")
 
 
 class BareImageDirScanner(GalleryScanner):
-    """Fallback scanner for image directories without an ``.ehviewer`` file.
-
-    Ehviewer-style folder names are ``<gid>-<japanese title>``; when no
-    ``.ehviewer`` metadata exists we parse the gallery id and title directly
-    from the directory name and index the contained images.
-    """
-
     storage_type = "folder"
 
     def matches(self, path: Path) -> bool:
@@ -435,7 +407,6 @@ class BareImageDirScanner(GalleryScanner):
             except (ElementTree.ParseError, OSError):
                 warnings.append("invalid ComicInfo.xml")
 
-        # Filename regex gid has priority over sidecar gid
         if filename_gid is not None:
             gid = filename_gid
         elif gv_data and gv_data.get("gid") is not None:
@@ -445,7 +416,6 @@ class BareImageDirScanner(GalleryScanner):
 
         rest = strip_gid_prefix(rest, gid) or rest
 
-        # Priority: sidecar > ComicInfo > folder name
         if gv_data and gv_data.get("title"):
             title = gv_data["title"]
         elif comic_title:

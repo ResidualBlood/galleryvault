@@ -1,15 +1,3 @@
-"""Reading progress / history methods of ``GalleryRepository`` (mixins split).
-
-Pure move out of ``db.repositories.galleries``: the eight reading-state methods
-now live on ``GalleryProgressMixin`` so the repository can be assembled from
-focused mixins while keeping a single concrete class (class-attribute
-monkeypatches such as ``GalleryRepository.clear_history`` keep working).
-
-The mixin only relies on ``self.session`` (an ``AsyncSession`` or a test
-double); it never touches ``model_cls`` or other repository state, so it can be
-mixed into any repository exposing a session.
-"""
-
 from datetime import UTC, datetime
 
 from sqlalchemy import case, delete, func, select
@@ -21,8 +9,6 @@ from .galleries_transfer import transfer_user_data as _transfer_user_data
 
 
 class GalleryProgressMixin:
-    """Reading progress and history persistence (requires ``self.session``)."""
-
     session: AsyncSession
 
     async def upsert_progress(
@@ -46,15 +32,6 @@ class GalleryProgressMixin:
     async def advance_progress(
         self, gallery_id: int, current_page: int, total_pages: int | None
     ) -> tuple[ReadingProgress, bool]:
-        """Upsert reading progress without ever moving it backwards.
-
-        Late-arriving requests (debounced writer, first-render save, webtoon
-        observer) can carry a page older than the stored one; keeping the
-        furthest page makes those writes harmless.  The write is one
-        ``INSERT .. ON CONFLICT DO UPDATE`` using ``GREATEST`` so two concurrent
-        requests cannot lose the furthest page the way read-then-write can.
-        Returns the persisted row and whether the caller's page was accepted.
-        """
         if not callable(getattr(self.session, "execute", None)):
             return await self._advance_progress_read_modify_write(
                 gallery_id, current_page, total_pages
@@ -102,11 +79,6 @@ class GalleryProgressMixin:
     async def _advance_progress_read_modify_write(
         self, gallery_id: int, current_page: int, total_pages: int | None
     ) -> tuple[ReadingProgress, bool]:
-        """Fallback for fake sessions implementing only ``get``/``add``/``flush``.
-
-        Production sessions always expose ``execute`` and take the atomic path
-        above; this keeps the read-modify-write contract for unit-test doubles.
-        """
         row = await self.session.get(ReadingProgress, gallery_id)
         advanced = False
         if row is None:
@@ -128,13 +100,6 @@ class GalleryProgressMixin:
     async def record_history(
         self, gallery_id: int, current_page: int, total_pages: int | None
     ) -> ReadingHistory:
-        """Upsert the single history row for a gallery.
-
-        ``reading_history`` has a unique ``gallery_id`` constraint, so two
-        concurrent first saves used to race between the SELECT and the INSERT.
-        The upsert keeps that race in the same transaction as the progress
-        write (and never moves the recorded page backwards).
-        """
         if not callable(getattr(self.session, "execute", None)):
             return await self._record_history_read_modify_write(
                 gallery_id, current_page, total_pages
@@ -178,7 +143,6 @@ class GalleryProgressMixin:
     async def _record_history_read_modify_write(
         self, gallery_id: int, current_page: int, total_pages: int | None
     ) -> ReadingHistory:
-        """Fallback for fake sessions without ``execute`` (see above)."""
         row = await self.session.scalar(
             select(ReadingHistory).where(ReadingHistory.gallery_id == gallery_id)
         )
@@ -197,12 +161,6 @@ class GalleryProgressMixin:
         return row
 
     async def page_count(self, gallery_id: int) -> int:
-        """Return the number of stored pages without loading the page rows.
-
-        Reading progress only needs the count: ``len(get_pages(...))`` used to
-        load every page (including JSON manifests) just to validate
-        ``current_page`` and default ``total_pages``.
-        """
         counted = await self.session.scalar(
             select(func.count())
             .select_from(GalleryPage)
@@ -237,13 +195,6 @@ class GalleryProgressMixin:
         old_gid: int | None,
         new_gid: int | None,
     ) -> dict[str, int]:
-        """Carry user data from a replaced gallery onto its new version (T3.1).
-
-        Must run in the same transaction as, and before, deleting the old
-        ``galleries`` row; the statements live in
-        :mod:`galleries_transfer` so this mixin stays the single place the
-        assembled repository gets the method from.
-        """
         return await _transfer_user_data(
             self.session, old_gallery_id, new_gallery_id, old_gid, new_gid
         )

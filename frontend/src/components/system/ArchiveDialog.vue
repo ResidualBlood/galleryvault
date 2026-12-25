@@ -15,7 +15,6 @@ import "./messages";
 
 type Quality = "resample" | "original";
 
-/** Backend default (`config.py: archive_quality`) when the read fails. */
 const FALLBACK_QUALITY: Quality = "resample";
 
 function normalizeQuality(value: unknown): Quality {
@@ -32,11 +31,6 @@ type TierItem = Pick<
   | "original_available"
 >;
 
-/**
- * `defaultQuality` is an explicit caller override (used by the settings
- * harness); without it the dialog follows the backend `archive_quality`
- * setting, so a shared dialog no longer hard-codes resample.
- */
 const props = defineProps<{
   open: boolean;
   gids: number[];
@@ -68,7 +62,6 @@ const funds = computed(() =>
   typeof preview.value?.funds === "number" ? preview.value.funds.toLocaleString() : "—",
 );
 
-/** Legacy disables confirmation when every preview row failed. */
 const allFailed = computed(
   () => items.value.length > 0 && items.value.every((item) => Boolean(item.error)),
 );
@@ -114,7 +107,6 @@ function qualityLabel(tier: Quality): string {
   );
 }
 
-/** Same "GP · size" shape as the legacy archive table, prefixed when unaffordable. */
 function tierText(item: TierItem, tier: Quality): string {
   const cost = tierCost(item, tier);
   if (cost === null) return "N/A";
@@ -148,11 +140,6 @@ async function load(): Promise<void> {
   }
 }
 
-/**
- * Read `archive_quality` from GET /api/settings. The preview request runs in
- * parallel; a selection made while the read is in flight wins, so the answer
- * cannot overwrite the user's own choice.
- */
 async function applyConfiguredQuality(): Promise<void> {
   if (props.defaultQuality) return;
   const token = ++settingsSeq;

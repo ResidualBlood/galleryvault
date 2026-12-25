@@ -1,20 +1,3 @@
-"""Ingest, duplicate reconciliation and recycle methods of ``GalleryRepository``.
-
-Pure move out of ``db.repositories.galleries``: the fifteen scanner-ingest,
-duplicate-reconciliation and expunge/restore/purge methods now live on
-``GalleryIngestMixin`` so the repository can be assembled from focused mixins
-while keeping a single concrete class (class-attribute monkeypatches such as
-``GalleryRepository.existing_rows`` / ``GalleryRepository.expunge_missing``
-keep working).
-
-The mixin only relies on ``self.session`` (an ``AsyncSession`` or a test
-double) plus ``self.metadata_map`` / ``self.fetch_starred_and_custom_tag_metadata``
-from the query / metadata mixins.  ``upsert_many`` resolves the shared
-``_upsert_uploader_tag`` helper through :mod:`galleries_common` directly, like
-the metadata mixin, so patching ``galleries._upsert_uploader_tag`` no longer
-affects it (the ``services.tag_sync`` call-time import path is unaffected).
-"""
-
 import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -36,26 +19,19 @@ from ..models import (
 from . import galleries_common
 from .base import _chunked, path_hash
 from .duplicates import DuplicateGroupRepository
+from .updates import GalleryUpdatesRepository
 
 
 def storage_tier_for(
     path: Path | str,
     cold_roots: Path | str | Sequence[Path | str] | None = None,
 ) -> str:
-    """Return ``cold`` when ``path`` lives under a cold root, else ``hot``.
-
-    Public form of the scanner-ingest tier rule: non-archive path rewrites
-    (delete recovery, repair script) reuse it so ``storage_tier`` always
-    matches the stored ``storage_path``.  ``cold_roots`` defaults to the
-    runtime archive roots, exactly like the ingest path.
-    """
     from ...storage_paths import is_under_cold
 
     return "cold" if is_under_cold(path, cold_roots) else "hot"
 
 
 def _storage_tier_for(path: Path | str) -> str:
-    """Return ``cold`` when the scanned path lives under a configured cold root."""
     return storage_tier_for(path)
 
 
@@ -65,12 +41,6 @@ def sync_storage_tier(
     *,
     cold_roots: Path | str | Sequence[Path | str] | None = None,
 ) -> str:
-    """Align ``gallery.storage_tier``/``cold_at`` with ``path``; return the tier.
-
-    ``hot -> cold`` stamps ``cold_at`` once, ``cold -> hot`` clears it, and a
-    rewrite that stays cold keeps the original timestamp so the archive time
-    survives a rename inside the same cold root.
-    """
     tier = storage_tier_for(path, cold_roots)
     gallery.storage_tier = tier
     if tier == "cold":
@@ -82,12 +52,9 @@ def sync_storage_tier(
 
 
 class GalleryIngestMixin:
-    """Scanner ingest, duplicate records and recycle-bin writes (needs ``self.session``)."""
-
     session: AsyncSession
 
     async def upsert_many(self, galleries: Sequence[GalleryMeta]) -> None:
-        """Ingest one scanner batch with one flush and set-based relation writes."""
         if not galleries:
             return
         unique: dict[tuple[str, object], GalleryMeta] = {}
@@ -128,9 +95,6 @@ class GalleryIngestMixin:
         }
         gids = [gallery.gid for gallery in unique.values() if gallery.gid is not None]
         hashes = [path_hash(gallery.path) for gallery in unique.values()]
-        # Build the lookup conditionally: ``False | column.in_(...)`` raises
-        # ``TypeError`` (a Python bool has no ``__ror__``), so a batch of only
-        # gid-less galleries (e.g. calibre CBZ exports) must not produce one.
         where: list[object] = []
         if gids:
             where.append(Gallery.gid.in_(gids))
@@ -151,6 +115,7 @@ class GalleryIngestMixin:
                 existing_by_path[row.path_hash] = row
 
         changed: list[tuple[Gallery, GalleryMeta]] = []
+        reidentified: list[int] = []
         for key, gallery in unique.items():
             p_hash = path_hash(gallery.path)
             row: Gallery | None = None
@@ -175,17 +140,14 @@ class GalleryIngestMixin:
                 or (gallery.gid is not None and row.gid != gallery.gid)
                 or row.path_hash != p_hash
             ):
+                if None not in (row.gid, gallery.gid) and row.gid != gallery.gid:
+                    reidentified.append(row.id)
                 for name, value in values_by_key[key].items():
                     if name == "image_quality" and value is None:
-                        # Keep an already-known quality: a re-scan of a download
-                        # without a fresh quality marker must not erase it.
                         continue
                     if name in ("gid", "token") and value is None and getattr(row, name) is not None:
-                        # Keep already-known gid/token if scanner re-scan has no metadata
                         continue
                     setattr(row, name, value)
-                # A cold→hot move must clear the timestamp; a hot→cold move
-                # stamps it once and later re-scans keep the original value.
                 if row.storage_tier == "cold":
                     if row.cold_at is None:
                         row.cold_at = values_by_key[key]["updated_at"]
@@ -196,13 +158,14 @@ class GalleryIngestMixin:
                 if row.path_hash:
                     existing_by_path[row.path_hash] = row
                 changed.append((row, gallery))
+        if reidentified:
+            await GalleryUpdatesRepository(self.session).withdraw_confirmations(reidentified)
         if changed:
             await self.session.flush()
         if not changed:
             return
         changed_ids = [row.id for row, _ in changed]
 
-        # 1. GalleryPage diff update: compare existing vs desired
         existing_pages = list(
             (
                 await self.session.scalars(
@@ -253,7 +216,6 @@ class GalleryIngestMixin:
         if pages_to_add:
             self.session.add_all(pages_to_add)
 
-        # 2. Tag mapping and GalleryTag diff update
         tag_keys: set[tuple[str, str]] = set()
         for _, gallery in changed:
             tag_keys.update(
@@ -337,12 +299,6 @@ class GalleryIngestMixin:
     async def fetch_existing_rows_raw(
         self, roots: Sequence[str | Path]
     ) -> list[dict[str, Any]]:
-        """Fetch raw mappings for existing galleries under roots.
-
-        Performs only the fast indexed SQL query and returns raw dicts,
-        without holding the session for heavy exists subqueries, path
-        resolution or object instantiation.
-        """
         if not roots:
             return []
         normalized = [str(Path(root).resolve()) for root in roots]
@@ -390,7 +346,6 @@ class GalleryIngestMixin:
         fav_gids: set[int] | None = None,
         local_list_ids: set[int] | None = None,
     ) -> dict[str, ExistingGallery]:
-        """Convert raw db rows to ExistingGallery dict in memory (outside session)."""
         if not roots or not raw_rows:
             return {}
         normalized = [str(Path(root).resolve()) for root in roots]
@@ -451,7 +406,6 @@ class GalleryIngestMixin:
         return out
 
     async def existing_rows(self, roots: Sequence[str | Path]) -> dict[str, ExistingGallery]:
-        """Return path hash -> gallery row for non-expunged rows under ``roots``."""
         if not roots:
             return {}
         raw_rows = await self.fetch_existing_rows_raw(roots)
@@ -466,19 +420,6 @@ class GalleryIngestMixin:
         )
 
     async def sync_duplicates(self, records) -> int:
-        """Persist the duplicate groups a scan just produced.
-
-        ``records`` are plain mappings supplied by the caller (``ResolvedGroup.
-        record()`` output): ``{"gid", "policy", "winner_path", "copies"}``.  The
-        repository deliberately does not import ``services.duplicate_resolver``
-        so the dependency direction stays db -> nothing.
-
-        T5.3: the write goes to ``duplicate_groups`` (``kind='same_gid'``) via
-        ``DuplicateGroupRepository.sync``; ``duplicate_records`` is no longer
-        written.  The reconciliation keeps dismissed groups (including ones the
-        scan no longer reports) and only refreshes open ones with the current
-        copies, so a user decision always wins over a later scan.
-        """
         normalized: list[dict[str, Any]] = []
         for record in records:
             if not isinstance(record, Mapping):
@@ -493,13 +434,11 @@ class GalleryIngestMixin:
                     "policy": record.get("policy"),
                     "winner_path": record.get("winner_path"),
                     "copies": [dict(copy) for copy in copies if isinstance(copy, Mapping)],
+                    "suggestion": record.get("suggestion"),
                 }
             )
 
         current = [record["gid"] for record in normalized]
-        # Reconcile each copy against the row the gallery currently points at, so
-        # the cleanup page can show which copy is the ingested one (thumbnail /
-        # "current" badge) even when the winner was ingested mid-scan.
         live_rows = list(
             (
                 await self.session.scalars(
@@ -518,12 +457,18 @@ class GalleryIngestMixin:
                     else copy.get("gallery_id")
                 )
 
-        groups = [{"group_key": str(record["gid"]), **record} for record in normalized]
+        groups = [
+            {
+                "group_key": str(record["gid"]),
+                "gid": record["gid"],
+                "payload": {name: value for name, value in record.items() if name != "gid"},
+            }
+            for record in normalized
+        ]
         saved = await DuplicateGroupRepository(self.session).sync("same_gid", groups)
         return len(saved)
 
     async def fetch_expunge_candidates(self) -> list[dict[str, Any]]:
-        """Short read: select active gallery paths and hashes without holding a transaction."""
         stmt = select(Gallery.id, Gallery.path_hash, Gallery.storage_path).where(
             Gallery.expunged.is_(False), Gallery.trashed.is_(False)
         )
@@ -549,19 +494,9 @@ class GalleryIngestMixin:
         roots: Sequence[str | Path],
         seen: set[str],
     ) -> list[int]:
-        """In-memory comparison: find IDs of galleries missing from disk.
-
-        Rows ingested through a symlink that escapes every configured root keep
-        the ``path_hash`` of the resolved target, so no scan can ever list them
-        as seen and they used to stay forever.  Such a row counts as missing
-        when its literal (unresolved) path is still inside a root.  Rows whose
-        root is no longer configured keep the old behaviour and are ignored.
-        """
         if not roots or not candidates:
             return []
         resolved_roots = [Path(root).resolve() for root in roots]
-        # Keep the un-followed spelling of each root too, so a root that is
-        # itself a symlink still matches legacy rows stored with that spelling.
         literal_roots = [*resolved_roots]
         literal_roots.extend(Path(os.path.abspath(str(root))) for root in roots)
         missing_ids: list[int] = []
@@ -580,7 +515,6 @@ class GalleryIngestMixin:
         return missing_ids
 
     async def mark_expunged(self, ids: list[int]) -> int:
-        """Short write: mark the given IDs as expunged in batches."""
         if not ids:
             return 0
         for start in range(0, len(ids), 5000):
@@ -616,7 +550,6 @@ class GalleryIngestMixin:
     async def purge_galleries(self, ids: list[int]) -> int:
         if not ids:
             return 0
-        # Hard delete trashed/expunged rows (also delete pages/tags via cascade)
         rows = await self.session.scalars(select(Gallery).where(Gallery.id.in_(ids)))
         count = 0
         for row in rows:
@@ -626,15 +559,6 @@ class GalleryIngestMixin:
         return count
 
     async def repair_deleted_misclassified(self, gids: list[int] | None = None) -> int:
-        """Requeue galleries mis-marked as ``deleted`` that are not expunged.
-
-        Clears ``tags_synced_at``/``category_refreshed_at`` and restores
-        ``category`` from ``gallery_metadata`` when it says the gallery is
-        still alive (``expunged=false``) or when no explicit deleted verdict
-        exists.  If ``gids`` is given only those gids are considered;
-        otherwise every ``deleted`` row is checked.  Returns repaired count.
-        """
-        # Build base filter: deleted, not expunged, has gid
         filt = [Gallery.category == "deleted", Gallery.expunged.is_(False), Gallery.gid.is_not(None)]
         if gids:
             filt.append(Gallery.gid.in_(list(dict.fromkeys(gids))))
@@ -642,25 +566,20 @@ class GalleryIngestMixin:
         rows = list(result.scalars().all())
         if not rows:
             return 0
-        # Fetch metadata verdicts for these gids
         gid_list = [int(r.gid) for r in rows if r.gid is not None]
         meta_map = await self.metadata_map(gid_list)
         repaired = 0
         for row in rows:
             gid = int(row.gid) if row.gid is not None else None
             meta = meta_map.get(gid) if gid is not None else None
-            # If metadata says expunged=true, keep deleted (true positive)
             if meta is not None and meta.get("expunged"):
                 continue
-            # Otherwise restore: prefer metadata category, else "other" to
-            # trigger category backfill
             new_cat = None
             if meta and meta.get("category") and meta.get("category") != "deleted":
                 new_cat = meta["category"]
             elif meta is None:
                 new_cat = "other"
             else:
-                # meta exists but category is deleted/missing — let backfill fix
                 new_cat = "other"
             row.category = new_cat
             row.tags_synced_at = None
@@ -670,7 +589,6 @@ class GalleryIngestMixin:
         return repaired
 
     async def delete_ids(self, ids: list[int]) -> int:
-        """Bulk delete galleries by primary key; returns the number removed."""
         if not ids:
             return 0
         rows = await self.session.scalars(select(Gallery).where(Gallery.id.in_(ids)))
@@ -681,7 +599,6 @@ class GalleryIngestMixin:
         return len(models)
 
     async def trash_galleries(self, ids: Sequence[int]) -> int:
-        """Mark galleries as trashed (soft delete)."""
         valid_ids = [i for i in ids if i is not None]
         if not valid_ids:
             return 0

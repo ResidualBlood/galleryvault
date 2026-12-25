@@ -1,5 +1,3 @@
-"""Cold archive orchestration: archive runs, source purge and tier reconcile."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,6 +23,12 @@ from ...db.repositories.base import path_hash
 from ...logging import log_extra
 from ...scanners.ehviewer import IMAGE_EXTENSIONS, natural_key, parse_spider_info
 from ...storage_paths import is_under_cold, resolve_archive_roots
+from ..deletion import (
+    DeleteLock,
+    LocalDeleteBusy,
+    LocalDeleteLockLost,
+    local_delete_lock,
+)
 from ._util import _IGNORED_NAMES, _clear_gallery_thumbs
 from .pack import (
     ColdAlreadyArchivedError,
@@ -45,18 +49,6 @@ async def reconcile_storage_tier(
     session_factory: Callable[[], AsyncSession] | None = None,
     archive_roots: Sequence[Path | str] | None = None,
 ) -> dict[str, int]:
-    """Align ``galleries.storage_tier``/``cold_at`` with the configured cold roots.
-
-    Idempotent set-based reconciliation: three bulk ``UPDATE`` statements run
-    entirely in the database (no ORM row hydration), so startup cost stays flat
-    for large libraries.  ``cold_at`` is backfilled from ``updated_at`` for
-    historical rows, which is only an approximation of when the gallery became
-    cold.
-
-    Cold roots are runtime settings, therefore the 0044 migration cannot
-    backfill; this pass is the backfill.  Matching follows ``is_under_cold`` for
-    the normalized absolute paths stored by the scanner/archive writers.
-    """
     counts = {"checked": 0, "fixed_cold": 0, "fixed_hot": 0, "cold_at_filled": 0}
     sf = session_factory or app_state.session_factory
     if sf is None:
@@ -128,12 +120,13 @@ async def reconcile_storage_tier(
     return counts
 
 
+ADOPT_REFUSED = "冷库已有内容不同的旧包，请扫描后在重复项页选择保留哪份"
+
 _gallery_locks: dict[int, asyncio.Lock] = {}
 _gallery_locks_guard = asyncio.Lock()
 
 
 async def _get_gallery_lock(gallery_id: int) -> asyncio.Lock:
-    """Acquire or create a per-gallery lock under guard protection."""
     async with _gallery_locks_guard:
         lock = _gallery_locks.get(gallery_id)
         if lock is None:
@@ -159,13 +152,11 @@ async def _do_archive_locked(
         logger.warning("No archive roots configured, cannot archive gallery %s", gallery_id)
         return None
 
-    # Step 1: Read gallery metadata under a brief session (released before disk I/O and compression)
     async with session_factory() as session:
         gallery = await session.get(Gallery, gallery_id)
         if not gallery or gallery.trashed:
             return None
 
-        # 获取 tags
         tags_stmt = (
             select(Tag.namespace, Tag.name)
             .join(GalleryTag, GalleryTag.tag_id == Tag.id)
@@ -176,14 +167,12 @@ async def _do_archive_locked(
             for row in (await session.execute(tags_stmt)).all()
         ]
 
-        # 画廊已有 site 或从 source_meta 中读取
         gallery_site = getattr(gallery, "site", None)
         if not gallery_site:
             source_meta = getattr(gallery, "source_meta", None)
             if isinstance(source_meta, dict):
                 gallery_site = source_meta.get("site")
 
-        # 查询归档前的页文件名列表（按 page_index 升序）
         old_pages_stmt = (
             select(GalleryPage.member_name)
             .where(GalleryPage.gallery_id == gallery_id)
@@ -220,12 +209,10 @@ async def _do_archive_locked(
         )
         return None
 
-    # 已在任一 cold：skip
     if is_under_cold(source_path, roots):
         logger.info("Source %s is already under cold storage root, skipping", source_path)
         return None
 
-    # 选盘：剩余≥体积×1.2 中取剩余最大
     stat_size = gallery_storage_size or gallery_file_size or 0
     if stat_size <= 0:
         if source_path.is_file():
@@ -242,7 +229,6 @@ async def _do_archive_locked(
         )
         return None
 
-    # Step 2: Pack and compress outside of DB session (no connection held)
     try:
         dest_path = await asyncio.to_thread(
             cold_pack_gallery,
@@ -262,13 +248,12 @@ async def _do_archive_locked(
             rating=gallery_rating,
             file_count=gallery_file_count,
             file_size=gallery_file_size or gallery_storage_size,
-            delete_source=False,
         )
     except ColdAlreadyArchivedError as exc:
         logger.info("Skipping gallery %s: %s", gallery_id, exc)
         return None
     except ColdDestinationExistsError as exc:
-        if exc.dest_path and may_delete_copy(exc.dest_path, source_path):
+        if exc.dest_path and await asyncio.to_thread(may_delete_copy, exc.dest_path, source_path):
             logger.info(
                 "Adopting existing cold destination for gallery %s: %s",
                 gallery_id,
@@ -283,12 +268,11 @@ async def _do_archive_locked(
                 exc.dest_path,
                 source_path,
             )
-            return None
+            raise ColdDestinationExistsError(ADOPT_REFUSED, dest_path=exc.dest_path) from exc
         else:
             logger.info("Skipping gallery %s: %s", gallery_id, exc)
             return None
 
-    # Collect destination statistics
     try:
         is_dest_cbz = dest_path.is_file() and dest_path.suffix.lower() in {".cbz", ".zip"}
         dest_stat = dest_path.stat()
@@ -337,7 +321,6 @@ async def _do_archive_locked(
         )
         return None
 
-    # Step 3: Brief DB write transaction to update Gallery and GalleryPage
     async def _apply_archive_db_updates(s: AsyncSession) -> bool:
         gallery_obj = await s.get(Gallery, gallery_id)
         if not gallery_obj:
@@ -347,7 +330,6 @@ async def _do_archive_locked(
             )
             return False
 
-        # 更新 Gallery
         gallery_obj.storage_path = str(dest_path)
         gallery_obj.storage_type = "cbz" if is_dest_cbz else "folder"
         gallery_obj.path_hash = path_hash(dest_path)
@@ -361,7 +343,6 @@ async def _do_archive_locked(
             gallery_obj.cover_path = page_names[0]
         gallery_obj.updated_at = datetime.now(UTC)
 
-        # 更新 GalleryPage
         await s.execute(delete(GalleryPage).where(GalleryPage.gallery_id == gallery_obj.id))
         new_pages = [
             GalleryPage(
@@ -388,42 +369,51 @@ async def _do_archive_locked(
             if hasattr(session, "commit"):
                 await session.commit()
 
-    # 页数变化则清 thumbs（纯重命名不清理）
     if len(old_page_names) != len(page_names):
         _clear_gallery_thumbs(gallery_id)
 
-    # DB 更新提交成功后，按设置决定是否删除 SSD 源
     if delete_source:
-        if may_delete_copy(dest_path, source_path):
-            try:
-                from ..storage_usage import safe_stat_size, storage_tracker
-
-                settings = app_state.settings or get_settings()
-                try:
-                    dl_root = Path(settings.download_root).resolve()
-                    is_dl = source_path.resolve().is_relative_to(dl_root)
-                except (AttributeError, ValueError, TypeError, OSError):
-                    is_dl = False
-                sz = safe_stat_size(source_path) if is_dl else 0
-
-                if source_path.is_dir():
-                    shutil.rmtree(source_path, ignore_errors=True)
-                elif source_path.is_file():
-                    source_path.unlink(missing_ok=True)
-                if is_dl and sz > 0 and not source_path.exists():
-                    storage_tracker.record_download_delta(-sz)
-                logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
-            except OSError as exc:
-                logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
-        elif source_path.resolve() != dest_path.resolve():
-            logger.warning(
-                "Refusing to delete SSD source %s after archive: cold copy %s "
-                "cannot be verified to cover it",
-                source_path,
-                dest_path,
-            )
+        try:
+            async with local_delete_lock() as lock:
+                if await asyncio.to_thread(may_delete_copy, dest_path, source_path):
+                    await lock.ensure_held()
+                    await asyncio.to_thread(_delete_archived_source, source_path, dest_path)
+                elif source_path.resolve() != dest_path.resolve():
+                    logger.warning(
+                        "Refusing to delete SSD source %s after archive: cold copy %s "
+                        "cannot be verified to cover it",
+                        source_path,
+                        dest_path,
+                    )
+        except LocalDeleteBusy:
+            logger.warning("Delete lock busy; keeping SSD source %s", source_path)
+        except LocalDeleteLockLost:
+            logger.warning("Delete lock lost; keeping SSD source %s", source_path)
 
     return dest_path
+
+
+def _delete_archived_source(source_path: Path, dest_path: Path) -> None:
+    try:
+        from ..storage_usage import safe_stat_size, storage_tracker
+
+        settings = app_state.settings or get_settings()
+        try:
+            dl_root = Path(settings.download_root).resolve()
+            is_dl = source_path.resolve().is_relative_to(dl_root)
+        except (AttributeError, ValueError, TypeError, OSError):
+            is_dl = False
+        sz = safe_stat_size(source_path) if is_dl else 0
+
+        if source_path.is_dir():
+            shutil.rmtree(source_path, ignore_errors=True)
+        elif source_path.is_file():
+            source_path.unlink(missing_ok=True)
+        if is_dl and sz > 0 and not source_path.exists():
+            storage_tracker.record_download_delta(-sz)
+        logger.info("Deleted SSD source %s after archive to %s", source_path, dest_path)
+    except OSError as exc:
+        logger.warning("Failed to delete SSD source %s: %s", source_path, exc)
 
 
 async def archive_one(
@@ -434,10 +424,6 @@ async def archive_one(
     delete_source: bool | None = None,
     session_factory: Callable[[], AsyncSession] | None = None,
 ) -> Path | None:
-    """Archive a single gallery to cold storage with writer lock and per-gid lock.
-
-    Returns destination path on success, or None if skipped/unavailable.
-    """
     settings = app_state.settings or get_settings()
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
     if not roots:
@@ -452,7 +438,6 @@ async def archive_one(
         logger.warning("No session factory available for archive_one")
         return None
 
-    # Resolve target gallery and gid
     async with sf() as session:
         gallery = await session.get(Gallery, gallery_id)
         if not gallery:
@@ -463,7 +448,6 @@ async def archive_one(
         target_id = gallery.id
         target_gid = gallery.gid
 
-    # Per-gid lock & skip ongoing download tasks
     if target_gid is not None:
         if target_gid in _active_gids:
             logger.info("Gallery gid %s is already in archive progress, skipping", target_gid)
@@ -511,12 +495,20 @@ async def purge_archived_sources_internal(
     tracker: Any | None = None,
     tm: Any | None = None,
 ) -> int:
-    """Safely scan download_root and library_roots for leftover source dirs of archived galleries.
+    try:
+        async with local_delete_lock() as lock:
+            return await _purge_archived_sources(lock, session_factory, tracker, tm)
+    except LocalDeleteBusy:
+        logger.warning("Delete lock busy; skipping the archived source purge")
+        return 0
 
-    Deletes source folders for galleries already archived to cold storage (both cbz and folder format)
-    without active downloads/archiving tasks, and records download/library deltas.
-    Returns the count of purged directories.
-    """
+
+async def _purge_archived_sources(
+    lock: DeleteLock,
+    session_factory: Callable[[], AsyncSession] | None,
+    tracker: Any | None,
+    tm: Any | None,
+) -> int:
     settings = app_state.settings or get_settings()
     sf = session_factory or app_state.session_factory
     if sf is None:
@@ -526,21 +518,18 @@ async def purge_archived_sources_internal(
     cold_roots = [Path(r).resolve() for r in resolve_archive_roots()]
 
     async with sf() as session:
-        # GIDs that have already been archived to cold storage
         archived_stmt = select(Gallery.gid, Gallery.storage_path).where(
             Gallery.gid.is_not(None),
             Gallery.storage_path.is_not(None),
         )
         archived_rows = (await session.execute(archived_stmt)).all()
 
-        # GIDs with active downloads
         active_dl_stmt = select(DownloadTask.gid).where(
             DownloadTask.status.in_(["pending", "downloading"]),
             DownloadTask.gid.is_not(None),
         )
         active_dl_gids = set((await session.scalars(active_dl_stmt)).all())
 
-        # Safety guard: never delete any path currently recorded as a gallery's active storage_path
         active_paths_stmt = select(Gallery.storage_path).where(Gallery.storage_path.is_not(None))
         active_paths_raw = (await session.scalars(active_paths_stmt)).all()
 
@@ -615,9 +604,8 @@ async def purge_archived_sources_internal(
                 if is_under_cold(cur_dir, cold_roots):
                     continue
 
-                # Clean leftover .log and .nomedia waste files
                 for fname in filenames:
-                    if fname.lower().endswith(".log") or fname.lower() == ".nomedia":
+                    if fname.lower() == ".nomedia":
                         waste_file = cur_dir / fname
                         try:
                             waste_file.unlink(missing_ok=True)
@@ -625,7 +613,6 @@ async def purge_archived_sources_internal(
                         except OSError as exc:
                             logger.warning("Failed to delete waste file %s: %s", waste_file, exc)
 
-                # Exclude hidden directories except temporary .gv- downloads
                 dirnames[:] = [d for d in dirnames if not d.startswith(".") or d.startswith(".gv-")]
                 if cur_dir == s_root:
                     continue
@@ -634,7 +621,6 @@ async def purge_archived_sources_internal(
 
                 gid: int | None = None
 
-                # 1. Try reading .galleryvault.json
                 gv_file = cur_dir / ".galleryvault.json"
                 if gv_file.is_file():
                     try:
@@ -646,7 +632,6 @@ async def purge_archived_sources_internal(
                     except (OSError, ValueError, TypeError, json.JSONDecodeError):
                         pass
 
-                # 2. Try reading metadata (JHenTai)
                 if gid is None:
                     meta_file = cur_dir / "metadata"
                     if meta_file.is_file():
@@ -661,7 +646,6 @@ async def purge_archived_sources_internal(
                         except (OSError, ValueError, TypeError, json.JSONDecodeError):
                             pass
 
-                # 3. Try reading .ehviewer
                 if gid is None:
                     eh_file = cur_dir / ".ehviewer"
                     if eh_file.is_file():
@@ -682,7 +666,6 @@ async def purge_archived_sources_internal(
                             except OSError:
                                 pass
 
-                # 4. Regex and name matching
                 if gid is None:
                     m_gv = re.match(r"^\.gv-(\d+)", cur_dir.name)
                     if m_gv:
@@ -707,13 +690,9 @@ async def purge_archived_sources_internal(
 
                 if gid is not None:
                     dirnames.clear()
-                    # First priority guard: never delete active downloads or ongoing archive tasks
                     if gid in active_gids:
                         continue
 
-                    # Check DB archived state or fallback to physical check in cold storage.
-                    # A DB path alone is not enough: the cold copy must exist and
-                    # provably cover this source before the sole source may be deleted.
                     dest = archived_paths.get(gid)
                     has_covering_copy = may_delete_copy(
                         dest, cur_dir, gid=gid, cold_roots=online_cold_roots
@@ -744,6 +723,13 @@ async def purge_archived_sources_internal(
                                     continue
                         sz = safe_stat_size(cur_dir) if (is_dl or is_lib) else 0
                         try:
+                            lock.ensure_held_from_thread()
+                        except LocalDeleteLockLost:
+                            logger.warning(
+                                "Delete lock lost; keeping %s and stopping the purge", cur_dir
+                            )
+                            return purged
+                        try:
                             shutil.rmtree(cur_dir, ignore_errors=True)
                             if not cur_dir.exists():
                                 purged += 1
@@ -768,7 +754,6 @@ async def run_purge_archived_sources(
     tm: Any | None = None,
     session_factory: Callable[[], AsyncSession] | None = None,
 ) -> int:
-    """Execute purge archived sources task within task manager tracking."""
     from ...app.dependencies import get_current_settings, get_task_manager
     from ..storage_usage import storage_tracker
 
@@ -807,7 +792,6 @@ async def run_cold_archive(
     session_factory: Callable[[], AsyncSession] | None = None,
     task_manager: Any = None,
 ) -> None:
-    """Batch cold archive background task for all unarchived SSD galleries."""
     settings = app_state.settings or get_settings()
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
     if not roots:
@@ -886,7 +870,6 @@ async def run_cold_archive(
     async with tm.track_task("archive", cancellable=True) as tracker:
         tracker.update(done=0, total=total, skipped=0, failed=0, last_error=None)
         for gid_or_id in candidate_ids:
-            # Check cancellation between galleries
             if tm.is_cancelled("archive"):
                 was_cancelled = True
                 break

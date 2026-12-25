@@ -13,13 +13,6 @@ import { loadOnlineDefaults, saveOnlineDefaults } from "@/stores/online";
 import { readDefaultFavcat, rememberDefaultFavcat } from "@/stores/favorites";
 import type { SettingField } from "./schema";
 
-/**
- * localStorage-backed rows (PLAN §4.2 groups 1–4).
- *
- * Reads go through the modules that already own each key so the settings page
- * never forks a second source of truth (reader, online list, quick actions and
- * the theme store keep reading the same values).
- */
 export function readPreference(key: string): unknown {
   const settings = useSettingsStore();
   switch (key) {
@@ -104,7 +97,6 @@ export function writePreference(key: string, value: unknown): void {
   }
 }
 
-/** Draft shape for one field: control-friendly (arrays become newline text). */
 export function controlValue(field: SettingField, value: unknown): unknown {
   if (field.control === "textarea" && field.list) {
     return Array.isArray(value)

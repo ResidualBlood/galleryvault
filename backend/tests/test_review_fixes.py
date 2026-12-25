@@ -1,5 +1,3 @@
-"""Regression tests for the 2026-09-03 review-fix batch."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -216,7 +214,6 @@ async def test_prepare_follows_html_banner_when_expunged(monkeypatch) -> None:
         assert results[0].gid == 2
         assert results[0].old_gid == 1
         assert results[0].title == "gdata-title-2"
-        # Only expunged gid=1 triggers HTML check; normal gid=2 does not trigger HTML
         assert html_gids == [1]
     finally:
         app_state.eh_client = orig_client

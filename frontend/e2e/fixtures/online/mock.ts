@@ -9,12 +9,6 @@ import {
   thumbSvg,
 } from "./data";
 
-/**
- * Mock `/api/eh/*` responses for the online views.
- *
- * Thumbnails are intercepted under `https://ehgt.org/**` and replaced with a
- * local SVG so the mock suite never touches ExHentai / the public CDN.
- */
 export async function mockOnlineBackend(page: Page): Promise<void> {
   await page.route(`**${sessionEp.path}`, async (route) => {
     await route.fulfill({
@@ -39,8 +33,6 @@ export async function mockOnlineBackend(page: Page): Promise<void> {
       });
       return;
     }
-    // Cards mount the quick actions; answer their status poll locally so this
-    // suite never proxies to a dev backend.
     if (url.pathname === ehStatusEp.path) {
       await route.fulfill({
         status: 200,

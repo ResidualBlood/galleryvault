@@ -26,7 +26,6 @@ async def download_image(client, url: str) -> bytes:
     return content
 
 async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) -> tuple[bytes, str]:
-    """Download the gallery cover image, returning ``(bytes, content_type)``."""
     if token is None:
         gid, token = parse_gallery_url(str(gid), client.settings.exhentai_base_url)
     response = await client._get(f"/g/{int(gid)}/{token}/")
@@ -49,8 +48,6 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
     if not match:
         raise GalleryGoneError("gallery has no cover")
     cover_url = urljoin(str(response.url), html.unescape(match.group(1)))
-    # Route cover through the correct limiter (H@H images vs site pages),
-    # mirroring download_image_with_metadata's host-based budget.
     host = (urlparse(cover_url).hostname or "").lower()
     if not _is_allowed_eh_host(host, client.settings.exhentai_base_url):
         raise EhClientError(f"Disallowed host in gallery cover URL: {host}")
@@ -74,7 +71,6 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
                 timeout=httpx.Timeout(120.0, read=30.0),
                 follow_redirects=True,
             )
-            # A ban notice is short enough to pass for "no cover" below.
             if (urlparse(str(cover_response.url)).hostname or "").lower() in SITE_HOSTS:
                 EhSession._check_limits(cover_response)
     finally:
@@ -95,8 +91,6 @@ async def fetch_gallery_cover(client, gid: int | str, token: str | None = None) 
         raise EhClientError("ExHentai authentication is required or expired")
     client._raise_for_status(cover_response)
     if len(cover_response.content) < 200:
-        # ExHentai answers galleries without a usable cover (or ones that
-        # need a different H@H setup) with a 1x1 placeholder GIF.
         raise GalleryGoneError("gallery has no usable cover")
     return (
         cover_response.content,
@@ -107,10 +101,6 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
     host = (urlparse(url).hostname or "").lower()
     if not _is_allowed_eh_host(host, client.settings.exhentai_base_url):
         raise EhClientError(f"Disallowed host in image URL: {host}")
-    # H@H image nodes (hath.network) are a distributed CDN with loose
-    # limits — use the higher image limiter. Original-quality downloads
-    # against the exhentai.org host stay on the page-fetch budget so we
-    # don't trip anti-abuse on the site itclient.
     use_image_budget = "hath.network" in host or host.endswith(".ehgt.org")
     semaphore = client._image_semaphore if use_image_budget else client._semaphore
     t_wait_start = time.perf_counter()
@@ -123,30 +113,13 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                 wait_elapsed,
                 {"type": "image" if use_image_budget else "page"},
             )
-            # read=30s acts as a zero-progress watchdog (Ehviewer_CN_SXJ
-            # aborts stalled downloads after ~3s of no bytes): a hanging H@H
-            # node fails fast instead of holding the worker until the
-            # overall timeout. 30s gives large images (GIF/animated) room
-            # to resume after a node hiccup; the total budget below still
-            # bounds the whole transfer.
             timeout = httpx.Timeout(120.0, read=30.0)
-            # A throttled H@H node answers image requests with a tiny
-            # "509" placeholder instead of the real file. Ehviewer_CN_SXJ
-            # detects it by URL suffix; without the check the placeholder
-            # would be saved as a legit page.
             if _is_509_placeholder(url):
                 raise cooldown.quota_hit("ExHentai rate limited (509 placeholder)")
             if host in SITE_HOSTS:
                 client._session.raise_if_blocked(cooldown.BANNED, cooldown.QUOTA)
-            else:  # not the banned site, but a stopped download must not go on
+            else:
                 cooldown.check_guard()
-            # ``image_download_timeout_seconds`` is an end-to-end deadline
-            # for the whole image transfer, not just a per-chunk budget:
-            # the httpx timeouts above only bound individual phases, so a
-            # node that never sends response headers (or trickles bytes
-            # just under the read watchdog) would otherwise hold the
-            # worker indefinitely.  Cancellation unwinds through the
-            # ``stream`` context manager, which closes the response.
             deadline = float(client.settings.image_download_timeout_seconds)
             try:
                 async with asyncio.timeout(deadline):
@@ -167,9 +140,6 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                                 "ExHentai authentication is required or expired"
                             )
                         response.raise_for_status()
-                        # Anti-hijack guard (Ehviewer_CN_SXJ mirrors this): if a
-                        # redirect or a MITM sent us to a host outside ExHentai's
-                        # own CDN/infra, the response is not the requested image.
                         final_host = (
                             urlparse(str(response.url)).hostname or ""
                         ).lower()
@@ -183,7 +153,6 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                                 "image download redirected to unexpected host: "
                                 f"{final_host}"
                             )
-                        # ``fullimg`` may redirect to the placeholder GIF.
                         if _is_509_placeholder(str(response.url)):
                             raise cooldown.quota_hit(
                                 "ExHentai rate limited (509 placeholder)"
@@ -191,11 +160,6 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                         chunks: list[bytes] = []
                         total = 0
                         started = time.monotonic()
-                        # Watchdogs for a slow-but-alive H@H node: the 30s read
-                        # timeout only fires when no bytes arrive at all, so a node
-                        # trickling a few KB/s would otherwise hold the worker
-                        # indefinitely.  Enforce a total wall-clock budget plus a
-                        # minimum average throughput once past the warm-up window.
                         budget = max(
                             1, int(client.settings.image_download_timeout_seconds)
                         )
@@ -239,14 +203,9 @@ async def download_image_with_metadata(client, url: str) -> tuple[bytes, str]:
                             and content_length.isdigit()
                             and total != int(content_length)
                         ):
-                            # Truncated by a proxy or a server hiccup — surface
-                            # it as a retryable failure instead of writing a
-                            # corrupt page.
                             raise EhClientError("image download was incomplete")
                         return b"".join(chunks), content_type
             except TimeoutError as exc:
-                # Same exception type as the in-loop budget check so callers
-                # keep classifying this as a retryable slow node.
                 raise EhImageSlowError(
                     f"image download exceeded {deadline:g}s budget "
                     "(end-to-end deadline)"

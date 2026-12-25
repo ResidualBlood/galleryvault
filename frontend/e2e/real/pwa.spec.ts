@@ -1,11 +1,5 @@
 import { BASE_URL, expect, test } from "./support";
 
-/**
- * G-09: installable shell, generated service worker, and no stale legacy cache.
- *
- * The upgrade / rollback browser-profile drill is the separate `@upgrade-*`
- * spec owned by fe-pwa; this gate only proves the shipped shell is a PWA.
- */
 test("G-09 PWA 可安装与旧壳升级 @parity", async ({ app }) => {
   const { page } = app;
   await page.goto("/");

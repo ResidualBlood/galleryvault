@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Rewrite relative README images/links so Docker Hub Overview can render them.
-
-GitHub README keeps relative paths. Hub does not resolve them, so CI should
-pipe README.md through this before peter-evans/dockerhub-description.
-
-Usage:
-  GITHUB_REPOSITORY=ResidualBlood/galleryvault GITHUB_SHA=<sha> \\
-    python3 scripts/readme-for-dockerhub.py README.md > /tmp/README.dockerhub.md
-"""
 from __future__ import annotations
 
 import os

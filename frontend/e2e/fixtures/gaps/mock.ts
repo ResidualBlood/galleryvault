@@ -134,12 +134,7 @@ export const GAP_ONLINE_ITEMS = [600001, 600002, 600003].map((gid, index) => ({
 
 export const GAP_READER_GALLERY_ID = 77;
 
-/**
- * Mock for the batch-17 gap coverage. Unhandled `/api/**` calls fall through to
- * the shell fixture so the session/notification probes keep working.
- */
 export interface GapsOptions {
-  /** Value served by GET /api/settings for the archive dialog default. */
   archiveQuality?: "resample" | "original";
 }
 
@@ -361,7 +356,6 @@ export async function installGapsMock(
     }
 
     if (path === addFavoritesEp.path && method === "POST") {
-      // Quick-action adds post a single {gid,…}; the library batch posts items.
       const items =
         (body?.items as Array<{ gid: number }>) ??
         (typeof body?.gid === "number" ? [{ gid: body.gid }] : []);

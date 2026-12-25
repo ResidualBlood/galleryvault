@@ -4,8 +4,8 @@ export interface TabItem {
   label: string;
   icon?: import("@/components/icons/registry").IconName;
   disabled?: boolean;
-  /** Route target. When set the tab renders as a router link. */
   to?: string;
+  testid?: string;
 }
 </script>
 
@@ -17,7 +17,6 @@ import Icon from "@/components/icons/Icon.vue";
 const props = withDefaults(
   defineProps<{
     items: TabItem[];
-    /** Active value; falls back to `active` for router mode. */
     modelValue?: string;
     active?: string;
     label: string;
@@ -82,6 +81,7 @@ function onKeydown(event: KeyboardEvent): void {
       :aria-disabled="item.disabled || undefined"
       :tabindex="item.value === activeValue ? 0 : -1"
       :data-tab-value="item.value"
+      :data-testid="item.testid"
       @click="select(item, $event)"
     >
       <Icon v-if="item.icon" :name="item.icon" size="dense" />

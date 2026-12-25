@@ -1,12 +1,3 @@
-"""T5: separate "seen on the cloud" from "successfully enqueued".
-
-A favorite whose download task could not be created must not be recorded as a
-known item: otherwise the next incremental check filters it out and the
-download is lost forever.  These tests reproduce the audit probe (first
-enqueue fails, second run succeeds) and check that the worker keeps the failed
-state instead of overwriting it with ``checked(True)``.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -34,8 +25,6 @@ def _listing(items: list[SimpleNamespace]) -> FavoriteItems:
 
 
 class _Repo:
-    """In-memory favourite store mirroring the repository contract."""
-
     def __init__(self) -> None:
         self.known: set[int] = set()
         self.remembered: list[int] = []
@@ -68,7 +57,6 @@ class _Repo:
         return len(stale)
 
     async def forget(self, favcat: int, gids: list[int]) -> int:
-        """Drop "seen" rows whose enqueue failed so incremental retries them."""
         self.forgotten.append(set(gids))
         removed = self.known & set(gids)
         self.known -= removed
@@ -87,8 +75,6 @@ class _Fetcher:
 
 
 class _FlakyQueue:
-    """Fails ``enqueue`` for the gids in ``fail_gids`` on every attempt."""
-
     def __init__(self, fail_gids: set[int] | None = None) -> None:
         self.fail_gids = set(fail_gids or ())
         self.calls: list[int] = []
@@ -137,11 +123,6 @@ async def test_only_successful_gids_are_remembered_in_a_mixed_batch() -> None:
     assert repo.remembered == [1]
     assert repo.known == {1}
     assert repo.forgotten == [], "a gid that was never recorded needs no forget"
-
-
-# ---------------------------------------------------------------------------
-# Worker: an enqueue failure must not be recorded as a successful check
-# ---------------------------------------------------------------------------
 
 
 class _WorkerStore:

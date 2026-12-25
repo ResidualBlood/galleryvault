@@ -24,11 +24,9 @@ from .ehviewer import (
     strip_gid_prefix,
 )
 
-MAX_ARCHIVE_PAGE_SIZE = 128 * 1024 * 1024  # 128 MB max uncompressed page size to prevent Zip bomb/OOM
-MAX_COMICINFO_SIZE = 8 * 1024 * 1024  # 8 MB cap for ComicInfo.xml members
-MAX_SIDECAR_SIZE = 4 * 1024 * 1024  # 4 MB cap for .galleryvault.json members
-# Legacy codepages used when a ZIP member name was written without the UTF-8
-# flag (bit 11).  Python decodes those names as cp437 by default.
+MAX_ARCHIVE_PAGE_SIZE = 128 * 1024 * 1024
+MAX_COMICINFO_SIZE = 8 * 1024 * 1024
+MAX_SIDECAR_SIZE = 4 * 1024 * 1024
 _LEGACY_ZIP_ENCODINGS = ("utf-8", "gbk", "cp932")
 _encoding_cache: dict[str, tuple[int, str | None]] = {}
 _encoding_cache_lock = threading.Lock()
@@ -38,17 +36,16 @@ def _has_cjk(text: str) -> bool:
     for char in text:
         code = ord(char)
         if (
-            0x3040 <= code <= 0x30FF  # kana
-            or 0x3400 <= code <= 0x9FFF  # CJK ideographs
-            or 0xAC00 <= code <= 0xD7AF  # hangul
-            or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
+            0x3040 <= code <= 0x30FF
+            or 0x3400 <= code <= 0x9FFF
+            or 0xAC00 <= code <= 0xD7AF
+            or 0xF900 <= code <= 0xFAFF
         ):
             return True
     return False
 
 
 def _legacy_zip_name_encoding(name: str, flag_bits: int) -> str | None:
-    """Return the codepage that recovers a non-UTF-8-flagged member name."""
     if flag_bits & 0x800:
         return None
     try:
@@ -66,7 +63,6 @@ def _legacy_zip_name_encoding(name: str, flag_bits: int) -> str | None:
 
 
 def detect_zip_metadata_encoding(path: Path | str) -> str | None:
-    """Probe a ZIP for member names written with a legacy codepage (GBK/cp932)."""
     resolved = Path(path).resolve()
     cache_key = str(resolved)
     try:
@@ -95,7 +91,6 @@ def detect_zip_metadata_encoding(path: Path | str) -> str | None:
 
 
 def _is_symlink(info: object) -> bool:
-    """Return True if archive member is a symlink (ZipInfo/RarInfo unified)."""
     if hasattr(info, "is_symlink"):
         try:
             return bool(info.is_symlink())  # type: ignore[attr-defined]
@@ -106,14 +101,12 @@ def _is_symlink(info: object) -> bool:
 
 
 def _is_unsafe_path(filename: str) -> bool:
-    """Check for absolute path or path traversal via ``..`` components."""
     normalized = filename.replace("\\", "/")
     p = Path(normalized)
     return p.is_absolute() or ".." in p.parts
 
 
 def validate_archive_member(filename: str, info: object) -> None:
-    """Validate a single archive member, raising ValueError on Zip-Slip/symlink."""
     if _is_unsafe_path(filename):
         raise ValueError(f"unsafe archive member path: {filename}")
     if _is_symlink(info):
@@ -121,8 +114,6 @@ def validate_archive_member(filename: str, info: object) -> None:
 
 
 class ArchiveScanner(GalleryScanner):
-    # Most archives must yield at least one image page; archive types that can
-    # legitimately be page-less (PDF without embedded images) override this.
     allow_empty_pages = False
 
     def fingerprint(self, path: Path) -> str:
@@ -214,8 +205,6 @@ class ArchiveScanner(GalleryScanner):
         try:
             data = archive.read(comic)
         except (RuntimeError, NotImplementedError, zipfile.BadZipFile, OSError) as exc:
-            # Encrypted or unsupported members must not abort the whole scan;
-            # keep the gallery scannable and surface a warning instead.
             if warnings is not None:
                 warnings.append(f"cannot read ComicInfo.xml: {exc}")
             return {"comic_info_error": str(exc)}, {}
@@ -248,7 +237,6 @@ _zip_cache_lock = threading.RLock()
 
 
 def _cleanup_stale_zips(ttl: float = 300.0) -> int:
-    """Close and remove cached ZipFiles that have been idle longer than ttl seconds."""
     now = time.monotonic()
     to_close: list[tuple[zipfile.ZipFile, threading.RLock]] = []
     with _zip_cache_lock:
@@ -272,7 +260,6 @@ def _cleanup_stale_zips(ttl: float = 300.0) -> int:
 
 
 def _close_all_zips() -> None:
-    """Close all open zip archives in cache (e.g. at process exit)."""
     to_close: list[tuple[zipfile.ZipFile, threading.RLock]] = []
     with _zip_cache_lock:
         while _zip_cache:
@@ -296,7 +283,6 @@ def _get_cached_zip(
     resolved = Path(path).resolve()
     key = f"{resolved}\0{metadata_encoding or ''}"
     stat = resolved.stat()
-    # mtime alone misses a replacement that preserves it.
     current_version = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
     now = time.monotonic()
 
@@ -371,7 +357,6 @@ class CbzZipScanner(ArchiveScanner):
                         metadata["token"] = gv_data["token"]
                     if gv_data.get("tags"):
                         metadata["tags"] = gv_data["tags"]
-                    # Fix inverted title priority: sidecar title overrides ComicInfo Title
                     if gv_data.get("title"):
                         metadata["title"] = gv_data["title"]
                     if gv_data.get("title_jpn"):
@@ -490,7 +475,6 @@ class CbrRarScanner(ArchiveScanner):
         RarFile = self._rar()
         try:
             with RarFile(gallery.path) as archive:
-                # Validate symlink for RAR as well (previously missing)
                 try:
                     infos = archive.infolist()
                     target_info = next((i for i in infos if i.filename == page.name), None)

@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { type Component } from "vue";
 
-/**
- * Component kit (`#/_kit`): a shared, browser-reachable specimen page for the
- * polish phase. Sections are auto-collected from `./sections/*.vue` so later
- * batches (icons, controls, layout kit, collection browse, tag UI) can drop a
- * file in without touching this view or the router. Deliberately absent from
- * the navigation.
- */
 interface KitSection {
   path: string;
   component: Component;

@@ -1,5 +1,3 @@
-"""Explicit synchronization of gallery tags from ExHentai metadata."""
-
 from __future__ import annotations
 
 import logging
@@ -15,6 +13,23 @@ from .eh_client import EhClient
 from .eh_metadata import enrich_html_newer, refresh_gdata
 
 logger = logging.getLogger(__name__)
+
+
+def _coerce_posted_at(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        ts = int(value)
+    except (ValueError, TypeError):
+        return None
+    if ts <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(ts, tz=UTC)
+    except (ValueError, OSError, OverflowError):
+        return None
 
 
 def _parse_tags(raw_tags: Any) -> list[dict[str, str]]:
@@ -72,7 +87,7 @@ class TagSyncRepository(Protocol):
 
 
 class TagSyncError(ValueError):
-    """The local gallery cannot be synchronized with its current metadata."""
+    pass
 
 
 class GalleryNotFound(TagSyncError):
@@ -144,12 +159,6 @@ class TagSyncService:
     async def fetch_plan(
         self, identifier: int, *, force: bool = False, enrich_newer: bool = False
     ) -> dict[str, object]:
-        """Read the gallery row and fetch its metadata WITHOUT writing anything to gallery rows.
-
-        Prefers complete cached metadata (from gallery_metadata). If missing or forced,
-        fetches full metadata via refresh_gdata. Calls enrich_html_newer only if newer_gid
-        banner detection is requested. Falls back to HTML fetcher if gdata client is unavailable.
-        """
         gallery = await self.repository.get_for_tag_sync(identifier)
         if gallery is None:
             raise GalleryNotFound("Gallery not found")
@@ -161,16 +170,11 @@ class TagSyncService:
             raise GalleryTokenMissing("Gallery has no ExHentai token")
 
         cached = await self.repository.metadata_for_gid(gid)
-        # Read phase finished: capture plain values (a rollback expires ORM
-        # instances) and hand the pooled connection back before any EH call.
         gallery_title = getattr(gallery, "title", None)
         gallery_title_jpn = getattr(gallery, "title_jpn", None)
         gallery_category = getattr(gallery, "category", None)
         session = getattr(self.repository, "session", None)
         if session is not None:
-            # Detach the loaded row so refresh_gdata's release path is not
-            # suppressed by the caller-owned identity map; only plain values
-            # are used after this point.
             expunge = getattr(session, "expunge", None)
             if callable(expunge):
                 expunge(gallery)
@@ -201,9 +205,6 @@ class TagSyncService:
 
         try:
             gmeta = await self._resolve_gdata([(gid, token)], force=force)
-            # A failed batch hands back the cached row as is, so an entry without
-            # tags is only trusted when there was no cached row it could be:
-            # applying a stale one would wipe the gallery's tags.
             entry = gmeta.get(gid) or {}
             if entry.get("tags") or (entry.get("category") and not cached):
                 if enrich_newer and entry.get("newer_gid") is None:
@@ -221,7 +222,11 @@ class TagSyncService:
                     "file_size": entry.get("file_size"),
                     "file_count": entry.get("file_count"),
                     "uploader": entry.get("uploader"),
-                    "posted_at": entry.get("posted"),
+                    "posted_at": _coerce_posted_at(
+                        entry.get("posted_at")
+                        if entry.get("posted_at") is not None
+                        else entry.get("posted")
+                    ),
                     "rating": entry.get("rating"),
                     "expunged": entry.get("expunged"),
                     "parent_gid": entry.get("parent_gid"),
@@ -250,7 +255,7 @@ class TagSyncService:
             "file_size": getattr(metadata, "file_size", None),
             "file_count": getattr(metadata, "file_count", None),
             "uploader": getattr(metadata, "uploader", None),
-            "posted_at": getattr(metadata, "posted", None),
+            "posted_at": _coerce_posted_at(getattr(metadata, "posted", None)),
             "rating": getattr(metadata, "rating", None),
             "expunged": getattr(metadata, "expunged", None),
             "parent_gid": getattr(metadata, "parent_gid", None),
@@ -264,7 +269,6 @@ class TagSyncService:
         plan: dict[str, object],
         synced_at: datetime | None = None,
     ) -> int:
-        """Persist a fetched metadata plan (call inside a short transaction)."""
         gallery = await self.repository.get_for_tag_sync(gallery_id)
         if gallery is None:
             return 0
@@ -320,7 +324,7 @@ class TagSyncService:
                         }
                     ]
                 )
-            except Exception as exc:  # noqa: BLE001 - cache write must not fail the sync
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "tag sync cache write failed", extra=log_extra(error=type(exc).__name__)
                 )
@@ -352,13 +356,6 @@ class TagSyncService:
         )
 
     async def refresh_category(self, identifier: int) -> str | None:
-        """Re-fetch a gallery's metadata and refresh only its 大分类.
-
-        Used by the one-time backfill for galleries that were tag-synced before
-        category refresh existed (their real category stayed ``other``). Uses
-        cached metadata when available; fetches via refresh_gdata (not HTML)
-        when missing. Returns the corrected category, or None if gone/unavailable.
-        """
         gallery = await self.repository.get_for_tag_sync(identifier)
         if gallery is None:
             return None

@@ -286,7 +286,6 @@ test.describe("settings & system @settings-sys", () => {
     const mock = await mockSettingsBackend(page);
     await page.goto(harnessUrl("logs"));
     await expect(page.getByTestId("logs-page")).toBeVisible();
-    // Parity hook kept on the shared Tabs component.
     await expect(page.getByTestId("logs-tab-activity")).toBeVisible();
 
     await page.getByTestId("logs-cancel").click();
@@ -299,7 +298,6 @@ test.describe("settings & system @settings-sys", () => {
     await expect(page.getByTestId("logs-system")).toBeVisible();
     await expect(page.locator('[data-testid="syslog-level"] select')).toHaveValue("INFO");
 
-    // LG2-10: every control in the system-log toolbar is one 32px ladder step.
     const toolbar = page.getByTestId("syslog-toolbar");
     await expectControlHeights(
       toolbar.locator('select, input:not([type="hidden"]), button, [role="switch"]'),
@@ -405,7 +403,6 @@ test.describe("settings & system @settings-sys", () => {
     await expect(dialog.locator("select")).toHaveValue("original");
     await expect(dialog.locator(".archive-dialog__item")).toHaveCount(2);
     await expect(dialog).toContainText("GP 余额");
-    // AR: the dialog puts Select and Button on the same 40px ladder step.
     await expectControlHeights(
       dialog.locator('select, input:not([type="hidden"]), button'),
       40,
@@ -449,7 +446,6 @@ test.describe("settings & system @settings-sys", () => {
     await expect(banner).toBeVisible();
     await expect(banner).toHaveAttribute("data-cookie-state", "not_logged_in");
     await expect(banner).toContainText("E-Hentai Cookie 异常");
-    // SH-05: "前往设置" is now the same Button control as "忽略" (no bare link).
     const settingsButton = banner.getByRole("button", { name: "前往设置" });
     await expect(settingsButton).toBeVisible();
     await settingsButton.click();
@@ -487,8 +483,6 @@ test.describe("settings & system @settings-sys", () => {
     const mock = await mockSettingsBackend(page);
     const csp = watchCsp(page);
 
-    // Routed app, not the harness: the router guard, the route table and
-    // AppShell all have to resolve #/settings to the migrated SettingsView.
     await page.goto("/#/settings");
     await expect(page.getByTestId("content")).toBeVisible();
     await expect(page.getByTestId("settings-page")).toBeVisible();
@@ -528,7 +522,6 @@ test.describe("settings & system @settings-sys", () => {
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
 
-    // The global pause / scan controls live behind their own topbar popover.
     await page.getByTestId("global-controls-toggle").click();
     await expect(page.getByTestId("global-controls")).toBeVisible();
     await page.keyboard.press("Escape");

@@ -105,7 +105,6 @@ function toggle(): void {
   background: color-mix(in srgb, var(--gv-color-primary) var(--gv-state-disabled), transparent);
 }
 
-/* Explicit keyboard ring: the 52x32 track is the focusable element. */
 .switch:focus-visible {
   outline: var(--gv-state-focus-ring-width) solid var(--gv-color-focus-ring);
   outline-offset: var(--gv-state-focus-ring-offset);

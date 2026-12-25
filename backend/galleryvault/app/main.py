@@ -1,5 +1,3 @@
-"""FastAPI application factory and module-level app instance."""
-
 from __future__ import annotations
 
 import logging
@@ -7,12 +5,20 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..config import Settings, get_settings
 from ..db.session import create_database, create_worker_database
 from ..logging import configure_logging, log_extra
 from ..observability import request_id_middleware
+from ..redaction import mask_sensitive, redact_validation_errors
+from ..services.deletion import LocalDeleteBusy
 from ..services.tasks import default_task_manager
 from .core.eh_client_manager import EhClientManager
 from .core.task_dispatcher import TaskDispatcher
@@ -24,6 +30,7 @@ from .routers import (
     core,
     downloads,
     duplicates,
+    duplicates_delete,
     eh,
     eh_online,
     eh_online_proxy,
@@ -70,7 +77,6 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
     app_state.extra["enable_workers"] = enable_workers
     app_state.extra["spawned_tasks"] = set()
 
-    # Initialize core infrastructure components
     dispatcher = TaskDispatcher(task_manager_getter=lambda: app_state.task_manager)
     eh_manager = EhClientManager(
         client_getter=lambda: app_state.eh_client,
@@ -84,7 +90,6 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
     application.state.task_dispatcher = dispatcher
     application.state.eh_client_manager = eh_manager
 
-    # Register global exception handlers
     @application.exception_handler(GalleryVaultError)
     async def galleryvault_error_handler(request: Request, exc: GalleryVaultError) -> JSONResponse:
         logger.warning(
@@ -92,9 +97,36 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
             exc,
             extra=log_extra(error_code=exc.code, path=request.url.path, status_code=exc.status_code),
         )
+        content = exc.to_dict()
+        content["detail"] = mask_sensitive(content["detail"])
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    @application.exception_handler(StarletteHTTPException)
+    async def redacted_http_error_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> Response:
+        if isinstance(exc.detail, str):
+            exc.detail = mask_sensitive(exc.detail)
+        return await http_exception_handler(request, exc)
+
+    @application.exception_handler(RequestValidationError)
+    async def redacted_validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> Response:
+        return await request_validation_exception_handler(
+            request, RequestValidationError(redact_validation_errors(exc.errors()))
+        )
+
+    @application.exception_handler(LocalDeleteBusy)
+    async def local_delete_busy_handler(request: Request, exc: LocalDeleteBusy) -> JSONResponse:
         return JSONResponse(
-            status_code=exc.status_code,
-            content=exc.to_dict(),
+            status_code=409,
+            content={
+                "detail": {
+                    "code": "delete_busy",
+                    "message": "Another deletion is in progress; try again shortly",
+                }
+            },
         )
 
     application.middleware("http")(auth_and_csrf_middleware)
@@ -109,6 +141,7 @@ def create_app(*, enable_workers: bool | None = None, settings: Settings | None 
         tags,
         tasks,
         duplicates,
+        duplicates_delete,
         updates,
         eh,
         eh_online,

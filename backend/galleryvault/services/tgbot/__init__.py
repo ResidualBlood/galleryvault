@@ -1,5 +1,3 @@
-"""Telegram Bot module aggregating all command and callback routers."""
-
 from __future__ import annotations
 
 from galleryvault.services.messages import (
@@ -80,12 +78,10 @@ HELP_TEXT_EN = (
 
 
 def get_help_message(lang: str = "zh") -> str:
-    """Return formatted full bot command help message."""
     return HELP_TEXT_EN if lang == "en" else HELP_TEXT_ZH
 
 
 def get_root_router() -> CommandRouter:
-    """Construct and return the root CommandRouter aggregating all sub-routers."""
     from galleryvault.services.tgbot.handlers.admin import router as router_admin
     from galleryvault.services.tgbot.handlers.favorites import router as router_favorites
     from galleryvault.services.tgbot.handlers.library import router as router_library
@@ -94,14 +90,12 @@ def get_root_router() -> CommandRouter:
 
     root = CommandRouter()
 
-    # Include modular sub-routers
     root.include_router(router_admin)
     root.include_router(router_queue)
     root.include_router(router_tasks)
     root.include_router(router_library)
     root.include_router(router_favorites)
 
-    # Register /help and /stats commands
     @root.command(["help"], description="Show comprehensive command help")
     async def handle_help(ctx: BotContext) -> None:
         await ctx.reply_text(get_help_message(ctx.lang))
@@ -122,7 +116,6 @@ def get_root_router() -> CommandRouter:
             )
         )
 
-    # Message handler: parse gallery URLs and enqueue
     @root.default_message
     async def handle_message(ctx: BotContext) -> None:
         from galleryvault.services.eh_client import parse_gallery_url
@@ -138,10 +131,7 @@ def get_root_router() -> CommandRouter:
 
         from galleryvault.app.state import app_state
 
-        paused = bool(
-            getattr(ctx.settings, "global_paused", False)
-            or (app_state.settings and getattr(app_state.settings, "global_paused", False))
-        )
+        paused = bool(getattr(app_state.settings, "global_paused", False))
         if not paused:
             from galleryvault.app.dependencies import resolve_display_title
             from galleryvault.services.download_prepare import prepare_galleries

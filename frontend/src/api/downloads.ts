@@ -1,7 +1,6 @@
 import { ep, request } from "./client";
 
 export const downloadsEp = ep("GET", "/api/downloads");
-/** Remote cover fallback for download rows that are not in the library. */
 export const favoriteCoverEp = ep("GET", "/api/favorites/cover");
 export const createDownloadEp = ep("POST", "/api/downloads");
 export const createDownloadBatchEp = ep("POST", "/api/downloads/batch");
@@ -17,8 +16,6 @@ export const quotaEp = ep("GET", "/api/quota");
 export const pauseEp = ep("GET", "/api/pause");
 export const setPauseEp = ep("POST", "/api/pause");
 
-/* ------------------------------------------------------------ quick actions */
-
 export type DownloadQuality = "original" | "resample";
 
 export type DownloadStatus =
@@ -28,19 +25,12 @@ export type DownloadStatus =
   | "failed"
   | "cancelled";
 
-/**
- * T2.1 state machine: a task whose files are on disk but not yet visible in
- * the library stays `downloading` with `ingest_status='pending'`. `success`
- * is only written after the ingest pump finished (INV-DL-1).
- */
 export type IngestStatus = "pending" | "done" | "failed";
 
 export interface DownloadTask {
   id: number;
   gid: number;
-  /** Local gallery primary key when this gid is already in the library. */
   gallery_id?: number | null;
-  /** Local thumbnail when ingested, remote cover fallback otherwise. */
   cover_url?: string | null;
   title: string;
   status: string;
@@ -57,6 +47,21 @@ export interface DownloadTask {
   ingest_status?: IngestStatus | null;
   speed?: number | null;
   eta_seconds?: number | null;
+  retry_at?: string | null;
+  finished_at?: string | null;
+  size_bytes?: number | null;
+}
+
+export interface DownloadStatusCounts {
+  all: number;
+  pending: number;
+  downloading: number;
+  completed: number;
+  success: number;
+  failed: number;
+  cancelled: number;
+  ingesting: number;
+  ingest_failed: number;
 }
 
 export interface DownloadBatchItem {
@@ -105,6 +110,7 @@ export interface DownloadPage {
   page: number;
   page_size: number;
   items: DownloadTask[];
+  counts?: DownloadStatusCounts;
 }
 
 export interface CreateDownloadInput {
@@ -126,7 +132,6 @@ export interface CreateDownloadResult {
 export interface DownloadQuery {
   page?: number;
   page_size?: number;
-  /** The backend supports one status value per request. */
   status?: "pending" | "downloading" | "success" | "failed" | "cancelled";
 }
 
@@ -152,6 +157,7 @@ export async function fetchDownloads(
     page: Number(data?.page) || params.page || 1,
     page_size: Number(data?.page_size) || params.page_size || 0,
     items: Array.isArray(data?.items) ? data.items : [],
+    counts: data?.counts,
   };
 }
 
@@ -221,10 +227,6 @@ export async function cancelDownload(id: number, signal?: AbortSignal): Promise<
 
 export interface RetryDownloadResult {
   id: number;
-  /**
-   * T2.2: `downloading` when the files are still on disk and only the ingest
-   * is re-run; `pending` when the task needs a fresh download.
-   */
   status: string;
 }
 
@@ -258,10 +260,30 @@ export async function clearSuccessfulDownloads(
   return Number(data?.deleted) || 0;
 }
 
-export async function retryAllDownloads(signal?: AbortSignal): Promise<number> {
+export interface RetryAllOptions {
+  statuses?: DownloadStatus[];
+  signal?: AbortSignal;
+}
+
+export async function retryAllDownloads(
+  options?: RetryAllOptions | AbortSignal,
+): Promise<number> {
+  const signal =
+    options && typeof AbortSignal !== "undefined" && options instanceof AbortSignal
+      ? options
+      : options && "signal" in options
+        ? options.signal
+        : undefined;
+  const statuses =
+    options && !(typeof AbortSignal !== "undefined" && options instanceof AbortSignal) && "statuses" in options
+      ? options.statuses
+      : undefined;
   const data = await request<{ retried_count?: number; count?: number }>(
     retryAllDownloadsEp,
-    { signal },
+    {
+      ...(statuses !== undefined ? { body: { statuses } } : {}),
+      signal,
+    },
   );
   return Number(data?.retried_count ?? data?.count) || 0;
 }

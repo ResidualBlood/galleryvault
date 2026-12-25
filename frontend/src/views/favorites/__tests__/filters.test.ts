@@ -63,7 +63,6 @@ describe("favorites filter constructor", () => {
     ]) {
       expect(params.get(key), key).not.toBeNull();
     }
-    // Language is the 15th filter, encoded into the backend's tags parameter.
     expect(params.get("tags")).toContain("language:chinese");
     expect(params.get("page")).toBe("3");
     expect(params.get("page_size")).toBe("50");
@@ -91,7 +90,6 @@ describe("favorites filter constructor", () => {
     expect(params.get("order_by")).toBeNull();
     expect(params.get("q")).toBeNull();
     expect(params.get("tags")).toBeNull();
-    // The collection surface renders every tag, so truncation is disabled.
     expect(params.get("tags_limit")).toBe("0");
     expect(activeFavFilterCount(emptyFavListFilters())).toBe(0);
   });

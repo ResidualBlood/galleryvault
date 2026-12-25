@@ -11,27 +11,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-archive-logs polish gate (batch 23).
- *
- * Closes AR-01 … AR-08 (cold-storage archive) and LG2-01, 03 … 12 (logs):
- *
- *   - AR-01/02 the page only gets the shell margin, uses PageHeader + the
- *     maintenance tab strip, and its content starts at the `#/updates` edge;
- *   - AR-03/04/05/08 one status chip, a labelled time row, an 8px progress bar
- *     with a percentage and four statistic cards that also render at zero;
- *   - AR-06 Skeleton / ErrorState instead of hand-written paragraphs;
- *   - AR-07 one 40px action row with the destructive purge action collapsed
- *     below 600px;
- *   - LG2-01/07/09 the finished list is paged at 50 rows, 40px high, showing
- *     status, progress, start time and duration;
- *   - LG2-04/08 status colours come from the semantic container tokens and the
- *     labels are translated;
- *   - LG2-05/06 PageHeader + the shared Tabs component;
- *   - LG2-10/11 the system-log toolbar is one 32px step and the log rows use a
- *     fixed level column, aligned timestamps and a monospace body.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 
@@ -75,7 +54,6 @@ async function mockActivity(page: Page, finishedCount: number): Promise<void> {
     ],
     finished: finishedBatch(finishedCount),
   });
-  // `#/updates` is the alignment reference; give it a complete status payload.
   await mockJson(page, "**/api/updates/status", {
     detecting: false,
     last_detected_at: null,
@@ -92,7 +70,6 @@ async function mockArchive(page: Page, state?: Record<string, unknown>): Promise
   if (state) await mockJson(page, "**/api/archive", state);
 }
 
-/** Every visible control height must be one of the control-ladder tokens. */
 async function expectLadderHeights(page: Page, scope: string): Promise<void> {
   const allowed = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
@@ -380,8 +357,6 @@ test.describe("archive & logs polish @polish-archive-logs", () => {
     await shotMatrix(page, "logs-activity", { url: "/#/logs", fullPage: false });
     await shotMatrix(page, "logs-system", { url: "/#/logs?tab=system", fullPage: false });
 
-    // LG2-12: an empty activity log has no "running" heading and shows the
-    // shared EmptyState with a body and a retry exit.
     await mockSettingsBackend(page);
     await mockJson(page, "**/api/logs", { running: [], finished: [] });
     await shotMatrix(page, "logs-empty", { url: "/#/logs", fullPage: false });

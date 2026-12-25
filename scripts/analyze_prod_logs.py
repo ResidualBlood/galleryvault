@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""
-scripts/analyze_prod_logs.py
-
-Analyzes GalleryVault production logs (backend, frontend, db),
-extracts ERROR / WARNING messages, calculates HTTP status code
-distributions, top routes, and exception categories, then prints
-a formatted summary report.
-"""
 
 from __future__ import annotations
 
@@ -23,7 +15,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-# Terminal colors for pretty reporting
 COLOR_RESET = "\033[0m"
 COLOR_BOLD = "\033[1m"
 COLOR_RED = "\033[31m"
@@ -77,7 +68,6 @@ class LogAnalyzer:
             return text
         return f"{color}{text}{COLOR_RESET}"
 
-    # Regex patterns
     RE_NGINX_ACCESS = re.compile(
         r'^(?P<ip>\S+)\s+-\s+\S*\s+\[(?P<time>[^\]]+)\]\s+"(?P<method>[A-Z]+)\s+(?P<path>\S+)\s+[^"]+"\s+(?P<status>\d{3})\s+(?P<bytes>\d+)'
     )
@@ -121,7 +111,6 @@ class LogAnalyzer:
         if not line.strip():
             return
 
-        # 1. Try parsing structured JSON
         if line.startswith("{") and line.endswith("}"):
             try:
                 data = json.loads(line)
@@ -154,7 +143,6 @@ class LogAnalyzer:
                     self.warnings.append(entry)
                     self.component_stats[component]["warnings"] += 1
 
-                # Check if it's an HTTP access log record in JSON
                 if "status_code" in data and "path" in data:
                     st = int(data["status_code"])
                     method = str(data.get("method", "GET"))
@@ -164,7 +152,6 @@ class LogAnalyzer:
             except json.JSONDecodeError:
                 pass
 
-        # 2. Check Nginx Access Log
         m_ng = self.RE_NGINX_ACCESS.search(line)
         if m_ng:
             st = int(m_ng.group("status"))
@@ -173,7 +160,6 @@ class LogAnalyzer:
             self._record_http(component, method, path, st)
             return
 
-        # 3. Check Uvicorn Access Log
         m_uvi = self.RE_UVICORN_ACCESS.search(line)
         if m_uvi:
             st = int(m_uvi.group("status"))
@@ -182,7 +168,6 @@ class LogAnalyzer:
             self._record_http(component, method, path, st)
             return
 
-        # 4. Check Nginx Error Log
         m_ng_err = self.RE_NGINX_ERROR.search(line)
         if m_ng_err:
             lvl = m_ng_err.group("level").upper()
@@ -197,7 +182,6 @@ class LogAnalyzer:
                 self.warnings.append(LogEntry(source=component, level="WARNING", timestamp=time_str, message=msg))
             return
 
-        # 5. Check Postgres Log
         m_pg = self.RE_POSTGRES_LOG.search(line)
         if m_pg:
             lvl = m_pg.group("level").upper()
@@ -212,7 +196,6 @@ class LogAnalyzer:
                 self.warnings.append(LogEntry(source=component, level=lvl, timestamp=time_str, message=msg))
             return
 
-        # 6. Check Standard Python / Formatted Log
         m_std = self.RE_STANDARD_LOG.search(line)
         if m_std:
             lvl = m_std.group("level").upper()
@@ -234,7 +217,6 @@ class LogAnalyzer:
                 self.warnings.append(entry)
             return
 
-        # 7. Fallback keywords scan for raw lines
         upper_line = line.upper()
         if "ERROR" in upper_line or "CRITICAL" in upper_line or "FATAL" in upper_line:
             self.component_stats[component]["errors"] += 1
@@ -280,7 +262,6 @@ class LogAnalyzer:
         print(f"Total Log Lines:  {self.total_lines:,}")
         print(self._c(sub_sep, COLOR_DIM))
 
-        # 1. Component Overview
         print(self._c("1. COMPONENT OVERVIEW", COLOR_BOLD))
         print(f"  {'Component':<12} | {'Lines':<10} | {'Errors':<8} | {'Warnings':<10} | {'HTTP Reqs':<10}")
         print(f"  {'-'*12}-+-{'-'*10}-+-{'-'*8}-+-{'-'*10}-+-{'-'*10}")
@@ -292,13 +273,11 @@ class LogAnalyzer:
                 print(f"  {comp:<12} | {stats['lines']:<10,} | {err_str} | {warn_str} | {stats['http_reqs']:<10,}")
         print()
 
-        # 2. HTTP Status Codes Distribution
         print(self._c("2. HTTP STATUS CODE DISTRIBUTION", COLOR_BOLD))
         if not self.status_code_counts:
             print("  No HTTP access records found in logs.")
         else:
             total_reqs = sum(self.status_code_counts.values())
-            # Group by 2xx, 3xx, 4xx, 5xx
             categories = defaultdict(int)
             for code, count in self.status_code_counts.items():
                 cat = f"{code // 100}xx"
@@ -320,7 +299,6 @@ class LogAnalyzer:
                 print(f"    {self._c(str(code), c)}: {cnt:>6,} ({pct:>5.1f}%)")
         print()
 
-        # 3. Top HTTP Routes
         print(self._c("3. TOP HTTP ROUTES (REQUESTS & ERRORS)", COLOR_BOLD))
         if not self.route_counts:
             print("  No HTTP route traffic recorded.")
@@ -333,7 +311,6 @@ class LogAnalyzer:
                 print(f"  {route[:45]:<45} | {count:<8,} | {err_display}")
         print()
 
-        # 4. Exception & Error Type Breakdown
         print(self._c("4. EXCEPTION & ERROR DISTRIBUTION", COLOR_BOLD))
         if not self.exception_counts:
             print(self._c("  No exceptions or error signatures detected! [HEALTHY]", COLOR_GREEN))
@@ -342,7 +319,6 @@ class LogAnalyzer:
                 print(f"  - {self._c(exc, COLOR_RED)}: {count} occurrence(s)")
         print()
 
-        # 5. Recent Error Samples
         print(self._c("5. RECENT / SAMPLE ERROR MESSAGES", COLOR_BOLD))
         if not self.errors:
             print(self._c("  No error messages found. All services healthy during collection period.", COLOR_GREEN))
@@ -353,7 +329,6 @@ class LogAnalyzer:
                 src = f"({err.source.upper()})"
                 header = f"  [{idx}] {src} {ts}{err.level}:"
                 print(self._c(header, COLOR_RED))
-                # Truncate long message
                 msg_lines = err.message.strip().split("\n")
                 first_line = msg_lines[0][:120]
                 print(f"      {first_line}")
@@ -380,7 +355,6 @@ def main() -> int:
     if args.target:
         target_path = Path(args.target).resolve()
     else:
-        # Look for the latest /tmp/galleryvault-prod-logs*
         candidates = sorted(glob.glob("/tmp/galleryvault-prod-logs*"), key=os.path.getmtime, reverse=True)
         if candidates:
             target_path = Path(candidates[0]).resolve()
@@ -396,7 +370,6 @@ def main() -> int:
     elif target_path.is_dir():
         log_files = sorted(target_path.glob("**/*.log"))
         if not log_files:
-            # Check if there are any regular files
             log_files = [p for p in sorted(target_path.iterdir()) if p.is_file() and not p.name.endswith(".tar.gz")]
         for p in log_files:
             analyzer.analyze_file(p)

@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Online list row (DESIGN C03 / C18, audit OL-01 … OL-13).
- *
- * Cover left, then two title lines, `uploader · posted · language`, the first
- * four inline tags with `+N`, and a bottom line with category, pages, rating,
- * library/download state and an always-visible favourite + download action.
- * Language is inferred from the `language:*` tag and is omitted when absent.
- * Missing values render an em dash so the row never opens a vertical hole.
- */
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -288,7 +279,7 @@ function onTagSelect(tag: TagLike): void {
   display: flex;
   gap: var(--gv-space-3);
   align-items: stretch;
-  height: 100%;
+  height: var(--gv-size-list-row);
   padding: var(--gv-space-3);
   overflow: hidden;
   border: 1px solid var(--gv-color-outline-variant);

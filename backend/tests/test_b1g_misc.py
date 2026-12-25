@@ -1,5 +1,3 @@
-"""Regression tests for batch-1 misc fixes (P3-9..P3-12 in review/05)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,9 +19,6 @@ def _line(i: int, payload: str = "") -> str:
     return f"2026-09-02T12:00:00+08:00 INFO     hyd: line {i}{payload}\n"
 
 
-# --------------------------------------------------------------------------- P3-9
-
-
 def test_tail_read_returns_only_newest_lines(tmp_path: Path) -> None:
     log_file = tmp_path / "gv.log"
     log_file.write_text("".join(_line(i, "x" * 120) for i in range(2000)), encoding="utf-8")
@@ -36,7 +31,6 @@ def test_tail_read_returns_only_newest_lines(tmp_path: Path) -> None:
         _line(1998, "x" * 120).rstrip("\n"),
         _line(1999, "x" * 120).rstrip("\n"),
     ]
-    # The chunk boundary must not leak a truncated fragment as the first line.
     assert all(line.startswith("2026-09-02T12:00:00+08:00 INFO") for line in lines)
 
 
@@ -51,7 +45,6 @@ def test_hydration_reads_bounded_tail_across_rotations(tmp_path: Path) -> None:
     logs = handler.get_logs(min_level="DEBUG", limit=10)
 
     assert len(logs) == 5
-    # Newest first: 4 current-file lines then the newest backup line.
     assert logs[0]["message"] == "line 103"
     assert logs[3]["message"] == "line 100"
     assert logs[4]["message"] == "line 2"
@@ -70,9 +63,6 @@ def test_hydration_stops_at_max_lines(tmp_path: Path) -> None:
     assert logs[-1]["message"] == "line 493"
 
 
-# -------------------------------------------------------------------------- P3-10
-
-
 def test_metric_label_values_are_escaped() -> None:
     raw = 'a"b\\c\nd'
     observability.inc_counter("gv_b1g_escaped_total", 1, {"detail": raw})
@@ -80,7 +70,6 @@ def test_metric_label_values_are_escaped() -> None:
     rendered = observability.render_metrics()
     expected = 'gv_b1g_escaped_total{detail="a\\"b\\\\c\\nd"} 1'
     assert expected in rendered
-    # The escaped newline must not split the exposition line.
     metric_lines = [
         line for line in rendered.split("\n") if line.startswith("gv_b1g_escaped_total")
     ]
@@ -114,9 +103,6 @@ async def test_request_id_middleware_uses_escaped_label_helper() -> None:
     assert 'gv_http_requests_total{code="204"}' in observability.render_metrics()
 
 
-# -------------------------------------------------------------------------- P3-11
-
-
 def test_bot_quota_unavailable_is_localised() -> None:
     zh = messages.bot_quota(lang="zh")
     en = messages.bot_quota(lang="en")
@@ -125,9 +111,6 @@ def test_bot_quota_unavailable_is_localised() -> None:
     assert "暂无数据" in zh
     assert "Quota unavailable" not in zh
     assert "Quota unavailable" in en
-
-
-# -------------------------------------------------------------------------- P3-12
 
 
 @pytest.fixture()
@@ -163,6 +146,5 @@ def test_index_rebuild_swaps_instead_of_mutating(empty_translations) -> None:
     merge_translation_data({"female": {"f": "乙"}})
 
     assert empty_translations._ZH_EXACT is not previous
-    # The old mapping is left intact for concurrent readers instead of being cleared.
     assert previous["甲"] == ("artist", "a", "甲")
     assert set(empty_translations._ZH_EXACT) == {"甲", "乙"}

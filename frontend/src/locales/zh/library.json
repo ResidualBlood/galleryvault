@@ -6,13 +6,21 @@
     "random": "随机一本",
     "randomFailed": "随机打开失败，请稍后重试。",
     "viewAllTags": "查看全部",
-    "tagCount": "{count} 个标签"
+    "tagCount": "{count} 个标签",
+    "allCategories": "全部",
+    "scrollPrev": "向左滚动",
+    "scrollNext": "向右滚动"
   },
   "continueReading": {
     "title": "继续阅读",
     "viewAll": "查看全部历史",
     "readNow": "继续阅读",
-    "progress": "进度 {current}/{total}"
+    "progress": "进度 {current}/{total}",
+    "justNow": "刚刚",
+    "minutesAgo": "{n} 分钟前",
+    "hoursAgo": "{n} 小时前",
+    "yesterday": "昨天",
+    "daysAgo": "{n} 天前"
   },
   "page": {
     "eyebrow": "LOCAL LIBRARY",
@@ -37,6 +45,8 @@
     "loading": "加载中…",
     "scrollRestored": "已恢复上次浏览位置",
     "clearFilters": "清空筛选",
+    "reset": "重置",
+    "quickFiltersLabel": "快捷筛选",
     "filters": "筛选",
     "filtersTitle": "筛选条件",
     "activeFiltersLabel": "生效的筛选条件",

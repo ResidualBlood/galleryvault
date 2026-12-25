@@ -1,10 +1,3 @@
-"""Cancellation must stop one run, not kill the resident worker loops.
-
-INV-TASK-1: cancelling thumbs / tag-sync marks the run's terminal state and the
-worker keeps polling, so a later ``generate`` / ``start`` works again.  Only
-``asyncio.CancelledError`` (shutdown) may end the loop.
-"""
-
 from __future__ import annotations
 
 import asyncio

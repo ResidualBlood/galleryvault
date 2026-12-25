@@ -3,13 +3,17 @@ from __future__ import annotations
 import html
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
 from ...logging import log_extra
 from ..eh_parsers import (
+    EhAuthRequiredError,
+    EhBannedError,
+    EhChallengeError,
     EhClientError,
     EhQuotaExceededError,
     FavoriteData,
@@ -33,19 +37,13 @@ logger = logging.getLogger("galleryvault.services.eh_client")
 def _validate_favorites_write_response(
     response: httpx.Response, *, target_favcat: int | None = None
 ) -> None:
-    """Reject HTTP-200 responses that are not a confirmed favorites page.
-
-    ExHentai answers a favorites POST with HTTP 200 even when the session is
-    dead, the IP is banned, or the client is being rate limited; following
-    redirects means ``raise_for_status`` never fires.  Callers must not treat
-    such a body as "favorites changed", so require the favorites page identity
-    (folder markers) and, for moves, that the target folder is present.
-    """
     if response.status_code in (401, 403) or "login" in str(response.url).lower():
-        raise EhClientError("ExHentai authentication is required or expired")
+        raise EhAuthRequiredError("ExHentai authentication is required or expired")
     body = response.text or ""
-    if _is_favorites_auth_failure_page(body) or _is_ip_banned_page(body):
-        raise EhClientError("ExHentai authentication is required or expired")
+    if _is_ip_banned_page(body):
+        raise EhBannedError("ExHentai IP address is banned")
+    if _is_favorites_auth_failure_page(body):
+        raise EhAuthRequiredError("ExHentai authentication is required or expired")
     if not body.strip():
         raise EhClientError("ExHentai favorites response was empty")
     favcats = _favorites_page_favcats(body)
@@ -56,6 +54,188 @@ def _validate_favorites_write_response(
             f"ExHentai favorites move to folder {int(target_favcat)} was not confirmed"
         )
 
+
+_TRANSPORT_CIRCUIT_BREAKER_LIMIT = 3
+_HTTP_5XX_RE = re.compile(r"\bhttp\s+5\d\d\b")
+
+
+def _is_transport_favorites_error(exc: Exception) -> bool:
+    if isinstance(exc, (httpx.RequestError, TimeoutError, OSError)):
+        return True
+    return isinstance(exc.__cause__, (httpx.RequestError, TimeoutError, OSError))
+
+
+def _is_fatal_favorites_error(exc: Exception) -> bool:
+    if isinstance(
+        exc, (EhAuthRequiredError, EhBannedError, EhQuotaExceededError, EhChallengeError)
+    ):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500:
+        return True
+    if isinstance(exc, EhClientError):
+        msg = str(exc).lower()
+        if _HTTP_5XX_RE.search(msg):
+            return True
+        return any(
+            marker in msg
+            for marker in (
+                "authentication",
+                "expired",
+                "banned",
+                "rate limited",
+                "challenging",
+                "was empty",
+                "not the favorites page",
+                "left the favorites page",
+                "was not confirmed",
+                "disallowed redirect host",
+            )
+        )
+    return False
+
+
+async def _mutate_favorites_batched(
+    gids: list[int],
+    post_batch: Callable[[list[int]], Awaitable[None]],
+    *,
+    action: str,
+    extra_ctx: dict[str, Any] | None = None,
+) -> list[int]:
+    chunks = [
+        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
+        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
+    ]
+    failed: list[int] = []
+    succeeded_any = False
+    consecutive_transport_failures = 0
+    ctx = dict(extra_ctx or {})
+
+    for chunk_idx, chunk in enumerate(chunks):
+        try:
+            await post_batch(chunk)
+            succeeded_any = True
+            consecutive_transport_failures = 0
+            continue
+        except Exception as exc:
+            if _is_fatal_favorites_error(exc):
+                if not succeeded_any:
+                    raise
+                remaining = [g for rest in chunks[chunk_idx:] for g in rest]
+                logger.warning(
+                    f"batch favorites {action} stopped on fatal error after partial success",
+                    extra=log_extra(remaining=len(remaining), error=str(exc), **ctx),
+                )
+                failed.extend(remaining)
+                break
+            if len(chunk) == 1:
+                if (
+                    isinstance(exc, EhClientError)
+                    and not succeeded_any
+                    and chunk_idx == len(chunks) - 1
+                ):
+                    raise
+                logger.warning(
+                    f"per-gid favorites {action} failed on cloud",
+                    extra=log_extra(gid=chunk[0], error=str(exc), **ctx),
+                )
+                failed.append(chunk[0])
+                if _is_transport_favorites_error(exc):
+                    consecutive_transport_failures += 1
+                    if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
+                        remaining = [g for rest in chunks[chunk_idx + 1 :] for g in rest]
+                        logger.warning(
+                            f"per-gid favorites {action} tripped transport circuit breaker",
+                            extra=log_extra(
+                                gid=chunk[0],
+                                remaining=len(remaining),
+                                error=str(exc),
+                                **ctx,
+                            ),
+                        )
+                        failed.extend(remaining)
+                        break
+                else:
+                    consecutive_transport_failures = 0
+                continue
+            if _is_transport_favorites_error(exc) and consecutive_transport_failures > 0:
+                consecutive_transport_failures += 1
+                if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
+                    remaining = [g for rest in chunks[chunk_idx:] for g in rest]
+                    logger.warning(
+                        f"batch favorites {action} tripped transport circuit breaker",
+                        extra=log_extra(remaining=len(remaining), error=str(exc), **ctx),
+                    )
+                    failed.extend(remaining)
+                    break
+            elif not _is_transport_favorites_error(exc):
+                consecutive_transport_failures = 0
+            logger.info(
+                f"batch favorites {action} failed; retrying per gid",
+                extra=log_extra(chunk_size=len(chunk), error=str(exc), **ctx),
+            )
+            abort_batch = False
+            for idx, gid in enumerate(chunk):
+                try:
+                    await post_batch([gid])
+                    succeeded_any = True
+                    consecutive_transport_failures = 0
+                except Exception as single_exc:
+                    if _is_fatal_favorites_error(single_exc):
+                        if not succeeded_any:
+                            raise
+                        remaining = list(chunk[idx:]) + [
+                            g for rest in chunks[chunk_idx + 1 :] for g in rest
+                        ]
+                        logger.warning(
+                            f"per-gid favorites {action} stopped on fatal error after partial success",
+                            extra=log_extra(
+                                gid=gid,
+                                remaining=len(remaining),
+                                error=str(single_exc),
+                                **ctx,
+                            ),
+                        )
+                        failed.extend(remaining)
+                        abort_batch = True
+                        break
+                    logger.warning(
+                        f"per-gid favorites {action} failed on cloud",
+                        extra=log_extra(gid=gid, error=str(single_exc), **ctx),
+                    )
+                    failed.append(gid)
+                    if _is_transport_favorites_error(single_exc):
+                        consecutive_transport_failures += 1
+                        if consecutive_transport_failures >= _TRANSPORT_CIRCUIT_BREAKER_LIMIT:
+                            remaining = list(chunk[idx + 1 :]) + [
+                                g for rest in chunks[chunk_idx + 1 :] for g in rest
+                            ]
+                            logger.warning(
+                                f"per-gid favorites {action} tripped transport circuit breaker",
+                                extra=log_extra(
+                                    gid=gid,
+                                    remaining=len(remaining),
+                                    error=str(single_exc),
+                                    **ctx,
+                                ),
+                            )
+                            failed.extend(remaining)
+                            abort_batch = True
+                            break
+                    else:
+                        consecutive_transport_failures = 0
+            if abort_batch:
+                break
+            if not succeeded_any:
+                remaining = [g for rest in chunks[chunk_idx + 1 :] for g in rest]
+                if remaining:
+                    logger.warning(
+                        f"batch favorites {action} stopped after degraded chunk had zero successes",
+                        extra=log_extra(remaining=len(remaining), **ctx),
+                    )
+                    failed.extend(remaining)
+                break
+    return failed
+
 async def fetch_favorites(
     client,
     favcat: int,
@@ -63,23 +243,6 @@ async def fetch_favorites(
     *,
     max_pages: int | None = None,
 ) -> FavoriteItems:
-    """Fetch every gallery in a favorite folder, following ExHentai paging.
-
-    ExHentai favorites are paginated with a ``next`` cursor embedded in the
-    page (``var nexturl="...?favcat=N&next=gid-timestamp"``) rather than a
-    ``page`` number; walking only the first page silently drops the tail of
-    a large folder.  ``progress`` (if given) is called with the number of
-    galleries collected so far after every page.
-
-    ``max_pages`` bounds the walk (``1`` is a single first-page probe used
-    by the scheduled skip heuristic).  The header count is still parsed, so
-    the returned object reports ``truncated`` honestly even for a probe.
-
-    The returned :class:`FavoriteItems` records whether an empty result is
-    confirmed by the folder header (``confirmed_empty``) and whether paging
-    stopped short of the header count (``truncated``), so callers can avoid
-    deleting local favorites on a partial or unparseable page.
-    """
     result = FavoriteItems()
     seen: set[int] = set()
     header_counts: dict[int, int] | None = None
@@ -88,11 +251,6 @@ async def fetch_favorites(
     pages = 0
     while True:
         response = await client._get(url, params=params)
-        # Identity check: a dead session or an anti-abuse redirect can land
-        # on a generic page that still carries ``/g/`` links. Parsing it
-        # would import homepage/search gids as favorites (and let the
-        # pruner delete real rows), so require the favorites route, and
-        # never treat a login/logout body as "empty favorites".
         final_path = urlparse(str(response.url)).path.rstrip("/")
         if final_path != "/favorites.php":
             raise EhClientError(
@@ -102,9 +260,6 @@ async def fetch_favorites(
             raise EhClientError("ExHentai authentication is required or expired")
         if header_counts is None:
             header_counts = _parse_favorite_counts(response.text)
-        # The cover thumbnail lives in a SEPARATE link (the glthumb cell)
-        # from the title link the loop below matches, so map gid -> thumb
-        # from the whole page once and look it up per item.
         thumbs: dict[int, str] = {}
         for tm in re.finditer(
             r'<a[^>]+href=["\']([^"\']*(?:/g/|/gallery/)[^"\']*)["\'][^>]*>'
@@ -130,8 +285,6 @@ async def fetch_favorites(
             if gid in seen:
                 continue
             seen.add(gid)
-            # ExHentai nests the whole tag table inside the title <a>, so
-            # only the <div class="glink"> holds the actual title.
             glink = re.search(
                 r'<div[^>]*class=["\']glink["\'][^>]*>(.*?)</div>',
                 label,
@@ -163,8 +316,6 @@ async def fetch_favorites(
         parsed = urlparse(next_url)
         url = parsed.path or "/favorites.php"
         params = {key: values[0] for key, values in parse_qs(parsed.query).items()}
-    # Only the header count can confirm an empty folder or a short listing;
-    # without it the result is "unknown" and callers must not prune on it.
     cloud_count = header_counts.get(int(favcat)) if header_counts else None
     result.cloud_count = cloud_count
     result.confirmed_empty = not result and cloud_count == 0
@@ -176,12 +327,6 @@ async def fetch_favorite_categories(client) -> dict[int, str]:
     return _parse_favorite_categories(response.text)
 
 async def fetch_favorite_counts(client) -> dict[int, int] | None:
-    """Current per-folder gallery counts from one favorites.php request.
-
-    Returns ``None`` when the page header could not be parsed (login wall,
-    redirect, or markup drift). A parsed mapping is authoritative and may
-    legitimately contain zeros (``{0: 0}`` = the folder is empty).
-    """
     response = await client._get("/favorites.php")
     final_path = urlparse(str(response.url)).path.rstrip("/")
     if final_path != "/favorites.php":
@@ -194,17 +339,8 @@ async def fetch_favorite_counts(client) -> dict[int, int] | None:
     return _parse_favorite_counts(response.text)
 
 async def remove_favorites(client, gids: list[int]) -> list[int]:
-    """Remove galleries from ExHentai favorites (across all folders).
-
-    Mirrors Ehviewer_CN_SXJ: POST /favorites.php with ``ddact=delete`` and
-    one ``modifygids[]`` entry per gid.  ExHentai caps each request at 25
-    gids, so larger lists are chunked; a failed chunk is retried once per
-    gid so one bad gallery cannot block the rest.  Returns the list of gids
-    that could not be removed (empty on full success).
-    """
     if not gids:
         return []
-    failed: list[int] = []
 
     async def _post(gids_batch: list[int]) -> None:
         form = {
@@ -224,45 +360,13 @@ async def remove_favorites(client, gids: list[int]) -> list[int]:
         client._raise_for_status(response)
         _validate_favorites_write_response(response)
 
-    for chunk in (
-        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
-        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
-    ):
-        try:
-            await _post(chunk)
-        except EhClientError:
-            # Auth expiry is not a per-gallery failure: propagate so the
-            # caller can surface a dead session instead of swallowing it.
-            raise
-        except Exception as exc:  # noqa: BLE001 - retry each gid on its own
-            logger.info(
-                "batch favorites remove failed; retrying per gid",
-                extra=log_extra(chunk_size=len(chunk), error=str(exc)),
-            )
-            for gid in chunk:
-                try:
-                    await _post([gid])
-                except Exception as single_exc:  # noqa: BLE001 - surface per-gid failures
-                    logger.warning(
-                        "per-gid favorites remove failed on cloud",
-                        extra=log_extra(gid=gid, error=str(single_exc)),
-                    )
-                    failed.append(gid)
-    return failed
+    return await _mutate_favorites_batched(gids, _post, action="remove")
 
 async def move_favorites(client, gids: list[int], target_favcat: int) -> list[int]:
-    """Move galleries to an ExHentai favorite folder (target_favcat 0..9).
-
-    Mirrors favorites.php batch action: POST /favorites.php with
-    ``ddact=fav{target_favcat}``, ``apply=Apply``, and ``modifygids[]``.
-    Chunked at 25 gids per request.  Returns the list of gids that could
-    not be moved (empty on full success).
-    """
     if not gids:
         return []
     if not (0 <= target_favcat <= 9):
         raise ValueError("target_favcat must be between 0 and 9")
-    failed: list[int] = []
 
     async def _post(gids_batch: list[int]) -> None:
         form = {
@@ -282,42 +386,16 @@ async def move_favorites(client, gids: list[int], target_favcat: int) -> list[in
         client._raise_for_status(response)
         _validate_favorites_write_response(response, target_favcat=target_favcat)
 
-    for chunk in (
-        gids[i : i + EXHENTAI_API_CHUNK_SIZE]
-        for i in range(0, len(gids), EXHENTAI_API_CHUNK_SIZE)
-    ):
-        try:
-            await _post(chunk)
-        except EhClientError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - retry each gid on its own
-            logger.info(
-                "batch favorites move failed; retrying per gid",
-                extra=log_extra(
-                    chunk_size=len(chunk), target_favcat=target_favcat, error=str(exc)
-                ),
-            )
-            for gid in chunk:
-                try:
-                    await _post([gid])
-                except Exception as single_exc:  # noqa: BLE001 - surface per-gid failures
-                    logger.warning(
-                        "per-gid favorites move failed on cloud",
-                        extra=log_extra(
-                            gid=gid, target_favcat=target_favcat, error=str(single_exc)
-                        ),
-                    )
-                    failed.append(gid)
-    return failed
+    return await _mutate_favorites_batched(
+        gids,
+        _post,
+        action="move",
+        extra_ctx={"target_favcat": target_favcat},
+    )
 
 async def add_favorite(
     client, gid: int, token: str, favcat: int, note: str = ""
 ) -> None:
-    """Add a single gallery to an ExHentai favorite folder (favcat 0..9).
-
-    Mirrors EhEngine.addFavorites: POST /gallerypopups.php?gid={gid}&t={token}&act=addfav
-    with favcat={favcat}, favnote={note}, update=1, submit=Apply Changes.
-    """
     if not (0 <= favcat <= 9):
         raise ValueError("favcat must be between 0 and 9")
     form = {
@@ -348,11 +426,6 @@ async def add_favorite(
 async def add_favorites(
     client, items: list[tuple[int, str]], favcat: int, note: str = ""
 ) -> list[int]:
-    """Add multiple galleries to an ExHentai favorite folder.
-
-    ExHentai does not provide a batch add endpoint, so galleries are processed
-    individually (bounded by the shared semaphore). Returns list of failed gids.
-    """
     if not items:
         return []
     if not (0 <= favcat <= 9):

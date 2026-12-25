@@ -1,5 +1,3 @@
-"""Background worker loop for generating cached gallery thumbnails."""
-
 from __future__ import annotations
 
 import asyncio
@@ -83,7 +81,6 @@ def _meta(gallery: Gallery, pages: list[GalleryPage]) -> GalleryMeta:
 
 
 def _source_signature(storage_path: str, member_name: str) -> bytes | None:
-    """Identity of a page's source file, or ``None`` when it cannot be read."""
     try:
         source = Path(storage_path)
         if source.is_dir():
@@ -108,13 +105,11 @@ def _write_marker(marker: Path, signature: bytes) -> None:
 
 
 def _inspect_source(marker: Path, storage_path: str, member_name: str) -> tuple[bytes | None, bool]:
-    """Return the source signature and whether this exact source already failed."""
     signature = _source_signature(storage_path, member_name)
     return signature, signature is not None and _read_marker(marker) == signature
 
 
 async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
-    """Generate missing thumbnails; return ``(generated, failed, retryable)``."""
     session_factory = _get_background_session_factory()
     if not session_factory:
         return 0, 0, 0
@@ -137,9 +132,6 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
         )
     service = _thumb_service()
     if not pages:
-        # page_count says the gallery has pages but the gallery_pages rows are
-        # missing (legacy databases). Nothing can be generated, so skip instead
-        # of succeeding on an empty loop and being re-seeded every hour.
         logger.debug(
             "thumbnail gallery has no page rows; skipping",
             extra=log_extra(gallery_id=gallery_id, page_count=row.page_count),
@@ -155,7 +147,6 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
         if service.cached(gallery_id, page.page_index) is not None:
             continue
         marker = service.failure_path(gallery_id, page.page_index)
-        # Taken before reading, so a source replaced mid-read is tried again.
         signature, known_bad = await run_in_threadpool(
             _inspect_source, marker, row.storage_path, page.member_name or ""
         )
@@ -190,8 +181,6 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
                     error=f"{type(exc).__name__}: {exc}",
                 ),
             )
-            # Corrupt content stays corrupt until the source changes; read
-            # errors may clear up on their own.
             permanent = isinstance(exc, (ThumbnailError, zipfile.BadZipFile, zlib.error))
             if permanent and signature is not None:
                 try:
@@ -211,7 +200,6 @@ async def thumbnail_gallery(gallery_id: int) -> tuple[int, int, int]:
 
 
 async def _galleries_with_page_rows(session: Any, gallery_ids: list[int]) -> set[int]:
-    """Return the subset of ``gallery_ids`` that have at least one gallery_pages row."""
     if not gallery_ids:
         return set()
     rows = await session.scalars(
@@ -226,12 +214,9 @@ async def _galleries_with_page_rows(session: Any, gallery_ids: list[int]) -> set
 async def _only_known_bad(
     session_factory: Any, service: ThumbnailService, gallery_id: int, page_count: int
 ) -> bool:
-    """Whether every page still missing a thumbnail is known to be undecodable."""
-
     def _marked() -> dict[int, bytes] | None:
         markers: dict[int, bytes] = {}
         for index in service.missing_pages(gallery_id, page_count):
-            # Stop at the first never-failed page: no database query needed.
             content = _read_marker(service.failure_path(gallery_id, index))
             if content is None:
                 return None
@@ -263,11 +248,6 @@ async def _only_known_bad(
 
 
 async def seed_thumbnails(*, retry_failed: bool = False) -> None:
-    """Queue galleries with missing thumbnails.
-
-    Pages that could not be decoded are left alone until their source changes.
-    ``retry_failed`` (a manual request) forgets those failures first.
-    """
     session_factory = _get_background_session_factory()
     if not session_factory:
         return
@@ -318,8 +298,6 @@ async def seed_thumbnails(*, retry_failed: bool = False) -> None:
                     JOB_THUMB, chunk_with_pages
                 )
         if skipped_without_pages:
-            # gallery_pages rows are missing, so a job would only spin on an empty
-            # page list and be re-seeded every hour. Log once per seed run instead.
             logger.debug(
                 "thumbnail seeding skipped galleries without page rows",
                 extra=log_extra(galleries=skipped_without_pages),
@@ -328,9 +306,14 @@ async def seed_thumbnails(*, retry_failed: bool = False) -> None:
         thumb_state = tm.thumb_state if tm else {}
         thumb_state["total"] = pending_total
         thumb_state["queued"] = await jobs_count(JOB_THUMB)
-        if added:
+        if added and (not thumb_state.get("running") or thumb_state.get("history_recorded")):
             thumb_state["running"] = True
+            thumb_state["started_at"] = datetime.now(UTC).isoformat()
             thumb_state["completed_at"] = None
+            thumb_state["history_recorded"] = False
+            thumb_state["processed"] = 0
+            thumb_state["succeeded"] = 0
+            thumb_state["failed"] = 0
         logger.info(
             "thumbnail seeding complete", extra=log_extra(queued=added, pending=pending_total)
         )
@@ -344,7 +327,6 @@ async def thumbnail_worker_loop() -> None:
     concurrency = settings.thumbnail_workers
     tm = app_state.task_manager
     thumb_state = tm.thumb_state if tm else {}
-    thumb_state["running"] = True
     last_activity = [_time.monotonic()]
     in_flight = [0]
     counted_run: list[str | None] = [None]
@@ -358,8 +340,6 @@ async def thumbnail_worker_loop() -> None:
     async def _worker() -> None:
         while True:
             if tm and tm.is_cancelled("thumbs"):
-                # Finish this run as cancelled, then keep polling: only shutdown
-                # (CancelledError) may stop the resident worker.
                 finalize_cancelled_run(tm, thumb_state, "thumbs")
                 tm.clear_cancelled("thumbs")
                 last_activity[0] = _time.monotonic()
@@ -394,8 +374,6 @@ async def thumbnail_worker_loop() -> None:
                 continue
 
             last_activity[0] = _time.monotonic()
-            # Seeding and the router may have set ``running`` already, so also
-            # start a new run when the previous one has been recorded.
             if (
                 not thumb_state.get("running")
                 or thumb_state.get("history_recorded")
@@ -410,7 +388,6 @@ async def thumbnail_worker_loop() -> None:
                 thumb_state.update(processed=0, succeeded=0, failed=0)
 
             gallery_id, attempts = claimed[0]
-            # The run must not be recorded while this gallery is still running.
             in_flight[0] += 1
             try:
                 thumb_state["queued"] = await jobs_count(JOB_THUMB)

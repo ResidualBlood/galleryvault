@@ -4,10 +4,6 @@ import enOnline from "@/locales/en/online.json";
 
 let registered = false;
 
-/**
- * Online views own their messages (same pattern as views/library/messages.ts).
- * The scaffold i18n entry point is outside this batch's scope.
- */
 export function ensureOnlineMessages(): void {
   if (registered) return;
   registered = true;

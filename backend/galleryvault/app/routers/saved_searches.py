@@ -1,13 +1,3 @@
-"""Saved-search endpoints.
-
-The handlers were moved out of ``settings``; the owning router includes this
-sub-router at the original registration position and re-exports the handlers so
-URL paths, response codes, exceptions and log records stay unchanged.
-
-Test-patched names (``SettingsRepository``) stay on the ``settings`` module and
-are resolved at call time through ``_settings()``.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -22,7 +12,6 @@ from ..dependencies import db_error, get_session, resolve_session
 from ..schemas import SavedSearchRequest
 from ..state import app_state
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.settings")
 router = APIRouter()
 
@@ -30,7 +19,6 @@ _SAVED_SEARCH_MAX = 30
 
 
 def _settings():
-    """Return the ``settings`` module for runtime attribute lookup (no import cycle)."""
     from . import settings
 
     return settings
@@ -46,7 +34,6 @@ async def _user_settings(session: AsyncSession | None = None) -> dict:
 
 
 async def _locked_user_settings(session: AsyncSession) -> dict:
-    """Read ``app_config.user_settings`` under a row lock (delegated to the repo)."""
     return await _settings().SettingsRepository(session).get_for_update()
 
 

@@ -1,49 +1,31 @@
-"""Transfer user-owned rows when a gallery is replaced by a newer gid (T3.1).
-
-``finalize_gallery_update`` deletes the old ``galleries`` row; nine child tables
-reference it with ``ON DELETE CASCADE``, so without an explicit transfer the
-user's reading progress, history, list membership, series membership and series
-exclusions vanish with it.  ``online_reading_progress`` is keyed by ExHentai
-``gid`` and has no foreign key, so its old row would silently become a dead row.
-
-Every statement below is a set-based ``INSERT ... SELECT`` upsert so that:
-
-* the transfer is one round trip per table and stays inside the caller's
-  transaction (finalize wraps it together with the delete), and
-* N old galleries -> one new gallery is order independent: ``GREATEST`` keeps the
-  furthest page and the newest timestamp regardless of the order the old rows are
-  visited in.
-
-Content that belongs to the old version (``gallery_tags``, ``gallery_pages``,
-``gallery_updates``, ``background_jobs``, ``duplicate_records``) is deliberately
-not migrated.  ``favorite_items.note`` is a cloud mirror and is not migrated
-either (decision Q7).
-"""
-
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from sqlalchemy import delete, func, literal, select
+from sqlalchemy import case, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
+    DuplicateDecision,
     Gallery,
     LocalListItem,
     OnlineReadingProgress,
     ReadingHistory,
     ReadingProgress,
+    SeriesCloudExclusion,
     SeriesExclusion,
     SeriesItem,
+    SeriesItemRemoval,
+    SeriesTombstone,
 )
+from .dedup_decisions import import_dismissed_groups
 from .galleries_common import _dialect_insert, _session_dialect
 
 logger = logging.getLogger(__name__)
 
 
 def _least(session: AsyncSession, left: Any, right: Any) -> Any:
-    """``LEAST`` on PostgreSQL, ``MIN`` on SQLite (unit-test doubles)."""
     if _session_dialect(session) == "sqlite":
         return func.min(left, right)
     return func.least(left, right)
@@ -60,14 +42,6 @@ def reading_progress_transfer_stmt(
     new_gallery_id: int,
     new_page_count: int,
 ) -> Any:
-    """Carry the old progress onto the new gallery, clamped to its page count.
-
-    ``current_page`` is clamped with ``LEAST(old, new_page_count - 1)`` and then
-    combined with ``GREATEST(existing, clamped)`` so the replacement never loses
-    the furthest page already recorded for it.  ``total_pages`` follows the new
-    version (it is what the reader will show) and ``updated_at`` is the newest of
-    the two.
-    """
     insert_stmt, greatest = _dialect_insert(session, ReadingProgress)
     ins = insert_stmt.from_select(
         ["gallery_id", "current_page", "total_pages", "updated_at"],
@@ -104,7 +78,6 @@ def reading_history_transfer_stmt(
     new_gallery_id: int,
     new_page_count: int,
 ) -> Any:
-    """Carry history rows over; ``reading_history`` is unique per ``gallery_id``."""
     insert_stmt, greatest = _dialect_insert(session, ReadingHistory)
     ins = insert_stmt.from_select(
         ["gallery_id", "current_page", "total_pages", "last_read_at"],
@@ -139,7 +112,6 @@ def reading_history_transfer_stmt(
 def local_list_items_transfer_stmt(
     session: AsyncSession, *, old_gallery_id: int, new_gallery_id: int
 ) -> Any:
-    """Keep the gallery in every local list it belonged to."""
     insert_stmt, _greatest = _dialect_insert(session, LocalListItem)
     ins = insert_stmt.from_select(
         ["list_id", "gallery_id"],
@@ -154,13 +126,6 @@ def local_list_items_transfer_stmt(
 def series_items_transfer_stmt(
     session: AsyncSession, *, old_gallery_id: int, new_gallery_id: int
 ) -> Any:
-    """Keep series membership, preferring a manual assignment over an auto one.
-
-    * new gallery has no row -> the old row is copied verbatim (``source`` kept);
-    * new gallery has an ``auto`` row and the old one is ``manual`` -> the manual
-      row wins (series and source are replaced);
-    * otherwise the existing new row is kept.
-    """
     insert_stmt, _greatest = _dialect_insert(session, SeriesItem)
     ins = insert_stmt.from_select(
         ["series_id", "gallery_id", "source"],
@@ -180,7 +145,6 @@ def series_items_transfer_stmt(
 def series_exclusions_transfer_stmt(
     session: AsyncSession, *, old_gallery_id: int, new_gallery_id: int
 ) -> Any:
-    """Keep a user's "not part of this series" marker; never override a new one."""
     insert_stmt, _greatest = _dialect_insert(session, SeriesExclusion)
     ins = insert_stmt.from_select(
         ["gallery_id"],
@@ -189,6 +153,71 @@ def series_exclusions_transfer_stmt(
         ),
     )
     return ins.on_conflict_do_nothing(index_elements=[SeriesExclusion.gallery_id])
+
+
+def _series_removals_query(old_gid: int) -> Any:
+    return (
+        select(SeriesItemRemoval.series_id)
+        .where(SeriesItemRemoval.gid == old_gid)
+        .union(
+            select(SeriesCloudExclusion.series_id).where(
+                SeriesCloudExclusion.gid == old_gid
+            )
+        )
+    )
+
+
+def series_removals_transfer_stmt(
+    session: AsyncSession, *, old_gid: int, new_gid: int
+) -> Any:
+    insert_stmt, _greatest = _dialect_insert(session, SeriesItemRemoval)
+    removed = _series_removals_query(old_gid).subquery()
+    ins = insert_stmt.from_select(
+        ["series_id", "gid"],
+        select(removed.c.series_id, literal(new_gid, type_=SeriesItemRemoval.gid.type)),
+    )
+    return ins.on_conflict_do_nothing(
+        index_elements=[SeriesItemRemoval.series_id, SeriesItemRemoval.gid]
+    )
+
+
+def series_tombstones_transfer_stmt(*, old_gid: int, new_gid: int) -> Any:
+    return (
+        update(SeriesTombstone)
+        .where(
+            SeriesTombstone.member_gids.contains([old_gid]),
+            ~SeriesTombstone.member_gids.contains([new_gid]),
+        )
+        .values(member_gids=func.array_append(SeriesTombstone.member_gids, new_gid))
+    )
+
+
+def duplicate_decisions_transfer_stmt(
+    session: AsyncSession, *, old_gid: int, new_gid: int
+) -> Any:
+    insert_stmt, greatest = _dialect_insert(session, DuplicateDecision)
+    other = case(
+        (DuplicateDecision.gid_a == old_gid, DuplicateDecision.gid_b),
+        else_=DuplicateDecision.gid_a,
+    )
+    new = literal(new_gid, type_=DuplicateDecision.gid_a.type)
+    ins = insert_stmt.from_select(
+        ["gid_a", "gid_b", "verdict", "source", "decided_at"],
+        select(
+            _least(session, other, new),
+            greatest(other, new),
+            DuplicateDecision.verdict,
+            DuplicateDecision.source,
+            DuplicateDecision.decided_at,
+        ).where(_decided_about(old_gid), other != new_gid),
+    )
+    return ins.on_conflict_do_nothing(
+        index_elements=[DuplicateDecision.gid_a, DuplicateDecision.gid_b]
+    )
+
+
+def _decided_about(gid: int) -> Any:
+    return or_(DuplicateDecision.gid_a == gid, DuplicateDecision.gid_b == gid)
 
 
 def online_progress_merge_stmt(
@@ -201,11 +230,6 @@ def online_progress_merge_stmt(
     thumb: str | None,
     new_page_count: int,
 ) -> Any:
-    """Merge the old gid's online progress into the new gid (new metadata wins).
-
-    ``token``/``title``/``thumb`` come from the new version; the page is clamped
-    like ``reading_progress`` and the timestamp is the newest of the two.
-    """
     insert_stmt, greatest = _dialect_insert(session, OnlineReadingProgress)
     ins = insert_stmt.from_select(
         ["gid", "token", "title", "thumb", "current_page", "total_pages", "updated_at"],
@@ -244,8 +268,7 @@ def online_progress_merge_stmt(
 
 
 def online_progress_delete_stmt(session: AsyncSession, *, old_gid: int) -> Any:
-    """Drop the dead old-gid row once it has been merged."""
-    del session  # signature symmetry with the builders; DELETE needs no dialect
+    del session
     return delete(OnlineReadingProgress).where(OnlineReadingProgress.gid == old_gid)
 
 
@@ -256,16 +279,6 @@ async def transfer_user_data(
     old_gid: int | None,
     new_gid: int | None,
 ) -> dict[str, int]:
-    """Move every user-owned row from the old gallery to the new one.
-
-    Must run in the same transaction as, and before, deleting the old
-    ``galleries`` row.  Returns a per-table count of what was transferred
-    (used for logging).
-
-    Sessions without ``execute`` are test doubles that cannot run set-based SQL;
-    they get an empty result instead of an attribute error (same idiom as
-    :mod:`galleries_progress`).
-    """
     if not callable(getattr(session, "execute", None)):
         return {}
 
@@ -336,6 +349,9 @@ async def transfer_user_data(
         )
         moved["series_exclusions"] = 1
 
+    if old_gid is not None and new_gid is not None and old_gid != new_gid:
+        moved.update(await _transfer_gid_records(session, old_gid, new_gid))
+
     if page_count_ok and old_gid is not None and new_gid is not None:
         old_online = await session.get(OnlineReadingProgress, old_gid)
         if old_online is not None:
@@ -356,6 +372,33 @@ async def transfer_user_data(
                 )
             moved["online_reading_progress"] = 1
 
+    return moved
+
+
+async def _transfer_gid_records(
+    session: AsyncSession, old_gid: int, new_gid: int
+) -> dict[str, int]:
+    moved: dict[str, int] = {}
+    if await session.scalar(_series_removals_query(old_gid).limit(1)) is not None:
+        await session.execute(
+            series_removals_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["series_item_removals"] = 1
+    tombstoned = select(SeriesTombstone.id).where(
+        SeriesTombstone.member_gids.contains([old_gid])
+    )
+    if await session.scalar(tombstoned.limit(1)) is not None:
+        await session.execute(
+            series_tombstones_transfer_stmt(old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["series_tombstones"] = 1
+    await import_dismissed_groups(session, holding=old_gid)
+    decided = select(DuplicateDecision.gid_a).where(_decided_about(old_gid))
+    if await session.scalar(decided.limit(1)) is not None:
+        await session.execute(
+            duplicate_decisions_transfer_stmt(session, old_gid=old_gid, new_gid=new_gid)
+        )
+        moved["duplicate_decisions"] = 1
     return moved
 
 

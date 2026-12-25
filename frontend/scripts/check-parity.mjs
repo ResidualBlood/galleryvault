@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * Legacy parity guard for the frontend rewrite (fe-scaffold).
- *
- *   node scripts/check-parity.mjs --report   # totals, coverage, self-check (exit 0)
- *   node scripts/check-parity.mjs --views    # per-view coverage table
- *   node scripts/check-parity.mjs --strict   # exit 1 when any endpoint is uncovered
- *
- * The snapshot (`parity/legacy-endpoints.json`) is the source of truth for what
- * the old frontend called. To stop the snapshot from silently missing calls,
- * this script re-greps `frontend/assets` on every run and fails when a literal
- * endpoint found in source is absent from the snapshot
- * ("grep 命中但未收录 = 0").
- */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -23,10 +10,14 @@ const LEGACY_ROOT = resolve(PROJECT_ROOT, "../assets");
 const SNAPSHOT = join(PROJECT_ROOT, "parity/legacy-endpoints.json");
 const CHECKLIST = join(PROJECT_ROOT, "parity/checklist.json");
 const WAIVERS = join(PROJECT_ROOT, "parity/waivers.json");
+const SETTINGS_MAP = join(PROJECT_ROOT, "parity/settings-map.json");
+const BACKEND_SETTINGS_PY = resolve(
+  PROJECT_ROOT,
+  "../backend/galleryvault/app/routers/settings.py",
+);
 const NEW_API_ROOT = join(PROJECT_ROOT, "src/api");
 const E2E_REAL_ROOT = join(PROJECT_ROOT, "e2e/real");
 
-/** The only route waiver approved by PLAN §旧版功能对齐清单. */
 const PLAN_WAIVER_PATHS = new Set(["/series/{id}"]);
 
 const argv = process.argv.slice(2);
@@ -87,7 +78,6 @@ function loadWaivers() {
   return Array.isArray(doc.routes) ? doc.routes : [];
 }
 
-/** `test("ID … @parity", …)` titles are the executable checklist. */
 function extractParityTitles() {
   const titles = [];
   for (const file of walkTs(E2E_REAL_ROOT)) {
@@ -104,14 +94,12 @@ function startsWithId(title, id) {
 }
 
 function extractLegacy() {
-  const known = new Map(); // "METHOD path" -> Set(files)
-  const paths = new Map(); // path -> Set(methods)
+  const known = new Map();
+  const paths = new Map();
   const addPath = (path, method) => {
     if (!paths.has(path)) paths.set(path, new Set());
     if (method) paths.get(path).add(method);
   };
-  // The legacy frontend (frontend/assets) is deleted by the cutover batch, so
-  // there is nothing left to re-grep; the snapshot stays authoritative.
   if (!existsSync(LEGACY_ROOT)) return { known, paths };
   for (const file of walk(LEGACY_ROOT)) {
     const source = readFileSync(file, "utf8");
@@ -145,8 +133,8 @@ function loadSnapshot() {
 
 function extractNew() {
   const signatures = new Set();
-  const constants = new Map(); // exported constant name -> signature
-  const wrappers = new Map(); // exported function name -> Set(signature)
+  const constants = new Map();
+  const wrappers = new Map();
   let files = [];
   try {
     files = readdirSync(NEW_API_ROOT)
@@ -181,9 +169,6 @@ function extractNew() {
   return { signatures, constants, wrappers };
 }
 
-/** Endpoints count as covered only when a non-API source file imports the
- * endpoint constant or an API wrapper that uses it. Merely declaring the
- * catalogue ahead of implementation must not make `--strict` vacuous. */
 function extractConsumed(constants, wrappers) {
   const consumed = new Set();
   const root = join(PROJECT_ROOT, "src");
@@ -221,11 +206,9 @@ function extractConsumed(constants, wrappers) {
   return consumed;
 }
 
-/* --------------------------------------------------------------- run checks */
-
 const snapshot = loadSnapshot();
 const snapshotSignatures = new Set();
-const snapshotPaths = new Map(); // path -> Set(views)
+const snapshotPaths = new Map();
 
 for (const entry of snapshot) {
   if (!entry || typeof entry.method !== "string" || typeof entry.path !== "string") {
@@ -258,12 +241,6 @@ for (const [path, methods] of legacy.paths) {
 const { signatures: newSignatures, constants, wrappers } = extractNew();
 const consumed = extractConsumed(constants, wrappers);
 
-/**
- * Legacy endpoints that the product UI no longer calls (for example the old
- * slideshow `/meta` probe) may still be covered by an explicit real parity
- * test. Only `@parity` files count, and the endpoint must be imported from the
- * API catalogue, so this cannot be satisfied by a comment or a bare string.
- */
 function extractE2EConsumed() {
   const covered = new Set();
   let files = [];
@@ -336,6 +313,45 @@ if (unplannedWaivers.length) {
   );
 }
 
+function checkSecuritySensitiveKeys() {
+  const settingsMap = JSON.parse(readFileSync(SETTINGS_MAP, "utf8"));
+  const frontendKeys = Array.isArray(settingsMap.securitySensitiveKeys)
+    ? [...new Set(settingsMap.securitySensitiveKeys.map(String))].sort()
+    : [];
+  if (!frontendKeys.length) {
+    errors.push(`${SETTINGS_MAP}: securitySensitiveKeys missing or empty`);
+    return { checked: false, frontendCount: 0, backendCount: 0 };
+  }
+  if (!existsSync(BACKEND_SETTINGS_PY)) {
+    return { checked: false, frontendCount: frontendKeys.length, backendCount: 0 };
+  }
+  const pySource = readFileSync(BACKEND_SETTINGS_PY, "utf8");
+  const match = pySource.match(/_SECURITY_SENSITIVE_KEYS\s*=\s*\(([\s\S]*?)\)/);
+  if (!match) {
+    errors.push(`${BACKEND_SETTINGS_PY}: _SECURITY_SENSITIVE_KEYS tuple not found`);
+    return { checked: true, frontendCount: frontendKeys.length, backendCount: 0 };
+  }
+  const backendKeys = [
+    ...new Set(
+      [...match[1].matchAll(/["']([^"']+)["']/g)].map((entry) => entry[1]),
+    ),
+  ].sort();
+  const missingInFrontend = backendKeys.filter((key) => !frontendKeys.includes(key));
+  const extraInFrontend = frontendKeys.filter((key) => !backendKeys.includes(key));
+  if (missingInFrontend.length || extraInFrontend.length) {
+    errors.push(
+      `securitySensitiveKeys mismatch with backend _SECURITY_SENSITIVE_KEYS (missing: [${missingInFrontend.join(", ")}], extra: [${extraInFrontend.join(", ")}])`,
+    );
+  }
+  return {
+    checked: true,
+    frontendCount: frontendKeys.length,
+    backendCount: backendKeys.length,
+  };
+}
+
+const securityKeysCheck = checkSecuritySensitiveKeys();
+
 console.log(`[parity] snapshot: ${snapshot.length} entries / ${snapshotPaths.size} unique paths`);
 console.log(`[parity] legacy grep: ${legacy.known.size} method+path signatures`);
 console.log(`[parity] new endpoint declarations: ${newSignatures.size}`);
@@ -347,6 +363,10 @@ console.log(
 );
 console.log(
   `[parity] checklist: ${checklist.length} IDs / ${parityTitles.filter((title) => title.includes("@parity")).length} @parity cases`,
+);
+console.log(
+  `[parity] securitySensitiveKeys: ${securityKeysCheck.frontendCount} frontend` +
+    (securityKeysCheck.checked ? ` / ${securityKeysCheck.backendCount} backend` : " (backend file not present)"),
 );
 
 if (mode === "views") {

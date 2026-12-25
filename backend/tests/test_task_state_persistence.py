@@ -1,10 +1,3 @@
-"""T7.5: durable task state (task_runs) across restarts.
-
-The ledger is exercised with an in-memory repository double so the tests stay
-DB-free; the real repository semantics (partial unique index, CHECK) live in
-``tests/test_task_runs_repo.py``.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -34,8 +27,6 @@ class _FakeSession:
 
 
 class _FakeRunRepository:
-    """Minimal in-memory stand-in for TaskRunRepository."""
-
     rows: ClassVar[list[SimpleNamespace]] = []
     heartbeats: ClassVar[int] = 0
 
@@ -262,7 +253,6 @@ async def test_tracker_update_is_throttled(monkeypatch: pytest.MonkeyPatch) -> N
         await manager._drain_persist_jobs()
         assert _FakeRunRepository.heartbeats == 1
 
-        # A stage/status change bypasses the interval.
         tracker.update(stage="indexing")
         await manager._drain_persist_jobs()
         assert _FakeRunRepository.heartbeats == 2
@@ -304,7 +294,6 @@ async def test_record_task_persists_finished_run() -> None:
     assert row.status == "success"
     assert row.done == 2
 
-    # TaskDispatcher reports "completed"; the ledger only stores canonical values.
     manager.record_task("list-add", now, now, "completed", reason="ok")
     await manager._drain_persist_jobs()
     assert _FakeRunRepository.rows[-1].status == "success"

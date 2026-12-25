@@ -1,37 +1,28 @@
-"""Persistence for duplicate groups detected by the three duplicate scanners.
-
-A single table replaces the three former sources of truth (``duplicate_records``,
-the in-memory cross-gid snapshot and ``favorite_duplicate_ignores``).  Every
-scan funnels through :meth:`DuplicateGroupRepository.sync`, which is the only
-writer: it reconciles the scan result against the stored rows so a dismissed
-group survives key drift and temporarily-disappearing groups.
-
-``plan_sync`` keeps the merge rules pure so they can be tested without a
-database.  The rules (Batch 5 of PLAN-backend-hardening):
-
-* rows are matched by ``(kind, group_key)``;
-* an unmatched group inherits a dismissed row of the same kind when their
-  ``legacy_keys`` intersect or the new members are a subset of the stored ones
-  (the key drifts when upstream versions/merges change the display key);
-* dismissed rows that are missing from the scan are kept with
-  ``present=false``; open rows that are missing are deleted;
-* a new member joining a dismissed group reopens it;
-* the three kinds never share state, even when their ``group_key``s collide.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import combinations
 from typing import Any
 
-from sqlalchemy import select
+from gallery_dedup import DISTINCT
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import DuplicateGroup
+from ..models import (
+    DuplicateGroup,
+    FavoriteItem,
+    Gallery,
+    GalleryFingerprint,
+    GalleryMetadata,
+    TaskRun,
+)
+from .base import _chunked
+from .dedup_fingerprints import ACTIVE_GALLERY
 
 KINDS: tuple[str, ...] = ("same_gid", "cross_gid", "favorites")
+PAIR_KINDS: tuple[str, ...] = ("cross_gid", "favorites")
 STATUSES: tuple[str, ...] = ("open", "dismissed")
 
 _SAME_GID_FIELDS = ("policy", "winner_path", "copies")
@@ -39,8 +30,6 @@ _SAME_GID_FIELDS = ("policy", "winner_path", "copies")
 
 @dataclass
 class SyncUpsert:
-    """One row to insert or update, produced by :func:`plan_sync`."""
-
     group_key: str
     status: str
     member_gids: list[int]
@@ -55,8 +44,6 @@ class SyncUpsert:
 
 @dataclass
 class SyncPlan:
-    """Result of reconciling a scan with the stored rows of one kind."""
-
     upserts: list[SyncUpsert] = field(default_factory=list)
     deletes: list[int] = field(default_factory=list)
 
@@ -89,7 +76,6 @@ def _validate_kind(kind: str) -> None:
 
 
 def normalize_group(kind: str, group: Mapping[str, Any]) -> dict[str, Any]:
-    """Coerce a scanner result into the canonical stored shape."""
     _validate_kind(kind)
 
     items = list(group.get("items") or [])
@@ -130,17 +116,11 @@ def normalize_group(kind: str, group: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable[Any]) -> SyncPlan:
-    """Pure reconciliation of one scan result against stored rows.
-
-    ``existing`` may contain rows of other kinds (they are ignored) and accepts
-    ``DuplicateGroup`` instances or plain mappings.
-    """
     _validate_kind(kind)
 
     rows = [row for row in existing if _value(row, "kind") == kind]
     consumed: set[int] = set()
 
-    # Deduplicate the scan by key; the last occurrence wins.
     normalized: dict[str, dict[str, Any]] = {}
     for raw in groups:
         group = normalize_group(kind, raw)
@@ -157,8 +137,6 @@ def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable
             matched[key] = candidates[0]
             consumed.add(candidates[0])
 
-    # Key drift: a dismissed row whose legacy keys or member set still identify
-    # the same group keeps its dismissed state under the new key.
     for key, group in normalized.items():
         if key in matched:
             continue
@@ -241,19 +219,29 @@ def plan_sync(kind: str, groups: Iterable[Mapping[str, Any]], existing: Iterable
     return plan
 
 
-class DuplicateGroupRepository:
-    """Read/write access to the converged ``duplicate_groups`` table."""
+def derive_statuses(plan: SyncPlan, decisions: Mapping[tuple[int, int], str]) -> None:
+    for upsert in plan.upserts:
+        if not upsert.present:
+            continue
+        ignored = len(upsert.member_gids) >= 2 and all(
+            decisions.get(pair) == DISTINCT for pair in combinations(upsert.member_gids, 2)
+        )
+        upsert.status = "dismissed" if ignored else "open"
+        upsert.dismissed_at = (
+            upsert.dismissed_at or datetime.now(UTC) if ignored else None
+        )
 
+
+class DuplicateGroupRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def sync(self, kind: str, groups: Iterable[Mapping[str, Any]]) -> list[DuplicateGroup]:
-        """Reconcile one kind with a scan result and persist the differences.
-
-        The caller owns the transaction; ``sync`` flushes but never commits.
-        Returns the rows that are present in this scan, in scan order.
-        """
         _validate_kind(kind)
+        if kind in PAIR_KINDS:
+            from .dedup_decisions import import_dismissed_groups, load_decisions
+
+            await import_dismissed_groups(self.session)
         rows = list(
             (
                 await self.session.scalars(
@@ -262,6 +250,8 @@ class DuplicateGroupRepository:
             ).all()
         )
         plan = plan_sync(kind, groups, rows)
+        if kind in PAIR_KINDS:
+            derive_statuses(plan, await load_decisions(self.session))
         by_id = {row.id: row for row in rows}
         now = datetime.now(UTC)
 
@@ -333,3 +323,108 @@ class DuplicateGroupRepository:
         await self.session.delete(row)
         await self.session.flush()
         return True
+
+    async def member_details(self, gids: Iterable[int]) -> dict[int, dict[str, Any]]:
+        wanted = sorted(set(gids))
+        local: dict[int, Any] = {}
+        favorites: dict[int, Any] = {}
+        cached: dict[int, Any] = {}
+        for chunk in _chunked(wanted):
+            stmt = select(
+                Gallery.gid,
+                Gallery.id,
+                Gallery.title,
+                Gallery.title_jpn,
+                Gallery.token,
+                Gallery.category,
+                Gallery.page_count,
+                Gallery.file_count,
+                Gallery.file_size,
+                Gallery.storage_type,
+                Gallery.storage_path,
+            ).where(ACTIVE_GALLERY, Gallery.gid.in_(chunk))
+            local.update((row.gid, row) for row in await self.session.execute(stmt))
+            stmt = (
+                select(
+                    FavoriteItem.gid,
+                    FavoriteItem.favcat,
+                    FavoriteItem.token,
+                    FavoriteItem.title,
+                    FavoriteItem.url,
+                    FavoriteItem.file_size,
+                )
+                .where(FavoriteItem.gid.in_(chunk))
+                .order_by(FavoriteItem.gid, FavoriteItem.favcat)
+            )
+            for row in await self.session.execute(stmt):
+                favorites.setdefault(row.gid, row)
+            stmt = select(
+                GalleryMetadata.gid,
+                GalleryMetadata.title_jpn,
+                GalleryMetadata.category,
+                GalleryMetadata.file_count,
+                GalleryMetadata.file_size,
+            ).where(GalleryMetadata.gid.in_([gid for gid in chunk if gid not in local]))
+            cached.update((row.gid, row) for row in await self.session.execute(stmt))
+        return {
+            gid: _member(gid, local.get(gid), favorites.get(gid), cached.get(gid))
+            for gid in wanted
+        }
+
+    async def cached_tags(self, gids: Iterable[int]) -> dict[int, Any]:
+        found: dict[int, Any] = {}
+        for chunk in _chunked(sorted(set(gids))):
+            stmt = select(GalleryMetadata.gid, GalleryMetadata.tags).where(
+                GalleryMetadata.gid.in_(chunk)
+            )
+            found.update((row.gid, row.tags) for row in await self.session.execute(stmt))
+        return found
+
+    async def links_stale(self) -> bool:
+        stale = exists().where(
+            GalleryFingerprint.links_revision.is_distinct_from(GalleryFingerprint.revision)
+        )
+        return bool(await self.session.scalar(select(stale)))
+
+    async def task_succeeded(self, name: str) -> bool:
+        done = exists().where(TaskRun.name == name, TaskRun.status == "success")
+        return bool(await self.session.scalar(select(done)))
+
+    async def unknown_gids(self, gids: Iterable[int]) -> list[int]:
+        wanted = set(gids)
+        known: set[int] = set()
+        for column in (Gallery.gid, FavoriteItem.gid):
+            for chunk in _chunked(sorted(wanted - known)):
+                stmt = select(column).where(column.in_(chunk))
+                known.update((await self.session.scalars(stmt)).all())
+        return sorted(wanted - known)
+
+
+def _of(row: Any, name: str) -> Any:
+    return getattr(row, name, None)
+
+
+def _member(gid: int, gallery: Any, favorite: Any, cached: Any) -> dict[str, Any]:
+    pages = (
+        gallery.page_count or gallery.file_count
+        if gallery is not None
+        else _of(cached, "file_count")
+    )
+    return {
+        "gid": gid,
+        "gallery_id": _of(gallery, "id"),
+        "title": _of(gallery, "title") or _of(favorite, "title") or f"gid {gid}",
+        "title_jpn": _of(gallery, "title_jpn") or _of(cached, "title_jpn"),
+        "url": _of(favorite, "url"),
+        "token": _of(gallery, "token") or _of(favorite, "token"),
+        "favorited": favorite is not None,
+        "category": _of(gallery, "category") or _of(cached, "category"),
+        "favcat": _of(favorite, "favcat"),
+        "pages": pages or None,
+        "page_count": pages or None,
+        "file_size": _of(gallery, "file_size")
+        or _of(favorite, "file_size")
+        or _of(cached, "file_size"),
+        "storage_type": _of(gallery, "storage_type"),
+        "storage_path": _of(gallery, "storage_path"),
+    }

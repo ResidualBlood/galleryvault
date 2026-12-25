@@ -1,11 +1,9 @@
-"""Favorites endpoints."""
-
 from __future__ import annotations
 
 import inspect
 import logging
 import re
-import tempfile  # noqa: F401 - kept as a patch target for tests
+import tempfile  # noqa: F401
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -26,11 +24,12 @@ from ...db.repository import (
 from ...fsutil import write_atomic
 from ...logging import log_extra
 from ...metadata.sidecar import normalize_tags
+from ...redaction import mask_sensitive
 from ...scanners.base import CATEGORIES
 from ...services import favorites as favorites_service
 from ...services.deletion import delete_galleries_local
 from ...services.download_prepare import prepare_galleries
-from ...services.duplicate_groups import (  # noqa: F401  # test patch points
+from ...services.duplicate_groups import (  # noqa: F401
     list_groups,
     set_status_by_key,
 )
@@ -46,6 +45,11 @@ from ...services.favorites_mutations import (
 from ...services.favorites_worker import (
     FavoriteDownloadQueue,
     _cover_cache_file,
+    _cover_failure_ttl,
+    _cover_neg_get,
+    _cover_neg_set,
+    _remote_cover_slot,
+    clear_remote_cover_negative,
     estimate_cloud_size,
     favorite_counts_cached,
     favorite_size_sync,
@@ -90,7 +94,7 @@ from ..schemas import (
 )
 from ..state import app_state
 from . import maintain
-from .maintain.favorite_duplicates import (  # noqa: F401  # re-exported handlers
+from .maintain.favorite_duplicates import (  # noqa: F401
     duplicates_ignore,
     duplicates_ignored_list,
     duplicates_scan,
@@ -103,7 +107,6 @@ router = APIRouter()
 
 
 def _context_accepts_settings(context: Any) -> bool:
-    """Return whether ``context`` can be called with a ``settings`` keyword."""
     if context is None:
         return False
     try:
@@ -121,10 +124,6 @@ def _context_accepts_settings(context: Any) -> bool:
 class _EhClientManagerWrapper:
     def __init__(self, target: Any) -> None:
         self._target = target
-        # Decide the calling convention once, up front: inspecting the target
-        # signature keeps the ``except TypeError`` scope away from the yielded
-        # body so a caller-raised TypeError is never mistaken for a signature
-        # mismatch.
         self._context_accepts_settings = _context_accepts_settings(
             getattr(target, "client_context", None)
         )
@@ -166,13 +165,6 @@ def _resolve_eh_client_manager(mgr: Any) -> Any:
 
 
 def _resolve_leased_eh_client(client: Any) -> Any:
-    """Return the request's leased ExHentai client.
-
-    FastAPI injects the client through ``get_leased_eh_client`` so a hot client
-    rebuild cannot retire the instance an in-flight request is still using.
-    Direct calls (tests/scripts) fall back to the managed active client instead
-    of reading ``app_state.eh_client`` directly.
-    """
     from fastapi.params import Depends
 
     if client is not None and not isinstance(client, Depends):
@@ -479,8 +471,6 @@ async def archives_preview(
             entry["title"] = item.title
         detail[gid] = entry
 
-    # All DB reads are done; release the pooled connection before the ExHentai
-    # network calls (metadata preparation, archive info, GP balance).
     await release_session(session)
 
     client = _resolve_leased_eh_client(leased_client)
@@ -532,7 +522,7 @@ async def archives_preview(
             info = await client.fetch_archive_info(int(gid_fetch), str(token))
         except (EhClientError, GalleryGoneError) as exc:
             items.append(
-                {"gid": gid_fetch, "title": title, "error": str(exc)}
+                {"gid": gid_fetch, "title": title, "error": mask_sensitive(str(exc))}
             )
             continue
         items.append(
@@ -645,7 +635,6 @@ async def favorites_download_selected(
     return {"queued": queued, "skipped": skipped}
 
 
-# Backward compatibility alias
 favorites_download_batch = favorites_download_selected
 router.add_api_route(
     "/api/favorites/download-batch",
@@ -829,17 +818,10 @@ async def favorites_set_note(
     }
 
 
-# Duplicate review handlers live in ``maintain.favorite_duplicates``; the
-# sub-router is included at the exact registration position they occupied.
 router.include_router(maintain.favorite_duplicates.router)
 
 
 def _write_cover_atomic(path: Path, data: bytes) -> None:
-    """Write a cover image in one rename, with a per-call unique temp file.
-
-    Two concurrent cache misses for the same gid must not share a temp path:
-    the loser would then ``replace()`` a file the winner already moved away.
-    """
     write_atomic(path, data)
 
 
@@ -860,6 +842,14 @@ async def favorite_cover(
     cache_dir = Path(settings.thumbnail_cache_dir).parent / "remote-covers"
     path = await run_in_threadpool(_cover_cache_file, cache_dir, int(gid))
     if path is None:
+        if _cover_neg_get(int(gid)):
+            await release_session(session)
+            logger.debug(
+                "remote cover negative cache hit: gid=%s source=cover event=neg_hit",
+                gid,
+                extra=log_extra(gid=int(gid), source="cover", event="neg_hit"),
+            )
+            raise HTTPException(status_code=404, detail="cover unavailable")
         logger.info(
             "cover miss: gid=%s source=cover event=miss",
             gid,
@@ -881,20 +871,31 @@ async def favorite_cover(
             thumb_url = None
         await release_session(session)
         data: bytes | None = None
+        last_error: BaseException | None = None
         if thumb_url:
             try:
-                data = await client.download_image(str(thumb_url))
-            except Exception:  # noqa: BLE001
+                async with _remote_cover_slot():
+                    data = await client.download_image(str(thumb_url))
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
                 data = None
-        if data is None:
+        if not data:
             try:
-                data, _ = await client.fetch_gallery_cover(int(gid), token)
+                async with _remote_cover_slot():
+                    data, _ = await client.fetch_gallery_cover(int(gid), token)
             except (GalleryGoneError, EhClientError) as exc:
+                _cover_neg_set(int(gid), _cover_failure_ttl(exc))
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except Exception as exc:
+                _cover_neg_set(int(gid), _cover_failure_ttl(exc))
+                raise
+        if not data:
+            _cover_neg_set(int(gid), _cover_failure_ttl(last_error))
+            raise HTTPException(status_code=404, detail="cover unavailable")
         path = cache_dir / f"{int(gid)}.img"
 
         await run_in_threadpool(_write_cover_atomic, path, data)
-    # Infer content-type from first bytes without loading whole file twice.
+        clear_remote_cover_negative(int(gid))
     head: bytes = await run_in_threadpool(lambda: path.read_bytes()[:16])
     await release_session(session)
     return FileResponse(

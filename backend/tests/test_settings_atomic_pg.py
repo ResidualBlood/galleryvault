@@ -1,10 +1,3 @@
-"""T6.3: real-PostgreSQL atomic ``user_settings`` patch.
-
-Each test creates a throwaway schema with a minimal ``app_config`` table so the
-shared test database and the running backend are never touched.  Skipped on the
-host (no PostgreSQL), required (0 skipped) in the test container.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -97,7 +90,6 @@ async def test_concurrent_patch_of_different_keys_keeps_both_last_writes() -> No
                     await SettingsRepository(session).patch({key: i})
                     await session.commit()
 
-        # The table starts empty: both writers race the very first INSERT.
         await asyncio.gather(
             writer(schema.factory, "left"),
             writer(other, "right"),
@@ -132,7 +124,6 @@ async def test_patch_only_rewrites_the_keys_it_names() -> None:
         async with schema.factory() as session:
             stored = await SettingsRepository(session).get()
         assert "saved_searches" not in stored
-        # Keys absent from the patch are never rewritten (encrypted values stay).
         assert stored["exhentai_cookies"] == {"ipb_member_id": "enc"}
         assert stored["title_display"] == "japanese"
 
@@ -150,8 +141,6 @@ async def test_patch_remove_drops_multiple_top_level_keys() -> None:
 
         async with schema.factory() as session:
             stored = await SettingsRepository(session).get()
-        # ``jsonb #- '{a,b}'`` would have searched for a nested a.b and kept
-        # both top-level keys; only ``jsonb - text[]`` drops each of them.
         assert stored == {"c": 3}
 
 

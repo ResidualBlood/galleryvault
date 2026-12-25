@@ -1,12 +1,3 @@
-"""S2: unreadable archives are reported once and repairing them retries.
-
-Covers the remaining half of 05 P3-2: a broken/corrupt archive used to be
-re-parsed and re-reported on every scan.  The scan loop now keeps a
-process-wide ``(path_hash, signature)`` cache of failed files, so the parse,
-the error log and the error counter happen once; replacing the file changes
-its signature and the next scan retries.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -55,8 +46,6 @@ def test_broken_archive_error_reported_once_per_process(
     assert len(_scan_errors(caplog)) == 1
 
     caplog.clear()
-    # A brand new service (i.e. the next scheduled scan) must not re-parse or
-    # re-report the same unreadable file.
     second = LibraryService([broken.parent])
     assert list(second.scan_batches()) == []
     assert second.last_counters.errors == 0
@@ -72,8 +61,6 @@ def test_repaired_archive_with_new_signature_is_retried(tmp_path: Path) -> None:
     list(first.scan_batches())
     assert first.last_counters.errors == 1
 
-    # Repair in place: size/mtime change, so the signature differs and the
-    # cached failure must not be reused.
     _write_valid_archive(broken)
 
     second = LibraryService([broken.parent])
@@ -83,7 +70,6 @@ def test_repaired_archive_with_new_signature_is_retried(tmp_path: Path) -> None:
     assert len(batches) == 1
     assert [page.name for page in batches[0][0].pages] == ["00000001.jpg"]
     assert broken.resolve() in {gallery.path for gallery in batches[0]}
-    # The stale failure entry was dropped once the file parsed again.
     assert library_module._KNOWN_BAD_FILES == {}
 
 
@@ -102,8 +88,6 @@ def test_each_broken_archive_is_reported_once(tmp_path: Path) -> None:
 
 
 class _FlakyDirScanner:
-    """Directory scanner that fails once and then works (transient IO)."""
-
     storage_type = "folder"
     calls: ClassVar[int] = 0
 
@@ -139,6 +123,5 @@ def test_known_bad_cache_is_bounded() -> None:
         library_module._remember_bad_file(f"hash-{index}", "sig")
 
     assert len(library_module._KNOWN_BAD_FILES) == library_module._KNOWN_BAD_LIMIT
-    # Oldest entries are evicted first, so the newest failure is still cached.
     newest = (f"hash-{library_module._KNOWN_BAD_LIMIT + 24}", "sig")
     assert newest in library_module._KNOWN_BAD_FILES

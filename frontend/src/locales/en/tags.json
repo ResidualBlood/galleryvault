@@ -28,5 +28,11 @@
   "categoryStarted": "Category refresh started",
   "categoryRunning": "Category refresh is already running",
   "categoryDone": "Category refresh finished ({count} updated)",
-  "categoryHint": "Backfills the top-level category of galleries still marked other using EH metadata."
+  "categoryHint": "Backfills the top-level category of galleries still marked other using EH metadata.",
+  "seriesTab": "Series",
+  "seriesTitle": "Series",
+  "seriesChipAria": "Series: {name}, {count} items",
+  "seriesEmpty": "No matching series",
+  "seriesSearchPlaceholder": "Search series",
+  "currentSeries": "Viewing: Series"
 }

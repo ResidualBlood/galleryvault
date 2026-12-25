@@ -32,7 +32,6 @@ def test_sevenzip_images_and_rejects_traversal(tmp_path: Path) -> None:
 def test_sevenzip_later_page_not_blocked_by_prefix_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """max_extract_size is cumulative; per-page cap must still allow later members."""
     py7zr = pytest.importorskip("py7zr")
     import galleryvault.scanners.sevenzip as sevenzip_mod
 

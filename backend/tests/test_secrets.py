@@ -1,5 +1,3 @@
-"""At-rest encryption for sensitive settings (see galleryvault/secrets.py)."""
-
 from __future__ import annotations
 
 from galleryvault import secrets
@@ -27,9 +25,7 @@ def test_encryption_roundtrip(monkeypatch) -> None:
         assert token != "secret-value"
         assert secrets.is_encrypted(token)
         assert secrets.decrypt(token) == "secret-value"
-        # Nonce is random: two encryptions of the same value differ.
         assert secrets.encrypt("secret-value") != token
-        # Legacy plaintext and corrupt values pass through unharmed.
         assert secrets.decrypt("legacy-plain") == "legacy-plain"
         assert secrets.decrypt("enc:v1:garbage") == "enc:v1:garbage"
     finally:
@@ -44,7 +40,6 @@ def test_encrypt_json_roundtrip(monkeypatch) -> None:
         blob = secrets.encrypt_json(cookies)
         assert secrets.is_encrypted(blob)
         assert secrets.decrypt_json_or_value(blob) == cookies
-        # Non-encrypted values are returned as-is (legacy plaintext dict).
         assert secrets.decrypt_json_or_value({"ipb_member_id": "1"}) == {"ipb_member_id": "1"}
     finally:
         secrets._key.cache_clear()

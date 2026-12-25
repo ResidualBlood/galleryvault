@@ -1,5 +1,3 @@
-"""Cold archive path, sidecar and root-selection helpers."""
-
 from __future__ import annotations
 
 import hashlib
@@ -24,18 +22,12 @@ _UNSAFE_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
 
 def safe_title(title: str | None) -> str:
-    """Sanitize title for directory and filename paths."""
     base = (title or "").strip()
     base = _UNSAFE_NAME.sub("_", base).strip(" .")
     return base or "gallery"
 
 
 def cold_partition(gid: int | None = None, stable: str | None = None) -> tuple[str, str]:
-    """Compute (hh, ii) directory hash components.
-
-    For gid: hh/ii = sha256(str(gid))[:4].
-    For ungid: derived from sha256 of stable (or stable hex prefix if already 64-hex).
-    """
     if gid is not None:
         digest = hashlib.sha256(str(gid).encode("utf-8")).hexdigest()
     elif stable:
@@ -57,13 +49,6 @@ def compute_cold_path(
     title: str | None = None,
     stable: str | None = None,
 ) -> Path:
-    """Calculate cold archive destination path.
-
-    - gid + cbz: {cold}/cbz/{hh}/{ii}/{gid}-{safe_title}.cbz
-    - gid + dir: {cold}/dir/{hh}/{ii}/{gid}
-    - ungid + cbz: {cold}/ungid/{hh}/{ii}/{stable}-{safe_title}.cbz
-    - ungid + dir: {cold}/ungid/{hh}/{ii}/{stable}-{safe_title}
-    """
     root = Path(cold_root).resolve()
     hh, ii = cold_partition(gid=gid, stable=stable)
     cleaned_title = strip_gid_prefix(title or "", gid) if gid is not None else (title or "")
@@ -103,7 +88,6 @@ def build_galleryvault_json(
     extra: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> bytes:
-    """Generate .galleryvault.json content using the unified sidecar builder."""
     return _build_galleryvault_json(
         gid=gid,
         token=token,
@@ -131,7 +115,6 @@ def build_comic_info_xml(
     writer: str | None = None,
     web: str | None = None,
 ) -> bytes:
-    """Generate ComicInfo.xml content."""
     root = ElementTree.Element("ComicInfo")
     if title:
         el = ElementTree.SubElement(root, "Title")
@@ -165,26 +148,15 @@ def build_comic_info_xml(
 
 
 def _normalize_root_prefix(root: Path | str) -> str:
-    """Normalize a resolved cold root to a path prefix without a trailing slash."""
     normalized = os.path.normpath(str(root))
     return normalized
 
 
 def _cold_path_filter(roots: Sequence[Path | str]) -> Any | None:
-    """Build the SQL predicate equivalent to ``is_under_cold`` for stored paths.
-
-    ``is_under_cold`` resolves one path on the filesystem (following symlinks);
-    doing that per DB row is not viable for large libraries.  Stored
-    ``storage_path`` values are already absolute resolved paths, so the same
-    containment can be expressed as ``path == root`` or ``path LIKE root/%``
-    with the separator included: ``/Archive`` must not match ``/Archive2``.
-    SQLAlchemy escapes ``%``/``_`` in the prefix (``autoescape``).
-    """
     conditions: list[Any] = []
     for root in roots:
         base = _normalize_root_prefix(root)
         if base == os.sep:
-            # Every absolute stored path lives under the filesystem root.
             conditions.append(Gallery.storage_path.startswith(os.sep))
             continue
         conditions.append(
@@ -203,10 +175,6 @@ def select_archive_root(
     archive_roots: Sequence[Path | str] | None = None,
     cold_root: Path | str | None = None,
 ) -> tuple[Path | None, int]:
-    """Select the archive root with the largest free disk space satisfying free >= required_bytes.
-
-    Returns (selected_root, max_free_space). If no root qualifies, returns (None, 0).
-    """
     roots = resolve_archive_roots(archive_roots=archive_roots, cold_root=cold_root)
     best_root: Path | None = None
     best_free = -1

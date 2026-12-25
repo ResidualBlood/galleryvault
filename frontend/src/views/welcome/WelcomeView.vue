@@ -17,6 +17,8 @@ import { galleriesEp } from "@/api/galleries";
 import { checkAllFavoritesEp } from "@/api/favorites";
 import { request } from "@/api/client";
 import { ensureSystemMessages } from "@/components/system/messages";
+import { resetAppSettingsCache } from "@/composables/useAppSettings";
+import { coverSrc } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 
 ensureSystemMessages();
@@ -56,7 +58,6 @@ const favouritesBusy = ref(false);
 const recent = ref<GalleryItem[]>([]);
 const recentLoading = ref(false);
 
-/** Same category badge semantics as GalleryCard (fixed EH category colours). */
 const CATEGORY_KEYS: Record<string, string> = {
   doujinshi: "catDoujinshi",
   manga: "catManga",
@@ -221,6 +222,7 @@ async function saveSite(): Promise<void> {
   siteBusy.value = true;
   try {
     await saveSettings(payload);
+    resetAppSettingsCache();
     initialBaseUrl.value = url;
     ipbMemberId.value = "";
     ipbPassHash.value = "";
@@ -530,9 +532,9 @@ function later(): void {
           <a class="welcome__recent-link" :href="`#/gallery/${item.id}`">
             <span class="welcome__recent-cover">
               <img
-                v-if="item.cover_url"
+                v-if="coverSrc(item.cover_url)"
                 class="welcome__recent-image"
-                :src="item.cover_url"
+                :src="coverSrc(item.cover_url)"
                 :alt="item.title"
                 loading="lazy"
               />

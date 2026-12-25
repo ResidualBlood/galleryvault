@@ -1,18 +1,4 @@
 <script setup lang="ts">
-/**
- * Local library (DESIGN.md C19).
- *
- * Page skeleton: PageHeader → one-line Toolbar (tag-aware search, search,
- * FilterButton with the active-condition count, sort, view switch) → active
- * filter chips → collapsible filter panel (Sheet below 600px) → SelectionBar
- * (only with a selection) → GalleryCollection.
- *
- * The whole filter state lives in one `LibraryFilters` object (`./filters.ts`)
- * that is the single source for the URL query, the request parameters and the
- * chip row. Tag clicks on a card / row / table cell are handled by the shared
- * collection components with `useTagNavigation("local")`, which appends to
- * `tags=` and pins `tag_mode=and` (idempotent).
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -40,11 +26,9 @@ import {
 import { tagKey, tagLabel, type TagLike } from "@/components/tags/tag-utils";
 import { useViewMode } from "@/composables/useViewMode";
 import { fetchLists, type GalleryList } from "@/api/lists";
-import type { TagSuggestion } from "@/api/library";
 import { useLibraryStore, type GalleryListQuery } from "@/stores/library";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useSettingsStore } from "@/stores/settings";
-import TagSuggest from "./TagSuggest.vue";
 import LibraryFilterPanel from "./LibraryFilterPanel.vue";
 import LibraryManageBar from "./manage/LibraryManageBar.vue";
 import { useGallerySelection } from "./manage/useSelection";
@@ -53,7 +37,6 @@ import { ensureLibraryMessages } from "./messages";
 import {
   activeConditions,
   activeFilterCount,
-  appendTagCondition,
   defaultFilters,
   filtersFromQuery,
   filtersToUrlQuery,
@@ -93,7 +76,6 @@ const tagDisplays = ref(new Map<string, TagLike>());
 
 const galleryQuery = computed<GalleryListQuery>(() => withRouteTagMode(toGalleryQuery(filters.value)));
 
-/** The URL's `tag_mode` / `tag_match` are part of the effective query. */
 function withRouteTagMode(query: GalleryListQuery): GalleryListQuery {
   const mode = firstQuery(route.query.tag_mode);
   const match = firstQuery(route.query.tag_match);
@@ -106,12 +88,6 @@ function withRouteTagMode(query: GalleryListQuery): GalleryListQuery {
 const activeCount = computed(() => activeFilterCount(filters.value));
 const totalLabel = computed(() => t("library.page.totalBooks", { n: store.total }));
 
-/**
- * Library table columns: the shared set minus the low-value date / progress /
- * status cells, so the tag column (3 + N) still fits at 1280 with the drawer
- * open. Selection, cover, title, category, tags, pages, size, rating, actions
- * stay; the grid and list views keep showing dates and progress.
- */
 const tableColumns = LOCAL_TABLE_COLUMNS.filter(
   (column) => !["posted", "progress", "status"].includes(column.key),
 );
@@ -151,6 +127,50 @@ const CATEGORY_KEYS: Record<string, string> = {
   misc: "catMisc",
   deleted: "catDeleted",
 };
+
+const QUICK_CATEGORIES: ReadonlyArray<{ value: string; key: string }> = [
+  { value: "", key: "all" },
+  { value: "doujinshi", key: "catDoujinshi" },
+  { value: "manga", key: "catManga" },
+  { value: "artistcg", key: "catArtistcg" },
+  { value: "gamecg", key: "catGamecg" },
+  { value: "western", key: "catWestern" },
+  { value: "non-h", key: "catNonH" },
+  { value: "image_set", key: "catImageSet" },
+  { value: "cosplay", key: "catCosplay" },
+  { value: "asianporn", key: "catAsianporn" },
+  { value: "misc", key: "catMisc" },
+];
+
+const QUICK_READ_STATUSES = [
+  { value: "unread", key: "readStatusUnread" },
+  { value: "reading", key: "readStatusReading" },
+  { value: "completed", key: "readStatusCompleted" },
+] as const;
+
+const QUICK_TIERS = [
+  { value: "hot", labelKey: "library.page.storageTierHot" },
+  { value: "cold", labelKey: "library.page.storageTierCold" },
+] as const;
+
+function quickCategoryLabel(item: { value: string; key: string }): string {
+  return item.value === "" ? t("library.home.allCategories") : t(`legacy.${item.key}`);
+}
+
+function toggleQuickCategory(category: string): void {
+  const next = filters.value.category === category ? "" : category;
+  pushFilters({ ...filters.value, category: next });
+}
+
+function toggleQuickReadStatus(status: string): void {
+  const next = filters.value.readStatus === status ? "" : status;
+  pushFilters({ ...filters.value, readStatus: next });
+}
+
+function toggleQuickTier(tier: "" | "hot" | "cold"): void {
+  const next = filters.value.storageTier === tier ? "" : tier;
+  pushFilters({ ...filters.value, storageTier: next });
+}
 
 function categoryLabel(value: string): string {
   return t(`legacy.${CATEGORY_KEYS[value] ?? "catMisc"}`);
@@ -192,7 +212,6 @@ const tagLookup = computed(() => {
 interface ConditionChip {
   key: string;
   label: string;
-  /** Raw `namespace:name` for tag chips (used by e2e and the tooltip). */
   tag?: string;
   condition: FilterCondition;
 }
@@ -269,13 +288,11 @@ function onSelectionChange(id: number, next: boolean): void {
   selection.toggle(id, next);
 }
 
-/** Re-read the page from the server so deleted rows and totals stay honest. */
 function onRemoved(): void {
   selection.clear();
   void store.reload();
 }
 
-/** Reflect cloud-confirmed favourites on the visible cards. */
 function onFavorited(gids: number[]): void {
   const added = new Set(gids);
   for (const item of store.items) {
@@ -293,7 +310,6 @@ function pushFilters(next: LibraryFilters, extra: Record<string, string> = {}): 
   void router.push({ name: "library", query });
 }
 
-/** Panel patches stay local; the URL is pushed on `commit` (change / select). */
 function onFiltersChange(next: LibraryFilters): void {
   filters.value = next;
 }
@@ -302,20 +318,6 @@ function onFiltersCommit(): void {
   const next = filters.value;
   if (next.pageSize !== settings.pageSize) settings.setPageSize(next.pageSize);
   pushFilters(next);
-}
-
-function onSearch(): void {
-  pushFilters(filters.value);
-}
-
-function onSelectTag(tag: TagSuggestion): void {
-  const condensed = appendTagCondition(filters.value.tags, tag);
-  const key = tagKey(tag);
-  tagDisplays.value = new Map(tagDisplays.value).set(key, tag);
-  pushFilters(
-    { ...filters.value, term: "", tags: condensed.tags },
-    { tag_mode: condensed.tag_mode },
-  );
 }
 
 function onOrderChange(value: string): void {
@@ -459,20 +461,9 @@ onBeforeUnmount(() => {
       testid="library-header"
     />
 
-    <form class="library__search-form" role="search" @submit.prevent="onSearch">
+    <div class="library__search-form">
       <Toolbar testid="library-toolbar">
-        <TagSuggest
-          class="library__search"
-          :model-value="filters.term"
-          :label="t('library.page.search')"
-          :placeholder="t('library.page.searchPlaceholder')"
-          @update:model-value="onFiltersChange({ ...filters, term: $event })"
-          @select="onSelectTag"
-        />
-        <ToolbarGroup end>
-          <Button type="submit" icon="search" data-testid="library-search-submit">
-            {{ t("legacy.search") }}
-          </Button>
+        <ToolbarGroup>
           <FilterButton
             :count="activeCount"
             :label="t('library.page.filters')"
@@ -489,6 +480,8 @@ onBeforeUnmount(() => {
             :aria-label="t('library.page.orderLabel')"
             @update:model-value="onOrderChange"
           />
+        </ToolbarGroup>
+        <ToolbarGroup end>
           <ViewModeToggle
             :model-value="viewMode"
             :options="viewModes"
@@ -496,7 +489,53 @@ onBeforeUnmount(() => {
           />
         </ToolbarGroup>
       </Toolbar>
-    </form>
+    </div>
+
+    <div
+      class="library__quick-filters"
+      role="group"
+      :aria-label="t('library.page.quickFiltersLabel')"
+      data-testid="library-quick-filters"
+    >
+      <Button
+        v-for="cat in QUICK_CATEGORIES"
+        :key="cat.value || 'all'"
+        size="sm"
+        class="library__pill"
+        :variant="filters.category === cat.value ? 'filled' : 'outlined'"
+        :aria-pressed="filters.category === cat.value"
+        :data-quick-category="cat.value || 'all'"
+        @click="toggleQuickCategory(cat.value)"
+      >
+        {{ quickCategoryLabel(cat) }}
+      </Button>
+      <span class="library__pill-divider" aria-hidden="true" />
+      <Button
+        v-for="status in QUICK_READ_STATUSES"
+        :key="status.value"
+        size="sm"
+        class="library__pill"
+        :variant="filters.readStatus === status.value ? 'tonal' : 'outlined'"
+        :aria-pressed="filters.readStatus === status.value"
+        :data-quick-read="status.value"
+        @click="toggleQuickReadStatus(status.value)"
+      >
+        {{ t(`legacy.${status.key}`) }}
+      </Button>
+      <span class="library__pill-divider" aria-hidden="true" />
+      <Button
+        v-for="tier in QUICK_TIERS"
+        :key="tier.value"
+        size="sm"
+        class="library__pill"
+        :variant="filters.storageTier === tier.value ? 'tonal' : 'outlined'"
+        :aria-pressed="filters.storageTier === tier.value"
+        :data-quick-tier="tier.value"
+        @click="toggleQuickTier(tier.value)"
+      >
+        {{ t(tier.labelKey) }}
+      </Button>
+    </div>
 
     <div
       v-if="chips.length"
@@ -514,6 +553,15 @@ onBeforeUnmount(() => {
         data-testid="active-filter-chip"
         @click="removeCondition(chip.condition)"
       />
+      <Button
+        variant="text"
+        size="sm"
+        icon="close"
+        data-testid="library-quick-reset"
+        @click="clearAll"
+      >
+        {{ t("library.page.reset") }}
+      </Button>
     </div>
 
     <Sheet
@@ -572,7 +620,6 @@ onBeforeUnmount(() => {
     />
 
     <template v-else-if="!store.items.length">
-      <!-- C18: an empty table keeps its header (only the table view). -->
       <GalleryCollection
         v-if="viewMode === 'table'"
         :items="[]"
@@ -632,6 +679,7 @@ onBeforeUnmount(() => {
                 :favcat="item.favorite_category ?? null"
                 :in-library="true"
                 :show-read="false"
+                :show-in-library-badge="false"
               />
             </template>
           </GalleryCard>
@@ -648,6 +696,7 @@ onBeforeUnmount(() => {
           :favcat="item.favorite_category ?? null"
           :in-library="true"
           :show-read="false"
+          :show-in-library-badge="false"
         />
       </template>
     </GalleryCollection>
@@ -684,6 +733,33 @@ onBeforeUnmount(() => {
   gap: var(--gv-space-2);
 }
 
+.library__quick-filters {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--gv-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.library__quick-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.library__pill {
+  flex: none;
+  white-space: nowrap;
+}
+
+.library__pill-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--gv-space-1);
+  background: var(--gv-color-outline-variant);
+}
+
 .library-card {
   position: relative;
   min-width: 0;
@@ -705,8 +781,6 @@ onBeforeUnmount(() => {
     width: auto;
   }
 
-  /* Let the action group wrap on its own line instead of overflowing; the
-     Toolbar itself only wraps whole items (audit LB-01 / toolbar at 390). */
   .library__search-form :deep([data-gv-toolbar-group]) {
     flex: 1 1 100%;
     width: 100%;
@@ -714,7 +788,6 @@ onBeforeUnmount(() => {
     margin-inline-start: 0;
   }
 
-  /* The view switch gets its own trailing line instead of a lonely first cell. */
   .library__search-form :deep(.view-mode-toggle) {
     margin-inline-start: auto;
   }

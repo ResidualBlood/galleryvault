@@ -59,7 +59,7 @@
 | POST | `/api/downloads/{task_id}/cancel` | `cancel_download` |
 | DELETE | `/api/downloads/{task_id}` | `delete_download_task` |
 
-### 查重 — `duplicates.py`
+### 查重 — `duplicates.py` + `duplicates_delete.py`
 
 | 方法 | 路径 | 处理函数 |
 | --- | --- | --- |
@@ -73,6 +73,11 @@
 | POST | `/api/library/duplicates/cross-gid/{group_id}/dismiss` | `dismiss_cross_gid_duplicate` |
 | POST | `/api/library/duplicates/cross-gid/{group_id}/restore` | `restore_cross_gid_duplicate` |
 | POST | `/api/library/duplicates/cross-gid/refresh` | `refresh_cross_gid_groups` |
+| POST | `/api/library/duplicates/decisions` | `write_pair_decisions` |
+| POST | `/api/library/duplicates/decisions/revoke` | `revoke_pair_decisions` |
+| POST | `/api/library/duplicates/delete` | `delete_duplicates`（`duplicates_delete.py`） |
+| GET | `/api/library/duplicates/engine` | `dedup_engine_status` |
+| POST | `/api/library/duplicates/verify` | `start_dedup_verify` |
 
 ### ExHentai 在线 — `eh.py` / `eh_online.py` / `eh_online_proxy.py` / `eh_progress.py`
 
@@ -95,6 +100,7 @@
 | GET | `/api/favorites/{favcat}/items` | `favorite_items` |
 | POST | `/api/archives/preview` | `archives_preview` |
 | POST | `/api/favorites/download-selected` | `favorites_download_selected` |
+| POST | `/api/favorites/download-batch` | `favorites_download_batch`（同上别名） |
 | POST | `/api/favorites/remove` | `favorites_remove` |
 | POST | `/api/favorites/move` | `favorites_move` |
 | POST | `/api/favorites/add` | `favorites_add` |
@@ -198,8 +204,11 @@
 
 | 方法 | 路径 | 处理函数 |
 | --- | --- | --- |
-| GET | `/api/series` | `list_series` |
+| GET | `/api/series` | `list_series`（支持 `q`、`category=comics\|other\|all`、`sort=updated\|count\|name`、`page`、`page_size`[截断至 200]，返回精简卡片；`updated` 按本地入库时间最大值/仅云端取发布时间最大值，封面与详情第一本一致） |
 | POST | `/api/series` | `create_series` |
+| GET | `/api/series/tombstones` | `list_series_tombstones` |
+| DELETE | `/api/series/tombstones/{tombstone_id}` | `delete_series_tombstone` |
+| GET | `/api/series/{series_id}` | `get_series`（按卷号序 / 发布时间回退分页返回成员，支持 `page`、`page_size`[截断至 200]、`tags_limit`） |
 | PATCH | `/api/series/{series_id}` | `rename_series` |
 | DELETE | `/api/series/{series_id}` | `delete_series` |
 | POST | `/api/series/{series_id}/items` | `add_series_items` |

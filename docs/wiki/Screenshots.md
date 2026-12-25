@@ -2,14 +2,15 @@
 
 > 中文 · [English](Screenshots-EN)
 
-展示主要页面的中英文界面截图与对应功能分册链接。界面语言可在系统顶栏右上角随时切换。截图里的画廊封面、标题、作者与标签已打码（像素化）。
+展示主要页面的中英文界面截图与对应功能分册链接。界面语言可在左侧边栏底部随时切换。截图使用测试环境的虚构数据与程序生成的抽象封面。
 
 | 页面 | 中文界面 | English 界面 |
 |------|----------|--------------|
 | [**浏览**](Library#浏览browse) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/browse_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/browse_en.png" width="420"> |
 | [**在线**](Online-Reading#在线浏览online) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/online_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/online_en.png" width="420"> |
 | [**本机库**](Library#画廊库library) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/library_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/library_en.png" width="420"> |
-| [**系列**](Library#系列作品series) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_en.png" width="420"> |
+| [**系列**](Library#系列作品series-与-seriesid) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_en.png" width="420"> |
+| [**系列详情**](Library#系列作品series-与-seriesid) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_detail_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/series_detail_en.png" width="420"> |
 | [**标签**](Library#标签tags) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/tags_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/tags_en.png" width="420"> |
 | [**历史**](Library#历史history) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/history_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/history_en.png" width="420"> |
 | [**收藏**](Favorites#收藏夹favorites) | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/favorites_zh.png" width="420"> | <img src="https://raw.githubusercontent.com/ResidualBlood/galleryvault/main/docs/screenshots/favorites_en.png" width="420"> |

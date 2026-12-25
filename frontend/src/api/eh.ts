@@ -1,11 +1,3 @@
-/**
- * Online (E-Hentai / ExHentai) endpoints.
- *
- * Contract: PLAN-frontend-rewrite §3.3 and backend `app/routers/eh.py` /
- * `app/routers/eh_online.py`. The browser never talks to ExHentai directly;
- * the backend parses pages and returns JSON. Thumbnails / gallery images are
- * hot-linked from `ehgt.org` by the views (CSP `img-src`).
- */
 import { ep, request } from "./client";
 
 export const ehSearchEp = ep("GET", "/api/eh/search");
@@ -27,16 +19,13 @@ export const ONLINE_TOPLIST_VALUES: readonly number[] = [11, 12, 13, 15];
 
 export interface OnlineSearchQuery {
   q?: string;
-  /** ExHentai `f_cats` disabled-category bitmask (0 = every category on). */
   category?: number | null;
   min_rating?: number | null;
   list?: OnlineListType;
   tl?: number | null;
   next?: string | null;
   prev?: string | null;
-  /** E-Hentai date-jump interval (`1d`, `3d`, `1w`, `2w`, `1m`, `6m`, `1y`, `2y`). */
   jump?: string | null;
-  /** E-Hentai date-jump date (`YYYY-MM-DD`). */
   seek?: string | null;
 }
 
@@ -59,10 +48,9 @@ export interface OnlineSearchItem {
   category: string;
   pages: number;
   rating?: number | null;
-  /** Tags parsed from the list-page HTML (no extra EH request). */
   tags?: OnlineTag[] | null;
-  /** UTC epoch seconds from the row's `posted_<gid>` node. */
   posted?: string | number | null;
+  posted_text?: string | null;
   uploader?: string | null;
   in_library?: boolean;
   gallery_id?: number | null;
@@ -111,7 +99,8 @@ export interface OnlineGallery {
   title_jpn?: string | null;
   category: string;
   uploader?: string | null;
-  posted?: string | null;
+  posted?: string | number | null;
+  posted_text?: string | null;
   pages: number;
   rating?: number | null;
   file_size?: number | null;
@@ -153,11 +142,6 @@ export interface OnlineStatusItem {
   download_status: string | null;
 }
 
-/**
- * Normalise every backend state into the four page-level states the views
- * render. `not_logged_in` / `no_exhentai_access` are both "auth" because the
- * fix is the same: refresh the configured ExHentai cookies in settings.
- */
 export function mapOnlineState(raw: unknown): OnlineState {
   const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   switch (value) {
@@ -183,7 +167,6 @@ export function isErrorState(state: OnlineState): boolean {
   return state !== "ok" && state !== "empty";
 }
 
-/** Cursor accepted by `/api/eh/search`: paginated (`1-2`) or toplist (`3`). */
 export function isValidCursor(cursor: string, list: OnlineListType = "search"): boolean {
   if (!cursor) return false;
   if (list === "toplist") return /^\d+$/.test(cursor) && Number(cursor) < 200;
@@ -194,7 +177,6 @@ export function isValidJump(value: string): value is OnlineJumpValue {
   return (ONLINE_JUMP_VALUES as readonly string[]).includes(value);
 }
 
-/** Validate a `YYYY-MM-DD` date, rejecting impossible calendar days. */
 export function isValidSeekDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
@@ -324,7 +306,6 @@ export async function fetchOnlineStatus(
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-/** Official ExHentai gallery page; always opened in a new tab. */
 export function officialGalleryUrl(gid: number, token: string): string {
   return `https://exhentai.org/g/${gid}/${token}/`;
 }

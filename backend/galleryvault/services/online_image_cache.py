@@ -1,25 +1,3 @@
-"""Disk-backed fallback cache for the online reader's proxied page images.
-
-The browser normally fetches H@H images directly (see
-:mod:`galleryvault.services.online_resolve`); this module only backs the
-per-device manual fallback where the browser cannot reach the image hosts.
-It keeps the server-side cost predictable:
-
-* cache key is ``(gid, page)`` under ``<thumbnail_cache_dir>/../online``;
-* bytes are written through a unique temp file + ``replace()`` so concurrent
-  misses for the same key can never publish a half-written image;
-* concurrent requests for the same key share one resolve + one download;
-* the resolve phase uses the same ``online_reader_concurrency`` semaphore as
-  the direct reader, and the download phase goes through
-  ``download_image_with_metadata`` so the client's existing image/page
-  semaphore budget is never bypassed;
-* 509 placeholders and upstream quota responses surface as ``image_limit``
-  and are never written to disk.
-
-ETag / 304 handling lives in the router; this module only exposes the file
-path and the stat-based ETag helper.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -51,7 +29,6 @@ _LIMIT_SUFFIXES = ("/509.gif", "/509s.gif")
 
 
 def online_cache_dir(settings: Any) -> Path:
-    """Return the proxy image cache root (sibling of the thumbnail cache)."""
     thumbnail_dir = getattr(settings, "thumbnail_cache_dir", None)
     if not thumbnail_dir:
         thumbnail_dir = "/gv-cache/thumbs"
@@ -63,7 +40,6 @@ def page_cache_path(root: Path, gid: int, page: int) -> Path:
 
 
 def cache_etag(path: Path) -> str | None:
-    """Stable ETag from the cached file's identity, or ``None`` if absent."""
     try:
         stat = path.stat()
     except OSError:
@@ -79,16 +55,10 @@ def is_not_modified(if_none_match: str | None, etag: str | None) -> bool:
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
-    """Write one cache file in a single rename with a unique temp name."""
     write_atomic(path, data)
 
 
 def prune_cache(root: Path, max_bytes: int) -> int:
-    """Delete oldest cache files until the tree fits ``max_bytes``.
-
-    Returns the number of removed files.  Empty per-gallery directories are
-    removed as a side effect so the tree does not grow without bound.
-    """
     if max_bytes <= 0:
         return 0
     files: list[tuple[float, int, Path]] = []
@@ -156,7 +126,6 @@ async def _download_and_store(
     if path.is_file():
         return path
 
-    # Resolve first: it is self-limited by ``online_reader_concurrency``.
     resolved = await resolve_online_page(client_mgr, gid, token, page)
     image_url = str(resolved.get("url") or "")
     if not image_url:
@@ -167,8 +136,6 @@ async def _download_and_store(
     if not _is_allowed_eh_host(host, _base_url(settings)):
         raise OnlineResolveError(502, "host_not_allowed")
 
-    # Download shares the reader limit too, without nesting inside resolve's
-    # own acquisition (nested semaphores deadlock when the limit is 1).
     async with _reader_limiter(_reader_limit()):
         try:
             async with client_mgr.client_context() as client:
@@ -204,11 +171,6 @@ async def fetch_online_image(
     page: int,
     settings: Any,
 ) -> Path:
-    """Return the cached image path, fetching it once per ``(gid, page)``.
-
-    Raises :class:`OnlineResolveError` with the same codes the resolve endpoint
-    uses, so the router can map failures to one JSON shape.
-    """
     gid = int(gid)
     page = int(page)
     root = online_cache_dir(settings)
@@ -229,8 +191,6 @@ async def fetch_online_image(
             if inflight.get(key) is done:
                 inflight.pop(key, None)
             if not done.cancelled():
-                # Consume the exception so a cancelled waiter cannot leave an
-                # "exception was never retrieved" warning behind.
                 done.exception()
 
         task.add_done_callback(_cleanup)

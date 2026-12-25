@@ -1,10 +1,3 @@
-"""G4: the EhClient facade and its feature modules share one session budget.
-
-``EhSession`` owns the loop-wide page/image/archive semaphores; the facade
-exposes them through properties, so every feature module and every rebuilt
-client in the same event loop resolves the very same objects.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,8 +47,6 @@ async def test_rebuilt_clients_share_all_three_loop_limiters() -> None:
 async def test_features_resolve_the_facade_limiters() -> None:
     client, http_client = _client()
     try:
-        # Feature modules call ``client._semaphore`` / ``client._image_semaphore``
-        # at request time; the facade properties forward to the one session.
         assert client._session._semaphore is client._semaphore
         assert client._session._image_semaphore is client._image_semaphore
         assert client._session._archive_semaphore is client._archive_semaphore

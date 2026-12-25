@@ -1,13 +1,3 @@
-"""Gallery endpoints.
-
-The handlers live in the :mod:`listing`, :mod:`detail`, :mod:`delete`,
-``app.routers.reading`` and ``app.routers.maintain.integrity`` submodules; this
-module keeps the shared helpers and serialisers and the test patch points.
-Every sub-router is included at the registration position its handlers occupied
-before the split, so URL paths, route resolution order, the OpenAPI snapshot
-and ``monkeypatch.setattr(galleries, ...)`` all keep working.
-"""
-
 from __future__ import annotations
 
 import inspect
@@ -19,28 +9,30 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ....db.models import Gallery, GalleryPage
-from ....db.repository import (  # noqa: F401  # tests patch galleries.DownloadRepository
+from ....db.repositories.series import SeriesRepository
+from ....db.repository import (  # noqa: F401
     DownloadRepository,
     GalleryRepository,
 )
-from ....scanners import registry  # noqa: F401  # tests patch galleries.registry.for_path
-from ....scanners.base import CATEGORIES  # noqa: F401  # re-exported for tests
-from ....services.deletion import delete_galleries_local  # noqa: F401  # test patch point
-from ....services.download_prepare import prepare_galleries  # noqa: F401  # test patch point
-from ....services.tag_sync import TagSyncService  # noqa: F401  # test patch point
+from ....scanners import registry  # noqa: F401
+from ....scanners.base import CATEGORIES  # noqa: F401
+from ....services.deletion import delete_galleries_local  # noqa: F401
+from ....services.download_prepare import prepare_galleries  # noqa: F401
+from ....services.series import series_author
+from ....services.tag_sync import TagSyncService  # noqa: F401
 from ....services.tag_translation import translated_tag
 from ....services.thumbnails import ThumbnailService
 from ...dependencies import (
     db_error,
     display_title,
     get_current_settings,
-    get_eh_client,  # noqa: F401  # test patch point
-    get_session,  # noqa: F401  # test patch point
-    get_task_manager,  # noqa: F401  # test patch point
-    resolve_session,  # noqa: F401  # test patch point
-    spawn_task,  # noqa: F401  # test patch point
+    get_eh_client,  # noqa: F401
+    get_session,  # noqa: F401
+    get_task_manager,  # noqa: F401
+    resolve_session,  # noqa: F401
+    spawn_task,  # noqa: F401
 )
-from ...params import (  # noqa: F401  # re-exported; tests patch some of these names
+from ...params import (  # noqa: F401
     _IMAGE_QUALITY,
     _dedupe_tags,
     _parse_posted,
@@ -52,12 +44,12 @@ from ...params import (  # noqa: F401  # re-exported; tests patch some of these 
 from ...schemas import DownloadOriginalRequest  # noqa: F401
 from ...state import app_state
 from .. import galleries_media, maintain, reading
-from ..downloads import _create_from_prepared  # noqa: F401  # test patch point
-from ..maintain.integrity import (  # noqa: F401  # re-exported handlers
+from ..downloads import _create_from_prepared  # noqa: F401
+from ..maintain.integrity import (  # noqa: F401
     list_integrity,
     trigger_integrity_scan,
 )
-from ..reading import (  # noqa: F401  # re-exported handlers
+from ..reading import (  # noqa: F401
     clear_all_gallery_progress,
     clear_gallery_progress,
     clear_history,
@@ -66,13 +58,13 @@ from ..reading import (  # noqa: F401  # re-exported handlers
     save_gallery_progress,
 )
 from . import delete, detail, listing
-from .delete import (  # noqa: F401  # re-exported handlers / test patch point
+from .delete import (  # noqa: F401
     _record_gallery_delete_log,
     delete_galleries_bulk,
     delete_galleries_filtered,
     delete_gallery,
 )
-from .detail import (  # noqa: F401  # re-exported handlers
+from .detail import (  # noqa: F401
     archive_gallery,
     download_gallery_original,
     gallery_detail,
@@ -84,7 +76,7 @@ from .detail import (  # noqa: F401  # re-exported handlers
     sync_gallery_tags,
     unarchive_gallery,
 )
-from .listing import (  # noqa: F401  # re-exported handlers
+from .listing import (  # noqa: F401
     ExpungedRedownloadRequest,
     gallery_list,
     gallery_random,
@@ -188,6 +180,31 @@ async def _gallery_tags(
         return await _gallery_tags_lookup(gallery_id)
 
 
+async def _gallery_series(
+    gallery_id: int, session: AsyncSession | None = None
+) -> dict[str, Any] | None:
+    if session is None:
+        if not app_state.session_factory:
+            return None
+        async with app_state.session_factory() as s:
+            return await _gallery_series(gallery_id, session=s)
+    if not hasattr(session, "execute"):
+        return None
+    repo = SeriesRepository(session)
+    try:
+        ref = await repo.get_for_gallery(gallery_id)
+        if ref is None:
+            return None
+        series_id, name, name_shared = ref
+        author = None
+        if name_shared:
+            members = await repo.get_cover_candidates([series_id])
+            author = series_author(members.get(series_id, []))
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
+    return {"id": series_id, "name": name, "author": author}
+
+
 def _get_thumb_service() -> ThumbnailService:
     if app_state.thumbnail_service is not None:
         return app_state.thumbnail_service
@@ -196,11 +213,6 @@ def _get_thumb_service() -> ThumbnailService:
     app_state.thumbnail_service = service
     return service
 
-
-# --- Gallery payload serialisers -------------------------------------------
-# One definition per payload shape; the endpoint lists below only combine rows
-# with the tag/progress maps.  ``_g`` keeps tolerance for older rows and the
-# lightweight doubles used by tests instead of repeating ``getattr(row, …)``.
 
 _SPIDER_KEYS = (
     "version",
@@ -259,7 +271,6 @@ _INTEGRITY_ITEM_KEYS = (
 
 
 def _g(obj: Any, name: str, default: Any = None) -> Any:
-    """Read an optional attribute from ORM rows and lightweight test doubles."""
     return getattr(obj, name, default)
 
 
@@ -280,7 +291,6 @@ def serialize_gallery_summary(
     *,
     reading_progress: int | None = None,
 ) -> dict[str, Any]:
-    """Canonical gallery row shared by the list and the recycle views."""
     page_count = _g(row, "page_count", 0) or 0
     return {
         "id": row.id,
@@ -352,6 +362,8 @@ def serialize_gallery_detail(
     pages: list[Any],
     tags: list[tuple[str, str]],
     settings: Any,
+    *,
+    series: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     source_meta = _g(row, "source_meta") or {}
     gid = _g(row, "gid")
@@ -391,6 +403,7 @@ def serialize_gallery_detail(
         "source_meta": source_meta,
         "tags": _tag_previews(tags),
         "tags_synced_at": _g(row, "tags_synced_at"),
+        "series": series,
         "pages": [
             {
                 "index": p.page_index,
@@ -406,43 +419,28 @@ def serialize_gallery_detail(
     }
 
 
-# Listing handlers (``/api/galleries``, ``/trash``, ``/expunged``, ...) were the
-# first routes registered here.
 router.include_router(listing.router)
 
 
-# Integrity handlers live in ``maintain.integrity``; the sub-router is
-# included at the exact registration position they occupied.
 router.include_router(maintain.integrity.router)
 
 
-# ``restore``/``purge``/``random`` were registered after the integrity routes.
 router.include_router(listing.bulk_router)
 
-# Single-gallery handlers: ``next``, detail, local patch, original download and
-# favourite status.
 router.include_router(detail.router)
 
 
-# Local reading progress/history.  The router is included at this exact spot:
-# ``DELETE /api/galleries/progress`` must be registered before the deletion
-# routes, whose ``DELETE /api/galleries/{identifier}`` would otherwise shadow it.
 router.include_router(reading.router)
 
 
-# Background single-gallery actions: redownload, archive and unarchive.
 router.include_router(detail.background_router)
 
-# Deletion routes (``DELETE /api/galleries/{identifier}`` and the batch forms).
 router.include_router(delete.router)
 
 
-# ``sync-tags`` was registered after the delete routes.
 router.include_router(detail.sync_router)
 
 
-# Media endpoints live in ``galleries_media``; include them at the tail so the
-# original route registration order is unchanged.
 router.include_router(galleries_media.router)
 
 get_page = galleries_media.get_page

@@ -34,7 +34,6 @@ ensureMaintenanceMessages();
 const { t } = useI18n();
 const router = useRouter();
 const ui = useUiStore();
-/** The maintenance tab strip only makes sense when the sibling routes exist. */
 const hasMaintenanceTabs = computed(() => router.hasRoute("recycle") && router.hasRoute("duplicates"));
 const state = ref<ArchiveState>({});
 const loading = ref(true);
@@ -159,8 +158,6 @@ async function purge(): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------- cold library (T4.4) */
-
 const COLD_PAGE_SIZE = 100;
 const COLD_POLL_MS = 2500;
 const COLD_MAX_POLLS = 24;
@@ -235,7 +232,6 @@ function openRestore(): void {
   restoreOpen.value = true;
 }
 
-/** Unarchive runs in the background; refresh the cold list until the ids leave. */
 function scheduleColdPoll(): void {
   if (coldTimer !== null) {
     window.clearTimeout(coldTimer);

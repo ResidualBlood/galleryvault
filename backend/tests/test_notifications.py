@@ -299,7 +299,6 @@ async def test_batch_archive_telegram_levels() -> None:
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json={"ok": True})
 
-    # 1. immediate level: sends start and finish
     imm_settings = Settings(
         telegram_bot_token="secret",
         telegram_chat_ids=["7"],
@@ -314,7 +313,6 @@ async def test_batch_archive_telegram_levels() -> None:
         assert "完成 <b>5</b>" in bodies[1]["text"]
 
     bodies.clear()
-    # 2. summary level: start suppressed, finish sent
     sum_settings = Settings(
         telegram_bot_token="secret",
         telegram_chat_ids=["7"],
@@ -329,7 +327,6 @@ async def test_batch_archive_telegram_levels() -> None:
         assert "完成 <b>4</b>" in bodies[0]["text"]
 
     bodies.clear()
-    # 3. failures_only level: start suppressed, clean success suppressed, fail sent
     fail_settings = Settings(
         telegram_bot_token="secret",
         telegram_chat_ids=["7"],

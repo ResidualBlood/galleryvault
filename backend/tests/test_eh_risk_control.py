@@ -1,9 +1,3 @@
-"""E-Hentai risk control: IP ban, image quota, GP-gated originals, content warning.
-
-Everything runs through the real client, downloader and retry policy; only the
-HTTP transport is replaced.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,7 +48,6 @@ from galleryvault.services.eh_client import (
 )
 from galleryvault.services.tag_sync import TagSyncService
 
-# Verbatim from EhPanda's captured ban page (Parser/Other/IPBanned.html).
 BAN = (
     "Your IP address has been temporarily banned for excessive pageloads which indicates that "
     "you are using automated mirroring/harvesting software. The ban expires in 59 minutes and "
@@ -72,8 +65,6 @@ GIF = _buffer.getvalue()
 
 
 class FakeSession:
-    """A session double: ``async with`` and ``.begin()`` do nothing."""
-
     async def __aenter__(self):
         return self
 
@@ -85,14 +76,6 @@ class FakeSession:
 
 
 class Site:
-    """A scripted ExHentai.
-
-    ``mode``: ``ok``, ``ban``, ``down`` (HTTP 500), ``quota`` (509 placeholder),
-    ``needgp``, ``redirect509``, ``limit429`` (/fullimg), ``gdata429``,
-    ``subpage429``, ``gone`` (gallery 404, then gdata answers with the ban),
-    ``coverban``, ``exchange429``, ``limits429``, ``fav429``, ``rate`` (429 everywhere).
-    """
-
     def __init__(self, mode: str) -> None:
         self.mode = mode
         self.hits: Counter[str] = Counter()
@@ -176,7 +159,7 @@ async def _download(site: Site, root: Path, quality: str) -> Exception | None:
         task = DownloadTask(1, TOKEN, "T", id=1, quality=quality)
         try:
             await Downloader(client, root).execute(task)
-        except Exception as exc:  # noqa: BLE001 - the test inspects the failure
+        except Exception as exc:  # noqa: BLE001
             return exc
     return None
 
@@ -312,7 +295,7 @@ async def test_509_stops_the_remaining_pages(tmp_path: Path) -> None:
     site = Site("quota")
     error = await _download(site, tmp_path, "resample")
     assert type(error).__name__ == "EhQuotaExceededError"
-    assert site.hits["/api.php"] <= 6, site.hits  # gdata + at most one per page worker
+    assert site.hits["/api.php"] <= 6, site.hits
 
     before = sum(site.hits.values())
     async with site.client() as client:
@@ -356,7 +339,7 @@ async def test_pause_survives_a_restart(monkeypatch: pytest.MonkeyPatch) -> None
     await asyncio.gather(*attempt._cooldown_publishers)
     persisted = dict(saved)
 
-    monkeypatch.setattr(cooldown, "_until", {})  # a new process
+    monkeypatch.setattr(cooldown, "_until", {})
     assert cooldown.remaining() == 0
     cooldown.restore(persisted)
     assert cooldown.remaining("banned") > 3500
@@ -428,7 +411,7 @@ async def test_rate_limited_enumeration_stops_asking(mode: str, most: int) -> No
     async with site.client() as client:
         with pytest.raises(EhClientError) as caught:
             await client.fetch_gallery(1, TOKEN)
-        await asyncio.sleep(0.05)  # let any orphaned page requests run
+        await asyncio.sleep(0.05)
     assert type(caught.value).__name__ == "EhQuotaExceededError"
     assert site.hits["/g"] <= most, site.hits
 
@@ -560,7 +543,7 @@ async def test_page_in_backoff_gives_up_once_the_task_is_stopped(tmp_path: Path)
         async def download_image_with_metadata(url: str):
             if not downloads:
                 downloads.append(url)
-                await asyncio.sleep(0.05)  # fail after another page has stopped the task
+                await asyncio.sleep(0.05)
                 raise EhClientError("node hiccup")
             raise EhGpRequiredError("requires GP")
 
@@ -687,7 +670,7 @@ async def test_page_resolving_while_the_task_stops_is_not_downloaded(tmp_path: P
         async def resolve_page(gid, page, *args, **kwargs):
             resolved = await resolve(gid, page, *args, **kwargs)
             if page.index:
-                await asyncio.sleep(0.05)  # still resolving when page 0 fails
+                await asyncio.sleep(0.05)
             return resolved
 
         async def download_image_with_metadata(url: str):
@@ -728,7 +711,6 @@ async def test_rate_limited_gdata_stops_the_remaining_batches(
 async def test_lifting_a_pause_releases_the_work_it_held(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Real PostgreSQL; skipped on hosts where the test database is unreachable."""
     try:
         engine = create_async_engine(get_settings().database_url)
         async with engine.connect() as conn:
@@ -742,7 +724,6 @@ async def test_lifting_a_pause_releases_the_work_it_held(
     async def keep_settings(*_args: object) -> None:
         return None
 
-    # Leave the shared database's settings and other parked rows alone.
     monkeypatch.setattr("galleryvault.db.repositories.settings.patch_settings", keep_settings)
     monkeypatch.setattr(attempt, "_PARKED_PREFIX", f"test-park-{uuid.uuid4().hex}", raising=False)
     gid = 8_300_000 + uuid.uuid4().int % 100_000
@@ -770,7 +751,6 @@ async def test_lifting_a_pause_releases_the_work_it_held(
         await tag_sync_worker._hold_for_cooldown(held)
         await tag_sync_worker._hold_for_cooldown(moved_on)
         async with factory() as session, session.begin():
-            # Its pause ran out and something else put it off since.
             await BackgroundJobsRepository(session).requeue(
                 "tag-sync", moved_on, next_attempt_at=later
             )
@@ -800,7 +780,6 @@ async def test_lifting_a_pause_releases_the_work_it_held(
         assert due[deferred] == later
         assert due[moved_on] == later
 
-        # Lifting the quota pause does not open the site while the IP is banned.
         cooldown.start(cooldown.BANNED, 600)
         await tag_sync_worker._hold_for_cooldown(held)
         cooldown.start(cooldown.QUOTA, 600)
@@ -812,7 +791,6 @@ async def test_lifting_a_pause_releases_the_work_it_held(
             ids = [row.id for row in tasks]
             await session.execute(delete(DownloadAttempt).where(DownloadAttempt.task_id.in_(ids)))
             await session.execute(delete(DownloadTaskModel).where(DownloadTaskModel.id.in_(ids)))
-            # Jobs go with their gallery (ON DELETE CASCADE).
             await session.execute(
                 delete(Gallery).where(Gallery.id.in_([g.id for g in galleries]))
             )
@@ -832,7 +810,7 @@ async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
             return 1
 
         async def metadata_map(self, _gids: object) -> dict:
-            if mode == "covers":  # complete: gdata is not asked
+            if mode == "covers":
                 return {1: {"category": "Manga", "uploader": "u", "posted_at": 1}}
             return {1: {"category": "Manga"}}
 
@@ -853,16 +831,16 @@ async def test_favorite_metadata_is_not_stamped_synced_after_a_ban(
             return [(1, TOKEN, "")]
 
     class Session(FakeSession):
-        scalars = None  # makes the size sync go through the real refresh_gdata
+        scalars = None
 
     async def nothing(*_args: object, **_kwargs: object) -> None:
         return None
 
     async def during_covers(*_args: object, **_kwargs: object) -> None:
         if mode == "covers":
-            cooldown.start(cooldown.BANNED, 600)  # the cover fetch meets the ban
+            cooldown.start(cooldown.BANNED, 600)
         else:
-            cooldown.clear()  # covers took longer than the pause
+            cooldown.clear()
 
     monkeypatch.setattr(favorites_worker, "_get_background_session_factory", lambda: Session)
     monkeypatch.setattr(favorites_worker, "GalleryRepository", Galleries)
@@ -909,7 +887,7 @@ async def test_tag_sync_batch_held_by_a_ban_is_not_recorded_as_success(
             def __init__(self, *_args: object) -> None: ...
 
             async def fetch_plan(self, _gallery_id: int):
-                await asyncio.sleep(0.05)  # the ban page takes a while to arrive
+                await asyncio.sleep(0.05)
                 return await client.fetch_gallery_metadata(1, TOKEN)
 
         monkeypatch.setattr(tag_sync_worker, "TagSyncService", Service)
@@ -942,7 +920,6 @@ async def test_client_retired_by_a_proxy_switch_stays_banned(
 ) -> None:
     site = Site("ok")
     async with site.client(socks5_proxy="") as older, site.client(socks5_proxy="") as old:
-        # ``older`` was retired by an earlier save that kept the proxy.
         new = old.settings.model_copy(update={"socks5_proxy": "socks5://b:1"})
         state = SimpleNamespace(
             settings=new, eh_client=old, telegram=None, extra={},
@@ -951,7 +928,7 @@ async def test_client_retired_by_a_proxy_switch_stays_banned(
         monkeypatch.setattr(settings_service, "_get_app_state", lambda: state)
         cooldown.start(cooldown.BANNED, 600)
         await settings_service.refresh_services()
-        assert cooldown.remaining() == 0  # the new exit IP is free to go
+        assert cooldown.remaining() == 0
         for client in (older, old):
             with pytest.raises(EhClientError) as caught:
                 await client.fetch_gallery_metadata(1, TOKEN)
@@ -959,7 +936,7 @@ async def test_client_retired_by_a_proxy_switch_stays_banned(
 
         state.settings, state.eh_client = old.settings, SimpleNamespace(settings=new)
         await settings_service.refresh_services()
-        assert cooldown.remaining(cooldown.BANNED) > 0  # back on the banned IP
+        assert cooldown.remaining(cooldown.BANNED) > 0
     assert sum(site.hits.values()) == 0, site.hits
 
 
@@ -974,7 +951,7 @@ async def test_queued_download_request_rechecks_the_quota(tmp_path: Path) -> Non
                 client._semaphore.release()
 
         async def fetch_archive_info(_gid: int, _token: str):
-            for _ in range(6):  # other work holds every page slot
+            for _ in range(6):
                 await client._semaphore.acquire()
             helpers.append(asyncio.ensure_future(lift_slots()))
             url = "https://exhentai.org/archiver.php?gid=1"
@@ -1000,13 +977,13 @@ async def test_stopped_download_sends_no_fallback_request(tmp_path: Path) -> Non
 
         async def resolve_page(gid, page, *args, **kwargs):
             if page.index:
-                await first_resolved.wait()  # so these resolve with a showkey
+                await first_resolved.wait()
             resolved = await resolve(gid, page, *args, **kwargs)
             first_resolved.set()
             return resolved
 
         async def showpage(*_args: object):
-            await asyncio.sleep(0.05)  # answers after the task has stopped
+            await asyncio.sleep(0.05)
             raise EhClientError("showpage returned no image")
 
         async def download_image_with_metadata(_url: str):
@@ -1070,7 +1047,7 @@ async def test_queued_image_transfer_is_not_sent_after_the_quota_runs_out(
     site = Site("ok")
     async with site.client() as client:
         slots, held = client._image_semaphore, 0
-        while not slots.locked():  # other work holds every image slot
+        while not slots.locked():
             await slots.acquire()
             held += 1
         run = asyncio.ensure_future(
@@ -1105,7 +1082,7 @@ async def test_unavailable_archive_after_a_rate_limit_does_not_fall_back(
     tmp_path: Path,
 ) -> None:
     site = Site("exchange429")
-    enumerated: list[int] = []  # gallery page requests made before the balance query
+    enumerated: list[int] = []
     async with site.client() as client:
 
         async def fetch_archive_info(_gid: int, _token: str):
@@ -1120,7 +1097,7 @@ async def test_unavailable_archive_after_a_rate_limit_does_not_fall_back(
         with pytest.raises(EhClientError) as caught:
             await Downloader(client, tmp_path).execute(task)
     assert type(caught.value).__name__ == "EhQuotaExceededError"
-    assert [site.hits["/g"]] == enumerated, site.hits  # no page-by-page fallback
+    assert [site.hits["/g"]] == enumerated, site.hits
 
 
 async def test_prepare_during_a_quota_pause_asks_nothing(
@@ -1149,14 +1126,13 @@ async def test_prepare_on_a_retired_client_does_not_report_gone(
         )
         monkeypatch.setattr(settings_service, "_get_app_state", lambda: state)
         cooldown.start(cooldown.BANNED, 600)
-        await settings_service.refresh_services()  # the proxy changes mid-request
+        await settings_service.refresh_services()
         monkeypatch.setattr(app_state, "eh_client", old)
         prepared = await download_prepare.prepare_galleries([(1, TOKEN)])
     assert [item.gone for item in prepared] == [False]
 
 
 async def _send_once_the_quota_ran_out(slots: asyncio.Semaphore, start) -> object:
-    """Queue ``start()`` behind full ``slots``, hit the quota, then free them."""
     held = 0
     while not slots.locked():
         await slots.acquire()
@@ -1189,7 +1165,7 @@ async def test_queued_reader_image_is_not_sent_after_the_quota_runs_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def resolved(*_args: object, **_kwargs: object) -> dict:
-        return {"url": HATH}  # resolved (or cached) before the quota ran out
+        return {"url": HATH}
 
     monkeypatch.setattr(online_image_cache, "resolve_online_page", resolved)
     site = Site("ok")
@@ -1244,7 +1220,6 @@ async def test_queued_original_preflight_is_not_sent_after_the_quota_runs_out(
 
 
 async def test_releasing_many_held_jobs_stays_within_the_statement_limit() -> None:
-    """Real PostgreSQL; skipped on hosts where the test database is unreachable."""
     try:
         engine = create_async_engine(get_settings().database_url)
         async with engine.connect() as conn:
@@ -1263,7 +1238,6 @@ async def test_releasing_many_held_jobs_stays_within_the_statement_limit() -> No
         async with factory() as session, session.begin():
             repo = BackgroundJobsRepository(session)
             await repo.requeue("tag-sync", gallery.id, next_attempt_at=later)
-            # More than 32767 bind arguments; the real job sits in the last chunk.
             held = {2_000_000_000 + n: later for n in range(20_000)}
             held[gallery.id] = later
             await repo.release("tag-sync", held)

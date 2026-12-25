@@ -19,7 +19,6 @@ _UNSAFE_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
 
 def page_archive_name(index: int, suffix: str | None = None) -> str:
-    """Format index to a 4-digit zero-padded filename (e.g., 0001.jpg)."""
     ext = (suffix or ".jpg").lower()
     if not ext.startswith("."):
         ext = f".{ext}"

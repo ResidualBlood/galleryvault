@@ -15,13 +15,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Coordinates exist -> real bucket is misc (or was corrected by backfill).
-    # gid is a bigint so only a NULL check applies; token is text.
     op.execute(
         "UPDATE galleries SET category='misc' WHERE category='other' "
         "AND gid IS NOT NULL AND token IS NOT NULL AND token <> ''"
     )
-    # No coordinates -> cannot classify/sync, treat as deleted/orphan.
     op.execute(
         "UPDATE galleries SET category='deleted' WHERE category='other' "
         "AND (gid IS NULL OR token IS NULL OR token = '')"
@@ -29,5 +26,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Non-reversible data merge; leave rows as-is.
     pass

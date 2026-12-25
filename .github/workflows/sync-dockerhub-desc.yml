@@ -1,8 +1,5 @@
 name: sync-dockerhub-desc
 
-# Hub cannot resolve relative README images. This job rewrites them to
-# raw.githubusercontent.com URLs, then updates both image Overviews.
-# Image builds stay on ci-* / release-images; this does not push images.
 on:
   push:
     branches: [main]

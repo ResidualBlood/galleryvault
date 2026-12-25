@@ -55,6 +55,7 @@ async function mountAt(path: string) {
       { path: "/gallery/:id", name: "gallery", component: Stub },
       { path: "/reader/:id/:page", name: "reader", component: Stub },
       { path: "/library", name: "library", component: Stub },
+      { path: "/series/:id", name: "series-detail", component: Stub },
     ],
   });
   await router.push(path);
@@ -111,10 +112,53 @@ describe("GalleryDetailView", () => {
     expect(wrapper.findAll('[data-testid="thumb"]').length).toBeGreaterThan(0);
 
     const next = wrapper.get('[data-testid="continue-reading"]');
-    expect(next.text()).toBe("继续阅读");
+    expect(next.text()).toBe("继续阅读 (P.4)");
+    expect(wrapper.get('[data-testid="detail-cover-progress"]').text()).toContain("P.4 / 10");
+    expect(wrapper.find('[data-testid="in-library-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="hero-export-cbz"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-actions"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-manage"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="thumb-jump-input"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="gallery-series-link"]').exists()).toBe(false);
     await next.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/reader/7/3");
+  });
+
+  it("renders a clickable series link when the gallery belongs to a series", async () => {
+    vi.mocked(getGallery).mockResolvedValue({
+      ...detailFixture(),
+      series: { id: 42, name: "Harbor Anthology" },
+    });
+    vi.mocked(getGalleryProgress).mockResolvedValue({
+      gallery_id: 7,
+      current_page: 0,
+      total_pages: 10,
+      updated_at: null,
+    });
+
+    const { wrapper } = await mountAt("/gallery/7");
+    const link = wrapper.get('[data-testid="gallery-series-link"]');
+    expect(link.text()).toBe("Harbor Anthology");
+    expect(link.attributes("href")).toBe("/series/42");
+  });
+
+  it("names the series author when the series name is shared", async () => {
+    vi.mocked(getGallery).mockResolvedValue({
+      ...detailFixture(),
+      series: { id: 42, name: "Harbor Anthology", author: "Maker North" },
+    });
+    vi.mocked(getGalleryProgress).mockResolvedValue({
+      gallery_id: 7,
+      current_page: 0,
+      total_pages: 10,
+      updated_at: null,
+    });
+
+    const { wrapper } = await mountAt("/gallery/7");
+    expect(wrapper.get('[data-testid="gallery-series-link"]').text()).toBe(
+      "Harbor Anthology · Maker North",
+    );
   });
 
   it("shows the cold badge and the cold date for an archived gallery", async () => {

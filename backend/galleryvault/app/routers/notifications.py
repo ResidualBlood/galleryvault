@@ -1,10 +1,3 @@
-"""Notifications endpoints, plus the Telegram connectivity probe.
-
-``telegram_test`` moved here from ``tags``; ``tags`` includes
-``telegram_router`` at the original registration position and re-exports the
-handler so the URL, response codes and exceptions stay unchanged.
-"""
-
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
@@ -19,7 +12,6 @@ from ..dependencies import get_current_settings
 from ..state import app_state
 
 router = APIRouter()
-# Included by ``tags`` where ``POST /api/telegram/test`` used to be defined.
 telegram_router = APIRouter()
 
 

@@ -1,5 +1,3 @@
-"""Application runtime state container and service factory."""
-
 from __future__ import annotations
 
 import asyncio
@@ -32,8 +30,6 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class AppState:
-    """Central container holding singleton services and configuration."""
-
     settings: Settings | None = None
     engine: AsyncEngine | None = None
     session_factory: Callable[[], AsyncSession] | None = None
@@ -53,15 +49,6 @@ class AppState:
 
     @property
     def background_session_factory(self) -> async_sessionmaker[AsyncSession]:
-        """Return the background session factory, (re)bound to the running loop.
-
-        The worker engine is created outside any loop (``main.py``/``startup``),
-        so the first access binds it to the then-current loop. If it is later
-        used from another (or a closed) loop it must be rebuilt; falling back to
-        the API pool permanently defeated the whole point of worker isolation
-        (report 01 P2-6). A rebuild failure still falls back to the API pool, but
-        is logged and not sticky: the next access retries the rebuild.
-        """
         if self.worker_session_factory is None:
             return self.session_factory  # type: ignore[return-value]
         if self.worker_engine is None:
@@ -85,7 +72,6 @@ class AppState:
     def _rebuild_worker_engine(
         self, loop: asyncio.AbstractEventLoop
     ) -> async_sessionmaker[AsyncSession] | None:
-        """Recreate the worker engine for ``loop``; returns None when impossible."""
         settings = self.settings
         if settings is None:
             logger.warning(
@@ -118,7 +104,6 @@ class AppState:
         return factory
 
     def reset(self) -> None:
-        """Reset internal state containers and dispose engine pools if open."""
         if self.worker_engine is not None:
             with contextlib.suppress(Exception):
                 self.worker_engine.sync_engine.dispose()
@@ -142,12 +127,10 @@ class AppState:
         self.extra.clear()
 
 
-# Global singleton app state reference
 app_state = AppState(task_manager=default_task_manager)
 
 
 def sync_state(app: Any = None) -> None:
-    """Mirror app_state -> app.state for middleware / debug inspection."""
     if app is not None:
         app_state.extra["app"] = app
     else:
@@ -188,7 +171,6 @@ def sync_state(app: Any = None) -> None:
 
 
 def create_services(settings_obj: Settings) -> dict[str, object]:
-    """Instantiate core services directly from their source classes."""
     from ..config import normalize_library_roots
     from ..services.downloader import Downloader
     from ..services.eh_client import EhClient

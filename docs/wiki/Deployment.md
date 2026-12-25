@@ -60,7 +60,7 @@ docker compose up -d
 
 镜像基于多架构 Manifest（`linux/amd64` 与 `linux/arm64`），Docker 会根据宿主硬件自动匹配。
 
-> 首次登录请访问 `http://<主机IP>:8000`，使用默认口令 **`p1a2s3s4`**。登录后进入 `#/welcome` 向导，必须先改密才能进主界面。仓库 compose 默认 `TZ: Asia/Shanghai`（通知时间戳跟容器时区）。默认口令仅在尚未配置管理员密码时有效，已配置密码后一律无效；OPDS 的 HTTP Basic 认证在未配置密码时同样不接受默认口令。
+> 首次登录请访问 `http://<主机IP>:8000`，使用默认口令 **`p1a2s3s4`**。登录后进入 `#/browse`，使用默认密码时登录页与设置页会提示尽快改密（不强制跳转），也可手动打开 `#/welcome` 走完初始化向导。仓库 compose 默认 `TZ: Asia/Shanghai`（通知时间戳跟容器时区）。默认口令仅在尚未配置管理员密码时有效，已配置密码后一律无效；OPDS 的 HTTP Basic 认证在未配置密码时同样不接受默认口令。
 
 ---
 
@@ -102,7 +102,7 @@ docker compose up -d
    - 单卷上限为 **500 页且 2GiB**（两项指标均未超出才打包为 CBZ）；超出任一限制时打成冷目录，不打成多卷 CBZ。
 5. **安全反向清理已归档源目录 (`purge-archived-sources`)**：
    - 当画廊在冷存储目录成功归档后，可在「系统设置 → 存储面板」点击「清理已归档源目录」（调用 `POST /api/system/purge-archived-sources`）。
-   - 系统核对冷存储与热存储两端的画廊 GID，主动跳过处于 `pending` 或 `downloading` 状态的任务，确认已归档后再删除下载目录中对应的散图文件夹以回收磁盘空间。
+   - 系统核对冷存储与热存储两端的画廊 GID，主动跳过处于 `pending` 或 `downloading` 状态的任务，确认已归档后再删除下载目录中对应的散图文件夹以回收磁盘空间。源里有冷包没有的内容时保留（见[管理页](Manage)）。
 
 ---
 
@@ -215,11 +215,11 @@ vault.example.com {
 ## 性能调优与并发限流策略
 
 ### 1. 受信代理白名单 (TRUSTED_PROXIES)
-为防止恶意客户端伪造 `X-Forwarded-For` 绕过登录防爆破限速，系统默认仅信任本机环回地址。在反向代理后部署时，请在 `docker-compose.yml` 中明确指定反代所在的 IP 网段：
+为防止恶意客户端伪造 `X-Forwarded-For` 绕过登录防爆破限速，系统默认仅信任本机环回地址。在反向代理后部署时，请在 `docker-compose.yml` 中仅填写反向代理自身的具体主机地址（如 `/32`），切勿放宽到普通客户端所在的整段局域网（如 `/24`），否则同网段直连客户端可伪造左侧 `X-Forwarded-For` 绕过按 IP 限速或误锁他人 IP：
 
 ```yaml
     environment:
-      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.0/24
+      - TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12,192.168.1.10/32
 ```
 
 ### 2. 调度与限流调优指引
@@ -285,12 +285,28 @@ Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更�
 
 回退到旧版本镜像时，若两个版本之间有数据库迁移，优先恢复在目标版本上做的数据库备份。也可以先用新版本镜像降级数据库，再换回旧镜像（镜像默认入口会先执行升级，必须覆盖入口）：
 
+修订号取决于要换回哪一版：
+
+| 要换回的版本 | 降级到 |
+|---|---|
+| v1.14.0 | `0046_task_runs` |
+| 含 `0047`、早于查重迁移 `0048_dedup_content` 的 `dev` 镜像 | `0047_update_confirmed_at` |
+| v1.13.5 | `0041_backfill_gallery_uploader` |
+
+其他版本问它自己的镜像，输出里带 `(head)` 的就是修订号；更早、没有迁移脚本的版本只能恢复在该版本上做的备份：
+
 ```bash
-docker compose stop backend
-docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修订号>
+docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-例如 1.14.0 回退到 v1.13.5 时修订号是 `0041_backfill_gallery_uploader`；回退到更早版本只能恢复在该版本上做的备份。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
+当前库里有查重迁移时，降级前必须先导出人工数据，否则查重决定、系列改动和手动加入的成员会丢。按 [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/main/CHANGELOG.md) 『升级须知』的步骤做。没有查重迁移的版本直接降级：
+
+```bash
+docker compose stop backend
+docker compose run --rm --entrypoint alembic backend downgrade <上表的修订号>
+```
+
+不先降级，旧镜像会因不认识新修订号而启动失败。降级会删除新版本引入的表和列，在线阅读进度、查重分组状态与任务历史会丢失。
 
 ---
 
@@ -299,41 +315,42 @@ docker compose run --rm --entrypoint alembic backend downgrade <旧版本的修�
 针对多端迁移历史遗留的超长文件名或 GID 叠加污染，可在离线或维护状态下使用内置的 Python 运维脚本进行修复：
 
 ### 1. 冷库与本地目录全量修复 (repair_cold_archives.py)
-- **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，分片批量回查云端官方 GData API 并更新 `.galleryvault.json` 索引文件。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_records` 的路径/键，避免重复记录失配。
+- **功能**：检测并剥离如 `[12345] 12345-标题` 的重复前导 GID，按库里缓存的元数据或分批回查官方 GData API 得到的标题更新数据库，再给磁盘上的文件和目录改名。不改写画廊里的 `.galleryvault.json`。重命名成功后同步更新数据库中的 `path_hash` 与 `duplicate_groups` 里副本的路径/键，避免重复记录失配。
 - **参数说明**：
-  - `--archive-dir`：扫描与修复的目标归档或画廊根目录路径；
-  - `--dry-run`：安全演练模式，仅打印拟修改项与元数据计划，不写入磁盘；
-  - `--batch-size`：批量请求 GData 接口的批大小（默认 25）。
+  - 默认只预览（等同 `--dry-run`），不改磁盘和数据库；加 `--execute` 才真正改名并更新数据库。文件逐个改名，数据库最后才一次提交，执行中不要中断；
+  - `--cold-root`：强制把冷存储根目录换成这里指定的。平时不要用：不指定时，每个画廊留在它原来的根目录下，只改名；指定了别的目录再加 `--execute`，处理到的冷画廊都会被搬到那个目录下；
+  - `--no-fix-titles` / `--no-fix-cold` / `--no-fix-local`：分别跳过标题、冷库 CBZ、本地目录的修复；
+  - `--limit`：最多处理多少个画廊；`--db-url`：指定数据库，缺省用 `DATABASE_URL`。
 - **执行方法**：
   - **宿主机执行**（本地开发或宿主 Python 环境）：
     ```bash
     # 演练预览：
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive --dry-run
+    python backend/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # 正式执行：
-    python backend/galleryvault/scripts/repair_cold_archives.py --archive-dir /path/to/archive
+    python backend/galleryvault/scripts/repair_cold_archives.py --execute
     ```
   - **Docker 容器内执行**（推荐生产部署方式）：
     ```bash
-    # 演练预览（注意将 /archive 替换为容器内挂载的实际冷存储路径）：
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+    # 演练预览：
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
     # 正式执行：
-    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+    docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
     ```
 
 ### 2. CBZ 超长文件名 243 字节对齐 (repair_cbz_filenames.py)
-- **功能**：遍历目标目录中的历史 CBZ 文件，按 243 字节文件名限制进行截断对齐，规避文件系统错误。
+- **功能**：找出数据库里位于冷存储的画廊，按现行命名规则（CBZ 文件名主体 243 字节）重算文件名，不一致的改名并更新数据库中的 `storage_path`。目标文件已存在或源文件缺失的跳过。
 - **环境要求**：脚本位于仓库根目录 `scripts/repair_cbz_filenames.py`，**未打包进 Docker 镜像**，须在宿主机直接调用 Python 执行。
 - **参数说明**：
-  - `--target-dir`：待处理的 CBZ 归档目录路径；
-  - `--max-bytes`：字节截断上限（默认 243 字节）；
-  - `--dry-run`：安全演练模式，仅打印拟截断重命名的文件列表。
+  - 默认只预览（等同 `--dry-run`）；加 `--execute` 才真正改名并更新数据库。文件逐个改名，数据库最后才一次提交，执行中不要中断；
+  - `--cold-root`：强制把冷存储根目录换成这里指定的。平时不要用：不指定时，每个画廊留在它原来的根目录下，只改名；指定了别的目录再加 `--execute`，处理到的冷画廊都会被搬到那个目录下；
+  - `--limit`：最多处理多少个画廊；`--db-url`：指定数据库，缺省用 `DATABASE_URL`。
 - **宿主机执行**：
   ```bash
   # 演练预览：
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
+  python scripts/repair_cbz_filenames.py --dry-run
 
   # 正式执行：
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --execute
   ```

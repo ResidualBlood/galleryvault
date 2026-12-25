@@ -17,13 +17,6 @@ from galleryvault.db.session import safe_transaction
 
 
 class StrictTransactionSession:
-    """模拟真实 SQLAlchemy 2.0 AsyncSession 的事务状态机与 autobegin 行为。
-
-    - 任何 SELECT 或读取操作会隐式开启事务（autobegin），导致 in_transaction() == True。
-    - 若在 in_transaction() == True 时调用 session.begin()，严格抛出 InvalidRequestError。
-    - 通过 safe_transaction 可以安全在处于事务中的 session 上完成提交，避免抛错。
-    """
-
     def __init__(self) -> None:
         self._in_trans: bool = False
         self.commit_count: int = 0
@@ -35,7 +28,6 @@ class StrictTransactionSession:
         return self._in_trans
 
     def trigger_select_autobegin(self) -> None:
-        """模拟 SELECT 查询导致的 autobegin。"""
         self._in_trans = True
 
     def begin(self):
@@ -84,7 +76,6 @@ class FakeSettingsRepo:
         self.session = session
 
     async def get(self) -> dict[str, Any]:
-        # 模拟真实 SELECT 查询触发 autobegin
         self.session.trigger_select_autobegin()
         return dict(self.session.saved_settings)
 
@@ -97,7 +88,6 @@ class FakeFavoritesRepo:
         self.session = session
 
     async def category(self, favcat: int) -> FavoritesMonitor | None:
-        # 查询操作保持/触发事务
         self.session.trigger_select_autobegin()
         for item in self.session.added:
             if isinstance(item, FavoritesMonitor) and item.favcat == favcat:
@@ -114,22 +104,15 @@ def _noop_spawn(coro: Any, name: str) -> None:
 
 @pytest.mark.asyncio
 async def test_save_favorites_settings_reusing_session_after_select_no_503(monkeypatch):
-    """验证在复用同一个 session（在经过 SELECT 后）调用保存配置端点（POST /api/settings，
-    传入 favorites 监控配置），不会报 503 InvalidRequestError / Database is unavailable，
-    能够正常返回 200 成功保存。
-    """
     session = StrictTransactionSession()
 
-    # 1. 模拟前置操作已执行 SELECT，触发 autobegin 使 session 进入处于事务状态
     session.trigger_select_autobegin()
     assert session.in_transaction() is True
 
-    # 验证如果在此状态下直接调用 begin()，必定会抛出 InvalidRequestError
     with pytest.raises(InvalidRequestError, match="A transaction is already begun on this Session"):
         async with session.begin():
             pass
 
-    # 保持 session.in_transaction() 为 True
     session.trigger_select_autobegin()
     assert session.in_transaction() is True
 
@@ -138,7 +121,6 @@ async def test_save_favorites_settings_reusing_session_after_select_no_503(monke
     monkeypatch.setattr(settings_router, "refresh_services", AsyncMock())
     monkeypatch.setattr(settings_router, "spawn_task", _noop_spawn)
 
-    # 2. 构造 favorites 监控配置 payload
     favorites_config = [
         {
             "favcat": 1,
@@ -155,15 +137,12 @@ async def test_save_favorites_settings_reusing_session_after_select_no_503(monke
     ]
     request_body = SettingsRequest(favorites=favorites_config)
 
-    # 3. 直接调用端点保存函数（复用同一个已在事务中的 session）
     result = await settings_save(body=request_body, session=session)
 
-    # 4. 验证未报 503 异常，正常返回 200 结果
     assert isinstance(result, dict)
     assert session.commit_count >= 1
     assert session.in_transaction() is False
 
-    # 5. 验证添加到了 session 中的 FavoritesMonitor
     added_monitors = [item for item in session.added if isinstance(item, FavoritesMonitor)]
     assert len(added_monitors) == 2
     favcat1 = next(m for m in added_monitors if m.favcat == 1)
@@ -173,11 +152,7 @@ async def test_save_favorites_settings_reusing_session_after_select_no_503(monke
 
 
 def test_post_settings_api_http_client_with_favorites_success(monkeypatch):
-    """通过 TestClient 模拟 HTTP POST /api/settings，验证在 session 经过 SELECT
-    进入隐式事务后保存收藏夹配置，HTTP 响应状态码为 200 成功而非 503。
-    """
     session = StrictTransactionSession()
-    # 模拟前置 SELECT 使 session.in_transaction() 为 True
     session.trigger_select_autobegin()
 
     monkeypatch.setattr(settings_router, "SettingsRepository", FakeSettingsRepo)
@@ -185,7 +160,6 @@ def test_post_settings_api_http_client_with_favorites_success(monkeypatch):
     monkeypatch.setattr(settings_router, "refresh_services", AsyncMock())
     monkeypatch.setattr(settings_router, "spawn_task", _noop_spawn)
 
-    # 临时关闭认证要求以方便通过 TestClient 测试路由逻辑
     if app_state.settings:
         monkeypatch.setattr(app_state.settings, "auth_required", False)
 
@@ -218,12 +192,10 @@ def test_post_settings_api_http_client_with_favorites_success(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_safe_transaction_protects_against_nested_begin_error():
-    """单元验证 safe_transaction：在 session 处于事务中时正确 commit 而不触发 begin 异常。"""
     session = StrictTransactionSession()
     session.trigger_select_autobegin()
     assert session.in_transaction() is True
 
-    # safe_transaction 能够正常进入并在退出时 commit
     async with safe_transaction(session):
         session.saved_settings["key"] = "value"
 

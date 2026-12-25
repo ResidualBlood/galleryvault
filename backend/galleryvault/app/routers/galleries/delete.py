@@ -1,12 +1,3 @@
-"""Gallery deletion endpoints: single, bulk and filter-driven deletion.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim.
-The package re-exports them and includes :data:`router` after the progress
-routes, where the handlers were originally registered.  Test-patched
-collaborators (``GalleryRepository``, ``delete_galleries_local``, ...) stay on
-the package and are resolved through :func:`_gal` at call time.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -17,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ....db.repository import _chunked
+from ....services.deletion import local_delete_lock
 from ....services.library import FilteredDeleteRefused, LibraryDeps, run_filtered_delete
 from ...dependencies import db_error, get_session
 from ...schemas import BulkDeleteRequest, FilteredDeleteRequest
@@ -25,7 +17,6 @@ router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)
@@ -82,13 +73,14 @@ async def delete_galleries_bulk(
     results: list[dict] = []
     try:
         unique_ids = list(dict.fromkeys(ids))
-        for chunk in _chunked(unique_ids):
-            batch_results = await _gal("delete_galleries_local")(
-                chunk,
-                delete_files=body.delete_files,
-                delete_all_copies=body.delete_all_copies,
-            )
-            results.extend(batch_results)
+        async with local_delete_lock():
+            for chunk in _chunked(unique_ids):
+                batch_results = await _gal("delete_galleries_local")(
+                    chunk,
+                    delete_files=body.delete_files,
+                    delete_all_copies=body.delete_all_copies,
+                )
+                results.extend(batch_results)
         _gal("_record_gallery_delete_log")(results, body.delete_files)
     except HTTPException:
         raise
@@ -101,7 +93,6 @@ async def delete_galleries_bulk(
 
 
 async def _filtered_delete_confirmation(request: Request) -> tuple[bool, int | None]:
-    """Read the optional ``confirm`` / ``match_count`` guard fields from the raw body."""
     try:
         payload = await request.json()
     except (ValueError, TypeError):

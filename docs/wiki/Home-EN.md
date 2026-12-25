@@ -15,7 +15,7 @@ docker compose up -d
 ```
 
 - Access: `http://<host-ip>:8000`
-- Default password: `p1a2s3s4` (login opens `#/welcome`; the password must be changed on first login)
+- Default password: `p1a2s3s4` (login lands on `#/browse`; the login and settings pages remind you to change the default password, and the first-run wizard can be opened at `#/welcome`)
 - Data directories: `./library`, `./downloads`, `./db-data`, `./cache`
 
 ---
@@ -24,7 +24,7 @@ docker compose up -d
 
 - Local capabilities: Directly mount Ehviewer `<gid>-title/` directories, CBZ, 7z (extract images), and PDF files; reads SpiderInfo and sidecar metadata without unpacking or mass-renaming.
 - Online capabilities (cookies required): Online Discover page, synchronization across ten favorite folders, per-page and official Archive downloads, re-upload update detection, and GID replacement migrations.
-- Maintenance & archiving: Same-GID duplicate copy cleanup, favorite folder deduplication, cross-GID deduplication, missing/corrupt page integrity inspections, and multi-disk cold storage CBZ archiving.
+- Maintenance & archiving: Same-GID duplicate copy cleanup, favorite folder deduplication, cross-GID deduplication (title engine plus optional page-content three-tier engine), paginated series cards and detail view, missing/corrupt page integrity inspections, and multi-disk cold storage CBZ archiving.
 - Reader & extensions: Built-in RTL, dual-page, webtoon reader with slideshow playback matching animated GIF/WebP frame durations; supports OPDS, field-level encryption at rest, and Telegram Bot remote control.
 
 Downloads are saved to `downloads/`; cold archives are saved to configured `archive_roots` directories. For details, see [Features](Features-EN).
@@ -40,24 +40,24 @@ Downloads are saved to `downloads/`; cold archives are saved to configured `arch
 4. See [Compatibility](Compatibility-EN) and [Library](Library-EN#library-library).
 
 ### B. Favorite folders
-1. Open **Settings → Site & proxy**, enter cookies, and click **Test login** to verify status.
+1. Open **Settings → E-Hentai site & network**, enter cookies, and click **Test login** to verify status.
 2. Open **Favorites** (`#/favorites`), enable target folders, and select incremental download or watch-only mode.
 3. See [Favorites](Favorites-EN#favorites-favorites) and [Downloads](Downloads-EN).
 
 ### C. Dedupe and GID replacements
-1. Open **Manage → Favorite duplicates** (`#/duplicates/favorites`) or **Cross-GID duplicates** (`#/duplicates/cross-gid`) to clean up redundant items.
-2. In Favorites, click **Gallery updates** (`#/updates`) to detect re-uploaded galleries and migrate status.
+1. Open **Maintenance → Favorite duplicates** (`#/duplicates/favorites`) or **Cross-GID duplicates** (`#/duplicates/cross-gid`) to clean up redundant items; to enable page-content dedupe, turn on **Enable background page indexing** under **Settings → Library**, click **Run pre-switch check**, and switch **Duplicate detection mode** to `content`.
+2. Open **Updates** (`#/updates`) to detect re-uploaded galleries and migrate status.
 3. See [Manage](Manage-EN#duplicate-copies--deduplication-duplicates) and [Gallery updates](Favorites-EN#gallery-updates-updates).
 
 ### D. Cold archive
 1. Mount archive storage volumes in compose, and configure `archive_roots` under **Settings → Archive & cold storage** (Cold storage roots).
-2. Open **Manage → Cold archive** (`#/archive`) to execute archiving; afterward, clean up archived source directories via the Settings storage table.
+2. Open **Maintenance → Cold archive** (`#/archive`) to execute archiving; afterward, clean up archived source directories via the Settings storage table.
 3. See [Deployment](Deployment-EN) and [Cold archive](Manage-EN#cold-archive-archive).
 
 ### E. Series and integrity
-1. Open **Series** (`#/series`) in the top navigation to view aggregated works in the same series.
-2. Open **Manage → Missing pages / Integrity** (`#/integrity`) to run gallery integrity scans and repair downloads.
-3. See [Series](Library-EN#series-series) and [Missing pages / Integrity](Manage-EN#missing-pages--integrity-integrity).
+1. Open **Series** (`#/series`) in the navigation to browse series cards and open series detail pages.
+2. Open **Maintenance → Missing pages / Integrity** (`#/integrity`) to run gallery integrity scans and repair downloads.
+3. See [Series](Library-EN#series-series--seriesid) and [Missing pages / Integrity](Manage-EN#missing-pages--integrity-integrity).
 
 ---
 

@@ -47,8 +47,6 @@ def test_password_hash_and_verify() -> None:
 def test_verify_login_password_none_rejects_default() -> None:
     from galleryvault.auth import verify_login_password
 
-    # Basic Auth uses this helper: no configured password must never fall back
-    # to the baked-in default.
     assert verify_login_password("p1a2s3s4", None) is False
     assert verify_login_password("p1a2s3s4", "") is False
     assert verify_login_password("wrong_password", None) is False
@@ -76,7 +74,6 @@ def test_uninitialized_login_accepts_only_default_password(client: TestClient) -
         assert successful.status_code == 303
         assert successful.headers["location"] == "/"
         assert "galleryvault_session" in successful.headers.get("set-cookie", "")
-        # Onboarding still forces a password change before the main UI.
         assert client.get("/api/auth/session").json()["must_change_password"] is True
 
         failed = client.post("/login", data={"password": "wrong"}, follow_redirects=False)
@@ -104,10 +101,7 @@ def test_protected_api_and_login_flow(client: TestClient) -> None:
     assert successful.status_code == 303
     cookie = successful.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=lax" in cookie
-    # The backend is a pure JSON API; the SPA is served by the separate
-    # frontend repo, so no HTML page exists here.
     assert client.get("/").status_code == 404
-    # GET /login is a redirect to the SPA root (the frontend handles the form).
     assert client.get("/login", follow_redirects=False).status_code == 303
 
 
@@ -213,7 +207,6 @@ def test_settings_api_exposes_configuration_groups(client: TestClient) -> None:
 def test_exhentai_test_endpoint_maps_status_codes(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The login-test endpoint must answer with meaningful HTTP status codes."""
     from galleryvault.app.state import app_state
     from galleryvault.config import get_settings
 
@@ -246,7 +239,6 @@ def test_exhentai_test_endpoint_maps_status_codes(
         fake.result = ("failed", "ConnectError")
         assert client.post("/api/settings/exhentai/test").status_code == 502
 
-        # No cookies configured → 400, never reaching the client.
         app_state.settings = real_settings.model_copy(update={"exhentai_cookies": {}})
         assert client.post("/api/settings/exhentai/test").status_code == 400
     finally:
@@ -257,13 +249,6 @@ def test_exhentai_test_endpoint_maps_status_codes(
 def test_settings_save_persists_auth_required(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The settings page checkbox must survive a save.
-
-    Regression guard: SettingsRequest previously had no ``auth_required`` field,
-    so pydantic silently dropped the submitted value and the toggle could never
-    be persisted (dead UI since v1.0.0). Since B1-C a security-sensitive change
-    also needs confirmation, hence ``confirm_security_change``.
-    """
     from galleryvault.app.routers import settings as settings_router
     from galleryvault.app.state import app_state
 
@@ -302,7 +287,6 @@ def test_settings_save_persists_auth_required(
         assert response.status_code == 200
         assert saved["auth_required"] is False
         assert saved["page_concurrency"] == 8
-        # In-memory runtime settings must reflect the toggle immediately too.
         assert (app_state.settings.auth_required if app_state.settings else True) is False
     finally:
         app_state.session_factory = orig_factory
@@ -315,11 +299,6 @@ def test_protected_api_requires_authentication(client: TestClient) -> None:
 
 @pytest.mark.asyncio
 async def test_refresh_services_restarts_telegram_bot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Rebuilding services (e.g. after saving Settings) must restart the bot.
-
-    Otherwise the old bot keeps polling through a closed client and logs
-    RuntimeError every loop (regression guard for the shared-client fix).
-    """
     from galleryvault.services import settings_service
 
     started = []
@@ -353,7 +332,6 @@ async def test_refresh_services_restarts_telegram_bot(monkeypatch: pytest.Monkey
 async def test_settings_service_refresh_services_syncs_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """settings_service.refresh_services must update both app_state and app.state."""
     from galleryvault.app import dependencies
     from galleryvault.app.main import app
     from galleryvault.app.state import app_state
@@ -486,8 +464,12 @@ def test_gallery_detail_includes_spider_info(
     async def get_tags(gallery_id: int):
         return []
 
+    async def get_series(gallery_id: int, session=None):
+        return None
+
     monkeypatch.setattr(galleries_router, "_gallery_lookup", get_gallery)
     monkeypatch.setattr(galleries_router, "_gallery_tags_lookup", get_tags)
+    monkeypatch.setattr(galleries_router, "_gallery_series", get_series)
     client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
     response = client.get("/api/galleries/7")
     assert response.status_code == 200
@@ -506,7 +488,6 @@ def _fake_request(headers, client_host="127.0.0.1"):
 
 
 def test_client_ip_prefers_trusted_x_real_ip() -> None:
-    """Login rate limiting keys on nginx's X-Real-IP, not the socket peer."""
     from galleryvault.auth import client_ip as _client_ip
 
     assert _client_ip(_fake_request({"x-real-ip": "1.2.3.4"})) == "1.2.3.4"
@@ -514,7 +495,6 @@ def test_client_ip_prefers_trusted_x_real_ip() -> None:
 
 
 def test_client_ip_falls_back_to_socket_peer() -> None:
-    """Direct backend access without a proxy header falls back to client.host."""
     from galleryvault.auth import client_ip as _client_ip
 
     assert _client_ip(_fake_request({}, client_host="9.9.9.9")) == "9.9.9.9"
@@ -533,12 +513,6 @@ def test_client_ip_unknown_without_client() -> None:
 def test_login_rate_limit_keys_on_x_real_ip(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A spoofed X-Real-IP must not reset another bucket's counters.
-
-    The single-admin account backoff is neutralised here: it is global (not
-    per-IP), so it would otherwise turn the fresh 6.6.6.6 bucket into a 429 and
-    hide what this test is about (the per-IP rate window).
-    """
     from galleryvault import auth
 
     monkeypatch.setattr(auth, "ACCOUNT_FAILURE_THRESHOLD", 10_000)
@@ -552,9 +526,6 @@ def test_login_rate_limit_keys_on_x_real_ip(
         auth._login_lock = original_lock
 
     try:
-        # Pretend every request carries the proxy-set X-Real-IP; the bucket
-        # must key on it (here via the TestClient, whose socket peer is
-        # 127.0.0.1 — a spoofed header must not mix into that bucket).
         for _ in range(auth.LOGIN_RATE_MAX + 1):
             resp = client.post(
                 "/login",
@@ -570,7 +541,6 @@ def test_login_rate_limit_keys_on_x_real_ip(
             headers={"X-Real-IP": "5.5.5.5"},
         )
         assert limited.status_code == 429
-        # A different X-Real-IP still has its own fresh bucket.
         other = client.post(
             "/login",
             data={"password": "wrong"},
@@ -585,14 +555,12 @@ def test_login_rate_limit_keys_on_x_real_ip(
 def test_client_ip_ignores_spoofed_headers_from_untrusted_socket() -> None:
     from galleryvault.auth import client_ip as _client_ip
 
-    # Untrusted public IP directly connecting with spoofed proxy headers
     fake_req = SimpleNamespace(
         headers={"x-real-ip": "1.2.3.4", "x-forwarded-for": "8.8.8.8"},
         client=SimpleNamespace(host="8.8.8.8"),
     )
     assert _client_ip(fake_req) == "8.8.8.8"
 
-    # Trusted proxy connecting with real client header
     trusted_req = SimpleNamespace(
         headers={"x-real-ip": "198.51.100.22"},
         client=SimpleNamespace(host="127.0.0.1"),
@@ -601,7 +569,6 @@ def test_client_ip_ignores_spoofed_headers_from_untrusted_socket() -> None:
 
 
 def test_cross_origin_api_request_rejected(client: TestClient) -> None:
-    # Mutating API requests with cross-origin Sec-Fetch-Site or mismatched Origin
     client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
     resp = client.post(
         "/api/tasks/scan",
@@ -612,7 +579,6 @@ def test_cross_origin_api_request_rejected(client: TestClient) -> None:
 
 
 def test_origin_null_request_rejected(client: TestClient) -> None:
-    # 带 session cookie 发送 Origin: null 的变更请求，断言被中间件拦截返回 403
     client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
     resp = client.post(
         "/api/tasks/scan",
@@ -623,18 +589,15 @@ def test_origin_null_request_rejected(client: TestClient) -> None:
 
 
 def test_missing_origin_csrf_token_enforcement(client: TestClient) -> None:
-    # 带 session cookie 且无 Origin / Referer 的外部变更请求
     with TestClient(
         app, client=("192.168.1.50", 50000), base_url="http://galleryvault.local"
     ) as ext_client:
         ext_client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
 
-        # 未携带 x-csrf-token 时断言返回 403
         resp_no_csrf = ext_client.post("/api/tasks/scan")
         assert resp_no_csrf.status_code == 403
         assert resp_no_csrf.json() == {"detail": "CSRF token required"}
 
-        # 携带有效 x-csrf-token 时通过中间件校验（进入下游路由，非 403）
         ext_client.cookies.set("galleryvault_csrf", "valid-csrf-token")
         resp_valid_csrf = ext_client.post(
             "/api/tasks/scan",
@@ -646,13 +609,11 @@ def test_missing_origin_csrf_token_enforcement(client: TestClient) -> None:
 def test_basic_auth_ignored_on_other_api_routes(client: TestClient) -> None:
     auth_header = "Basic " + base64.b64encode(b"galleryvault:correct horse").decode()
 
-    # 其他通用 API 端点（无 cookie，带有效 Basic）
     resp_settings = client.get("/api/settings", headers={"Authorization": auth_header})
     assert resp_settings.status_code == 401
     assert resp_settings.json() == {"detail": "Authentication required"}
     assert "www-authenticate" not in resp_settings.headers
 
-    # 其它 galleries 端点（精确匹配后缀，不误伤其他 galleries 路由）
     resp_gallery = client.get("/api/galleries/123", headers={"Authorization": auth_header})
     assert resp_gallery.status_code == 401
     assert resp_gallery.json() == {"detail": "Authentication required"}
@@ -669,7 +630,6 @@ def test_basic_auth_ignored_on_other_api_routes(client: TestClient) -> None:
 def test_basic_auth_non_get_rejected(client: TestClient) -> None:
     auth_header = "Basic " + base64.b64encode(b"galleryvault:correct horse").decode()
 
-    # 非 GET 请求即使命中条款 1 路径前缀也不放行 Basic
     resp_post_opds = client.post("/api/opds", headers={"Authorization": auth_header})
     assert resp_post_opds.status_code == 401
     assert resp_post_opds.json() == {"detail": "Authentication required"}
@@ -677,9 +637,100 @@ def test_basic_auth_non_get_rejected(client: TestClient) -> None:
 
 
 def test_other_api_cookie_only_unchanged(client: TestClient) -> None:
-    # 仅有效 cookie 访问其他 /api/* 端点保持正常
     client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
     resp = client.get("/api/settings")
     assert resp.status_code == 200
     assert "library_roots" in resp.json()
+
+
+def test_client_ip_behind_external_trusted_proxy_ignores_nginx_x_real_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from galleryvault.app.state import app_state
+    from galleryvault.auth import client_ip as _client_ip
+    from galleryvault.config import Settings
+
+    orig = app_state.settings
+    app_state.settings = Settings(
+        trusted_proxies=["172.16.0.0/12", "192.168.1.0/24"],
+        auth_required=False,
+    )
+    try:
+        proxied = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "203.0.113.50, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(proxied) == "203.0.113.50"
+
+        spoofed = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "1.1.1.1, 203.0.113.50, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(spoofed) == "203.0.113.50"
+
+        flood = ",".join(f"198.51.100.{i}" for i in range(1, 22))
+        flooded = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": f"{flood}, 203.0.113.77, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(flooded) == "203.0.113.77"
+
+        lan_client = _fake_request(
+            {
+                "x-real-ip": "192.168.1.10",
+                "x-forwarded-for": "192.168.1.55, 192.168.1.10",
+            },
+            client_host="192.168.1.10",
+        )
+        assert _client_ip(lan_client) == "192.168.1.55"
+    finally:
+        app_state.settings = orig
+
+
+def test_csrf_ignores_x_forwarded_host_from_untrusted_peer(client: TestClient) -> None:
+    from galleryvault.app.state import app_state
+
+    with TestClient(
+        app, client=("198.51.100.9", 50000), base_url="http://galleryvault.local"
+    ) as ext_client:
+        ext_client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
+        resp = ext_client.post(
+            "/api/tasks/scan",
+            headers={
+                "Origin": "http://evil.example",
+                "X-Forwarded-Host": "evil.example",
+            },
+        )
+        assert resp.status_code == 403
+        assert resp.json() == {"detail": "Cross-origin request rejected"}
+
+    orig = app_state.settings
+    assert orig is not None
+    app_state.settings = orig.model_copy(update={"trusted_proxies": ["192.168.1.0/24"]})
+    try:
+        with TestClient(
+            app, client=("192.168.1.10", 50000), base_url="http://backend:8001"
+        ) as proxy_client:
+            proxy_client.cookies.set(
+                "galleryvault_session", create_session("unit-test-secret", 60)
+            )
+            resp = proxy_client.post(
+                "/api/tasks/scan",
+                headers={
+                    "Origin": "https://vault.example",
+                    "X-Forwarded-Host": "vault.example",
+                },
+            )
+            assert resp.status_code != 403
+    finally:
+        app_state.settings = orig
 

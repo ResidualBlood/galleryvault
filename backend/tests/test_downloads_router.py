@@ -62,14 +62,12 @@ async def test_download_repository_create_numeric_fallback():
 
 
 def test_resolve_display_title_unescapes_and_strips_prefix():
-    # Japanese mode by default
     res = resolve_display_title(
         title="3969839-English &lt;Title&gt;",
         title_jpn="3969839-Japanese &amp; &lt;Title&gt;",
     )
     assert res == "Japanese & <Title>"
 
-    # Fallback to English when jpn empty
     res_en = resolve_display_title(
         title="4119033-NFFA&lt; Ai generated &gt;",
         title_jpn="",
@@ -200,18 +198,15 @@ async def test_download_repository_progress_archive_fallback():
 
     repo = DownloadRepository(FakeSession())
 
-    # Update progress without archive_fallback -> remains False
     await repo.progress(1, 2, 10)
     assert fake_row.current_page == 2
     assert fake_row.total_pages == 10
     assert fake_row.archive_fallback is False
 
-    # Update progress with archive_fallback=True -> updates to True
     await repo.progress(1, 3, 10, archive_fallback=True)
     assert fake_row.current_page == 3
     assert fake_row.archive_fallback is True
 
-    # Update progress with archive_fallback=None -> keeps True
     await repo.progress(1, 4, 10, archive_fallback=None)
     assert fake_row.current_page == 4
     assert fake_row.archive_fallback is True
@@ -231,7 +226,7 @@ async def test_download_repository_list_page_archive_fallback():
 
     class FakeResult:
         def all(self):
-            return [(task, "Test Title", None, 77)]
+            return [(task, "Test Title", None, 77, 123456)]
 
     class FakeSession:
         async def scalar(self, stmt):
@@ -248,6 +243,8 @@ async def test_download_repository_list_page_archive_fallback():
     assert items[0].archive_fallback is True
     assert items[0]["gallery_id"] == 77
     assert items[0].gallery_id == 77
+    assert items[0]["size_bytes"] == 123456
+    assert items[0].size_bytes == 123456
 
 
 @pytest.mark.asyncio
@@ -295,10 +292,6 @@ async def test_download_repository_retry_all():
             return self._rows
 
     executed = []
-    # 模拟 candidates: (tid, gid, status)
-    # gid 1001: tid 2 (failed, 更早), tid 1 (pending, 正在退避) -> 应选 tid 1
-    # gid 1002: tid 3 (failed) -> 应选 tid 3
-    # gid 1003: tid 4 (cancelled) -> 应选 tid 4
     candidates = [
         (4, 1003, "cancelled"),
         (3, 1002, "failed"),
@@ -318,7 +311,6 @@ async def test_download_repository_retry_all():
     assert retried == [1, 3, 4]
     assert len(executed) == 2
 
-    # 验证 update 语句中字段全部重置为健康初始状态
     update_stmt = executed[1]
     values_by_name = {col.name: getattr(val, "value", val) for col, val in update_stmt._values.items()}
     assert values_by_name["status"] == "pending"
@@ -333,7 +325,6 @@ async def test_download_repository_retry_all():
 async def test_download_repository_retry_all_state_reset():
     from datetime import UTC, datetime, timedelta
 
-    # 包含 pending (带未来 retry_at), failed, cancelled
     tasks = {
         1: DownloadTask(
             id=1,
@@ -383,9 +374,7 @@ async def test_download_repository_retry_all_state_reset():
         async def execute(self, stmt):
             self.executed.append(stmt)
             if len(self.executed) == 1:
-                # SELECT 候选
                 return FakeResult([(t.id, t.gid, t.status) for t in tasks.values()])
-            # UPDATE 模拟应用到 tasks
             for k, val in stmt._values.items():
                 col_name = k.name
                 val_raw = getattr(val, "value", val)
@@ -481,5 +470,124 @@ async def test_downloads_router_retry_all_empty(monkeypatch):
     assert res["task_ids"] == []
     assert len(cancelled_cleared) == 0
     assert len(notified) == 0
+
+
+@pytest.mark.asyncio
+async def test_downloads_router_retry_all_scoped_statuses(monkeypatch):
+    from fastapi import HTTPException
+
+    from galleryvault.app.schemas import DownloadRetryAllRequest
+
+    seen_statuses: list[list[str] | None] = []
+    monkeypatch.setattr(downloads_router, "clear_download_cancelled", lambda tid: None)
+    monkeypatch.setattr(downloads_router, "reset_challenge_count", lambda tid: None)
+    monkeypatch.setattr(downloads_router, "notify_new_task", lambda: None)
+
+    class FakeRepo:
+        def __init__(self, session):
+            pass
+
+        async def retry_all(self, statuses=None):
+            seen_statuses.append(statuses)
+            return [201]
+
+    async def fake_get_session():
+        yield None
+
+    monkeypatch.setattr(downloads_router, "get_session", fake_get_session)
+    monkeypatch.setattr(downloads_router, "DownloadRepository", FakeRepo)
+
+    res = await downloads_router.retry_all_downloads(
+        body=DownloadRetryAllRequest(statuses=["failed"])
+    )
+    assert seen_statuses == [["failed"]]
+    assert res["retried_count"] == 1
+    assert res["task_ids"] == [201]
+
+    with pytest.raises(HTTPException) as excinfo:
+        await downloads_router.retry_all_downloads(
+            body=DownloadRetryAllRequest(statuses=["success"])
+        )
+    assert excinfo.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_downloads_repo_retry_all_respects_statuses_filter():
+    executed: list[object] = []
+
+    class FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class FakeSession:
+        async def execute(self, stmt):
+            executed.append(stmt)
+            if len(executed) == 1:
+                return FakeResult([(51, 5001, "failed", None, None)])
+            return FakeResult([])
+
+    repo = DownloadRepository(FakeSession())
+    ids = await repo.retry_all(statuses=["failed"])
+    assert ids == [51]
+    select_sql = str(executed[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "download_tasks.status IN ('failed')" in select_sql
+    assert "'cancelled'" not in select_sql
+    assert "('downloading', 'pending')" in select_sql
+
+
+@pytest.mark.asyncio
+async def test_downloads_router_list_includes_counts_finished_at_and_size_bytes(monkeypatch):
+    from datetime import UTC, datetime
+
+    finished = datetime(2026, 12, 20, 10, 30, 0, tzinfo=UTC)
+    rows = [
+        {
+            "id": 10,
+            "gid": 2001,
+            "token": "tok1",
+            "title": "Completed gallery",
+            "status": "success",
+            "gallery_id": 77,
+            "finished_at": finished,
+            "size_bytes": 12345678,
+        }
+    ]
+    counts = {
+        "all": 5,
+        "pending": 1,
+        "downloading": 1,
+        "completed": 1,
+        "success": 1,
+        "failed": 2,
+        "cancelled": 0,
+        "ingesting": 0,
+        "ingest_failed": 1,
+    }
+
+    class FakeRepo:
+        def __init__(self, session):
+            pass
+
+        async def list_page(self, page, page_size, status):
+            return 1, rows
+
+        async def status_counts(self):
+            return counts
+
+    async def fake_get_session():
+        yield None
+
+    monkeypatch.setattr(downloads_router, "get_session", fake_get_session)
+    monkeypatch.setattr(downloads_router, "DownloadRepository", FakeRepo)
+    monkeypatch.setattr(downloads_router.app_state, "downloader", None)
+
+    res = await downloads_router.list_downloads(page=1, page_size=24, status=None)
+    assert res["counts"] == counts
+    assert res["items"][0]["finished_at"] == finished
+    assert res["items"][0]["size_bytes"] == 12345678
+
 
 

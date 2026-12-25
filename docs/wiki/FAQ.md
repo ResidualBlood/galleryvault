@@ -116,41 +116,41 @@
 
 ### 3. 新版本已下载完成，为什么「更新画廊」页面依然显示该条目？
 - **原因**：新 GID 画廊下载入库后，需触发检测同步状态。
-- **处理**：点击「立即检测」，系统会确认新版本完整存在后安全清理旧版本本地残留；若该条目被标记为「忽略」，则不执行清理。
+- **处理**：有官方父子关系的条目，点击「立即检测」后系统确认新版本完整存在即清理旧版本。提示「仅标题匹配」的条目不会自动删除，请核对后勾选点「更新选中」，或忽略；「忽略」的条目不执行清理。
 
 ### 4. 跨 GID 查重的作用与机制是什么？
-- **机制**：针对不同汉化组、压制规格或多次上传产生的不同 GID 同源画廊，算法清洗展会前缀、汉化组标签和版本后缀，按核心标题与 `artist` 标签进行相似度聚类打分。
-- **操作**：在「管理 → 查重 → 跨GID重复」中对比本地入库版本与云端未入库版本，勾选保留版本后可批量取消云端收藏、删除本地重复副本或标记忽略。
+- **机制**：提供两种引擎——默认按标题与 `artist` 标签清洗展会前缀、汉化组标签和版本后缀进行聚类；可选在「设置 → 资料库」启用后台页面比对并通过切换前核对后，切到按页面内容查重（`content`），结合每页字节与缩略图外观将结果分为「可删 / 版本 / 待确认」三级，删除本地副本前现读复核并转移评分、笔记、列表、手动系列归属与同页序阅读进度。
+- **操作**：在「管理 → 维护中心 → 跨GID重复」（`#/duplicates/cross-gid`）中对比本地入库版本与云端未入库版本，可批量取消云端收藏、删除本地重复副本或标记忽略。
 
 ### 5. 归档或下载保存时报「File name too long」/「[Errno 36]」错误如何解决？
 - **原因**：Linux 文件系统对单文件名限制为 255 字节。UTF-8 中文/日文字符多占 3 字节，超长文件名加 `.cbz.partial`（12 字节）易触发 `[Errno 36]`。
 - **规范**：系统限制基础文件名 ≤ 243 字节，目录名 ≤ 247 字节。格式限制与命名规范参见 **[客户端格式与元数据规范 → CBZ / CBR 归档包与规范](Compatibility#格式降级与容错处理)**。
 - **修复命令**：历史归档文件名对齐使用仓库根脚本（未打入容器镜像）：
   ```bash
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --dry-run
+  python scripts/repair_cbz_filenames.py --execute
   ```
   完整参数与执行说明参见 **[部署指南 → 运维工具与离线修复脚本速查](Deployment#运维工具与离线修复脚本速查)**。
 
 ### 6. 本地画廊或冷库 CBZ 存在前导 GID 冗余污染如何批量清洗与修复？
 - **原因**：外部工具导出或迁移产生 `[12345] 12345-标题` 等重复前缀，导致标题与索引识别异常。
-- **处理**：使用 `repair_cold_archives.py` 清洗前缀并通过官方 GData 接口重构 `.galleryvault.json` 索引：
+- **处理**：使用 `repair_cold_archives.py` 清洗数据库里的标题（优先用缓存的元数据，缺的查官方 GData 接口），并给文件和目录改名。画廊里的 `.galleryvault.json` 不会改写：
   ```bash
   # 演练预览
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
   # 正式执行
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
   ```
   脚本说明与备份恢复入口参见 **[备份与恢复 → 离线全量修复与元数据清洗工具](Backup#离线全量修复与元数据清洗工具)**；完整参数参见 **[部署指南 → 运维工具与离线修复脚本速查](Deployment#运维工具与离线修复脚本速查)**。
 
 ### 7. 冷存储多根目录（archive_roots）如何工作？如何安全清理下载源目录？
 - **多根存储均衡**：在「设置 → 归档与冷存储 → 冷存储目录」中配置多个 `archive_roots` 路径。冷归档时系统通过 `statvfs` 探测可用容量，优先写入空间充裕的磁盘。单卷上限 500 页且 2GiB，超限打成冷目录。
-- **清理源目录**：存储面板点击清理按钮（`POST /api/system/purge-archived-sources`）。系统核对冷库完整性，跳过 pending / downloading 任务，仅删除已有完好冷库 CBZ 对应的热目录散图。
+- **清理源目录**：存储面板点击清理按钮（`POST /api/system/purge-archived-sources`）。系统核对冷库完整性，跳过 pending / downloading 任务，仅删除已有完好冷库 CBZ 对应的热目录散图。源里有冷包没有的内容时保留。
 - **详情**：配置与卷挂载参见 **[部署指南 → 冷热分层存储、多盘挂载与归档规则](Deployment#2-冷热分层存储多盘挂载与归档规则)**。
 
 ### 8. 画廊出现缺页、坏图或打不开如何排查与修复？
-- **排查**：进入「管理 → 缺页体检」（`#/integrity`），点击「扫描缺页与坏图」。系统通过二进制文件头（Magic Header，校验 JPEG/PNG/GIF/WebP 签名）和序号连续性检查异常文件。
+- **排查**：进入「管理 → 维护中心 → 缺页体检」（`#/integrity`），点击「扫描缺页与坏图」。系统通过二进制文件头（Magic Header，校验 JPEG/PNG/GIF/WebP 签名）和序号连续性检查异常文件。
 - **处理**：扫描后标红显示异常项目，点击「修复」或「全选并修复」。系统仅重新下载损坏页与缺失页，完好页面保持原样。
 - **缩略图一直加载不出**：生成时解不开的页会记录失败（日志 `thumbnail page failed`），后台任务不再反复重试。体检只看文件头，重新下载对已有文件也只做结构检查，所以请先手动删除该页文件，再用 Telegram `/redownload <gid>` 重新下载（缺失或结构损坏的页会补下；默认画质为原图时，已有的 WebP 页也会重新下载；消耗图片配额；仅适用于下载根目录中的画廊，其他库目录的画廊会在下载根目录另生成一份副本），最后到设置里点「立即生成」。
 

@@ -1,21 +1,11 @@
+import { restoreCrossGidDuplicateEp } from "../../src/api/duplicates";
 import { annotateUnverified, expect, test } from "./support";
-
-/**
- * Maintenance views (V-14 … V-19).
- *
- * These pages act on shared recovery/duplicate data. The gate verifies that
- * every list, filter, confirmation and action surface is wired; the actual
- * resolve / ignore / purge / redownload operations are left to an operator
- * because they cannot be limited to test-owned rows.
- */
 
 test("V-14 收藏查重：状态 / 扫描 / 忽略 / 移除入口 @parity", async ({ app }) => {
   const { page } = app;
   await page.goto("/#/favorites/manage");
   await expect(page.getByTestId("dupfav-view")).toBeVisible();
   await expect(page.getByTestId("dupfav-scan")).toBeVisible();
-  // The `all/local/cloud` filter is one SegmentedControl; each option is a
-  // radio button tagged with `data-segmented-value`.
   const filterControl = page.getByTestId("dupfav-filter");
   for (const value of ["all", "local", "cloud"]) {
     await expect(filterControl.locator(`[data-segmented-value="${value}"]`)).toBeVisible();
@@ -28,11 +18,8 @@ test("V-14 收藏查重：状态 / 扫描 / 忽略 / 移除入口 @parity", asyn
   await expect(page).toHaveURL(/filter=local/);
   await filterControl.locator('[data-segmented-value="all"]').click();
   await expect(page).not.toHaveURL(/filter=local/);
-  // `dupfav-summary` renders in every state, so it cannot join an `.or()` with
-  // the empty state (that would make two locators match and break strict mode).
   await expect(page.getByTestId("dupfav-summary")).toBeVisible({ timeout: 20_000 });
 
-  // Batch actions only exist while something is selected (SelectionBar).
   const firstRow = page.locator('[data-testid^="dupfav-select-"] input').first();
   if (await firstRow.isVisible().catch(() => false)) {
     await firstRow.check();
@@ -56,7 +43,6 @@ test("V-15 重复组与跨 gid 重复 @parity", async ({ app }) => {
   await expect(page.getByTestId("duplicates-scan")).toBeVisible();
   await expect(page.getByTestId("duplicates-refresh")).toBeVisible();
   await page.getByTestId("duplicates-refresh").click();
-  // `duplicates-summary` is always rendered; the list/empty branch is separate.
   await expect(page.getByTestId("duplicates-summary")).toBeVisible({ timeout: 20_000 });
   await expect(
     page
@@ -69,11 +55,6 @@ test("V-15 重复组与跨 gid 重复 @parity", async ({ app }) => {
   await expect(page.getByTestId("dupxgid-recompute")).toBeVisible();
   await expect(page.getByTestId("dupxgid-refresh")).toBeVisible();
   await page.getByTestId("dupxgid-refresh").click();
-  // In the empty state `dupxgid-summary` ("0 groups · 0 items") and
-  // `dupxgid-hint` ("cross-GID never computed…") are both visible, so the old
-  // `.or()` chain matched two nodes and tripped strict mode. Assert the always
-  // rendered summary on its own, then require exactly one body branch: hint,
-  // empty result, or group cards.
   await expect(page.getByTestId("dupxgid-summary")).toBeVisible({ timeout: 20_000 });
   await expect(
     page
@@ -82,29 +63,43 @@ test("V-15 重复组与跨 gid 重复 @parity", async ({ app }) => {
       .or(page.locator('[data-testid^="dupxgid-group-"]').first()),
   ).toHaveCount(1, { timeout: 20_000 });
 
-  // Dismiss and restore now hit the persisted cross-gid endpoints. The gate
-  // restores the group before it leaves the page so shared data stays intact.
   const dismiss = page.locator('[data-testid^="dupxgid-dismiss-"]').first();
   if (await dismiss.isVisible().catch(() => false)) {
     const dismissId = await dismiss.getAttribute("data-testid");
     const groupId = dismissId?.replace("dupxgid-dismiss-", "") ?? "";
+    const numericId = Number.parseInt(groupId, 10);
     const card = page.locator('[data-testid^="dupxgid-group-"]').first();
     const cardId = await card.getAttribute("data-testid");
-    await dismiss.click();
-    if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(0, { timeout: 20_000 });
+    let dismissed = false;
+    let restored = false;
+    try {
+      await dismiss.click();
+      dismissed = true;
+      if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(0, { timeout: 20_000 });
 
-    await page
-      .getByTestId("dupxgid-status")
-      .locator('[data-segmented-value="dismissed"]')
-      .click();
-    const restore = page.getByTestId(`dupxgid-restore-${groupId}`);
-    await expect(restore).toBeVisible({ timeout: 20_000 });
-    await restore.click();
-    await page
-      .getByTestId("dupxgid-status")
-      .locator('[data-segmented-value="open"]')
-      .click();
-    if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(1, { timeout: 20_000 });
+      await page
+        .getByTestId("dupxgid-status")
+        .locator('[data-segmented-value="dismissed"]')
+        .click();
+      const restore = page.getByTestId(`dupxgid-restore-${groupId}`);
+      await expect(restore).toBeVisible({ timeout: 20_000 });
+      await restore.click();
+      restored = true;
+      await page
+        .getByTestId("dupxgid-status")
+        .locator('[data-segmented-value="open"]')
+        .click();
+      if (cardId) await expect(page.getByTestId(cardId)).toHaveCount(1, { timeout: 20_000 });
+    } finally {
+      if (dismissed && !restored && Number.isInteger(numericId) && numericId > 0) {
+        await app.api
+          .post(
+            restoreCrossGidDuplicateEp.path.replace("{id}", String(numericId)),
+            {},
+          )
+          .catch(() => undefined);
+      }
+    }
   } else {
     annotateUnverified("cross-gid groups are empty; dismiss/restore cannot be exercised");
   }
@@ -123,7 +118,6 @@ test("V-16 更新与忽略列表 @parity", async ({ app }) => {
     ).toBeVisible();
   }
   await expect(page.getByTestId("updates-scan")).toBeVisible();
-  // Bulk actions live in the selection bar and appear only with a selection.
   await expect(page.getByTestId("updates-selection")).toHaveCount(0);
   const firstRow = page.locator('[data-testid^="updates-row-"]').first();
   await expect(
@@ -166,8 +160,6 @@ test("V-17 回收站与已清除列表 @parity", async ({ app }) => {
   const firstItem = page.locator('[data-testid^="recycle-item-"]').first();
   await expect(empty.or(firstItem)).toBeVisible({ timeout: 20_000 });
 
-  // Bulk actions only exist while something is selected (RC-03): the empty
-  // selection has no disabled restore / purge shells.
   await expect(page.getByTestId("recycle-restore")).toHaveCount(0);
   await expect(page.getByTestId("recycle-purge")).toHaveCount(0);
 
@@ -192,7 +184,6 @@ test("V-17 回收站与已清除列表 @parity", async ({ app }) => {
     .click();
   const firstExpunged = page.locator('[data-testid^="recycle-item-"]').first();
   await expect(empty.or(firstExpunged)).toBeVisible({ timeout: 20_000 });
-  // Switching tabs clears the selection.
   await expect(page.getByTestId("recycle-redownload")).toHaveCount(0);
   if (await firstExpunged.isVisible().catch(() => false)) {
     await firstExpunged.locator('input[type="checkbox"]').first().check();

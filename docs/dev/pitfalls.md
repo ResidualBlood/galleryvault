@@ -31,7 +31,7 @@
 
 ## 发布 / CI
 
-- **往 main 推 docs 改动必须带 `[skip ci]`**：否则 `pages.yml`/`sync-wiki` 会用旧内容覆盖 wiki。
+- **发版合入 `main` 不能带 `[skip ci]`**：GitHub 对打在带 `[skip ci]` 提交上的 `v*` 标签也会跳过 `release-images`，导致不产出镜像；只有单独往 `main` 推文档、且内容比 `dev` 旧时才需要避免用旧内容覆盖 wiki。
 - **测试栈用 `docker compose`（v2）**：宿主 2026-11-12 起装 v2 插件，旧 v1 `docker-compose` 与系统 requests 2.34 不兼容，禁用（AGENTS.md）。
 - **生产 compose 跟 `:dev` + watchtower**：推 `dev` 可能被自动拉取并在启动时迁移；发布前先做生产 DB 备份。
 - **登录限流**：管理员账号指数退避（5 次起最长 15 分钟）+ 每 IP 10 次/分；真实 E2E 每测重登录会触发 nginx 503，用 global-setup 一次登录 + storageState 复用（`frontend/playwright.real.config.ts`）。
@@ -40,4 +40,4 @@
 
 - **扫描根离线不得整库 expunge**：扫描根离线/不可读/本次未扫到候选时跳过「扫描失踪」标记，否则会把整库误移回收站（`docs/wiki/Library.md`「扫描库」）。
 - **删除/清理的路径边界**：删除文件与清理副本时绝对路径必须落在扫描根或归档根（`archive_roots`/`archive_root`/`cold_storage_root`）内，用 `Path.resolve()` 校验，防路径遍历；目标就是扫描根本身时拒绝（`docs/wiki/Manage.md`）。
-- **冷归档删源需冷包覆盖源**：冷端生成完好 CBZ 且冷包页数覆盖源后才删热目录，否则拒删记日志。
+- **冷归档删源需冷包覆盖源**：按页面（大小、CRC）比对，不比页数；源里有未打进冷包且本项目无法再生的内容（附加文件、ComicInfo 备注、子目录图片、JHenTai metadata 等）或页面内容与冷包不一致时，保留源并记日志。唯一关口 `services/cold/verify.may_delete_copy`。

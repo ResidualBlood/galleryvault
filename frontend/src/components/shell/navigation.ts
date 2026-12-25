@@ -1,73 +1,205 @@
 import type { IconName } from "@/components/icons/registry";
 
-/**
- * Single source of truth for the 15 navigation destinations.
- *
- * The drawer, rail, bottom bar and the mobile sheet all render from this table,
- * so a destination can never be reachable at one breakpoint and missing at
- * another (audit SH-02 / SH-04). The order is frozen by the route table; only
- * the presentation changes per breakpoint.
- */
 export interface NavDestination {
+  id: string;
   to: string;
   labelKey: string;
   icon: IconName;
+  matchRoutes?: readonly string[];
+  matchPathPrefix?: string;
+  excludePathPrefix?: string;
+  resolveTo?: () => string;
 }
 
 export interface NavGroup {
-  id: "primary" | "more" | "manage";
-  /** Heading above the group in the drawer / sheet; the primary group has none. */
+  id: "primary" | "explore" | "manage";
   headingKey?: string;
   items: NavDestination[];
+}
+
+export const MAINTENANCE_LAST_PATH_KEY = "gv_maintenance_last_path";
+
+const MAINTENANCE_PATHS = new Set([
+  "/duplicates",
+  "/duplicates/favorites",
+  "/duplicates/cross-gid",
+  "/recycle",
+  "/integrity",
+  "/archive",
+]);
+
+export function rememberMaintenancePath(path: string): void {
+  const clean = path.split(/[?#]/)[0] || "";
+  if (!MAINTENANCE_PATHS.has(clean)) return;
+  try {
+    localStorage.setItem(MAINTENANCE_LAST_PATH_KEY, clean);
+  } catch {
+    /* ignore storage errors in restricted contexts */
+  }
+}
+
+export function lastMaintenancePath(): string {
+  try {
+    const saved = localStorage.getItem(MAINTENANCE_LAST_PATH_KEY);
+    if (saved && MAINTENANCE_PATHS.has(saved)) return saved;
+  } catch {
+    /* ignore storage errors */
+  }
+  return "/duplicates";
 }
 
 export const navGroups: NavGroup[] = [
   {
     id: "primary",
+    headingKey: "app.nav.primary",
     items: [
-      { to: "/browse", labelKey: "app.nav.browse", icon: "browse" },
-      { to: "/online", labelKey: "app.nav.online", icon: "online" },
-      { to: "/library", labelKey: "app.nav.library", icon: "library" },
-      { to: "/favorites", labelKey: "app.nav.favorites", icon: "favorites" },
-      { to: "/downloads", labelKey: "app.nav.downloads", icon: "downloads" },
+      {
+        id: "browse",
+        to: "/browse",
+        labelKey: "app.nav.browse",
+        icon: "browse",
+        matchRoutes: ["browse"],
+      },
+      {
+        id: "online",
+        to: "/online",
+        labelKey: "app.nav.online",
+        icon: "online",
+        matchRoutes: ["online", "online-detail"],
+      },
+      {
+        id: "library",
+        to: "/library",
+        labelKey: "app.nav.library",
+        icon: "library",
+        matchRoutes: ["library", "gallery"],
+      },
+      {
+        id: "favorites",
+        to: "/favorites",
+        labelKey: "app.nav.favorites",
+        icon: "favorites",
+        matchRoutes: ["favorites", "favorites-list", "favorites-manage", "favorites-ignored"],
+        excludePathPrefix: "/duplicates",
+      },
+      {
+        id: "downloads",
+        to: "/downloads",
+        labelKey: "app.nav.downloads",
+        icon: "downloads",
+        matchRoutes: ["downloads"],
+      },
     ],
   },
   {
-    id: "more",
-    headingKey: "app.nav.more",
+    id: "explore",
+    headingKey: "app.nav.explore",
     items: [
-      { to: "/series", labelKey: "app.nav.series", icon: "series" },
-      { to: "/tags", labelKey: "app.nav.tags", icon: "tags" },
-      { to: "/history", labelKey: "app.nav.history", icon: "history" },
+      {
+        id: "series",
+        to: "/series",
+        labelKey: "app.nav.series",
+        icon: "series",
+        matchRoutes: ["series"],
+      },
+      {
+        id: "tags",
+        to: "/tags",
+        labelKey: "app.nav.tags",
+        icon: "tags",
+        matchRoutes: ["tags"],
+      },
+      {
+        id: "history",
+        to: "/history",
+        labelKey: "app.nav.history",
+        icon: "history",
+        matchRoutes: ["history"],
+      },
     ],
   },
   {
     id: "manage",
     headingKey: "app.nav.manage",
     items: [
-      { to: "/updates", labelKey: "app.nav.updates", icon: "updates" },
-      { to: "/duplicates", labelKey: "app.nav.duplicates", icon: "duplicates" },
-      { to: "/recycle", labelKey: "app.nav.recycle", icon: "recycle" },
-      { to: "/integrity", labelKey: "app.nav.integrity", icon: "integrity" },
-      { to: "/archive", labelKey: "app.nav.archive", icon: "archive" },
+      {
+        id: "updates",
+        to: "/updates",
+        labelKey: "app.nav.updates",
+        icon: "updates",
+        matchRoutes: ["updates", "updates-ignored"],
+      },
+      {
+        id: "maintenance",
+        to: "/duplicates",
+        labelKey: "app.nav.maintenance",
+        icon: "maintenance",
+        matchRoutes: [
+          "duplicates",
+          "duplicates-cross-gid",
+          "recycle",
+          "integrity",
+          "archive",
+        ],
+        matchPathPrefix: "/duplicates",
+        resolveTo: lastMaintenancePath,
+      },
     ],
   },
 ];
 
-/** Pinned at the bottom of the drawer / sheet, never scrolled out of reach. */
 export const navFixed: NavDestination[] = [
-  { to: "/settings", labelKey: "app.nav.settings", icon: "settings" },
-  { to: "/logs", labelKey: "app.nav.logs", icon: "logs" },
+  {
+    id: "settings",
+    to: "/settings",
+    labelKey: "app.nav.settings",
+    icon: "settings",
+    matchRoutes: ["settings"],
+  },
+  {
+    id: "logs",
+    to: "/logs",
+    labelKey: "app.nav.logs",
+    icon: "logs",
+    matchRoutes: ["logs"],
+  },
 ];
 
-/** All 15 destinations, in the order the navigation renders them. */
 export const navDestinations: NavDestination[] = [
   ...navGroups.flatMap((group) => group.items),
   ...navFixed,
 ];
 
-/** Grouped destinations without the pinned footer (drawer scroll area / rail). */
 export const navScrollable: NavDestination[] = navGroups.flatMap((group) => group.items);
 
-/** Bottom bar: the first four primary destinations plus a "more" entry. */
-export const bottomDestinations: NavDestination[] = navGroups[0].items.slice(0, 4);
+const BOTTOM_DESTINATION_IDS = ["browse", "online", "library", "downloads"] as const;
+
+function requireDestination(id: string): NavDestination {
+  const found = navDestinations.find((item) => item.id === id);
+  if (!found) throw new Error(`Missing nav destination: ${id}`);
+  return found;
+}
+
+export const bottomDestinations: NavDestination[] = BOTTOM_DESTINATION_IDS.map(
+  requireDestination,
+);
+
+export interface RouteMatchTarget {
+  name?: string | symbol | null;
+  path: string;
+}
+
+export function isNavActive(item: NavDestination, route: RouteMatchTarget): boolean {
+  const path = route.path || "";
+  if (item.excludePathPrefix && path.startsWith(item.excludePathPrefix)) {
+    return false;
+  }
+  if (item.matchPathPrefix && path.startsWith(item.matchPathPrefix)) {
+    return true;
+  }
+  const routeName = typeof route.name === "string" ? route.name : "";
+  if (item.matchRoutes && item.matchRoutes.length > 0) {
+    return Boolean(routeName && item.matchRoutes.includes(routeName));
+  }
+  return path === item.to || path.startsWith(`${item.to}/`);
+}

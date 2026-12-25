@@ -1,18 +1,3 @@
-/**
- * Single HTTP entry point for the GalleryVault frontend.
- *
- * Contract (matches the existing backend, see inv-frontend.md §1):
- *   - every request carries cookies (`credentials: "include"`);
- *   - write methods carry `X-CSRF-Token` copied from the `galleryvault_csrf`
- *     cookie (double-submit, cookie is intentionally not httpOnly);
- *   - a 401 clears the auth store through the registered handler, except for
- *     the session probe and login itself;
- *   - every request has a default timeout and accepts a caller AbortSignal.
- *
- * Endpoints are declared in `src/api/<domain>.ts` with `ep()`; ESLint rejects
- * bare `/api/` strings outside this directory.
- */
-
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface Endpoint<M extends HttpMethod = HttpMethod> {
@@ -30,12 +15,11 @@ const CSRF_COOKIE = "galleryvault_csrf";
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface RequestOptions {
-  /** JSON body; ignored for GET/HEAD. */
   body?: unknown;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Do not run the global 401 handler (session probe / login). */
   skipAuthRedirect?: boolean;
+  keepalive?: boolean;
 }
 
 export class ApiError extends Error {
@@ -58,7 +42,6 @@ export class ApiError extends Error {
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 
-/** Registered once from main.ts after Pinia and the router are installed. */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
 }
@@ -148,6 +131,7 @@ async function execute(
           : contentType === "application/json"
             ? JSON.stringify(options.body)
             : (options.body as BodyInit),
+      keepalive: options.keepalive,
       signal: controller.signal,
     });
   } catch (error) {
@@ -193,7 +177,6 @@ export function request<T = unknown>(
   return execute(endpoint, options, "application/json") as Promise<T>;
 }
 
-/** Login/logout are form-encoded and intentionally outside `/api/`. */
 export function requestForm<T = unknown>(
   endpoint: Endpoint,
   fields: Record<string, string>,
@@ -204,3 +187,4 @@ export function requestForm<T = unknown>(
 }
 
 export const REQUEST_DEFAULT_TIMEOUT_MS = DEFAULT_TIMEOUT_MS;
+export const DELETE_LOCK_TIMEOUT_MS = 110_000;

@@ -1,10 +1,3 @@
-"""Archive downloads must not ingest unusable pages.
-
-An archive holding a zero-byte or undecodable member used to be renamed into the
-gallery and reported as a success. Now the task fails, names the pages and keeps
-the paid download link.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,7 +13,6 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image, ImageFile
 
-# The running app imports this, which makes Pillow tolerate truncated images.
 import galleryvault.services.thumbnails  # noqa: F401
 from galleryvault.app.lifespan import cleanup_partial_downloads
 from galleryvault.services import downloader
@@ -42,11 +34,10 @@ def _image(kind: str, seed: int = 0) -> bytes:
 
 
 def _damaged_webp() -> bytes:
-    """Consistent lengths, half a bitstream: only a full decode notices."""
     whole = _image("WEBP")
     data = bytearray(whole[: len(whole) // 2])
-    data[4:8] = struct.pack("<I", len(data) - 8)  # RIFF size
-    data[16:20] = struct.pack("<I", len(data) - 20)  # VP8 chunk size
+    data[4:8] = struct.pack("<I", len(data) - 8)
+    data[16:20] = struct.pack("<I", len(data) - 20)
     return bytes(data)
 
 
@@ -113,7 +104,7 @@ def _skip_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     real_sleep = asyncio.sleep
 
     async def _no_wait(_seconds: float) -> None:
-        await real_sleep(0)  # still yield: the pause watcher loops on sleep
+        await real_sleep(0)
 
     monkeypatch.setattr("galleryvault.services.downloader.asyncio.sleep", _no_wait)
 
@@ -144,7 +135,7 @@ def _png(width: int, height: int, idat: bytes | None, *, depth: int = 8, color: 
 
 _ROWS = b"".join(b"\x00" + random.Random(y).randbytes(64 * 3) for y in range(64))
 _WHOLE_PNG = _png(64, 64, zlib.compress(_ROWS))
-_HUGE_ROWS = zlib.compress(b"\x00" * ((1 + 2500) * 10000))  # 20000x10000, 1 bit
+_HUGE_ROWS = zlib.compress(b"\x00" * ((1 + 2500) * 10000))
 _TRUNCATED_PNGS = {
     "stream-cut": _png(64, 64, zlib.compress(_ROWS)[:30]),
     "rows-missing": _png(64, 64, zlib.compress(_ROWS[: len(_ROWS) // 2])),
@@ -158,7 +149,6 @@ _TRUNCATED_PNGS = {
 
 
 def _fake_jpeg() -> bytes:
-    """Passes the magic and end-marker checks, but cannot be decoded."""
     return b"\xff\xd8\xff" + b"\x01" * 600 + b"\xff\xd9"
 
 
@@ -181,11 +171,11 @@ async def test_bad_member_fails_the_task_and_publishes_nothing(
         await Downloader(client, tmp_path).execute(_task())
 
     assert type(caught.value).__name__ == "ArchiveBadPagesError"
-    assert client.fetched == []  # no page is fetched on its own
+    assert client.fetched == []
     assert _pages(tmp_path) == {}
     assert not list(tmp_path.glob("1-*"))
     assert _state(tmp_path)["zip_url"]
-    assert ImageFile.LOAD_TRUNCATED_IMAGES  # thumbnails stay tolerant
+    assert ImageFile.LOAD_TRUNCATED_IMAGES
 
 
 @pytest.mark.asyncio
@@ -241,8 +231,6 @@ async def test_clean_archive_is_published(tmp_path: Path) -> None:
 
 
 class _FailedTaskOnly:
-    """The startup sweep sees no pending or downloading task."""
-
     async def __aenter__(self):
         return self
 
@@ -311,7 +299,7 @@ async def test_task_row_and_notification_name_the_pages(
 
     await attempt._apply_retry_policy(_Session, _task(), caught.value)
 
-    assert row.status == "failed"  # no automatic retry
+    assert row.status == "failed"
     assert "第 2 页" in row.error_message
     assert sent[0][0] == "fail"
     assert "第 2 页" in sent[0][2]
@@ -401,7 +389,7 @@ async def test_original_too_large_to_verify_is_not_set_aside(
     buffer = io.BytesIO()
     Image.new("RGB", (100, 100), "red").save(buffer, "JPEG")
     (old / "00000001.jpg").write_bytes(buffer.getvalue())
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 3000)  # the new page fits, the old not
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 3000)
     buffer = io.BytesIO()
     Image.new("RGB", (64, 64), "blue").save(buffer, "WEBP")
     client = _Client([("1.webp", buffer.getvalue())])

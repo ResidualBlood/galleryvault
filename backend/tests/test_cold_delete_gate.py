@@ -1,19 +1,3 @@
-"""Characterisation tests for the single cold delete gate (T10.1b).
-
-Deleting a copy is only allowed when ``verify.may_delete_copy(keep, drop)``
-proves, via :func:`cold_copy_covers_source`, that the retained copy contains at
-least every page of the dropped one.  The four destructive cold-storage sites
-share that gate:
-
-* adopting an existing cold pack (``orchestrate._do_archive_locked``),
-* deleting the hot source after a successful archive,
-* purging leftover sources of archived galleries,
-* deleting the cold pack after a restore (``restore._remove_cold_pack``).
-
-Each site gets one "does not cover -> nothing is deleted" case and one
-"covers -> deleted" case, so the gate stays fail-closed at every call site.
-"""
-
 from __future__ import annotations
 
 import zipfile
@@ -24,6 +8,7 @@ import pytest
 
 from galleryvault.app.state import app_state
 from galleryvault.services.cold import orchestrate as cold_orchestrate
+from galleryvault.services.cold.pack import ColdDestinationExistsError
 from galleryvault.services.cold.paths import compute_cold_path
 from galleryvault.services.cold.restore import _remove_cold_pack
 from galleryvault.services.cold.verify import may_delete_copy
@@ -39,7 +24,7 @@ def _write_cbz(path: Path, page_count: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
         for idx in range(page_count):
-            zf.writestr(f"{idx + 1:04d}.jpg", b"cold")
+            zf.writestr(f"{idx + 1:04d}.jpg", b"page")
         zf.writestr("ComicInfo.xml", b"<xml/>")
 
 
@@ -66,8 +51,6 @@ class _Result:
 
 
 class _PurgeSession:
-    """Minimal async session matching the three queries purge performs."""
-
     def __init__(self, rows: list[tuple[int, str]], active_gids: list[int] | None = None) -> None:
         self.rows = rows
         self.active_gids = active_gids or []
@@ -106,8 +89,6 @@ class _FakeGallery:
 
 
 class _ArchiveSession:
-    """Minimal async session for ``_do_archive_locked`` single-gallery runs."""
-
     def __init__(self, gallery: _FakeGallery) -> None:
         self.gallery = gallery
 
@@ -135,9 +116,6 @@ class _ArchiveSession:
 
     async def commit(self) -> None:
         pass
-
-
-# --- verify.may_delete_copy -------------------------------------------------
 
 
 def test_gate_allows_delete_when_keep_covers_drop(tmp_path: Path) -> None:
@@ -187,9 +165,6 @@ def test_gate_falls_back_to_physical_cold_copy(tmp_path: Path) -> None:
     assert may_delete_copy(None, stale, gid=906, cold_roots=[cold_root]) is False
 
 
-# --- site 1: adopt an existing cold pack ------------------------------------
-
-
 async def test_adopt_refuses_non_covering_cold_destination(tmp_path: Path, monkeypatch) -> None:
     cold_root = tmp_path / "cold"
     cold_root.mkdir()
@@ -199,17 +174,14 @@ async def test_adopt_refuses_non_covering_cold_destination(tmp_path: Path, monke
     source = download_root / "701-Partial Cold Gallery"
     _write_pages(source, 2)
     dest = compute_cold_path(cold_root, is_cbz=True, gid=701, title="Partial Cold Gallery")
-    _write_cbz(dest, 1)  # does not cover the 2-page source
+    _write_cbz(dest, 1)
 
     gallery = _FakeGallery(71, 701, "Partial Cold Gallery", source)
-    result = await cold_orchestrate.archive_one(
-        71,
-        cold_root=cold_root,
-        delete_source=True,
-        session_factory=lambda: _ArchiveSession(gallery),
-    )
+    with pytest.raises(ColdDestinationExistsError):
+        await cold_orchestrate.archive_one(
+            71, cold_root=cold_root, delete_source=True, session_factory=lambda: _ArchiveSession(gallery)
+        )
 
-    assert result is None
     assert source.exists()
     assert (source / "02.jpg").exists()
     assert gallery.storage_path == str(source)
@@ -241,9 +213,6 @@ async def test_adopt_deletes_source_only_when_cold_copy_covers_it(
     assert gallery.storage_path == str(dest)
 
 
-# --- site 2: delete the hot source after archiving --------------------------
-
-
 async def test_archive_refuses_source_delete_when_pack_does_not_cover(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -262,7 +231,7 @@ async def test_archive_refuses_source_delete_when_pack_does_not_cover(
             gid=kwargs["gid"],
             title=kwargs["title"],
         )
-        _write_cbz(dest, 1)  # failure injection: pack lost a page
+        _write_cbz(dest, 1)
         return dest
 
     monkeypatch.setattr(cold_orchestrate, "cold_pack_gallery", _short_pack)
@@ -279,7 +248,6 @@ async def test_archive_refuses_source_delete_when_pack_does_not_cover(
     assert result.exists()
     assert source.exists()
     assert (source / "02.jpg").exists()
-    # The DB points at the cold copy, the source is kept as the safety copy.
     assert gallery.storage_path == str(result)
 
 
@@ -303,9 +271,6 @@ async def test_archive_deletes_source_when_pack_covers(tmp_path: Path, monkeypat
     assert result is not None
     assert result.is_file()
     assert not source.exists()
-
-
-# --- site 3: purge leftover sources of archived galleries -------------------
 
 
 async def test_purge_refuses_source_delete_when_cold_copy_does_not_cover(
@@ -347,9 +312,6 @@ async def test_purge_deletes_source_when_cold_copy_covers_it(tmp_path: Path, mon
 
     assert purged == 1
     assert not source.exists()
-
-
-# --- site 4: delete the cold pack after a restore ---------------------------
 
 
 def test_remove_cold_pack_refuses_when_restored_copy_does_not_cover(tmp_path: Path) -> None:

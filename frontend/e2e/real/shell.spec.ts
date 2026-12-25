@@ -1,4 +1,4 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import legacyRoutes from "../../parity/legacy-routes.json" with { type: "json" };
 import {
   annotateUnverified,
@@ -7,15 +7,6 @@ import {
   galleryTotal,
   test,
 } from "./support";
-
-/**
- * Global shell parity (G-02 … G-08, G-10).
- *
- * Everything here is read-only against existing data. The two destructive
- * global actions (purge archived sources / start a library scan) are only
- * checked for their confirmation surface; actually running them belongs to a
- * human-approved maintenance window, not to a gate run.
- */
 
 test("G-02 顶栏搜索与标签建议 @parity", async ({ app }) => {
   const { page } = app;
@@ -66,6 +57,7 @@ test("G-04 通知面板 @parity", async ({ app }) => {
   if (hasUnread) {
     await panel.getByRole("button", { name: /全部已读|mark.*read|标记.*已读/i }).first().click();
     await expect(badge).toHaveCount(0);
+    annotateUnverified("notifications API has no mark-unread endpoint; read state is not reverted");
   } else {
     annotateUnverified("no unread notifications existed; mark-read transition not exercised");
   }
@@ -84,12 +76,16 @@ test("G-05 全局控制（暂停 / 恢复 / 扫描 / 清理入口） @parity", a
   await expect(page.getByTestId("global-controls")).toBeVisible();
 
   const initial = await app.api.get<{ paused: boolean }>("/api/pause");
-  const first = page.getByTestId(initial.paused ? "global-resume" : "global-pause");
-  await first.click();
-  const flipped = initial.paused ? "global-pause" : "global-resume";
-  await expect(page.getByTestId(flipped)).toBeVisible();
-  await page.getByTestId(flipped).click();
-  await expect(page.getByTestId(initial.paused ? "global-resume" : "global-pause")).toBeVisible();
+  try {
+    const first = page.getByTestId(initial.paused ? "global-resume" : "global-pause");
+    await first.click();
+    const flipped = initial.paused ? "global-pause" : "global-resume";
+    await expect(page.getByTestId(flipped)).toBeVisible();
+    await page.getByTestId(flipped).click();
+    await expect(page.getByTestId(initial.paused ? "global-resume" : "global-pause")).toBeVisible();
+  } finally {
+    await app.api.post("/api/pause", { paused: initial.paused }).catch(() => undefined);
+  }
 
   await expect(page.getByTestId("global-scan")).toBeVisible();
   await page.getByTestId("global-purge").click();
@@ -144,8 +140,6 @@ test("G-06 外观与语言沿用旧 localStorage 键 @parity", async ({ app }) =
 
 test("G-07 Cookie 健康横幅 @parity", async ({ app }) => {
   const { page } = app;
-  // The banner probes once on mount. Reload so that probe is observable and the
-  // banner state we assert below belongs to this test.
   const probe = page.waitForResponse(
     (response) =>
       response.url().includes("/api/settings/cookie-health") &&
@@ -161,9 +155,6 @@ test("G-07 Cookie 健康横幅 @parity", async ({ app }) => {
   const health = await app.api.get<{ state?: string }>("/api/settings/cookie-health");
   const state = String(health.state ?? "").toLowerCase();
   const banner = page.getByTestId("cookie-health-banner");
-  // Mirrors PROBLEM_STATES in CookieHealthBanner.vue (same contract as the old
-  // v1.13.5 core.js): only actionable problems raise the banner. "ok" and the
-  // advisory "failed" (probe error / anti-bot challenge page) stay silent.
   const problemStates = [
     "not_configured",
     "not_logged_in",
@@ -208,13 +199,10 @@ test("G-08 归档对话框与收藏夹选择框 @parity", async ({ app }) => {
   const archiveDialog = page.getByTestId("downloads-archive-dialog");
   const archiveLinks = page.getByTestId("downloads-urls");
 
-  // By design `openArchive()` validates the pasted links first, so an empty
-  // form reports an error instead of opening the dialog.
   await archiveLinks.fill("");
   await page.getByTestId("downloads-add-archive").click();
   await expect(archiveDialog).toHaveCount(0);
 
-  // A valid gallery link is only parsed client-side; nothing is queued.
   await archiveLinks.fill(`https://e-hentai.org/g/${gallery.gid}/${gallery.token}/`);
   await page.getByTestId("downloads-add-archive").click();
   await expect(archiveDialog).toBeVisible();
@@ -229,8 +217,6 @@ test("G-10 旧书签 hash 路由全部可达 @parity", async ({ app }) => {
   const gallery = await firstGallery(app.api);
   const galleryId = gallery?.id ?? 1;
 
-  // /discover is an online list: stub it so route reachability does not spend
-  // the shared ExHentai budget.
   await page.route("**/api/eh/search**", (route) =>
     route.fulfill({
       status: 200,

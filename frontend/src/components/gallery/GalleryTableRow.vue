@@ -1,12 +1,6 @@
 <script setup lang="ts">
-/**
- * One table row (DESIGN.md C18): 56px high, cells follow the shared column
- * model, tags are inline with `3 + N`, missing values render an em dash.
- * The row itself is a link overlay; tags / selection / actions keep their own
- * pointer events so they never navigate to the detail page.
- */
-import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { computed, ref, watch } from "vue";
+import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ensureCollectionMessages } from "./collection-messages";
 import { columnTemplate, type TableColumn } from "./table-columns";
@@ -16,7 +10,8 @@ import { useTagNavigation, type TagSource } from "@/components/tags/useTagNaviga
 import { type TagLike, type TagMenuEvent } from "@/components/tags/tag-utils";
 import Icon from "@/components/icons/Icon.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
-import { formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { displayPageNumber, formatBytes, formatDate, progressPercent } from "@/stores/library";
+import { coverSrc as sanitizeCoverSrc, safeHref } from "@/views/updates/url";
 import type { GalleryItem } from "@/api/library";
 
 ensureCollectionMessages();
@@ -29,12 +24,16 @@ const props = withDefaults(
     selectable?: boolean;
     selected?: boolean;
     tagSource?: TagSource;
+    detailTo?: RouteLocationRaw | null;
+    externalHref?: string | null;
   }>(),
   {
     source: "local",
     selectable: false,
     selected: false,
     tagSource: undefined,
+    detailTo: undefined,
+    externalHref: null,
   },
 );
 
@@ -83,16 +82,21 @@ const CATEGORY_TOKENS: Record<string, string> = {
 
 const template = computed(() => columnTemplate(props.columns));
 
-const coverSrc = computed(() => {
-  const value = props.item.cover_url?.trim() ?? "";
-  if (!value) return "";
-  if (value.includes("\\")) return "";
-  return /^(data:image\/(png|jpeg|gif|webp);base64,|https?:\/\/|\/(?!\/))/i.test(value)
-    ? value
-    : "";
+const coverSrc = computed(() => sanitizeCoverSrc(props.item.cover_url));
+const coverFailed = ref(false);
+
+watch(coverSrc, () => {
+  coverFailed.value = false;
 });
 
-const detailTo = computed(() => {
+const resolvedExternalHref = computed(() => {
+  if (!props.externalHref) return "";
+  const safe = safeHref(props.externalHref);
+  return safe === "#" ? "" : safe;
+});
+
+const detailTo = computed<RouteLocationRaw>(() => {
+  if (props.detailTo) return props.detailTo;
   if (props.source === "online" && props.item.gid && props.item.token) {
     return { name: "online-detail", params: { gid: props.item.gid, token: props.item.token } };
   }
@@ -119,10 +123,14 @@ const sizeText = computed(() => formatBytes(props.item.file_size) || t("collecti
 const dateText = computed(() => formatDate(props.item.posted_at) || t("collection.list.empty"));
 
 const progress = computed(() => {
-  const current = props.item.reading_progress ?? 0;
-  if (current <= 0 || props.item.page_count <= 0) return null;
+  const raw = props.item.reading_progress;
+  const started = props.item.has_reading_progress
+    ? typeof raw === "number" && raw >= 0
+    : (raw ?? 0) > 0;
+  if (!started || props.item.page_count <= 0) return null;
+  const current = raw ?? 0;
   return {
-    current,
+    current: displayPageNumber(current, props.item.page_count),
     total: props.item.page_count,
     percent: progressPercent(current, props.item.page_count),
   };
@@ -173,7 +181,17 @@ function onTagExclude(tag: TagLike): void {
     :data-id="item.id"
     role="row"
   >
+    <a
+      v-if="resolvedExternalHref"
+      class="gallery-table-row__link"
+      :href="resolvedExternalHref"
+      target="_blank"
+      rel="noopener noreferrer"
+      :aria-label="ariaLabel"
+      @click="$emit('open', item)"
+    />
     <RouterLink
+      v-else
       class="gallery-table-row__link"
       :to="detailTo"
       :aria-label="ariaLabel"
@@ -201,12 +219,13 @@ function onTagExclude(tag: TagLike): void {
       >
         <span class="gallery-table-row__cover">
           <img
-            v-if="coverSrc"
+            v-if="coverSrc && !coverFailed"
             class="gallery-table-row__image"
             :src="coverSrc"
             :alt="item.title"
             loading="lazy"
             decoding="async"
+            @error="coverFailed = true"
           />
           <span v-else class="gallery-table-row__cover-empty" aria-hidden="true" />
         </span>

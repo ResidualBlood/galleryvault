@@ -1,12 +1,3 @@
-"""Compatibility facade for the gallery-updates maintain modules.
-
-The detect/normalize/finalize clusters now live in
-``galleryvault.services.maintain`` (``updates_normalize``, ``updates_detect``,
-``updates_finalize``).  This module only re-exports the public names so
-existing imports keep working (CR1); new code should import the maintain
-modules directly.
-"""
-
 from __future__ import annotations
 
 from ..db.repository import DownloadRepository, GalleryUpdatesRepository

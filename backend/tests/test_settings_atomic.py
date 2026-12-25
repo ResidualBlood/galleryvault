@@ -1,10 +1,3 @@
-"""T6.3: user_settings writes are atomic (INSERT ... ON CONFLICT jsonb merge).
-
-DB-free guardrails: the compiled upsert shape and an AST guard that production
-code never rewrites the whole ``app_config.user_settings`` blob.  The real
-concurrency behaviour is covered by ``test_settings_atomic_pg.py``.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -17,8 +10,6 @@ from sqlalchemy.dialects import postgresql
 from galleryvault.db.repositories.settings import SettingsRepository, patch_settings
 
 PROJECT = Path(__file__).resolve().parents[1] / "galleryvault"
-# Files that used to read the whole blob and write it back.  Every one of them
-# must now submit only its own keys through ``patch_settings``.
 PATCH_SITES = {
     "app/routers/settings.py",
     "app/routers/tasks.py",
@@ -42,8 +33,6 @@ def test_patch_compiles_to_jsonb_merge_upsert() -> None:
 
 
 def test_patch_compiles_remove_as_jsonb_key_subtraction() -> None:
-    # jsonb ``#-`` takes a *path*: ``{a,b}`` deletes nested a.b, not top-level
-    # a and b.  Key removal must use ``jsonb - text[]`` instead.
     sql = _compiled({"saved_searches": []}, remove=("saved_searches",))
     assert "#-" not in sql
     assert "(app_config.value || excluded.value) - " in sql
@@ -53,7 +42,6 @@ def test_patch_compiles_remove_as_jsonb_key_subtraction() -> None:
 def test_patch_removes_every_named_key_with_one_subtraction() -> None:
     sql = _compiled({"keep": 1}, remove=("a", "b"))
     assert "#-" not in sql
-    # One text[] operand, not a nested path of two elements.
     assert sql.count("TEXT[]") == 1
     assert "(app_config.value || excluded.value) - " in sql
 
@@ -89,13 +77,10 @@ def test_repository_exposes_atomic_helpers_only() -> None:
     assert inspect.iscoroutinefunction(SettingsRepository.patch)
     assert inspect.iscoroutinefunction(SettingsRepository.get_for_update)
     assert inspect.iscoroutinefunction(SettingsRepository.replace_all)
-    # ``save`` is gone: a whole-blob write must be an explicit import/reset.
     assert not hasattr(SettingsRepository, "save")
 
 
 class _DoubleRepo:
-    """Test double that models the older repository API (``get``/``save``)."""
-
     def __init__(self, stored: dict | None = None) -> None:
         self.stored = dict(stored or {})
         self.saved: dict | None = None

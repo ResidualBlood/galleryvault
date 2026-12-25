@@ -7,29 +7,29 @@
 GalleryVault is a single-page application built on hash routing (for example, `#/library`, `#/gallery/7`). Page transitions and interactions are driven entirely by the frontend; page refreshes and browser forward/back navigation operate without requesting a new HTML document. Stale responses that arrive during a view transition are discarded and never overwrite the new view.
 
 **Main Navigation Entries**:
-- **Desktop Top Navigation**: The primary row has five entries: Browse, Online, Library, Favorites, Downloads.
-- **More Group**: Series, Tags, and History; Settings and Logs are pinned at the bottom.
-- **Manage Group**: "Manage" is a group heading (not clickable); its items are Updates (`#/updates`), Duplicate Copies (`#/duplicates`), Recycle Bin (`#/recycle`), Missing Pages / Integrity (`#/integrity`), and Cold Archive (`#/archive`). The legacy `#/favorites/manage` renders Favorite Duplicates as an alias without changing the URL.
-- **Mobile**: Uses a flat hamburger menu displaying all navigation items.
+- **Desktop Left Sidebar (220px)**: Organised into four areas — **Primary** (Browse, Online, Library, Favorites, Downloads), **Explore** (Series, Tags, History), **Manage** (Updates `#/updates`, Maintenance), and pinned bottom items **Settings** (`#/settings`), **Logs** (`#/logs`), plus theme/language toggles and logout.
+- **Maintenance Center**: Consolidates Duplicate Copies (`#/duplicates`), Favorite Duplicates (`#/duplicates/favorites`), Cross-GID Duplicates (`#/duplicates/cross-gid`), Recycle Bin (`#/recycle`), Missing Pages / Integrity (`#/integrity`), and Cold Archive (`#/archive`) behind a shared tab bar, remembering the last visited maintenance sub-page. All direct and legacy routes (including `#/favorites/manage`) remain functional.
+- **Top Bar**: Single global search bar (press `Ctrl+K` / `⌘+K` anywhere to focus, Enter to search in Library), random gallery, global pause controls, and notification center.
+- **Mobile**: Bottom tab bar for Browse, Online, Library, and Downloads, with a navigation drawer for all other destinations.
 
 **Top Banner Status Indicators**:
 - **Cookie / permission warning banner**: The app has a single dismissible warning banner for not configured, not logged in, no ExHentai access, or IP banned; clicking it opens Settings. A failed network probe shows no banner.
 - **Quota and global pause**: When the image limit nears exhaustion the Image Limit row on the Downloads page is highlighted, and the online reader shows its own quota notice; there is no top-bar quota banner. Global pause appears in the top-bar global-controls sheet and on the Downloads page.
 
 **In-App Notification Center**:
-The bell icon next to the random gallery button serves as the in-app notification center. It logs background events including download completions, download failures, retargeted updates, library scan results, archive progress and status, expired cookies, and IP bans. Background events remain visible in the UI even without Telegram bot integration. The panel provides a one-click clear button, and timestamps reflect the container local timezone.
+The bell icon next to the random gallery button serves as the in-app notification center. It logs background events including download completions, download failures, version updates, library scan results, archive progress and status, expired cookies, and IP bans. Background events remain visible in the UI even without Telegram bot integration. The panel provides a one-click clear button, and timestamps reflect the container local timezone.
 
 ---
 
 ## First-Run Wizard (#/welcome)
 
-Right after initial deployment (while the default password is active), logging in automatically directs to the three-step `#/welcome` wizard:
+Right after initial deployment the default password is `p1a2s3s4`. Logging in lands on `#/browse`, and the login and settings pages remind you to change the default password (no forced redirect). To walk through setup step by step, open the three-step `#/welcome` wizard manually:
 
-1. **Change default password**: Replace the built-in default password `p1a2s3s4` with a custom master password. This step is mandatory and cannot be skipped; it can also be modified later in Settings.
+1. **Change default password**: Replace the built-in default password `p1a2s3s4` with a custom master password (can also be modified later under Settings → Account & security).
 2. **Connect ExHentai**: Select your base URL (`https://exhentai.org`, `https://e-hentai.org`, or an official domain subdomain) and enter `ipb_member_id`, `ipb_pass_hash`, and `igneous`. Click "Test login" to verify credential validity. If you do not have an account yet, you may skip this step and configure it later in Settings (see [Configuring ExHentai Cookies](#configuring-exhentai-cookies)).
 3. **Fill library**: Click "Scan library" to index local media files, or click "Check all folders" to synchronize cloud records. This step is optional.
 
-Completed steps receive a checkmark indicator. Click "Finish setup" to enter the main interface. Configured instances will not force this wizard upon login, though you can revisit it at any time by navigating directly to `#/welcome`.
+Completed steps receive a checkmark indicator. Click "Finish setup" to enter the main interface. You can revisit `#/welcome` at any time by navigating there directly.
 
 ## Recommended Workflow
 

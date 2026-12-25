@@ -10,54 +10,23 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-# Per-request correlation id (set by the request_id middleware, available to
-# every log line emitted while a request is in flight).
+from .redaction import mask_sensitive
+
 _request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "gv_request_id", default=""
 )
 
-# Correlation context for background workers / tasks (e.g. task_id, gid, job_type).
 _log_context_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "gv_log_context", default=None
 )
 
-_SENSITIVE_KEYS = {
-    "password",
-    "current",
-    "auth_secret",
-    "encryption_key",
-    "secret",
-    "token",
-    "bot_token",
-    "ipb_pass_hash",
-    "ipb_member_id",
-    "igneous",
-    "star",
-    "api_key",
-    "authorization",
-    "refresh_token",
-    "cookie",
-    "set-cookie",
-    "access_token",
-    "client_secret",
-    "auth_code",
-}
-
-_COOKIE_PATTERN = re.compile(
-    r"(?i)\b(ipb_pass_hash|ipb_member_id|igneous|star)=([^;\s&]+)"
-)
-_TELEGRAM_TOKEN_PATTERN = re.compile(r"\b\d{8,11}:[A-Za-z0-9_-]{30,}\b")
-_BEARER_PATTERN = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9_\-\.]{16,}\b")
-_URL_PARAM_PATTERN = re.compile(
-    r"(?i)\b((?:[a-z0-9_]+_)?(?:token|secret|password|key|auth_code))=([^;&'\"\s#]+)"
-)
-
-_MAX_LOG_LENGTH = 10 * 1024  # 10KB
+_MAX_LOG_LENGTH = 10 * 1024
 _TRUNCATED_MARKER = "...[TRUNCATED]"
 
 _STANDARD_LOG_RECORD_ATTRS = {
@@ -87,11 +56,11 @@ _STANDARD_LOG_RECORD_ATTRS = {
 }
 
 _LEVEL_COLORS = {
-    "DEBUG": "\033[36m",     # Cyan
-    "INFO": "\033[32m",      # Green
-    "WARNING": "\033[33m",   # Yellow
-    "ERROR": "\033[31m",     # Red
-    "CRITICAL": "\033[1;31m",  # Bold Red
+    "DEBUG": "\033[36m",
+    "INFO": "\033[32m",
+    "WARNING": "\033[33m",
+    "ERROR": "\033[31m",
+    "CRITICAL": "\033[1;31m",
 }
 _RESET_COLOR = "\033[0m"
 
@@ -119,27 +88,6 @@ def bind_log_context(**kwargs: Any):
         reset_log_context(token)
 
 
-def mask_sensitive(value: Any) -> Any:
-    """Recursively mask known sensitive keys and credential patterns."""
-    if isinstance(value, str):
-        masked = _COOKIE_PATTERN.sub(r"\1=***", value)
-        masked = _TELEGRAM_TOKEN_PATTERN.sub(r"***:TOKEN***", masked)
-        masked = _BEARER_PATTERN.sub(r"\1***", masked)
-        return _URL_PARAM_PATTERN.sub(r"\1=***", masked)
-    if isinstance(value, dict):
-        sanitized: dict[str, Any] = {}
-        for k, v in value.items():
-            if str(k).lower() in _SENSITIVE_KEYS:
-                sanitized[k] = "***" if v is not None else None
-            else:
-                sanitized[k] = mask_sensitive(v)
-        return sanitized
-    if isinstance(value, (list, tuple)):
-        masked_list = [mask_sensitive(item) for item in value]
-        return type(value)(masked_list) if isinstance(value, tuple) else masked_list
-    return value
-
-
 def _extract_record_context(record: logging.LogRecord) -> dict[str, Any]:
     context: dict[str, Any] = dict(_log_context_var.get() or {})
     direct_context = getattr(record, "context", None)
@@ -149,6 +97,25 @@ def _extract_record_context(record: logging.LogRecord) -> dict[str, Any]:
         if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_"):
             context[key] = val
     return mask_sensitive(context)
+
+
+def _redacted_exception(
+    record: logging.LogRecord, formatter: logging.Formatter
+) -> str | None:
+    if record.exc_info and not record.exc_text:
+        record.exc_text = formatter.formatException(record.exc_info)
+    if record.exc_text:
+        record.exc_text = mask_sensitive(record.exc_text)
+    return record.exc_text
+
+
+class _RedactingFormatter(logging.Formatter):
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def format(self, record: logging.LogRecord) -> str:
+        return mask_sensitive(self.inner.format(record))
 
 
 class _Formatter(logging.Formatter):
@@ -168,17 +135,13 @@ class _Formatter(logging.Formatter):
 
         rid = _request_id_var.get() or context.get("request_id")
 
-        formatted_exc: str | None = None
-        if record.exc_info:
-            if not record.exc_text:
-                record.exc_text = self.formatException(record.exc_info)
-            formatted_exc = record.exc_text
-            if formatted_exc and len(formatted_exc) > _MAX_LOG_LENGTH:
-                formatted_exc = formatted_exc[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
+        formatted_exc = _redacted_exception(record, self)
+        if formatted_exc and len(formatted_exc) > _MAX_LOG_LENGTH:
+            formatted_exc = formatted_exc[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
 
         formatted_stack: str | None = None
         if record.stack_info:
-            formatted_stack = self.formatStack(record.stack_info)
+            formatted_stack = mask_sensitive(self.formatStack(record.stack_info))
             if formatted_stack and len(formatted_stack) > _MAX_LOG_LENGTH:
                 formatted_stack = formatted_stack[:_MAX_LOG_LENGTH] + "\n" + _TRUNCATED_MARKER
 
@@ -235,17 +198,6 @@ class _Formatter(logging.Formatter):
 
 
 class _HttpAccessFilter(logging.Filter):
-    """Suppress noisy access logs that carry no diagnostic value.
-
-    - httpx access logs for successful (2xx/3xx) requests: httpx logs one INFO
-      line per request ("HTTP Request: GET <url> \"HTTP/1.1 200 OK\"").
-      Download-heavy workloads flood stdout with thousands of 200s. Keep
-      4xx/5xx (real failures worth diagnosing) while dropping 2xx/3xx.
-    - uvicorn healthcheck heartbeats: the docker healthcheck polls /healthz
-      every ~10s, so uvicorn.access emits one line per poll. Real API access
-      logs (any non-/healthz path) are kept.
-    """
-
     _STATUS = re.compile(r'"HTTP/\d(?:\.\d)? (\d{3})')
     _HEALTHZ = re.compile(r'"GET /healthz ')
 
@@ -263,7 +215,7 @@ class _HttpAccessFilter(logging.Filter):
 
 _default_formatter = logging.Formatter()
 _LOG_LINE_RE = re.compile(
-    r"^(?P<time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\s]*)\s+(?P<level>[A-Z]+)\s+(?P<logger>[^:]+):\s+(?P<message>.*)$"
+    r"^(?P<time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\s]*)\s+(?P<level>[A-Z]+)\s+(?=[^\s:])(?P<logger>[^:]+):\s+(?P<message>.*)$"
 )
 _EXC_TYPE_RE = re.compile(
     r"^(?:[a-zA-Z0-9_\.]+\.)?(?P<type>[A-Za-z0-9_]*(?:Error|Exception|Warning)):"
@@ -276,7 +228,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
         line = raw_line.rstrip("\r\n")
         if not line:
             continue
-        # Case 1: JSON log line
         if line.startswith("{") and line.endswith("}"):
             try:
                 data = json.loads(line)
@@ -312,7 +263,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
             except Exception:  # noqa: BLE001, S110
                 pass
 
-        # Case 2: New standard text log line
         m = _LOG_LINE_RE.match(line)
         if m:
             level = m.group("level").upper()
@@ -341,7 +291,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
             })
             continue
 
-        # Case 3: Continuation / Traceback line attached to previous entry
         if parsed_entries:
             prev = parsed_entries[-1]
             if prev["exception"]:
@@ -353,7 +302,6 @@ def _parse_log_lines(raw_lines: list[str]) -> list[dict[str, Any]]:
                 if exc_m:
                     prev["exception_type"] = exc_m.group("type")
         else:
-            # Fallback unmatched line without predecessor
             parsed_entries.append({
                 "id": 0,
                 "time": "",
@@ -375,12 +323,6 @@ _HYDRATE_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _read_tail_lines(path: Path, limit: int) -> list[str]:
-    """Return at most ``limit`` trailing lines of ``path`` without reading it whole.
-
-    Reads fixed-size chunks backwards from EOF, stopping once enough newlines
-    (or the byte cap) are seen, so a large ``maxBytes`` rotation never causes a
-    startup memory spike.
-    """
     if limit <= 0:
         return []
     with open(path, "rb") as fh:
@@ -394,14 +336,17 @@ def _read_tail_lines(path: Path, limit: int) -> list[str]:
             data = fh.read(read) + data
     lines = data.decode("utf-8", errors="replace").splitlines()
     if pos > 0 and lines:
-        # The oldest chunk boundary likely cut a line in half; drop it.
         lines = lines[1:]
     return lines[-limit:]
 
 
-class RingBufferHandler(logging.Handler):
-    """Stores the latest N formatted log entries in memory for diagnostic retrieval."""
+def iter_redacted_file(path: Path) -> Iterator[str]:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        while lines := fh.readlines(_HYDRATE_CHUNK_BYTES):
+            yield mask_sensitive("".join(lines))
 
+
+class RingBufferHandler(logging.Handler):
     def __init__(self, capacity: int = 2000) -> None:
         super().__init__()
         self.capacity = capacity
@@ -412,7 +357,6 @@ class RingBufferHandler(logging.Handler):
     def hydrate_from_file(
         self, file_path: str | Path, max_lines: int = 500, backup_count: int = 3
     ) -> None:
-        """Preload recent lines across main log and rotated history files into buffer."""
         path = Path(file_path)
         candidates = [
             path.with_name(f"{path.name}.{i}") for i in range(backup_count, 0, -1)
@@ -423,8 +367,6 @@ class RingBufferHandler(logging.Handler):
 
         all_lines: list[str] = []
         try:
-            # Walk newest -> oldest and stop as soon as the buffer tail is full,
-            # so rotated files larger than the requested window are never read.
             for f in reversed(valid_files):
                 remaining = max_lines - len(all_lines)
                 if remaining <= 0:
@@ -437,7 +379,7 @@ class RingBufferHandler(logging.Handler):
             return
 
         recent_lines = all_lines[-max_lines:]
-        parsed = _parse_log_lines(recent_lines)
+        parsed = _parse_log_lines([mask_sensitive(line) for line in recent_lines])
 
         with self._lock:
             if not self.buffer:
@@ -448,14 +390,10 @@ class RingBufferHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            formatted_exc: str | None = None
+            formatted_exc = _redacted_exception(record, _default_formatter)
             exc_type: str | None = None
-            if record.exc_info:
-                if not record.exc_text:
-                    record.exc_text = _default_formatter.formatException(record.exc_info)
-                formatted_exc = record.exc_text
-                if record.exc_info[0]:
-                    exc_type = record.exc_info[0].__name__
+            if record.exc_info and record.exc_info[0]:
+                exc_type = record.exc_info[0].__name__
 
             context = _extract_record_context(record)
             rid = _request_id_var.get() or context.pop("request_id", None)
@@ -539,7 +477,6 @@ def clear_recent_logs() -> None:
 
 
 def hydrate_recent_logs(max_lines: int = 500) -> None:
-    """Explicitly trigger hydration from disk log files into the in-memory ring buffer."""
     log_path = get_log_file_path()
     if log_path:
         _ring_buffer_handler.hydrate_from_file(log_path, max_lines=max_lines)
@@ -558,10 +495,19 @@ def set_log_level(level: str) -> str:
     root.setLevel(numeric_level)
     for handler in root.handlers:
         handler.setLevel(numeric_level)
-    # Also update uvicorn loggers if present
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).setLevel(numeric_level)
     return lvl
+
+
+def _report_handler_failure(handler: logging.Handler, record: logging.LogRecord) -> None:
+    error = sys.exc_info()[0]
+    with contextlib.suppress(Exception):
+        sys.stderr.write(
+            f"Logging failed: level={record.levelname} logger={record.name} "
+            f"at={record.filename}:{record.lineno} "
+            f"error={error.__name__ if error else 'unknown'}\n"
+        )
 
 
 def configure_logging(
@@ -573,6 +519,7 @@ def configure_logging(
     log_backup_count: int = 3,
 ) -> None:
     global _current_log_file, _current_log_root
+    logging.Handler.handleError = _report_handler_failure
     env_json = os.getenv("GALLERYVAULT_LOG_FORMAT", "").strip().lower() == "json"
     effective_as_json = as_json or env_json
 
@@ -620,15 +567,13 @@ def configure_logging(
     for handler in root.handlers:
         handler.setLevel(numeric_level)
 
-    # uvicorn installs its own handler on the "uvicorn.access" logger (with
-    # propagate=False), so access-log records never pass through the root
-    # handler's filter. Attach the filter to the logger as well so /healthz
-    # heartbeats are silenced regardless of which handler uvicorn uses.
     logging.getLogger("uvicorn.access").addFilter(access_filter)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            if not isinstance(handler.formatter, _RedactingFormatter):
+                inner = handler.formatter or logging.Formatter()
+                handler.setFormatter(_RedactingFormatter(inner))
 
 
 def log_extra(**context: Any) -> dict[str, Any]:
-    # Returned dict is passed as ``extra=`` to a logging call; logging merges it
-    # into the LogRecord. ``_Formatter`` then reads ``record.context`` for the
-    # ``[key=value ...]`` suffix / JSON object.
     return {"context": context}

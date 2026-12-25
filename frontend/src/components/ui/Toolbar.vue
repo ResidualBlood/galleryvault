@@ -7,7 +7,6 @@ export interface ToolbarOverflowEntry {
 }
 
 export interface ToolbarContext {
-  /** True below the 600px compact breakpoint. */
   compact: Ref<boolean>;
   register: (id: number, render: () => VNode[]) => void;
   unregister: (id: number) => void;
@@ -27,10 +26,6 @@ ensureLayoutMessages();
 
 const props = withDefaults(
   defineProps<{
-    /**
-     * Control ladder step for every descendant control. `lg` / `md` / `sm` are
-     * the working steps; the legacy `compact` / `small` aliases map to `sm`.
-     */
     size?: ControlSizeProp;
     sticky?: boolean;
     moreLabel?: string;

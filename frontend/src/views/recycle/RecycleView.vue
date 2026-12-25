@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * Recycle bin (PLAN polish §P5/P7, batch 23).
- *
- * The page keeps the two existing sources (`trash` / `expunged`) and the
- * restore / purge / redownload flows, but every row is now rendered by the
- * shared `GalleryCollection` + `GalleryCard` — the same component the library
- * uses — so the grid and list views, tag chips and selection control cannot
- * drift apart again. View mode is remembered per page (`recycle`) and falls
- * back to the list on narrow screens.
- */
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -36,6 +26,7 @@ import {
   redownloadExpunged,
   restoreGalleries,
 } from "@/api/recycle";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import { useViewMode } from "@/composables/useViewMode";
 import { formatDate, PAGE_SIZES } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
@@ -62,7 +53,6 @@ const compactAtBoot =
   window.matchMedia("(max-width: 599px)").matches;
 const view = useViewMode("recycle", {
   allowed: ["grid", "list"] as const,
-  // 390 opens as a list; wider screens keep the library's grid default.
   fallback: compactAtBoot ? "list" : "grid",
 });
 
@@ -316,7 +306,16 @@ async function purge(): Promise<void> {
     await load();
     await loadCounts();
   } catch (cause) {
-    ui.error(cause instanceof Error ? cause.message : String(cause));
+    if (isDeleteUncertainError(cause)) {
+      clearSelection();
+      purgeOpen.value = false;
+      deleteFiles.value = false;
+      ui.info(t("common.deleteTimeout"));
+      await load();
+      await loadCounts();
+      return;
+    }
+    ui.error(formatDeleteError(cause, t));
   }
 }
 
@@ -519,8 +518,6 @@ watch(
   margin: 0 auto;
 }
 
-/* The virtual grid positions its direct children; the wrapper keeps the
-   page-level row test hook while the shared card stays the visible surface. */
 .recycle__cell {
   display: block;
   min-width: 0;

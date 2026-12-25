@@ -1,11 +1,3 @@
-"""Regression tests for apply_metadata_to_galleries wiping tags on empty cache.
-
-When the gdata cache for a gallery has an empty ``tags`` list (stale or
-partial response), the old code still ran ``delete(GalleryTag)`` for every
-gallery in the batch, destroying the tags that were already synced locally.
-The delete is now gated on the gallery actually carrying tags in its cache.
-"""
-
 from types import SimpleNamespace
 
 from galleryvault.db.repository import GalleryRepository
@@ -99,17 +91,14 @@ def _meta(*, tags):
 
 
 async def test_empty_cache_tags_keep_local_tags() -> None:
-    """Empty cached tags must not delete the gallery's existing GalleryTags."""
     gallery = _gallery(1, tags_synced_at=None)
     session = Session([(gallery, _meta(tags=None))])
 
     count = await GalleryRepository(session).apply_metadata_to_galleries(5, limit=10)
 
     assert count == 1
-    # The delete ran for no gallery: local tags are preserved.
     assert session.deleted_statements == []
     assert session.inserted_tags == []
-    # The rest of the metadata is still applied.
     assert gallery.category == "manga"
     assert gallery.title == "t"
     assert gallery.title_jpn == "tj"
@@ -128,7 +117,6 @@ async def test_empty_tags_list_same_as_none() -> None:
 
 
 async def test_nonempty_cache_tags_still_replaced() -> None:
-    """Galleries whose cache really has tags keep the delete+refill behavior."""
     gallery = _gallery(3, tags_synced_at=None)
     session = Session([(gallery, _meta(tags=[["artist", "alice"]]))])
 
@@ -136,12 +124,10 @@ async def test_nonempty_cache_tags_still_replaced() -> None:
 
     assert count == 1
     assert len(session.deleted_statements) == 1
-    # The delete is scoped to the tagged gallery.
     assert "3" in str(session.deleted_statements[0])
 
 
 async def test_mixed_batch_only_deletes_tagged_galleries() -> None:
-    """An untagged gallery in a batch must not lose its local tags."""
     untagged = _gallery(10, tags_synced_at=None)
     tagged = _gallery(11, tags_synced_at=None)
     session = Session([(untagged, _meta(tags=[])), (tagged, _meta(tags=[["artist", "bob"]]))])
@@ -150,13 +136,11 @@ async def test_mixed_batch_only_deletes_tagged_galleries() -> None:
 
     assert count == 2
     assert len(session.deleted_statements) == 1
-    # Only the tagged gallery's id appears in the DELETE ... IN (...).
     assert "10" not in str(session.deleted_statements[0])
     assert "11" in str(session.deleted_statements[0])
 
 
 async def test_upsert_metadata_includes_uploader_parent_gid_thumb() -> None:
-    """upsert_metadata includes uploader, parent_gid, thumb and detects their changes in WHERE clause."""
     executed_statements = []
 
     class MockSession:
@@ -187,23 +171,19 @@ async def test_upsert_metadata_includes_uploader_parent_gid_thumb() -> None:
 
     compiled = stmt.compile(dialect=postgresql.dialect())
     sql = str(compiled).lower()
-    # Verify columns in INSERT values or ON CONFLICT SET
     assert "parent_gid" in sql
     assert "uploader" in sql
     assert "thumb" in sql
-    # Verify values bound
     params = compiled.params
     assert any(v == 8888 for v in params.values())
     assert any(v == "custom_uploader" for v in params.values())
     assert any(v == "https://img.eh/thumb.jpg" for v in params.values())
-    # Verify conflict where conditions detect distinct changes
     assert "gallery_metadata.uploader is distinct from" in sql
     assert "gallery_metadata.parent_gid is distinct from" in sql
     assert "gallery_metadata.thumb is distinct from" in sql
 
 
 async def test_apply_cached_metadata_applies_all_fields_to_galleries() -> None:
-    """apply_cached_metadata (and apply_metadata_to_galleries) sets uploader, file_count, parent_gid."""
     gallery = _gallery(99)
     meta = SimpleNamespace(
         gid=99,
@@ -221,7 +201,6 @@ async def test_apply_cached_metadata_applies_all_fields_to_galleries() -> None:
     )
     session = Session([(gallery, meta)])
 
-    # Can apply directly by passing galleries sequence
     count = await GalleryRepository(session).apply_cached_metadata(galleries=[gallery])
     assert count == 1
     assert gallery.category == "Artist CG"

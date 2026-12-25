@@ -1,28 +1,4 @@
-/*
- * GalleryVault design tokens — single source of truth.
- *
- * Structure follows Material Design 3 (color roles / type scale / shape /
- * elevation / state layers / window size classes) while the palette continues
- * this repository's warm-gold brand. Numeric evidence:
- * frontend/docs/design/DESIGN.md and REFERENCES.md.
- *
- * Rules for application code:
- *   - never write raw colors, font-size, or border-radius literals;
- *   - use --gv-* tokens only (frontend/scripts/check-design.mjs enforces
- *     this for src/**\/*.{vue,css,ts}, excluding this file).
- *
- * Theme resolution:
- *   1. no data-theme attribute: dark by default, `prefers-color-scheme: light`
- *      switches to light;
- *   2. data-theme="dark" / "light" always wins over the system preference.
- *
- * The light role block is intentionally duplicated for `[data-theme="light"]`
- * and `prefers-color-scheme: light` (no JS needed). Keep both copies in sync;
- * check-design.mjs fails if the two light copies disagree.
- */
-
 :root {
-  /* ---------------------------------------------------------------- type */
   --gv-type-family-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
   --gv-type-family-plain: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
@@ -116,7 +92,6 @@
   --gv-type-label-small-tracking: 0.5px;
   --gv-type-label-small: 500 var(--gv-type-label-small-size) / var(--gv-type-label-small-line) var(--gv-type-family-plain);
 
-  /* --------------------------------------------------------------- space */
   --gv-space-0: 0;
   --gv-space-1: 4px;
   --gv-space-2: 8px;
@@ -135,7 +110,6 @@
   --gv-space-2xl: var(--gv-space-6);
   --gv-space-3xl: var(--gv-space-7);
 
-  /* -------------------------------------------------------------- radius */
   --gv-radius-none: 0;
   --gv-radius-xs: 4px;
   --gv-radius-sm: 8px;
@@ -144,7 +118,6 @@
   --gv-radius-xl: 28px;
   --gv-radius-full: 9999px;
 
-  /* ------------------------------------------------------------ elevation */
   --gv-elev-0: none;
   --gv-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
   --gv-elev-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 6px 2px rgba(0, 0, 0, 0.15);
@@ -152,7 +125,6 @@
   --gv-elev-4: 0 2px 3px rgba(0, 0, 0, 0.3), 0 6px 10px 4px rgba(0, 0, 0, 0.15);
   --gv-elev-5: 0 4px 4px rgba(0, 0, 0, 0.3), 0 8px 12px 6px rgba(0, 0, 0, 0.15);
 
-  /* ---------------------------------------------------------- state layer */
   --gv-state-hover: 0.08;
   --gv-state-focus: 0.12;
   --gv-state-pressed: 0.12;
@@ -162,7 +134,6 @@
   --gv-state-focus-ring-width: 2px;
   --gv-state-focus-ring-offset: 2px;
 
-  /* --------------------------------------------------------------- motion */
   --gv-motion-duration-short: 120ms;
   --gv-motion-duration-medium: 200ms;
   --gv-motion-duration-long: 300ms;
@@ -171,17 +142,15 @@
   --gv-motion-ease-decelerate: cubic-bezier(0, 0, 0, 1);
   --gv-motion-ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
 
-  /* ---------------------------------------------------------- breakpoints */
   --gv-bp-compact: 600px;
   --gv-bp-medium: 840px;
   --gv-bp-expanded: 1200px;
   --gv-bp-large: 1600px;
 
-  /* --------------------------------------------------------------- sizing */
   --gv-size-topbar: 56px;
   --gv-size-navbar: 80px;
   --gv-size-rail-width: 80px;
-  --gv-size-drawer-width: 264px;
+  --gv-size-drawer-width: 220px;
   --gv-size-content-max: 1440px;
   --gv-size-icon-sm: 16px;
   --gv-size-icon-md: 20px;
@@ -190,12 +159,6 @@
   --gv-size-reader-bar: 56px;
   --gv-size-card-cover-aspect: 3 / 4;
 
-  /*
-   * Control ladder (DESIGN.md C12/C16). One row uses one step only:
-   * lg = page toolbars / forms / dialogs, md = inline actions / pager /
-   * settings rows, sm = card actions / filter chips / table rows.
-   * 48 (xl) is reserved for the single-column login and welcome forms.
-   */
   --gv-size-control-xl: 48px;
   --gv-size-control-lg: 40px;
   --gv-size-control-md: 36px;
@@ -207,7 +170,6 @@
   --gv-size-table-row: 56px;
   --gv-size-list-row: 152px;
 
-  /* ------------------------------------------ EH category colors (fixed) */
   --gv-cat-doujinshi: #fc4e4e;
   --gv-cat-doujinshi-ink: #000000;
   --gv-cat-manga: #fcb417;
@@ -233,7 +195,6 @@
   --gv-cat-other: #ffffff;
   --gv-cat-other-ink: #000000;
 
-  /* ------------------------------- EH favorite slot colors 0–9 (fixed) */
   --gv-favcat-0: #9e9e9e;
   --gv-favcat-1: #fc4e4e;
   --gv-favcat-2: #fcb417;
@@ -246,11 +207,6 @@
   --gv-favcat-9: #fe93ff;
 }
 
-/*
- * Pointer / viewport adjustments for the control ladder. Values change, the
- * alignment relationships do not: touch pointers add 4px per step, and the
- * compact viewport (390) uses a shorter list row.
- */
 @media (pointer: coarse) {
   :root {
     --gv-size-control-lg: 44px;
@@ -265,21 +221,20 @@
   }
 }
 
-/* ------------------------------------------------------------- dark (default) */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --gv-color-primary: #d8a55b;
-  --gv-color-primary-text: #e8c07c;
-  --gv-color-on-primary: #241703;
-  --gv-color-primary-container: #4a3418;
-  --gv-color-on-primary-container: #f6ddb8;
+  --gv-color-primary: #e5a84b;
+  --gv-color-primary-text: #f0be6e;
+  --gv-color-on-primary: #1a1204;
+  --gv-color-primary-container: #3d2c12;
+  --gv-color-on-primary-container: #fbe2b8;
 
-  --gv-color-secondary: #c9c2b3;
-  --gv-color-on-secondary: #2c2a22;
-  --gv-color-secondary-container: #3a3a30;
-  --gv-color-on-secondary-container: #e9e2d4;
+  --gv-color-secondary: #c9c4b8;
+  --gv-color-on-secondary: #22201b;
+  --gv-color-secondary-container: #2b2924;
+  --gv-color-on-secondary-container: #eee6d8;
 
   --gv-color-tertiary: #9fc9c2;
   --gv-color-on-tertiary: #0f2a26;
@@ -301,36 +256,35 @@
   --gv-color-warning-container: #5b3d00;
   --gv-color-on-warning-container: #ffddb0;
 
-  --gv-color-surface: #0c0e0f;
-  --gv-color-on-surface: #f1eee7;
-  --gv-color-surface-variant: #2f3537;
-  --gv-color-on-surface-variant: #aeb6b2;
-  --gv-color-surface-dim: #08090a;
-  --gv-color-surface-bright: #2a2e30;
-  --gv-color-surface-container-lowest: #070809;
-  --gv-color-surface-container-low: #121517;
-  --gv-color-surface-container: #171a1c;
-  --gv-color-surface-container-high: #202426;
-  --gv-color-surface-container-highest: #2a2f31;
+  --gv-color-surface: #0c0e12;
+  --gv-color-on-surface: #f2f0ec;
+  --gv-color-surface-variant: #252a36;
+  --gv-color-on-surface-variant: #a6adb8;
+  --gv-color-surface-dim: #080a0d;
+  --gv-color-surface-bright: #2a303d;
+  --gv-color-surface-container-lowest: #090b0f;
+  --gv-color-surface-container-low: #101319;
+  --gv-color-surface-container: #14171e;
+  --gv-color-surface-container-high: #1c2029;
+  --gv-color-surface-container-highest: #252a36;
 
-  --gv-color-outline: #6b7478;
-  --gv-color-outline-variant: #303638;
+  --gv-color-outline: #5d6678;
+  --gv-color-outline-variant: #282e3b;
 
-  --gv-color-inverse-surface: #f1eee7;
-  --gv-color-inverse-on-surface: #1c1a17;
-  --gv-color-inverse-primary: #7c5a1f;
+  --gv-color-inverse-surface: #f2f0ec;
+  --gv-color-inverse-on-surface: #181a20;
+  --gv-color-inverse-primary: #8c570d;
 
   --gv-color-scrim: #000000;
   --gv-color-shadow: #000000;
-  --gv-color-focus-ring: #d8a55b;
+  --gv-color-focus-ring: #e5a84b;
 
-  --gv-color-background: #0c0e0f;
-  --gv-color-on-background: #f1eee7;
+  --gv-color-background: #0c0e12;
+  --gv-color-on-background: #f2f0ec;
 
   --gv-color-reader-surface: #000000;
   --gv-color-reader-on-surface: #f5f2ea;
 
-  /* ------------------------- tag namespace accents (dark; >=4.5:1 on surface-container) */
   --gv-tagns-female: #f2a6c0;
   --gv-tagns-male: #8fb8f2;
   --gv-tagns-mixed: #cfb0f5;
@@ -348,20 +302,19 @@
   --gv-tagns-uploader: #d6b0e0;
 }
 
-/* --------------------------------------------------------------- light */
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --gv-color-primary: #b0792c;
-  --gv-color-primary-text: #96601a;
-  --gv-color-on-primary: #1a1204;
-  --gv-color-primary-container: #f3ddb9;
-  --gv-color-on-primary-container: #3a2508;
+  --gv-color-primary: #c28529;
+  --gv-color-primary-text: #8c570d;
+  --gv-color-on-primary: #1a1103;
+  --gv-color-primary-container: #f8e4bf;
+  --gv-color-on-primary-container: #382204;
 
-  --gv-color-secondary: #6b6355;
+  --gv-color-secondary: #686258;
   --gv-color-on-secondary: #ffffff;
-  --gv-color-secondary-container: #e7dfd1;
-  --gv-color-on-secondary-container: #2c2a22;
+  --gv-color-secondary-container: #ebe4d7;
+  --gv-color-on-secondary-container: #26231d;
 
   --gv-color-tertiary: #3f6f68;
   --gv-color-on-tertiary: #ffffff;
@@ -383,36 +336,35 @@
   --gv-color-warning-container: #ffddb0;
   --gv-color-on-warning-container: #3d2600;
 
-  --gv-color-surface: #f4f1ea;
-  --gv-color-on-surface: #1c1a17;
-  --gv-color-surface-variant: #e3ddd2;
-  --gv-color-on-surface-variant: #55504a;
-  --gv-color-surface-dim: #e3ded4;
-  --gv-color-surface-bright: #fffdf8;
-  --gv-color-surface-container-lowest: #fffdf8;
-  --gv-color-surface-container-low: #faf7f1;
-  --gv-color-surface-container: #fffdf8;
-  --gv-color-surface-container-high: #efeae2;
-  --gv-color-surface-container-highest: #e7e1d7;
+  --gv-color-surface: #f5f3ee;
+  --gv-color-on-surface: #181a20;
+  --gv-color-surface-variant: #e4dfd5;
+  --gv-color-on-surface-variant: #52555e;
+  --gv-color-surface-dim: #e5e1d8;
+  --gv-color-surface-bright: #ffffff;
+  --gv-color-surface-container-lowest: #ffffff;
+  --gv-color-surface-container-low: #faf8f3;
+  --gv-color-surface-container: #ffffff;
+  --gv-color-surface-container-high: #f0ede6;
+  --gv-color-surface-container-highest: #e7e3da;
 
-  --gv-color-outline: #8a8177;
-  --gv-color-outline-variant: #d9d2c8;
+  --gv-color-outline: #858891;
+  --gv-color-outline-variant: #dcd7cd;
 
-  --gv-color-inverse-surface: #302e2a;
-  --gv-color-inverse-on-surface: #f4f1ea;
-  --gv-color-inverse-primary: #e5c07b;
+  --gv-color-inverse-surface: #252830;
+  --gv-color-inverse-on-surface: #f5f3ee;
+  --gv-color-inverse-primary: #e5a84b;
 
   --gv-color-scrim: #000000;
   --gv-color-shadow: #000000;
-  --gv-color-focus-ring: #b0792c;
+  --gv-color-focus-ring: #9d6615;
 
-  --gv-color-background: #f4f1ea;
-  --gv-color-on-background: #1c1a17;
+  --gv-color-background: #f5f3ee;
+  --gv-color-on-background: #181a20;
 
   --gv-color-reader-surface: #000000;
   --gv-color-reader-on-surface: #f5f2ea;
 
-  /* ------------------------- tag namespace accents (light; >=4.5:1 on surface-container) */
   --gv-tagns-female: #b3245a;
   --gv-tagns-male: #1f5fa8;
   --gv-tagns-mixed: #6b3fa0;
@@ -430,21 +382,20 @@
   --gv-tagns-uploader: #6f3a80;
 }
 
-/* System preference: only applies while the user has not chosen a theme. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
 
-    --gv-color-primary: #b0792c;
-    --gv-color-primary-text: #96601a;
-    --gv-color-on-primary: #1a1204;
-    --gv-color-primary-container: #f3ddb9;
-    --gv-color-on-primary-container: #3a2508;
+    --gv-color-primary: #c28529;
+    --gv-color-primary-text: #8c570d;
+    --gv-color-on-primary: #1a1103;
+    --gv-color-primary-container: #f8e4bf;
+    --gv-color-on-primary-container: #382204;
 
-    --gv-color-secondary: #6b6355;
+    --gv-color-secondary: #686258;
     --gv-color-on-secondary: #ffffff;
-    --gv-color-secondary-container: #e7dfd1;
-    --gv-color-on-secondary-container: #2c2a22;
+    --gv-color-secondary-container: #ebe4d7;
+    --gv-color-on-secondary-container: #26231d;
 
     --gv-color-tertiary: #3f6f68;
     --gv-color-on-tertiary: #ffffff;
@@ -466,38 +417,53 @@
     --gv-color-warning-container: #ffddb0;
     --gv-color-on-warning-container: #3d2600;
 
-    --gv-color-surface: #f4f1ea;
-    --gv-color-on-surface: #1c1a17;
-    --gv-color-surface-variant: #e3ddd2;
-    --gv-color-on-surface-variant: #55504a;
-    --gv-color-surface-dim: #e3ded4;
-    --gv-color-surface-bright: #fffdf8;
-    --gv-color-surface-container-lowest: #fffdf8;
-    --gv-color-surface-container-low: #faf7f1;
-    --gv-color-surface-container: #fffdf8;
-    --gv-color-surface-container-high: #efeae2;
-    --gv-color-surface-container-highest: #e7e1d7;
+    --gv-color-surface: #f5f3ee;
+    --gv-color-on-surface: #181a20;
+    --gv-color-surface-variant: #e4dfd5;
+    --gv-color-on-surface-variant: #52555e;
+    --gv-color-surface-dim: #e5e1d8;
+    --gv-color-surface-bright: #ffffff;
+    --gv-color-surface-container-lowest: #ffffff;
+    --gv-color-surface-container-low: #faf8f3;
+    --gv-color-surface-container: #ffffff;
+    --gv-color-surface-container-high: #f0ede6;
+    --gv-color-surface-container-highest: #e7e3da;
 
-    --gv-color-outline: #8a8177;
-    --gv-color-outline-variant: #d9d2c8;
+    --gv-color-outline: #858891;
+    --gv-color-outline-variant: #dcd7cd;
 
-    --gv-color-inverse-surface: #302e2a;
-    --gv-color-inverse-on-surface: #f4f1ea;
-    --gv-color-inverse-primary: #e5c07b;
+    --gv-color-inverse-surface: #252830;
+    --gv-color-inverse-on-surface: #f5f3ee;
+    --gv-color-inverse-primary: #e5a84b;
 
     --gv-color-scrim: #000000;
     --gv-color-shadow: #000000;
-    --gv-color-focus-ring: #b0792c;
+    --gv-color-focus-ring: #9d6615;
 
-    --gv-color-background: #f4f1ea;
-    --gv-color-on-background: #1c1a17;
+    --gv-color-background: #f5f3ee;
+    --gv-color-on-background: #181a20;
 
     --gv-color-reader-surface: #000000;
     --gv-color-reader-on-surface: #f5f2ea;
+
+    --gv-tagns-female: #b3245a;
+    --gv-tagns-male: #1f5fa8;
+    --gv-tagns-mixed: #6b3fa0;
+    --gv-tagns-artist: #8a4a00;
+    --gv-tagns-group: #2f6b3a;
+    --gv-tagns-character: #0f6672;
+    --gv-tagns-parody: #6e5a00;
+    --gv-tagns-language: #3b4a8f;
+    --gv-tagns-cosplayer: #8c2b7a;
+    --gv-tagns-other: #5a6065;
+    --gv-tagns-reclass: #9a3f2a;
+    --gv-tagns-location: #1f6a50;
+    --gv-tagns-temp: #6d5424;
+    --gv-tagns-local: #3d6350;
+    --gv-tagns-uploader: #6f3a80;
   }
 }
 
-/* --------------------------------------------------------------- base */
 *,
 *::before,
 *::after {

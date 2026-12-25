@@ -1,13 +1,3 @@
-"""Regression tests for T5 scan consistency fixes.
-
-Covers:
-- missing / empty scan root must not mark the library as expunged
-- bare-directory name heuristic must not prune subtrees before a scanner matches
-- ZIP member names written without the UTF-8 flag (GBK) are decoded correctly
-- stale ZipFile cache entries are cleaned up
-- thumbnails are written atomically and honor EXIF orientation
-"""
-
 from __future__ import annotations
 
 import struct
@@ -46,7 +36,6 @@ def _jpeg(width: int = 40, height: int = 20, exif_orientation: int | None = None
 
 
 def _write_stored_zip(path: Path, entries: list[tuple[bytes, bytes]]) -> None:
-    """Write a ZIP with raw member-name bytes and flag_bits=0 (no UTF-8 flag)."""
     local = b""
     central = b""
     offset = 0
@@ -101,11 +90,6 @@ def _write_stored_zip(path: Path, entries: list[tuple[bytes, bytes]]) -> None:
     path.write_bytes(local + central + eocd)
 
 
-# ---------------------------------------------------------------------------
-# library: incomplete root detection
-# ---------------------------------------------------------------------------
-
-
 def test_missing_root_is_incomplete_and_yields_nothing(tmp_path: Path) -> None:
     missing = tmp_path / "not-mounted"
     service = LibraryService([missing])
@@ -135,7 +119,6 @@ def test_empty_existing_root_with_known_rows_is_incomplete(tmp_path: Path) -> No
 
 
 def test_empty_root_without_known_rows_stays_complete(tmp_path: Path) -> None:
-    """An empty fresh root (e.g. downloads) must not disable expunge."""
     empty = tmp_path / "downloads"
     empty.mkdir()
     service = LibraryService([empty])
@@ -160,7 +143,6 @@ def test_root_with_gallery_is_complete(tmp_path: Path) -> None:
 async def test_run_scan_skips_expunge_when_root_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Acceptance: a temporarily missing root must not expunge any rows."""
     orig_tm = app_state.task_manager
     orig_session = app_state.session_factory
     orig_settings = app_state.settings
@@ -263,11 +245,6 @@ async def test_run_scan_skips_expunge_when_root_missing(
         app_state.settings = orig_settings
 
 
-# ---------------------------------------------------------------------------
-# library: bare-directory heuristic must not prune subtrees
-# ---------------------------------------------------------------------------
-
-
 def test_bare_dir_name_without_scanner_does_not_prune_nested_gallery(tmp_path: Path) -> None:
     outer = tmp_path / "2023 - Trip"
     nested = outer / "55555-real-gallery"
@@ -279,11 +256,6 @@ def test_bare_dir_name_without_scanner_does_not_prune_nested_gallery(tmp_path: P
 
     assert nested in candidates
     assert outer not in candidates
-
-
-# ---------------------------------------------------------------------------
-# archive: legacy member name encoding + cache cleanup
-# ---------------------------------------------------------------------------
 
 
 def test_cbz_decodes_gbk_member_names(tmp_path: Path) -> None:
@@ -321,11 +293,6 @@ def test_get_cached_zip_runs_stale_cleanup(
         assert calls == [300.0]
     finally:
         archive_module._close_all_zips()
-
-
-# ---------------------------------------------------------------------------
-# thumbnails: atomic write + EXIF orientation
-# ---------------------------------------------------------------------------
 
 
 def test_thumbnail_write_is_atomic_on_replace_failure(

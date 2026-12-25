@@ -1,16 +1,3 @@
-"""B1-C: settings/auth security hardening (review 03 #12/#13/#14/#18/#19/#25/#26).
-
-Each test pins one review item:
-
-* #12 security-sensitive settings need a confirmation (password or flag)
-* #13 login failures escalate into an in-process account backoff
-* #14 ``GET /api/settings`` must not answer 200 when the DB read failed
-* #18 saved searches read-modify-write under ``SELECT ... FOR UPDATE``
-* #19 ``/api/system/logs`` must not echo unmasked tracebacks
-* #25 baseline security response headers
-* #26 enum/quality values are validated before they reach the database
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -55,8 +42,6 @@ class _FakeSession:
 
 
 class _Repo:
-    """Settings repository double recording what a save would persist."""
-
     def __init__(self, session: object, *, stored: dict | None = None) -> None:
         self.session = session
         self.stored = dict(stored or {})
@@ -121,13 +106,9 @@ async def _noop_async() -> None:
 
 class _Dispatcher:
     def spawn(self, coro: object, _name: str) -> None:
-        # The cookie-health probe is unrelated to these tests.
         close = getattr(coro, "close", None)
         if callable(close):
             close()
-
-
-# --- #14: GET /api/settings must fail loudly --------------------------------
 
 
 def _override_settings_service(service: object) -> None:
@@ -170,9 +151,6 @@ def test_get_settings_returns_500_on_unexpected_error(client: TestClient) -> Non
 
     assert response.status_code == 500
     assert "secret-token-leak" not in response.text
-
-
-# --- #12: security-sensitive settings need confirmation ---------------------
 
 
 def test_download_root_change_requires_confirmation(
@@ -234,7 +212,6 @@ def test_library_roots_and_trusted_proxies_are_gated(
 def test_unchanged_sensitive_values_need_no_confirmation(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The settings page always resubmits roots: identical values must pass."""
     repo = _Repo(None, stored={"library_roots": ["/library"]})
     _patch_settings_repo(monkeypatch, repo)
 
@@ -254,7 +231,6 @@ def test_unchanged_sensitive_values_need_no_confirmation(
 def test_auth_required_disable_is_gated_without_admin_password(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Default-password installs must not be pushed into open mode silently."""
     repo = _Repo(None, stored={})
     _patch_settings_repo(monkeypatch, repo)
     pristine = app_state.settings.model_copy(
@@ -273,9 +249,6 @@ def test_auth_required_disable_is_gated_without_admin_password(
     )
     assert allowed.status_code == 200
     assert repo.saved is not None and repo.saved["auth_required"] is False
-
-
-# --- #26: enum validation ---------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -297,9 +270,6 @@ def test_invalid_choice_values_rejected(
 
     assert response.status_code == 422
     assert repo.saved is None
-
-
-# --- #19: log export masking ------------------------------------------------
 
 
 def test_system_logs_masks_exception_text(
@@ -325,9 +295,6 @@ def test_system_logs_masks_exception_text(
     body = response.text
     assert "deadbeef" not in body
     assert "***" in body
-
-
-# --- #18: saved searches use a row lock -------------------------------------
 
 
 class _Result:
@@ -371,15 +338,10 @@ def test_saved_search_add_locks_settings_row(
     response = client.post("/api/saved-searches", json={"name": "New", "query": {"q": "x"}})
 
     assert response.status_code == 200
-    # The row lock now lives in SettingsRepository.get_for_update (covered by
-    # ``test_saved_search_missing_row_is_seeded_before_lock``).
     assert repo.locked_reads == 1
     assert repo.saved is not None
     names = [item["name"] for item in repo.saved["saved_searches"]]
     assert names == ["Keep", "New"]
-
-
-# --- #13: account-level login backoff --------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -405,10 +367,8 @@ async def test_account_backoff_escalates_and_clears() -> None:
     assert lockouts[4] > 0
     assert await account_lock_remaining(ip) > 0
 
-    # Further failures double the delay instead of resetting it.
     again = await login_failed(ip)
     assert again > lockouts[4]
-    # Rotating source IP cannot evade the single account's backoff.
     assert await account_lock_remaining("198.51.100.7") > 0.0
 
     await login_succeeded(ip)
@@ -428,9 +388,6 @@ def test_login_returns_429_when_account_locked(client: TestClient) -> None:
     assert "retry-after" in {key.lower() for key in response.headers}
 
 
-# --- #25: security headers --------------------------------------------------
-
-
 def test_security_headers_are_present(client: TestClient) -> None:
     response = client.get("/api/auth/session")
 
@@ -441,8 +398,6 @@ def test_security_headers_are_present(client: TestClient) -> None:
     csp = response.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in csp
     assert "script-src 'self'" in csp
-    # The shell is a hash-routed SPA served by nginx; the backend CSP must keep
-    # the policies the frontend relies on (inline <style>, worker).
     assert "style-src 'self' 'unsafe-inline'" in csp
     assert "worker-src 'self'" in csp
 
@@ -452,9 +407,6 @@ def test_security_headers_on_unauthenticated_responses() -> None:
         response = ext_client.get("/api/settings")
     assert response.status_code == 401
     assert response.headers["x-content-type-options"] == "nosniff"
-
-
-# --- #24: DB-persisted session secret (workers disabled) -------------------
 
 
 class _SecretSession(_FakeSession):
@@ -524,10 +476,6 @@ async def test_ephemeral_secret_is_persisted_when_absent(
     from galleryvault import secrets
     from galleryvault.auth import ensure_runtime_auth_secret
 
-    # The stored representation depends on ENCRYPTION_KEY: without a key the
-    # secret is persisted verbatim, with a key it is stored as ``enc:v1:...``.
-    # Pin the environment instead of inheriting whatever the test runner has,
-    # and drop the cached derived key so the change takes effect immediately.
     if encryption_key is None:
         monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
     else:
@@ -552,7 +500,6 @@ async def test_ephemeral_secret_is_persisted_when_absent(
         else:
             assert secrets.is_encrypted(stored)
             assert stored != "fresh-secret"
-        # The in-memory secret is always usable plaintext.
         assert secrets.decrypt(stored) == "fresh-secret"
         assert app_state.settings.auth_secret == "fresh-secret"
         assert app_state.settings.auth_secret_ephemeral is False
@@ -578,9 +525,6 @@ async def test_explicit_secret_is_not_overridden() -> None:
     finally:
         app_state.settings = original_settings
         reset_runtime_auth_bootstrap()
-
-
-# --- config bounds (01 P3-7 / 02 P3-3) -------------------------------------
 
 
 @pytest.mark.parametrize(

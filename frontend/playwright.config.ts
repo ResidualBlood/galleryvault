@@ -4,10 +4,6 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 
-/**
- * Parallel worktrees must not fight over one preview port: derive a stable
- * port in 4200–4999 from the worktree path, overridable with GV_E2E_PORT.
- */
 function worktreePort(): string {
   if (process.env.GV_E2E_PORT) return process.env.GV_E2E_PORT;
   const digest = createHash("sha1").update(projectRoot).digest();

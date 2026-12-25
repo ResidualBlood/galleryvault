@@ -1,5 +1,3 @@
-"""Detect new gallery versions and queue their downloads/finalize."""
-
 from __future__ import annotations
 
 import logging
@@ -18,9 +16,8 @@ from ...db.repository import DownloadRepository, GalleryUpdatesRepository
 from ...logging import bind_log_context, log_extra
 from ..download_worker import notify_new_task
 from .updates_finalize import finalize_gallery_update
-from .updates_normalize import normalize_update_title
+from .updates_normalize import normalize_update_title, split_title_parts
 
-# Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.updates_worker")
 
 
@@ -39,7 +36,7 @@ async def detect_gallery_updates() -> None:
             detected: list[dict[str, Any]] = []
             found = 0
             to_insert: list[dict[str, Any]] = []
-            to_finalize: list[Any] = []
+            to_finalize: list[dict[str, Any]] = []
             to_attach: dict[int, int] = {}
             try:
                 fav_gids: set[int] = set()
@@ -60,7 +57,7 @@ async def detect_gallery_updates() -> None:
                     if nt and nt not in by_title:
                         by_title[nt] = (gid, str(token), int(favcat))
                     if "|" in (title or ""):
-                        for part in title.split("|"):
+                        for part in split_title_parts(title):
                             p_nt = normalize_update_title(part)
                             if p_nt and p_nt not in by_title:
                                 by_title[p_nt] = (gid, str(token), int(favcat))
@@ -89,7 +86,7 @@ async def detect_gallery_updates() -> None:
                         if not match and title_jpn:
                             match = by_title.get(normalize_update_title(title_jpn))
                         if not match and "|" in (title or ""):
-                            for part in title.split("|"):
+                            for part in split_title_parts(title):
                                 match = by_title.get(normalize_update_title(part))
                                 if match:
                                     break
@@ -143,10 +140,6 @@ async def detect_gallery_updates() -> None:
                     pair = (int(entry["old_gid"]), new_gid)
                     ambiguous_count = matches_per_new_gid[new_gid]
                     if pair not in chained and ambiguous_count > 1:
-                        # Title matching only: one re-upload matched several
-                        # local galleries and no official replace link tells
-                        # which ones it supersedes.  Never auto-delete; the
-                        # user picks in the updates page.
                         message = f"ambiguous: {ambiguous_count} local galleries match"
                         if status in {"pending", "failed"} and entry.get("existing_id") is not None:
                             to_park.append((int(entry["existing_id"]), message))
@@ -164,13 +157,7 @@ async def detect_gallery_updates() -> None:
                             )
                         continue
                     if new_gid in local_new and pair in chained:
-                        to_finalize.append(
-                            SimpleNamespace(
-                                id=entry.get("existing_id"),
-                                gallery_id=entry["gallery_id"],
-                                new_gid=entry.get("new_gid"),
-                            )
-                        )
+                        to_finalize.append(entry)
                         continue
                     extra: dict[str, Any] = {}
                     task_id = active_tasks.get(new_gid)
@@ -206,8 +193,16 @@ async def detect_gallery_updates() -> None:
                         attached_repo = repo_cls(session)
                         for gid, task_id in to_attach.items():
                             await attached_repo.attach_download(gid, task_id)
-                for ref in to_finalize:
-                    await finalize_gallery_update(ref)
+                for entry in to_finalize:
+                    async with session_cm() as session, session.begin():
+                        update_id = await repo_cls(session).ensure_row(entry)
+                    await finalize_gallery_update(
+                        SimpleNamespace(
+                            id=update_id,
+                            gallery_id=entry["gallery_id"],
+                            new_gid=entry["new_gid"],
+                        )
+                    )
                 tracker.update(
                     found=found,
                     last_detected_at=datetime.now(UTC).isoformat(),
@@ -232,14 +227,6 @@ async def run_gallery_updates(
     quality: str | None = None,
     force: bool = False,
 ) -> dict[str, int]:
-    """Queue downloads / finalize updates for the given row ids.
-
-    Rows that only matched on the normalized title *and* whose new gid matched
-    several local galleries are skipped by default: that N→1 case has no
-    official replacement link, so deleting the wrong old copy unattended would
-    lose user data.  The updates page passes ``force=True`` only for an explicit
-    per-row confirmation.
-    """
     session_cm = app_state.session_factory
     if session_cm is None:
         return {"started": 0, "skipped": len(ids), "skipped_ambiguous": 0}
@@ -256,8 +243,8 @@ async def run_gallery_updates(
             repo = repo_cls(session)
             pending_rows: list[Any] = []
             for update_id in list(dict.fromkeys(ids)):
-                row = await repo.get(update_id)
-                if row is None or row.status != "pending":
+                row = await repo.get_for_update(update_id)
+                if row is None or row.status not in {"pending", "failed", "downloading"}:
                     skipped += 1
                     continue
                 pending_rows.append(row)
@@ -272,13 +259,21 @@ async def run_gallery_updates(
                         continue
                     guarded.append(row)
                 pending_rows = guarded
-            local = (
-                await repo.local_new_gids([row.new_gid for row in pending_rows])
-                if pending_rows
-                else set()
-            )
+            new_gids = [row.new_gid for row in pending_rows]
+            local = await repo.local_new_gids(new_gids) if pending_rows else set()
+            active = await repo.active_task_ids_for_gids(new_gids) if pending_rows else {}
             for row in pending_rows:
+                task_id = active.get(row.new_gid)
+                if (
+                    row.status == "downloading"
+                    and row.confirmed_at is not None
+                    and task_id is not None
+                    and task_id == row.download_task_id
+                ):
+                    skipped += 1
+                    continue
                 if row.new_gid in local:
+                    await repo.mark_confirmed(row.id, None)
                     ready.append(
                         SimpleNamespace(
                             id=row.id,
@@ -288,22 +283,23 @@ async def run_gallery_updates(
                     )
                     started += 1
                     continue
-                try:
-                    dl_repo = dl_repo_cls(session, on_new_task=notify_new_task)
-                except TypeError:
-                    # Older test doubles only accept the session argument.
-                    dl_repo = dl_repo_cls(session)
-                task = await dl_repo.create(
-                    row.new_gid,
-                    row.new_token,
-                    row.title or str(row.new_gid),
-                    mode,
-                    quality=quality,
-                )
-                if task is None:
-                    skipped += 1
-                    continue
-                await repo.mark_downloading(row.id, task.id)
+                if task_id is None:
+                    try:
+                        dl_repo = dl_repo_cls(session, on_new_task=notify_new_task)
+                    except TypeError:
+                        dl_repo = dl_repo_cls(session)
+                    task = await dl_repo.create(
+                        row.new_gid,
+                        row.new_token,
+                        row.title or str(row.new_gid),
+                        mode,
+                        quality=quality,
+                    )
+                    if task is None:
+                        skipped += 1
+                        continue
+                    task_id = active[row.new_gid] = task.id
+                await repo.mark_confirmed(row.id, task_id)
                 started += 1
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc

@@ -29,7 +29,6 @@ def test_scan_roots_returns_library_and_download_roots():
         assert "/downloads" in roots
         assert "/cold" in roots
 
-        # Duplicate download root and cold root are not added twice
         app_state.settings = Settings(
             library_roots=["/lib1", "/downloads", "/cold"],
             download_root="/downloads",
@@ -37,7 +36,6 @@ def test_scan_roots_returns_library_and_download_roots():
         )
         assert _scan_roots() == ["/lib1", "/downloads", "/cold"]
 
-        # Empty cold root is ignored
         app_state.settings = Settings(
             library_roots=["/lib1"],
             download_root="/downloads",
@@ -279,7 +277,6 @@ async def test_duplicate_resolver_import_and_sync_duplicates_no_module_error():
 
 @pytest.mark.asyncio
 async def test_sync_duplicates_accepts_caller_supplied_mappings():
-    """T5.2: the repository takes plain records, not ``ResolvedGroup`` objects."""
     from galleryvault.db.repositories.galleries import GalleryRepository
 
     mock_session = MagicMock()
@@ -304,14 +301,12 @@ async def test_sync_duplicates_accepts_caller_supplied_mappings():
     assert changed == 1
     mock_session.add.assert_called_once()
     added = mock_session.add.call_args.args[0]
-    # T5.3: the scan result is written to ``duplicate_groups`` now.
     assert added.kind == "same_gid"
     assert added.group_key == "1001"
     assert added.payload["copies"][0]["path"] == "/lib/1001"
 
 
 def test_galleries_ingest_has_no_reverse_import_of_duplicate_resolver():
-    """T5.2: eliminate the db -> services import inversion."""
     import ast
     import inspect
 

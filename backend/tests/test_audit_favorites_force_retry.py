@@ -1,17 +1,3 @@
-"""R2 audit: a failed enqueue must not leave a permanent "seen" row.
-
-Two gaps made a favourite whose download could not be enqueued unrecoverable:
-
-* the gid was already recorded locally, so the ``failed_gids`` guard only
-  prevented a *new* row — the old row kept it out of every later
-  ``incremental`` candidate set forever;
-* a ``force`` folder whose local row count matched the live count was skipped
-  by the scheduled heuristic, which did not look at the folder mode at all.
-
-These tests pin the fixes: forget the recorded row of a failed gid, never skip
-a force folder, and treat "already has an active task" as benign.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -84,8 +70,6 @@ class _Fetcher:
 
 
 class _Queue:
-    """Fails for ``fail_gids`` (exception) and reports ``false_gids`` as False."""
-
     def __init__(
         self, fail_gids: set[int] | None = None, false_gids: set[int] | None = None
     ) -> None:
@@ -104,11 +88,6 @@ def _service(repo: _Repo, queue: _Queue, gids: list[int]) -> FavoritesService:
     return FavoritesService(
         fetcher=_Fetcher([_item(gid) for gid in gids]), repository=repo, queue=queue
     )
-
-
-# ---------------------------------------------------------------------------
-# Service: known gid + failed enqueue is forgotten and retried incrementally
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -185,11 +164,6 @@ async def test_success_path_remembers_without_forget() -> None:
     assert repo.remembered == [1, 2], "a successful pass records every seen item"
     assert repo.forgotten == []
     assert repo.known == {1, 2}
-
-
-# ---------------------------------------------------------------------------
-# Worker: force folders must never be skipped by the scheduled heuristic
-# ---------------------------------------------------------------------------
 
 
 def test_skip_decision_never_skips_force_folder() -> None:

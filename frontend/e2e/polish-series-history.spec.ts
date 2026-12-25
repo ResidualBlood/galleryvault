@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/mock";
 import { installLibManageMock } from "./fixtures/lib-manage/mock";
 import { mockFavDlBackend } from "./fixtures/fav-dl/mock";
+import { galleryThumbUrl } from "@/api/galleries";
 import {
   expectControlHeights,
   expectNoGlyphIcons,
@@ -13,19 +14,6 @@ import {
   watchCsp,
 } from "./support/polish";
 
-/**
- * po-series-history polish gate.
- *
- * Series (SR-01 … SR-09) is a grouped collection: PageHeader → toolbar with
- * grid / list only → selection bar → grouped GalleryCards → footer Pager.
- * History (HS-01 … HS-07) is a list / table / grid collection whose default is
- * the list view; rows carry progress, last-read time and the continue-reading
- * action, while the destructive clear actions keep the danger semantics.
- *
- * Covers the audit's P1s: SR-01 badge never wraps vertically at 390, HS-01 no
- * horizontal overflow at 390 and HS-02 title ellipsis on long titles.
- */
-
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
 test.beforeAll(() => {
@@ -33,7 +21,6 @@ test.beforeAll(() => {
 });
 
 
-/** 1x1 PNG so fixture cover URLs never render a broken image in screenshots. */
 const PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64",
@@ -90,10 +77,18 @@ async function installHistoryLongTitles(page: Page): Promise<void> {
 async function openSeries(page: Page): Promise<void> {
   const state = await installLibManageMock(page);
   await installThumbStub(page);
-  await page.goto("/#/series");
+  await page.goto("/#/series?category=all");
   await expect(page.getByTestId("series-view")).toBeVisible();
-  await expect(page.getByTestId("series-group")).toHaveCount(3);
+  await expect(page.getByTestId("series-card")).toHaveCount(3);
   expect(state.seriesCreates).toEqual([]);
+}
+
+async function openSeriesDetail(page: Page): Promise<void> {
+  await installLibManageMock(page);
+  await installThumbStub(page);
+  await page.goto("/#/series/41");
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expect(page.getByTestId("series-member").first()).toBeVisible();
 }
 
 async function openHistory(page: Page): Promise<void> {
@@ -118,22 +113,30 @@ test("@polish-series-history series toolbar and group header stay aligned", asyn
     tolerance: 1,
   });
 
-  // SR-02 / SR-03: the pager is a footer Pager with SVG chevrons, not text.
   const pager = page.getByTestId("series-pager");
   await expect(pager).toBeVisible();
   await expect(pager.locator('[data-pager="prev"] svg.gv-icon')).toHaveCount(1);
   await expect(pager.locator('[data-pager="next"] svg.gv-icon')).toHaveCount(1);
 
-  // Series has no table view: the toggle offers grid + list only.
+  await page.getByTestId("series-card").filter({ hasText: "Alpha Collection" }).getByTestId("series-card-link").click();
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expectNoGlyphIcons(page, { selector: "[data-testid='series-detail-view']" });
+
+  const detailToolbar = page.getByTestId("series-detail-toolbar");
+  await expectControlHeights(detailToolbar.locator("button, select, input"), 40);
+  await expectRowsAligned(page, {
+    rowSelector: "[data-testid='series-detail-toolbar']",
+    requireRows: true,
+    tolerance: 1,
+  });
+
   const toggle = page.getByTestId("series-view-toggle");
   await expect(toggle.locator("[data-view-mode]")).toHaveCount(2);
   await expect(toggle.locator('[data-view-mode="table"]')).toHaveCount(0);
 
-  // SR-07: delete is the danger action, separated from the tonal add button.
-  await expect(page.getByTestId("series-add-item").first()).toHaveClass(/btn--tonal/);
-  await expect(page.getByTestId("series-delete").first()).toHaveClass(/btn--danger/);
+  await expect(page.getByTestId("series-add-item")).toHaveClass(/btn--tonal/);
+  await expect(page.getByTestId("series-delete")).toHaveClass(/btn--danger/);
 
-  // SR-06: member cards never print raw category keys; they use the label.
   const member = page.getByTestId("series-member").first();
   await expect(member).toContainText("同人志");
   await expect(member).not.toContainText("doujinshi");
@@ -144,7 +147,7 @@ test("@polish-series-history series toolbar and group header stay aligned", asyn
 test("@polish-series-history series grid / list switch is remembered per page", async ({
   page,
 }) => {
-  await openSeries(page);
+  await openSeriesDetail(page);
   const toggle = page.getByTestId("series-view-toggle");
 
   await toggle.locator('[data-view-mode="list"]').click();
@@ -164,22 +167,23 @@ test("@polish-series-history series badge keeps its width at 390 without overflo
 }) => {
   await openSeries(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId("series-group").first()).toBeVisible();
+  await expect(page.getByTestId("series-card").first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
-  // SR-01: the auto badge must not collapse into a vertical two-character box.
-  const badge = page.getByTestId("series-group-badge").first();
+  const badge = page.getByTestId("series-card-badge").first();
   const box = await badge.boundingBox();
   expect(box).toBeTruthy();
   expect(box!.height).toBeLessThanOrEqual(24);
   expect(box!.width).toBeGreaterThan(box!.height);
 
-  // The group title truncates instead of widening the page.
-  const title = page.locator(".group__title").first();
-  const titleBox = await title.boundingBox();
-  const headBox = await page.locator(".group__head").first().boundingBox();
-  expect(titleBox && headBox).toBeTruthy();
-  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(headBox!.x + headBox!.width + 1);
+  await page.goto("/#/series/41");
+  await expect(page.getByTestId("series-detail-view")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  const detailBadge = page.getByTestId("series-detail-badge");
+  const detailBox = await detailBadge.boundingBox();
+  expect(detailBox).toBeTruthy();
+  expect(detailBox!.height).toBeLessThanOrEqual(24);
+  expect(detailBox!.width).toBeGreaterThan(detailBox!.height);
 });
 
 test("@polish-series-history history list / table / grid switch and long title ellipsis", async ({
@@ -202,7 +206,6 @@ test("@polish-series-history history list / table / grid switch and long title e
     tolerance: 1,
   });
 
-  // HS-02: long titles clamp inside the row, never overflow the card.
   const title = page.locator(".history-row .history-row-card__title").first();
   await expect(title).toContainText("This history title");
   const titleMetrics = await title.evaluate((node) => ({
@@ -213,7 +216,6 @@ test("@polish-series-history history list / table / grid switch and long title e
   expect(titleMetrics.overflow).toBe("hidden");
   expect(titleMetrics.scrollWidth).toBeGreaterThan(titleMetrics.clientWidth + 1);
 
-  // HS-07: destructive actions keep the error semantics.
   await expect(page.getByTestId("history-clear")).toHaveClass(/btn--danger/);
   await expect(page.getByTestId("history-clear-progress")).toHaveClass(/btn--danger/);
 
@@ -241,12 +243,97 @@ test("@polish-series-history history has no horizontal overflow at 390", async (
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(390);
 
-  // HS-06: the row actions collapse to icons so the title keeps its width.
   const actions = page.locator(".history-row .history-actions").first();
   await expect(actions).toBeVisible();
   const label = actions.locator(".history-actions__label").first();
   const labelBox = await label.boundingBox();
   expect(labelBox === null || labelBox.width < 1).toBe(true);
+});
+
+test("@polish-series-history history covers work across list, grid, table and list rows have spacing", async ({
+  page,
+}) => {
+  await mockFavDlBackend(page, { totalHistory: 3 });
+  await page.route("**/api/galleries/1000/thumb/0", async (route) => {
+    await route.fulfill({ status: 200, contentType: "image/png", body: PIXEL_PNG });
+  });
+  await page.route("**/api/galleries/1001/thumb/0", async (route) => {
+    await route.fulfill({ status: 404, contentType: "text/plain", body: "Not Found" });
+  });
+  await page.route("**/api/history**", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        total: 3,
+        page: 1,
+        page_size: 24,
+        items: [
+          { ...historyEntry(0, "Has Cover"), cover_url: galleryThumbUrl(1000, 0) },
+          { ...historyEntry(1, "Broken Thumb"), cover_url: galleryThumbUrl(1001, 0) },
+          {
+            ...historyEntry(2, ""),
+            title: null,
+            display_title: null,
+            raw_title: null,
+            gid: null,
+            cover_url: null,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/#/history");
+  await expect(page.getByTestId("history-view")).toBeVisible();
+
+  const firstRow = page.locator('.history-row[data-gallery-id="1000"]');
+  const secondRow = page.locator('.history-row[data-gallery-id="1001"]');
+  const deletedRow = page.locator('.history-row[data-gallery-id="1002"]');
+
+  await expect(firstRow.locator("img.history-row-card__image")).toHaveAttribute(
+    "src",
+    galleryThumbUrl(1000, 0),
+  );
+  await expect(firstRow.locator(".history-row-card__no-cover")).toHaveCount(0);
+  await expect(secondRow.locator(".history-row-card__no-cover")).toBeVisible();
+  await expect(deletedRow.locator(".history-row-card__no-cover")).toBeVisible();
+
+  const rowGap = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>(".history-row-card")];
+    if (cards.length < 2) return 0;
+    const first = cards[0].getBoundingClientRect();
+    const second = cards[1].getBoundingClientRect();
+    return Math.round((second.top - first.bottom) * 10) / 10;
+  });
+  expect(rowGap).toBeGreaterThanOrEqual(8);
+
+  const toggle = page.getByTestId("history-view-toggle");
+  await toggle.locator('[data-view-mode="grid"]').click();
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1000"] img.gallery-card__image'),
+  ).toHaveAttribute("src", galleryThumbUrl(1000, 0));
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1001"] .gallery-card__placeholder'),
+  ).toBeVisible();
+  await expect(
+    page.locator('.history-cell[data-gallery-id="1002"] .gallery-card__placeholder'),
+  ).toBeVisible();
+
+  await toggle.locator('[data-view-mode="table"]').click();
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1000"] img.gallery-table-row__image'),
+  ).toHaveAttribute("src", galleryThumbUrl(1000, 0));
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1001"] .gallery-table-row__cover-empty'),
+  ).toBeVisible();
+  await expect(
+    page.locator('[data-testid="gallery-table-row"][data-id="1002"] .gallery-table-row__cover-empty'),
+  ).toBeVisible();
 });
 
 test("@polish-series-history screenshots for series and history views", async ({ page }) => {
@@ -272,11 +359,13 @@ test("@polish-series-history screenshots for series and history views", async ({
       [pageKey, mode],
     );
 
+  await shotMatrix(page, "series-list", { url: "/#/series?category=all" });
+
   await setMode("series", "grid");
-  await shotMatrix(page, "series-grid", { url: "/#/series" });
+  await shotMatrix(page, "series-detail-grid", { url: "/#/series/41" });
 
   await setMode("series", "list");
-  await shotMatrix(page, "series-list", { url: "/#/series" });
+  await shotMatrix(page, "series-detail-list", { url: "/#/series/41" });
 
   await setMode("history", "list");
   await shotMatrix(page, "history-list", { url: "/#/history" });

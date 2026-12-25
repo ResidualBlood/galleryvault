@@ -1,15 +1,3 @@
-/**
- * Per-device online image mode (`gv_online_image_mode`, PLAN §4.2).
- *
- * - `direct` (default): the backend only resolves the page; the browser fetches
- *   the H@H image itself, so no server image budget is spent.
- * - `proxy`: the fallback through the backend image proxy, for devices that
- *   cannot reach H@H nodes.
- *
- * The spike that could have flipped the default to `proxy` was not produced, so
- * the documented default (`direct`) stays. The choice is per device and never
- * leaves localStorage.
- */
 export const ONLINE_IMAGE_MODE_KEY = "gv_online_image_mode";
 
 export type OnlineImageMode = "direct" | "proxy";

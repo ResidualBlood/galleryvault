@@ -17,7 +17,6 @@ export interface TagsQuery {
   page_size?: number;
 }
 
-/** The reload endpoint now only acknowledges the spawn (202). */
 export interface TagReloadResult {
   accepted: boolean;
 }
@@ -33,7 +32,6 @@ export interface GalleryTagSyncResult {
   count?: number;
 }
 
-/** Live task-manager state exposed by `GET /api/tag-sync/status`. */
 export interface TagSyncStatus {
   running?: boolean;
   total?: number;
@@ -54,11 +52,6 @@ export function isCjkQuery(q: string): boolean {
   return CJK_RE.test(q);
 }
 
-/**
- * Tag cloud search. Mirrors the legacy page: CJK queries always use page 1
- * with `zh=1` (the translation index returns a single page), and the namespace
- * filter is dropped for those queries.
- */
 export function fetchTags(
   query: TagsQuery = {},
   signal?: AbortSignal,
@@ -89,7 +82,6 @@ export function fetchTagSyncStatus(signal?: AbortSignal): Promise<TagSyncStatus>
   return request<TagSyncStatus>(tagSyncStatusEp, { signal });
 }
 
-/** Start the one-shot category backfill for galleries stuck in `other`. */
 export function refreshTagCategories(
   signal?: AbortSignal,
 ): Promise<{ status?: string }> {
@@ -99,11 +91,6 @@ export function refreshTagCategories(
 const CATEGORY_REFRESH_POLL_MS = 1_500;
 const CATEGORY_REFRESH_TIMEOUT_MS = 300_000;
 
-/**
- * Poll `GET /api/tag-sync/status` until `category_refresh_running` flips back
- * to false. The first delay gives the spawned worker time to mark itself
- * running, so a fast no-op refresh is not reported as "already finished".
- */
 export async function waitForCategoryRefresh(options: {
   signal?: AbortSignal;
   intervalMs?: number;

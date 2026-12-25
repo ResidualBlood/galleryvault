@@ -130,7 +130,6 @@ export default defineConfig({
     lastUpdated: { text: "最后更新" },
     editLink: {
       pattern: (page) => {
-        // API / backend Development pages are generated from backend/docs.
         const relativePath = page.relativePath || page.filePath || "";
         const isBackend = relativePath === "API.md" || relativePath === "Development.md";
         const source = isBackend ? "backend/docs" : "docs/wiki";

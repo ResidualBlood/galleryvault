@@ -1,18 +1,3 @@
-"""S7: rows ingested through a symlink that escapes the library root expire.
-
-05 P2-13 leftover.  A symlinked archive pointing outside the root used to be
-ingested as a normal row whose ``storage_path`` is the link but whose
-``path_hash`` is the resolved target.  Because the target lives outside every
-root, the missing-row logic ignored the row forever: a scan can never list it
-as seen and it can never be expunged.  ``find_missing_ids`` now treats such a
-row as missing when its literal (unresolved) path is still inside a root.
-
-Untouched on purpose:
-- a symlink pointing inside a root behaves exactly as before;
-- a row whose root is no longer configured keeps the old (ignored) behaviour;
-- an incomplete scan still skips expunge for the whole run.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -35,7 +20,6 @@ def _path_hash(path: Path) -> str:
 
 
 def _row(storage_path: Path, gallery_id: int, *, hashed_as: Path | None = None) -> dict:
-    """A candidate mapping shaped like ``fetch_expunge_candidates`` output."""
     return {
         "id": gallery_id,
         "path_hash": _path_hash(hashed_as or storage_path),
@@ -44,7 +28,6 @@ def _row(storage_path: Path, gallery_id: int, *, hashed_as: Path | None = None) 
 
 
 def _out_of_root_link(library: Path, outside: Path) -> tuple[Path, Path]:
-    """Create ``library/link.cbz`` -> ``outside/escaped.cbz``."""
     library.mkdir(parents=True, exist_ok=True)
     outside.mkdir(parents=True, exist_ok=True)
     target = outside / "escaped.cbz"
@@ -54,23 +37,16 @@ def _out_of_root_link(library: Path, outside: Path) -> tuple[Path, Path]:
     return link, target
 
 
-# ---------------------------------------------------------------------------
-# find_missing_ids: the missing/expunge decision itself
-# ---------------------------------------------------------------------------
-
-
 def test_symlink_escape_row_is_reported_missing(tmp_path: Path) -> None:
     library = tmp_path / "library"
     outside = tmp_path / "outside"
     link, target = _out_of_root_link(library, outside)
     rows = [_row(link, 7, hashed_as=target)]
 
-    # The scan skips out-of-root symlinks, so the row can never be "seen".
     assert GalleryRepository.find_missing_ids(rows, [library], set()) == [7]
 
 
 def test_symlink_escape_row_kept_when_target_scanned_elsewhere(tmp_path: Path) -> None:
-    """The resolved target is a real library file: nothing to expunge."""
     library = tmp_path / "library"
     outside = tmp_path / "outside"
     link, target = _out_of_root_link(library, outside)
@@ -89,9 +65,7 @@ def test_symlink_inside_root_is_unaffected(tmp_path: Path) -> None:
     link.symlink_to(target)
     rows = [_row(link, 3, hashed_as=target)]
 
-    # Seen after a scan: kept.
     assert GalleryRepository.find_missing_ids(rows, [library], {_path_hash(target)}) == []
-    # Link/file removed and not seen: expunged through the pre-existing branch.
     assert GalleryRepository.find_missing_ids(rows, [library], set()) == [3]
 
 
@@ -101,7 +75,6 @@ def test_row_under_removed_root_is_not_expunged(tmp_path: Path) -> None:
     link, target = _out_of_root_link(old_library, outside)
     rows = [_row(link, 11, hashed_as=target)]
 
-    # ``old-library`` is no longer a configured root: keep the row untouched.
     assert GalleryRepository.find_missing_ids(rows, [tmp_path / "library"], set()) == []
 
 
@@ -127,11 +100,6 @@ def test_root_spelled_through_a_symlink_still_matches(tmp_path: Path) -> None:
     assert GalleryRepository.find_missing_ids(rows, [root_link], set()) == [21]
 
 
-# ---------------------------------------------------------------------------
-# run_scan: the escape row really reaches mark_expunged, and only when complete
-# ---------------------------------------------------------------------------
-
-
 class _FakeSession:
     async def __aenter__(self):
         return self
@@ -144,8 +112,6 @@ class _FakeSession:
 
 
 class _FakeRepo:
-    """Minimal repo wiring; the real ``find_missing_ids`` drives the decision."""
-
     candidates: ClassVar[list[dict]] = []
     mark_calls: ClassVar[list[list[int]]] = []
     find_calls: ClassVar[int] = 0

@@ -1,17 +1,10 @@
 import { getCurrentScope, onScopeDispose, ref } from "vue";
 
 export interface PollingOptions {
-  /** Run immediately on start (default true). */
   immediate?: boolean;
-  /** Skip ticks while the document is hidden (default true). */
   pauseWhenHidden?: boolean;
 }
 
-/**
- * Visibility-aware interval polling. The rewrite deliberately keeps polling
- * (the backend exposes no SSE/WebSocket endpoints, inv-frontend.md §1.3).
- * A tick never overlaps the previous one.
- */
 export function usePolling(
   task: () => Promise<unknown> | unknown,
   intervalMs: number,

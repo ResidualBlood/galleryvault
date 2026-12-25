@@ -1,5 +1,3 @@
-"""Unit tests for the Telegram notification message templates (zh / en)."""
-
 import re
 
 import pytest

@@ -9,8 +9,6 @@ export function ensureHistoryMessages(): void {
   registered = true;
   i18n.global.mergeLocaleMessage("zh", {
     history: zhHistory,
-    // History's table reuses the collection table header; "posted" renders the
-    // last-read timestamp, so only the label differs from the library table.
     collection: { table: { readAt: zhHistory.table.readAt } },
   });
   i18n.global.mergeLocaleMessage("en", {

@@ -1,5 +1,3 @@
-"""Unified favorites test suite: worker helpers, sync, skip heuristic, add, move, remove, and notes."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -38,10 +36,6 @@ from galleryvault.services.favorites_worker import (
     remote_cover_data_batch,
     run_favorites_check,
 )
-
-# ==============================================================================
-# 1. Pure Helper & Tag Parsing Tests
-# ==============================================================================
 
 
 def test_unix_to_iso() -> None:
@@ -159,11 +153,6 @@ def test_img_data_uri() -> None:
     assert _img_data_uri(jpg_data).startswith("data:image/jpeg;base64,")
     gif_data = b"GIF89a" + b"rest"
     assert _img_data_uri(gif_data).startswith("data:image/gif;base64,")
-
-
-# ==============================================================================
-# 2. Worker Repositories, Proxy & Download Queue
-# ==============================================================================
 
 
 @pytest.mark.asyncio
@@ -498,7 +487,6 @@ async def test_favorite_size_sync_applies_metadata_infers_quality_and_records_hi
         assert applied_calls == [200, 200]
         assert tm.task_history[0]["task"] == "metadata"
         assert tm.task_history[0]["status"] == "success"
-        # History is capped (tasks._HISTORY_LIMIT); exactly one new entry, clamped at the cap.
         from galleryvault.services.tasks import _HISTORY_LIMIT
 
         assert len(tm.task_history) == min(before + 1, _HISTORY_LIMIT)
@@ -592,11 +580,6 @@ async def test_favorite_size_sync_fetches_gdata_when_seeded_metadata_lacks_file_
         fw._size_sync_inflight.clear()
         if tm.task_history and tm.task_history[0].get("task") == "metadata":
             tm.task_history.pop(0)
-
-
-# ==============================================================================
-# 3. Skip Heuristics Tests
-# ==============================================================================
 
 
 def test_skip_decision_allows_skip_within_max_age() -> None:
@@ -772,13 +755,11 @@ async def test_run_favorites_check_records_timestamp_then_skips_within_age() -> 
         monkeypatch.setattr("galleryvault.app.dependencies.spawn_task", fake_spawn)
         monkeypatch.setattr(tm, "record_task", lambda *a, **k: None)
 
-        # No persisted timestamp: the first scheduled run must be a full check.
         await run_favorites_check(3, Service(), scheduled=True)
         assert full_checks == [3]
         assert client.probes == []
         assert 3 in store
 
-        # Now the count/probe/timestamp all agree: skip and still run detect.
         await run_favorites_check(3, Service(), scheduled=True)
         assert full_checks == [3]
         assert client.probes == [1]
@@ -820,11 +801,6 @@ async def test_favorites_check_failure_checked_signature(monkeypatch: pytest.Mon
         assert checked_calls == [(1, False)]
     finally:
         app_state.session_factory = orig_factory
-
-
-# ==============================================================================
-# 4. Add Favorites (Client + API Endpoint)
-# ==============================================================================
 
 
 def _add_handler(*, fail_gids: set[int] | None = None, auth_fail: bool = False) -> tuple[Any, list[Any]]:
@@ -999,7 +975,6 @@ async def test_favorites_add_endpoint_variants(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("galleryvault.app.routers.favorites.FavoritesRepository", DummyRepo)
     monkeypatch.setattr("galleryvault.app.routers.favorites.get_session", dummy_get_session)
 
-    # 1. Happy path
     class HappyClient:
         async def add_favorites(self, pairs: Any, target_favcat: int, note: str = "") -> list[int]:
             return []
@@ -1012,7 +987,6 @@ async def test_favorites_add_endpoint_variants(monkeypatch: pytest.MonkeyPatch) 
     assert res["local_added"] == 1
     assert len(remembered) == 2
 
-    # 2. Cloud failure does not mutate DB
     remembered.clear()
 
     class FailClient:
@@ -1027,7 +1001,6 @@ async def test_favorites_add_endpoint_variants(monkeypatch: pytest.MonkeyPatch) 
     assert res_fail["local_added"] == 0
     assert len(remembered) == 0
 
-    # 3. Exception does not treat unconfirmed as success
     class BoomClient:
         async def add_favorites(self, pairs: Any, target_favcat: int, note: str = "") -> list[int]:
             raise RuntimeError("boom")
@@ -1075,13 +1048,7 @@ def test_record_favorites_add_log(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "cloud add failed 1" in entries[1]["reason"]
 
 
-# ==============================================================================
-# 5. Move Favorites (Client + API Endpoint)
-# ==============================================================================
-
-
 def _favorites_page_body(*favcats: int) -> str:
-    """Minimal favorites-page markup carrying the folder markers EhClient checks."""
     ids = favcats or tuple(range(10))
     links = "".join(
         f'<a href="favorites.php?favcat={favcat}">Favorite {favcat}</a>' for favcat in ids
@@ -1234,7 +1201,6 @@ async def test_favorites_move_endpoint_happy_and_partial(monkeypatch: pytest.Mon
     monkeypatch.setattr("galleryvault.app.routers.favorites.FavoritesRepository", DummyRepo)
     monkeypatch.setattr("galleryvault.app.routers.favorites.get_session", dummy_get_session)
 
-    # 1. Happy path
     class HappyClient:
         async def move_favorites(self, gids: list[int], target_favcat: int) -> list[int]:
             return []
@@ -1247,7 +1213,6 @@ async def test_favorites_move_endpoint_happy_and_partial(monkeypatch: pytest.Mon
     assert res["local_moved"] == 2
     assert res["target_favcat"] == 3
 
-    # 2. Partial cloud failure
     moved_locally.clear()
 
     class PartialClient:
@@ -1286,11 +1251,6 @@ def test_record_favorites_move_log(monkeypatch: pytest.MonkeyPatch) -> None:
     assert entries[1]["status"] == "failed"
     assert "moved 2 to #4" in str(entries[1]["reason"])
     assert "cloud move failed 1: 3" in str(entries[1]["reason"])
-
-
-# ==============================================================================
-# 6. Remove Favorites
-# ==============================================================================
 
 
 def _remove_handler(*, fail_gids: tuple[int, ...] = (), bad_batch: tuple[int, ...] = ()) -> tuple[Any, list[Any]]:
@@ -1404,11 +1364,6 @@ def test_record_favorites_remove_log(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "(+14 more)" in reasons[0]
 
 
-# ==============================================================================
-# 7. Favorite Notes
-# ==============================================================================
-
-
 @pytest.mark.asyncio
 async def test_favorite_note_cloud_failure_does_not_write_local(monkeypatch: pytest.MonkeyPatch) -> None:
     from galleryvault.app.routers import favorites as fav_mod
@@ -1472,16 +1427,10 @@ async def test_favorite_note_cloud_failure_does_not_write_local(monkeypatch: pyt
         app_state.eh_client = orig
 
 
-# ==============================================================================
-# 8. Archive Sizing & Unified Metadata Pipeline
-# ==============================================================================
-
-
 @pytest.mark.asyncio
 async def test_check_category_archive_sizing_uses_refresh_gdata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Archive sizing in check_category must use refresh_gdata pipeline, not throwaway gdata."""
     from galleryvault.services.favorites import FavoritesService
 
     refresh_calls: list[list[tuple[int, str]]] = []
@@ -1548,7 +1497,7 @@ async def test_check_category_archive_sizing_uses_refresh_gdata(
     res = await service.check_category(
         0,
         archive_enabled=True,
-        archive_max_pages=20,  # 50 > 20 -> should trigger favorite_archive mode
+        archive_max_pages=20,
         session=FakeSession(),
     )
 

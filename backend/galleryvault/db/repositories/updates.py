@@ -8,14 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import DownloadTask, FavoriteItem, Gallery, GalleryMetadata, GalleryUpdate
 from .base import count_select
 
-#: ``list_page`` status marker for "everything the user still has to act on",
-#: i.e. every row except ``ignored``.  Kept separate from the real row statuses
-#: so the filter stays in SQL instead of being applied after pagination.
 ACTIVE_STATE = "active"
 
 
 def _build_list_query(status: str | None):
-    """SELECT backing both the count and the page of ``list_page``."""
     query = select(GalleryUpdate)
     if status == ACTIVE_STATE:
         query = query.where(GalleryUpdate.status != "ignored")
@@ -25,25 +21,12 @@ def _build_list_query(status: str | None):
 
 
 class GalleryUpdatesRepository:
-    """Tracking for local galleries superseded by re-uploaded ExHentai versions.
-
-    Rows cascade-delete with their gallery, so a finished update (old local copy
-    deleted) disappears from the page automatically.  ``failed`` / ``ignored``
-    rows keep re-scans idempotent for that gallery.
-    """
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def detect_many(
         self, entries: Sequence[dict], *, known_gallery_ids: set[int]
     ) -> int:
-        """Insert detected updates, skipping galleries that already have a row.
-
-        ``known_gallery_ids`` are gallery_ids that already have any pending /
-        failed / ignored row (fetched by the caller); they are not re-inserted
-        so repeated scans stay idempotent.
-        """
         rows = [
             GalleryUpdate(
                 gallery_id=e["gallery_id"],
@@ -98,7 +81,6 @@ class GalleryUpdatesRepository:
         return {int(gid) for gid in rows.all() if gid is not None}
 
     async def gallery_gids(self, gallery_ids: Sequence[int]) -> dict[int, int]:
-        """Map ``galleries.id`` to the ExHentai gid for the given local rows."""
         if not gallery_ids:
             return {}
         rows = await self.session.execute(
@@ -111,54 +93,22 @@ class GalleryUpdatesRepository:
     async def replacement_chain_pairs(
         self, pairs: Sequence[tuple[int, int]]
     ) -> set[tuple[int, int]]:
-        """Return the ``(old_gid, new_gid)`` pairs backed by an official link.
-
-        ExHentai records re-uploads as ``parent`` (new -> old) and ``replaces``
-        (old -> new) relations in the cached gdata metadata (``parent_gid`` /
-        ``newer_gid``).  Only those links are evidence that a title match is a
-        real replacement; a normalized-title match alone is not.
-        """
         if not pairs:
             return set()
         gids = {int(gid) for pair in pairs for gid in pair}
         rows = await self.session.execute(
-            select(
-                GalleryMetadata.gid,
-                GalleryMetadata.parent_gid,
-                GalleryMetadata.newer_gid,
-            ).where(GalleryMetadata.gid.in_(list(gids)))
+            select(GalleryMetadata.gid, GalleryMetadata.parent_gid).where(
+                GalleryMetadata.gid.in_(list(gids))
+            )
         )
-        meta = {int(gid): (parent, newer) for gid, parent, newer in rows.all()}
-        chained: set[tuple[int, int]] = set()
-        for old_gid, new_gid in pairs:
-            old_gid, new_gid = int(old_gid), int(new_gid)
-            parent, _ = meta.get(new_gid, (None, None))
-            _, newer = meta.get(old_gid, (None, None))
-            if (parent is not None and int(parent) == old_gid) or (
-                newer is not None and int(newer) == new_gid
-            ):
-                chained.add((old_gid, new_gid))
-        return chained
+        parents = {int(gid): parent for gid, parent in rows.all()}
+        return {
+            (int(old_gid), int(new_gid))
+            for old_gid, new_gid in pairs
+            if parents.get(int(new_gid)) == int(old_gid)
+        }
 
     async def match_evidence(self, rows: Sequence[GalleryUpdate]) -> dict[int, dict[str, Any]]:
-        """Explain *why* each update row matched, for the updates page.
-
-        The list endpoint only stores ``old_gid``/``new_gid``; the evidence is
-        derived on read so no schema migration is needed:
-
-        * ``match_source`` — ``parent_chain`` when ExHentai records an official
-          ``parent``/``replaces`` link, ``title`` for a normalized-title match.
-        * ``new_title`` — the current title of the re-uploaded gid (favorites
-          first, then cached gdata metadata, then an already ingested copy).
-        * ``old_page_count`` / ``new_page_count`` — local page counts for the
-          old copy and (when ingested) the new one, falling back to the cached
-          gdata ``file_count`` for a not-yet-downloaded re-upload.
-        * ``ambiguous`` — the same new gid matched more than one local gallery,
-          the N→1 hazard that must never be bulk-updated unattended.
-
-        Returns a mapping keyed by update row id; rows without any lookup data
-        still get a default ``title`` source.
-        """
         if not rows:
             return {}
         gallery_ids = sorted({int(r.gallery_id) for r in rows})
@@ -274,8 +224,37 @@ class GalleryUpdatesRepository:
     async def get(self, update_id: int) -> GalleryUpdate | None:
         return await self.session.get(GalleryUpdate, update_id)
 
+    async def get_for_update(self, update_id: int) -> GalleryUpdate | None:
+        return await self.session.get(GalleryUpdate, update_id, with_for_update=True)
+
+    async def ensure_row(self, entry: dict[str, Any]) -> int:
+        row = await self.session.scalar(
+            select(GalleryUpdate).where(
+                GalleryUpdate.gallery_id == entry["gallery_id"],
+                GalleryUpdate.new_gid == entry["new_gid"],
+            )
+        )
+        if row is None:
+            row = GalleryUpdate(
+                gallery_id=entry["gallery_id"],
+                old_gid=entry["old_gid"],
+                new_gid=entry["new_gid"],
+                new_token=entry["new_token"],
+                title=entry["title"],
+                favcat=entry["favcat"],
+            )
+            self.session.add(row)
+            await self.session.flush()
+        return int(row.id)
+
+    async def withdraw_confirmations(self, gallery_ids: Sequence[int]) -> None:
+        await self.session.execute(
+            update(GalleryUpdate)
+            .where(GalleryUpdate.gallery_id.in_(list(gallery_ids)))
+            .values(confirmed_at=None)
+        )
+
     async def by_new_gids(self, gids: list[int]) -> list[GalleryUpdate | None]:
-        """Update rows keyed by their new (re-uploaded) gid."""
         if not gids:
             return []
         rows = await self.session.execute(
@@ -284,18 +263,18 @@ class GalleryUpdatesRepository:
         by_gid = {int(row.new_gid): row for row in rows.scalars()}
         return [by_gid.get(int(g)) for g in gids]
 
-    async def mark_downloading(self, update_id: int, task_id: int) -> bool:
+    async def mark_confirmed(self, update_id: int, task_id: int | None) -> None:
         row = await self.session.get(GalleryUpdate, update_id)
-        if row is None or row.status != "pending":
-            return False
-        row.status = "downloading"
+        now = datetime.now(UTC)
+        row.status = "pending" if task_id is None else "downloading"
         row.download_task_id = task_id
-        row.updated_at = datetime.now(UTC)
-        return True
+        row.error_message = None
+        row.confirmed_at = now
+        row.updated_at = now
 
     async def mark_failed(self, update_id: int, error: str | None) -> bool:
-        row = await self.session.get(GalleryUpdate, update_id)
-        if row is None:
+        row = await self.get_for_update(update_id)
+        if row is None or row.status == "ignored":
             return False
         row.status = "failed"
         row.error_message = error
@@ -303,12 +282,6 @@ class GalleryUpdatesRepository:
         return True
 
     async def mark_ambiguous(self, ids: Sequence[int], error: str) -> int:
-        """Park rows back in ``pending`` when a match cannot be auto-finalized.
-
-        Used when one new gid matches several local galleries without an
-        official replacement link: the user has to pick which copies to update,
-        so nothing may be deleted unattended.
-        """
         if not ids:
             return 0
         result = await self.session.execute(
@@ -316,25 +289,29 @@ class GalleryUpdatesRepository:
             .where(
                 GalleryUpdate.id.in_(list(ids)),
                 GalleryUpdate.status.in_(["pending", "downloading", "failed"]),
+                GalleryUpdate.confirmed_at.is_(None),
             )
             .values(status="pending", error_message=error, updated_at=datetime.now(UTC))
         )
         return int(result.rowcount or 0)
 
     async def mark_failed_by_task(self, task_id: int, error: str | None) -> int:
-        """Fail gallery-update rows referencing a removed download task.
-
-        Deleting a download task leaves the ``gallery_updates`` row stuck in
-        ``downloading`` (the finalize loop would never see the task).  Mark
-        them failed so the user can retry or ignore the update.
-        """
+        await self.session.execute(
+            update(GalleryUpdate)
+            .where(GalleryUpdate.download_task_id == task_id)
+            .values(confirmed_at=None)
+        )
         result = await self.session.execute(
             update(GalleryUpdate)
             .where(
                 GalleryUpdate.download_task_id == task_id,
                 GalleryUpdate.status == "downloading",
             )
-            .values(status="failed", error_message=error, updated_at=datetime.now(UTC))
+            .values(
+                status="failed",
+                error_message=error,
+                updated_at=datetime.now(UTC),
+            )
         )
         return int(result.rowcount or 0)
 
@@ -347,7 +324,7 @@ class GalleryUpdatesRepository:
                 GalleryUpdate.id.in_(list(ids)),
                 GalleryUpdate.status.in_(["pending", "downloading", "failed"]),
             )
-            .values(status="ignored", updated_at=datetime.now(UTC))
+            .values(status="ignored", confirmed_at=None, updated_at=datetime.now(UTC))
         )
         return int(result.rowcount or 0)
 
@@ -357,19 +334,11 @@ class GalleryUpdatesRepository:
         result = await self.session.execute(
             update(GalleryUpdate)
             .where(GalleryUpdate.id.in_(list(ids)), GalleryUpdate.status == "ignored")
-            .values(status="pending", updated_at=datetime.now(UTC))
+            .values(status="pending", confirmed_at=None, updated_at=datetime.now(UTC))
         )
         return int(result.rowcount or 0)
 
     async def delete_many(self, ids: Sequence[int]) -> int:
-        """Permanently remove gallery-update rows.
-
-        Only rows that are not mid-download are deletable: a ``downloading``
-        row has a live download task whose finalize loop would look the row up
-        by id, so removing it would orphan that task.  The frontend only shows
-        the delete action for failed rows; this guard also protects against
-        future callers.
-        """
         if not ids:
             return 0
         result = await self.session.execute(

@@ -5,6 +5,7 @@
 | 文档 | 回答什么 |
 | :--- | :--- |
 | [architecture.md](architecture.md) | 模块划分、数据流、横切设计 |
+| [backend-notes.md](backend-notes.md) | 后端里代码看不出来的事实：顺序的原因、外部站点的怪行为、失败过的做法 |
 | [config.md](config.md) | 环境变量/配置项名称、默认值、能否在 UI 修改 |
 | [conventions.md](conventions.md) | 写代码要遵守、能脚本校验的约定 |
 | [goals.md](goals.md) | 项目定位、能力边界、非目标 |

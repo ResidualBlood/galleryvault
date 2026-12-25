@@ -15,7 +15,7 @@ docker compose up -d
 ```
 
 - 访问：`http://<主机IP>:8000`
-- 默认密码：`p1a2s3s4`（登录后进入 `#/welcome`，首次登录必须修改密码）
+- 默认密码：`p1a2s3s4`（登录后进入 `#/browse`，使用默认密码时登录页与设置页会提示改密；首次配置向导可手动打开 `#/welcome`）
 - 数据目录：`./library`、`./downloads`、`./db-data`、`./cache`
 
 ---
@@ -24,7 +24,7 @@ docker compose up -d
 
 - 本地能力：直接挂载 Ehviewer `<gid>-标题/` 目录、CBZ、7z（提取图片）与 PDF 文件；读取 SpiderInfo 与 sidecar 元数据，无需提前解压或批量重命名。
 - 联网能力（需要配置 Cookie）：提供在线浏览与在线阅读（浏览器直连 H@H，代理可按设备回退）、十个收藏夹同步、逐页与官方 Archive 整包下载、重传更新检测与换 GID 迁移。
-- 维护与归档：提供同 GID 重复副本清理、收藏夹查重、跨 GID 重复清理、缺页与坏图体检、多盘冷库 CBZ 归档。
+- 维护与归档：提供同 GID 重复副本清理、收藏夹查重、跨 GID 重复清理（支持标题引擎与可选按页面内容三分区查重）、系列卡片与详情管理、缺页与坏图体检、多盘冷库 CBZ 归档。
 - 阅读与扩展：内置 RTL、双页、条漫阅读器与跟随动态图帧时长的幻灯片播放；支持 OPDS 协议、数据库敏感字段静态加密与 Telegram Bot 远程控制。
 
 下载文件保存至 `downloads/` 目录；冷归档保存至配置的 `archive_roots` 目录。详细说明见 [功能特性](Features)。
@@ -45,19 +45,19 @@ docker compose up -d
 3. 详情见 [收藏夹](Favorites#收藏夹favorites) 与 [下载](Downloads)。
 
 ### C. 去重与换 GID
-1. 进入 **查重 → 收藏夹重复**（`#/duplicates/favorites`）或 **跨 GID 重复**（`#/duplicates/cross-gid`）清理重复项目。
-2. 在收藏页面点击 **更新**（`#/updates`）检测重传画廊并迁移状态。
+1. 进入 **维护中心 → 收藏夹重复**（`#/duplicates/favorites`）或 **跨 GID 重复**（`#/duplicates/cross-gid`）清理重复项目；如需按页面内容查重，在 **设置 → 资料库** 启用后台页面比对并通过核对后切换。
+2. 在导航点击 **更新**（`#/updates`）检测重传画廊并迁移状态。
 3. 详情见 [库维护](Manage#重复副本与查重duplicates) 与 [更新画廊](Favorites#更新画廊updates)。
 
 ### D. 冷归档
 1. 在 compose 中挂载归档存储卷，并在 **设置 → 归档与冷存储** 中配置 `archive_roots`（冷存储目录）。
-2. 进入 **归档**（`#/archive`）执行归档；归档完成后可通过设置页面存储表格清理已归档源目录。
+2. 进入 **维护中心 → 归档**（`#/archive`）执行归档；归档完成后可通过设置页面存储表格清理已归档源目录。
 3. 详情见 [部署指南](Deployment) 与 [冷库归档](Manage#冷库归档archive)。
 
 ### E. 系列与缺页
-1. 访问导航 **系列**（`#/series`）查看同系列作品聚合。
-2. 进入 **完整性**（`#/integrity`）执行画廊完整性扫描与下载补页。
-3. 详情见 [系列作品](Library#系列作品series) 与 [缺页体检](Manage#缺页体检integrity)。
+1. 访问导航 **系列**（`#/series`）查看同系列作品卡片并进入系列详情页。
+2. 进入 **维护中心 → 完整性**（`#/integrity`）执行画廊完整性扫描与下载补页。
+3. 详情见 [系列作品](Library#系列作品series-与-seriesid) 与 [缺页体检](Manage#缺页体检integrity)。
 
 ---
 

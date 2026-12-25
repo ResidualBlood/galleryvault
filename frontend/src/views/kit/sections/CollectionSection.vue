@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * Collection specimen (`#/_kit`).
- *
- * Three swap-able views over the same static data: the grid card with hover
- * tag layer, the list row with inline tags and the table with a sticky header
- * and sortable columns. Data is static so the kit never touches the backend.
- */
 import { ref } from "vue";
 import GalleryCollection from "@/components/gallery/GalleryCollection.vue";
 import ViewModeToggle from "@/components/gallery/ViewModeToggle.vue";

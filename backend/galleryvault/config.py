@@ -11,6 +11,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 logger = logging.getLogger(__name__)
 
 
+DEDUP_ENGINES = ("title", "content")
+
+
 class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://galleryvault:galleryvault@db:5432/galleryvault"
@@ -18,16 +21,9 @@ class Settings(BaseSettings):
     database_pool_size: int = 30
     database_max_overflow: int = 10
     database_pool_timeout: int = 30
-    # Connection-level PostgreSQL guards, in milliseconds, applied through
-    # ``connect_args["server_settings"]`` at connect time.  0 disables the cap
-    # (PostgreSQL semantics).  The API keeps tight bounds so a runaway request
-    # cannot pin a pooled connection; workers get a much larger statement
-    # budget because full scans and integrity passes legitimately run long.
     database_statement_timeout_ms: int = Field(default=30000, ge=0, le=86_400_000)
     database_lock_timeout_ms: int = Field(default=5000, ge=0, le=86_400_000)
     database_idle_in_tx_timeout_ms: int = Field(default=60000, ge=0, le=86_400_000)
-    # Worker pool: kept separate from the API pool so background jobs can never
-    # exhaust the connections serving HTTP requests.
     worker_database_pool_size: int = Field(default=5, ge=1, le=100)
     worker_database_max_overflow: int = Field(default=5, ge=0, le=100)
     worker_database_pool_timeout: int = Field(default=30, ge=0, le=3600)
@@ -44,9 +40,6 @@ class Settings(BaseSettings):
     archive_delete_source: bool = False
     thumbnail_cache_dir: str = "/gv-cache/thumbs"
     generate_thumbnails: bool = True
-    # Worker count for thumbnail generation; 0 would create no workers at all
-    # (the seeding loop then waits forever), so it is bounded like the other
-    # concurrency knobs.
     thumbnail_workers: int = Field(default=4, ge=1, le=16)
     log_level: str = "INFO"
     log_json: bool = False
@@ -55,16 +48,14 @@ class Settings(BaseSettings):
     log_backup_count: int = 3
     scan_batch_size: int = 500
     auth_secret: str | None = None
-    # True when ``auth_secret`` was generated in this process because neither
-    # env nor the database provided one; app.auth then restores the persisted
-    # secret on first request so every worker signs sessions identically.
     auth_secret_ephemeral: bool = False
     _generated_auth_secret: str | None = PrivateAttr(default=None)
+    _dedup_fallback: tuple[str, ...] = PrivateAttr(default=())
     auth_password_hash: str | None = None
     auth_password: str | None = None
     auth_required: bool = True
     auth_cookie_name: str = "galleryvault_session"
-    auth_session_ttl: int = 2592000  # 30 days
+    auth_session_ttl: int = 2592000
     auth_cookie_secure: bool = False
     tag_translation_update_interval_minutes: int = 720
     exhentai_base_url: str = "https://exhentai.org"
@@ -72,47 +63,19 @@ class Settings(BaseSettings):
     http_proxy: str | None = None
     socks5_proxy: str | None = None
     download_quality: str = "resample"
-    # Quality tier used by the ExHentai archive download channel: the manual
-    # archive dialog default and the scheduled-scan tier (``resample`` keeps GP
-    # cost and bandwidth low; ``original`` fetches the full images).
     archive_quality: str = "resample"
-    # Scheduled favorites scan: whether large galleries are downloaded through
-    # the ExHentai archive (zip) channel instead of page-by-page.
     favorites_archive_enabled: bool = False
-    # Scheduled-scan archive threshold: galleries with ``filecount`` strictly
-    # greater than this are archived, the rest download page-by-page. 0 = all.
     favorites_archive_max_pages: int = 0
-    # When the archive channel cannot serve a gallery (tier unavailable, GP too
-    # low, archive corrupt), fall back to page-by-page instead of failing the
-    # whole task. Page-by-page costs no GP but uses H@H traffic.
     archive_fallback_pages: bool = True
-    # Which title seeds the on-disk download folder name (``<gid>-<title>``).
-    # Independent of the display-title setting; ``japanese`` (default) keeps
-    # Ehviewer-style naming, ``english`` prefers the romaji/English title.
     download_title: str = "japanese"
     use_hah: bool = True
     download_concurrency: int = 2
-    # Pages fetched in parallel per gallery. H@H nodes limit concurrent
-    # connections per source IP (roughly 4-6), so defaulting low avoids a
-    # connect-error storm on lossy proxy paths; user-tunable via settings.
     page_concurrency: int = 4
-    # Watchdogs for slow H@H image nodes: a total wall-clock budget per image,
-    # a minimum average throughput enforced after a short warm-up window, and
-    # the warm-up itself.  A node that trickles a few KB/s without ever going
-    # fully idle would otherwise hold a download worker for many minutes.
     image_download_timeout_seconds: int = 120
     image_slow_warmup_seconds: int = 30
     image_min_speed_kb_s: int = 10
-    # Cap on parallel ExHentai requests across ALL background workers (tag
-    # sync, downloads, favorites, covers). Kept low to avoid tripping
-    # ExHentai's anti-abuse when several tasks run at once.
     exhentai_max_concurrency: int = Field(default=6, ge=1, le=32)
-    # Direct-connect reader self-limit. The browser fetches the image bytes from
-    # H@H; the server only resolves URLs, but still caps concurrent resolves so
-    # one reader cannot monopolise the shared ExHentai page budget.
     online_reader_concurrency: int = Field(default=3, ge=1, le=16)
-    # Disk ceiling for the optional server-side online-image cache (proxy mode);
-    # kept here so both reader modes share one settings surface.
     online_cache_max_mb: int = Field(default=512, ge=16)
     title_display: str = "japanese"
     auto_sync_tags: bool = True
@@ -127,13 +90,14 @@ class Settings(BaseSettings):
     telegram_notify_lang: str = "zh"
     favorites_categories: list[int] = Field(default_factory=lambda: list(range(10)))
     download_favorites_enabled: bool = False
-    # Where a favourites row that only exists in the cloud opens: ``app`` keeps
-    # the user in the in-app online detail (reading progress + enqueue context
-    # stay continuous), ``external`` opens the ExHentai page in a new tab.
     favorites_cloud_open: str = "app"
     duplicate_policy: str = "keep_first"
+    dedup_worker_enabled: bool = False
+    dedup_engine: str = "title"
     global_paused: bool = False
-    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False)
+    model_config = SettingsConfigDict(
+        extra="ignore", case_sensitive=False, hide_input_in_errors=True
+    )
 
     @field_validator("library_roots", mode="before")
     @classmethod
@@ -214,6 +178,8 @@ class Settings(BaseSettings):
 
         if self.duplicate_policy not in DUPLICATE_POLICIES:
             raise ValueError(f"duplicate_policy must be one of {', '.join(DUPLICATE_POLICIES)}")
+        if self.dedup_engine not in DEDUP_ENGINES:
+            raise ValueError(f"dedup_engine must be one of {', '.join(DEDUP_ENGINES)}")
         return self
 
     @classmethod
@@ -227,7 +193,6 @@ class Settings(BaseSettings):
                 return [str(item).strip() for item in parsed if str(item).strip()]
         except json.JSONDecodeError:
             pass
-        # Accept comma separated lists as well as one path per line (textarea).
         return [
             part.strip()
             for line in text.splitlines()
@@ -256,6 +221,19 @@ class Settings(BaseSettings):
             for part in line.split(",")
             if part.strip()
         ]
+
+    @property
+    def dedup_fallback(self) -> tuple[str, ...]:
+        return self._dedup_fallback
+
+    @property
+    def active_dedup_engine(self) -> str:
+        return "title" if self._dedup_fallback else self.dedup_engine
+
+    def with_dedup_fallback(self, reasons: tuple[str, ...]) -> "Settings":
+        copy = self.model_copy()
+        copy._dedup_fallback = reasons
+        return copy
 
     def model_post_init(self, __context: object, /) -> None:
         self.library_roots = self.parse_library_roots(self.library_roots)
@@ -307,7 +285,7 @@ def library_root_warnings(roots: list[str]) -> list[str]:
     ]
 
 
-COLD_ARCHIVE_MAX_CBZ_BYTES: int = 2 * 1024 * 1024 * 1024  # 2GiB
+COLD_ARCHIVE_MAX_CBZ_BYTES: int = 2 * 1024 * 1024 * 1024
 
 
 EDITABLE_SETTINGS = {
@@ -351,6 +329,8 @@ EDITABLE_SETTINGS = {
     "generate_thumbnails",
     "thumbnail_workers",
     "duplicate_policy",
+    "dedup_worker_enabled",
+    "dedup_engine",
     "trusted_proxies",
     "global_paused",
     "online_reader_concurrency",
@@ -360,22 +340,6 @@ EDITABLE_SETTINGS = {
 
 @functools.lru_cache(maxsize=1)
 def load_settings() -> Settings:
-    """Load Settings from environment variables + built-in defaults.
-
-    There is no config.json and no secrets file: everything user-editable is
-    persisted in PostgreSQL (``app_config.user_settings``) and re-applied at
-    startup.  Only infrastructure values that are needed to reach the database
-    (``database_url``, the pool/timeout tuning knobs, ``log_level``,
-    ``log_json``, ``scan_batch_size``) come from the environment, and they all
-    have sensible defaults.
-
-    The result is cached for the process lifetime.  This is the environment
-    baseline only: runtime settings are read from ``app_state.settings``
-    (which may be a ``model_copy`` with database values applied).  Tests that
-    mutate the environment must clear the cache via
-    ``load_settings.cache_clear()`` (``tests/conftest.py`` does this around
-    every test).
-    """
     return Settings()
 
 

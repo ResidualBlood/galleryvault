@@ -1,17 +1,10 @@
 <script setup lang="ts">
-/**
- * Field wraps one control with a label and helper / error text in the two
- * layouts the app needs: label above (forms, dialogs) and label inline
- * (settings rows). Toolbar inputs stay label-free and use placeholder +
- * aria-label instead.
- */
 withDefaults(
   defineProps<{
     label?: string;
     helper?: string;
     error?: string;
     layout?: "above" | "inline";
-    /** id of the wrapped control, for the label's `for` attribute. */
     labelFor?: string;
     required?: boolean;
   }>(),

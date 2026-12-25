@@ -1,10 +1,3 @@
-"""Deleting a download task must sync its gallery-update row to failed.
-
-The finalize loop looks the task up by id; a deleted task means the update row
-would stay ``downloading`` forever.  The delete endpoint marks any pinned
-gallery-update rows failed so they stay actionable (retry / ignore).
-"""
-
 import pytest
 from fastapi import HTTPException
 

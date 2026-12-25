@@ -35,6 +35,7 @@ import { formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
 import GalleryThumb from "@/views/updates/components/GalleryThumb.vue";
 import ConfirmDialog from "@/views/updates/components/ConfirmDialog.vue";
+import { formatUpdateError } from "@/views/updates/errorFormat";
 import { ensureMaintenanceMessages } from "@/views/updates/i18n";
 
 ensureMaintenanceMessages();
@@ -45,7 +46,6 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const { t, te } = useI18n();
 
-/** UP-08: "all" first, one meaning per label ("有更新" = the active bucket). */
 const STATES: UpdateState[] = ["all", "active", "pending", "downloading", "failed"];
 
 const items = ref<GalleryUpdate[]>([]);
@@ -93,7 +93,6 @@ const lastScan = computed(() =>
       })
     : t("maintenance.updates.status.never"),
 );
-/** Legacy previews the newer gid (data-new-gid) for each selected update. */
 const archiveGids = computed(() =>
   items.value
     .filter((item) => selected.value.includes(item.id))
@@ -106,11 +105,14 @@ const stateOptions = computed<SegmentedOption[]>(() =>
     label: t(`maintenance.updates.state.${value}`),
   })),
 );
-/** Keep the user's saved page size as a valid option, sorted ascending. */
 const pageSizeChoices = computed(() => {
   const values = new Set<number>([settings.pageSize, 24, 48, 96]);
   return [...values].filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
 });
+
+function localizedError(message: string) {
+  return formatUpdateError(message, t);
+}
 
 function statusLabel(value: string): string {
   const key = `maintenance.updates.state.${value}`;
@@ -145,7 +147,6 @@ function showNewTitle(item: GalleryUpdate): boolean {
   return Boolean(item.new_title && item.new_title !== item.title);
 }
 
-/** Shared success banner for bulk and single-row update calls. */
 function updateMessage(result: UpdateRunResult, fallback: number): string {
   let text = t("maintenance.updates.message.updated", { n: result.started ?? fallback });
   if (result.skipped) {
@@ -299,15 +300,14 @@ async function remove(): Promise<void> {
 
 async function retryOne(item: GalleryUpdate): Promise<void> {
   try {
-    await runUpdates([item.id]);
-    ui.success(t("maintenance.updates.message.updated", { n: 1 }));
+    const result = await runUpdates([item.id]);
+    ui.success(updateMessage(result, 1));
     await load();
   } catch (cause) {
     ui.error(cause instanceof Error ? cause.message : String(cause));
   }
 }
 
-/** Explicit per-row confirmation for a title-only N→1 match. */
 async function forceUpdateOne(item: GalleryUpdate): Promise<void> {
   try {
     const result = await runUpdates([item.id], { force: true });
@@ -540,7 +540,7 @@ onBeforeUnmount(() => poller.stop());
                   <Icon name="status-blocked" size="dense" aria-hidden="true" />
                   {{ t("maintenance.updates.match.ambiguous", { n: item.ambiguous_count ?? 2 }) }}
                   <Button
-                    v-if="item.status === 'pending'"
+                    v-if="item.status === 'pending' || item.status === 'failed'"
                     variant="text"
                     size="sm"
                     data-testid="updates-force-update"
@@ -578,9 +578,24 @@ onBeforeUnmount(() => poller.stop());
                 >
                   {{ t("maintenance.updates.action.retry") }}
                 </Button>
-                <p v-if="item.error_message" class="updates__row-error">
-                  {{ item.error_message }}
-                </p>
+                <div
+                  v-if="item.error_message"
+                  class="updates__row-error-box"
+                  :data-tone="localizedError(item.error_message).tone"
+                  :title="item.error_message"
+                  data-testid="updates-row-error"
+                >
+                  <p class="updates__row-error">
+                    {{ localizedError(item.error_message).summary }}
+                  </p>
+                  <p class="updates__row-guidance">
+                    {{ localizedError(item.error_message).guidance }}
+                  </p>
+                  <details class="updates__row-raw">
+                    <summary>{{ t("maintenance.updates.errors.rawToggle") }}</summary>
+                    <code>{{ localizedError(item.error_message).raw }}</code>
+                  </details>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -868,11 +883,52 @@ onBeforeUnmount(() => poller.stop());
   margin-inline-start: var(--gv-space-1);
 }
 
+.updates__row-error-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--gv-space-1);
+  max-width: 280px;
+  white-space: normal;
+}
+
 .updates__row-error {
-  margin: var(--gv-space-1) 0 0;
+  margin: 0;
   color: var(--gv-color-error);
+  font: var(--gv-type-label-small);
+  white-space: normal;
+}
+
+.updates__row-error-box[data-tone="info"] .updates__row-error {
+  color: var(--gv-color-primary-text);
+}
+
+.updates__row-guidance {
+  margin: 0;
+  color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-small);
   white-space: normal;
+}
+
+.updates__row-raw {
+  margin-top: 2px;
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-label-small);
+}
+
+.updates__row-raw summary {
+  cursor: pointer;
+  color: var(--gv-color-primary-text);
+}
+
+.updates__row-raw code {
+  display: block;
+  margin-top: var(--gv-space-1);
+  padding: var(--gv-space-1) var(--gv-space-2);
+  border-radius: var(--gv-radius-xs);
+  background: var(--gv-color-surface-container-low);
+  color: var(--gv-color-on-surface-variant);
+  word-break: break-all;
 }
 
 .updates__footer {

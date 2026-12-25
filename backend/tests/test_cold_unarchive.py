@@ -1,12 +1,3 @@
-"""T4.3: cold → hot restore (``unarchive_one``).
-
-DB-free tests around the move semantics finalised in Q8: a cold pack is
-extracted to ``download_root/<gid>-<title>`` with canonical ``0001.ext`` page
-names, the pointer is switched in one short transaction, and only then is the
-cold pack deleted. Any failure must leave the cold pack and the DB row intact
-and leave no ``.partial`` behind.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

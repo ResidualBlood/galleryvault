@@ -1,15 +1,6 @@
-/* eslint-disable no-restricted-syntax -- real parity tests exercise the legacy HTTP surface directly */
+/* eslint-disable no-restricted-syntax */
 import settingsMap from "../../parity/settings-map.json" with { type: "json" };
 import { annotateUnverified, expect, screenshot, test } from "./support";
-
-/**
- * Logs / settings / design / API-token parity (V-10, V-11, N-05 … N-07).
- *
- * Password changes and API-token generation are deliberately not executed:
- * the former would lock the shared test account, and the latter would put a
- * live credential into a Playwright trace/screenshot. Their status and control
- * surfaces are still verified.
- */
 
 test("V-10 日志：任务日志 / 系统日志 / 筛选 / 下载 / 清空入口 @parity", async ({ app }) => {
   const { page } = app;
@@ -123,7 +114,6 @@ test("N-05 设置分组：13 组 / 按组保存只提交改动键 / 敏感确认
     expect(payload.title_display).toBe(nextTitle);
     expect((await response).ok()).toBeTruthy();
 
-    // Security-sensitive key: open the password confirmation, then cancel.
     await page.reload();
     await expect(page.getByTestId("settings-page")).toBeVisible();
     await page.locator('[data-settings-nav="account"]').click();
@@ -134,7 +124,6 @@ test("N-05 设置分组：13 组 / 按组保存只提交改动键 / 敏感确认
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("security-confirm")).toHaveCount(0);
 
-    // Secrets are write-only inputs: never echoed back into the DOM.
     await page.reload();
     await page.locator('[data-settings-nav="network"]').click();
     const secrets = page.locator('[data-secret-input="true"] input');
@@ -170,8 +159,6 @@ test("N-06 设计一致性：亮 / 暗 × 桌面 / 手机截图与溢出检查 @
       for (const path of pages) {
         await page.goto(path);
         await expect(page.getByTestId("content")).toBeVisible();
-        // Hash navigation does not reload the document, so the theme written to
-        // localStorage must be followed by a real reload to be applied.
         await page.evaluate((theme) => localStorage.setItem("gv_theme", theme), variant.theme);
         await page.reload();
         await expect(page.getByTestId("content")).toBeVisible();

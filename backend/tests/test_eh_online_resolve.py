@@ -1,12 +1,3 @@
-"""Batch 14: single-page online resolve (direct H@H URLs).
-
-Covers the PLAN §3.3/§3.4 contract: one upstream ``showpage`` per page in the
-steady state, 600 s result caching, in-flight dedupe, ``nl`` node switching on
-retry, 509 placeholder detection, host allow-listing, page-range 404s, the
-``online_reader_concurrency`` self-limit, state passthrough for auth/banned,
-and the two new settings keys.  The image semaphore must never be touched.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -98,8 +89,6 @@ def _seed(
 
 
 class _Upstream:
-    """Mock ExHentai: preview HTML, viewer HTML and the showpage JSON API."""
-
     def __init__(
         self,
         *,
@@ -184,9 +173,6 @@ async def _resolve(client: EhClient, page: int, retry: int = 0) -> dict[str, Any
     )
 
 
-# --- steady state / caching ------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_cached_showkey_costs_exactly_one_showpage() -> None:
     upstream = _Upstream()
@@ -244,7 +230,7 @@ async def test_result_cache_serves_600_seconds_then_re_resolves(
         assert upstream.showpage_pages == [2]
         assert cached == first
 
-        clock[0] += 2.0  # now past the 600 s window
+        clock[0] += 2.0
         refreshed = await _resolve(client, 2)
     finally:
         await client.client.aclose()
@@ -272,9 +258,6 @@ async def test_retry_uses_nl_and_one_html_request() -> None:
     assert len(upstream.viewer_urls) == 1
     assert f"nl={SKIP_KEY}" in upstream.viewer_urls[0]
     assert out["url"] == _image_url(2, host="node2.hath.network")
-
-
-# --- failures --------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -312,7 +295,6 @@ async def test_509_placeholder_is_429_and_never_cached() -> None:
     finally:
         await client.client.aclose()
 
-    # The second read hits the quota pause and does not reach ExHentai.
     assert upstream.showpage_pages == [2]
 
 
@@ -331,6 +313,24 @@ async def test_page_out_of_range_is_404_without_upstream_resolve() -> None:
 
     assert excinfo.value.status_code == 404
     assert excinfo.value.detail == {"code": "page_out_of_range"}
+    assert upstream.showpage_pages == []
+
+
+@pytest.mark.asyncio
+async def test_missing_ptoken_within_page_range_returns_502_upstream() -> None:
+    upstream = _Upstream(total=20, pages=[1, 2, 4])
+    client = _make_client(upstream)
+    _seed([1, 2, 4], total=20)
+    try:
+        with pytest.raises(HTTPException) as excinfo:
+            await eh_online_resolve_page(
+                GID, TOKEN, 3, retry=0, client_mgr=_Manager(client)
+            )
+    finally:
+        await client.client.aclose()
+
+    assert excinfo.value.status_code == 502
+    assert excinfo.value.detail == {"code": "upstream"}
     assert upstream.showpage_pages == []
 
 
@@ -355,9 +355,6 @@ async def test_auth_and_banned_state_passthrough(body: str, code: str) -> None:
 
     assert excinfo.value.status_code == 503
     assert excinfo.value.detail == {"code": code}
-
-
-# --- concurrency limit -----------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -389,9 +386,6 @@ async def test_reader_concurrency_limit_makes_extra_request_wait(
         await client.client.aclose()
 
     assert upstream.showpage_pages == [2, 3]
-
-
-# --- settings chain --------------------------------------------------------
 
 
 def test_new_settings_keys_defaults_and_public_chain(runtime: Any) -> None:

@@ -12,7 +12,6 @@ import {
   type ControlSize,
 } from "@/components/ui/control-size";
 
-/** Provide a container step exactly the way a Toolbar will. */
 function provideSize(size: ControlSize) {
   return { [gvControlSize]: computed(() => size) };
 }
@@ -100,11 +99,6 @@ describe("legacy size props", () => {
   });
 });
 
-/**
- * Compile-time contract: `label` is required. The assignment below is rejected
- * by vue-tsc, and `@ts-expect-error` keeps the check in the regular typecheck
- * run instead of a separate fixture.
- */
 type IconButtonProps = InstanceType<typeof IconButton>["$props"];
 
 describe("IconButton accessible name contract", () => {

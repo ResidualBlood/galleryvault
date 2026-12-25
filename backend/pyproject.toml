@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "galleryvault"
-version = "1.14.0"
+version = "1.15.0"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi>=0.162.0,<1",
+  "fastapi>=0.168.3,<1",
   "uvicorn>=0.54.0,<1",
-  "pydantic-settings>=2.16.3,<3",
+  "pydantic-settings>=2.16.4,<3",
   "SQLAlchemy[asyncio]>=2.1.9,<3",
   "asyncpg>=0.32.0,<1",
   "httpx[socks]>=0.29.0,<1",
@@ -19,13 +19,13 @@ dependencies = [
   "Pillow>=13.0.0,<14",
   "cryptography>=51.0.1,<52",
   "py7zr>=1.1.4,<2",
-  "pypdf>=6.21.2,<7",
+  "pypdf>=7.4.2,<8",
   "ehviewer-parser>=0.1.0",
-  "gallery-dedup>=0.2.0",
+  "gallery-dedup>=0.4.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0,<10", "pytest-asyncio>=1.5.0,<2", "pytest-cov>=7.1.0,<8", "pytest-xdist>=3.8.0,<4", "ruff>=0.17.6,<1", "pre-commit>=4.7.0,<5", "import-linter>=2.18,<3"]
+dev = ["pytest>=9.2.0,<10", "pytest-asyncio>=1.5.0,<2", "pytest-cov>=7.1.0,<8", "pytest-xdist>=3.9.0,<4", "ruff>=0.17.8,<1", "pre-commit>=4.7.0,<5", "import-linter>=2.18,<3"]
 socks = ["httpx[socks]>=0.29.0,<1"]
 
 [tool.hatch.build.targets.wheel]
@@ -36,9 +36,6 @@ target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-# Explicit copy of the effective ruff default rule set (ruff 0.17.5) plus the
-# host 0.16 rules that 0.17 dropped, so the gate does not silently change when
-# ruff is upgraded. Generated from `ruff check --show-settings --isolated`.
 select = [
     "ASYNC100",
     "ASYNC105",
@@ -457,7 +454,6 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# App assembly and tests are allowed to import the composed app object.
 "tests/**" = ["TID251"]
 "scripts/export_openapi.py" = ["TID251"]
 "galleryvault/app/main.py" = ["TID251"]

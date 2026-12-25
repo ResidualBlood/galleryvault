@@ -1,12 +1,3 @@
-"""Batch 15: optional server-side image proxy for the online reader.
-
-Covers the fallback contract: a ``(gid, page)`` disk cache with atomic writes,
-zero upstream calls on a hit, one shared upstream fetch for concurrent misses,
-ETag/304, private caching, host allow-listing, 509 -> 429 without caching,
-page-range 404s, mtime-based capacity pruning, and the fact that downloads
-still spend the client's image semaphore and share the reader limit.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -87,8 +78,6 @@ def _seed(pages: list[int], total: int) -> None:
 
 
 class _Upstream:
-    """Mock ExHentai page/preview/showpage plus the H@H image host."""
-
     def __init__(
         self,
         *,
@@ -172,9 +161,6 @@ def _cache_file(tmp_path: Path, page: int) -> Path:
     )
 
 
-# --- cache hit / ETag ------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_cache_hit_makes_no_upstream_calls(tmp_path: Path, runtime: Any) -> None:
     runtime(settings=_settings(tmp_path))
@@ -218,9 +204,6 @@ async def test_if_none_match_returns_304(tmp_path: Path, runtime: Any) -> None:
     assert len(upstream.image_requests) == 1
 
 
-# --- dedupe / caching ------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_five_concurrent_same_page_hit_upstream_once(
     tmp_path: Path, runtime: Any
@@ -238,9 +221,6 @@ async def test_five_concurrent_same_page_hit_upstream_once(
     assert len(upstream.image_requests) == 1
     assert all(result.status_code == 200 for result in results)
     assert _cache_file(tmp_path, 3).read_bytes() == PNG
-
-
-# --- failures --------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -305,9 +285,6 @@ async def test_page_out_of_range_is_404_without_download(
     assert upstream.image_requests == []
 
 
-# --- capacity --------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_capacity_prunes_oldest_file(tmp_path: Path, runtime: Any) -> None:
     settings = _settings(tmp_path, online_cache_max_mb=16)
@@ -346,9 +323,6 @@ def test_prune_cache_removes_oldest_until_under_limit(tmp_path: Path) -> None:
     assert removed == 1
     assert not paths[0].exists()
     assert paths[1].exists() and paths[2].exists()
-
-
-# --- budgets ---------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -403,9 +377,6 @@ async def test_shares_reader_concurrency_limit(
     assert response.status_code == 200
     assert upstream.showpage_pages == [2]
     assert len(upstream.image_requests) == 1
-
-
-# --- route wiring ----------------------------------------------------------
 
 
 def _all_paths(routes: Any) -> set[str]:

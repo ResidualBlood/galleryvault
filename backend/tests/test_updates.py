@@ -1,9 +1,3 @@
-"""Gallery-updates tracking: re-uploaded (new-gid) ExHentai versions.
-
-Tests the title normalization, the detection scan (idempotent, gid-in-fav
-excluded), the download enqueue, and the API surface.
-"""
-
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +7,7 @@ from galleryvault.app.routers import updates as updates_router
 from galleryvault.app.state import app_state
 from galleryvault.db.repositories.updates import GalleryUpdatesRepository
 from galleryvault.services.maintain import updates_detect, updates_finalize
+from galleryvault.services.maintain.updates_normalize import split_title_parts
 from galleryvault.services.updates_worker import (
     detect_gallery_updates,
     finalize_updates_for_new_gid,
@@ -41,9 +36,6 @@ def reset_updates_state() -> None:
     yield
 
 
-# --- title normalization ----------------------------------------------------
-
-
 def test_normalize_update_title_strips_prefix_variants_punctuation():
     n = normalize_update_title
     assert n("123-[Circle] Title (Date) [中国翻訳] [DL版]") == "circletitledate"
@@ -52,7 +44,6 @@ def test_normalize_update_title_strips_prefix_variants_punctuation():
     )
     assert n("AI generated large insertions and size difference") == "aigeneratedlargeinsertionsandsizedifference"
     assert n("  101-gid prefix title  ") == "gidprefixtitle"
-    # Serialized chapter/episode range normalization
     assert n("[Kase Daiki] Real o Tsuikyuu 1-4 | 追求真實感 1-4 [Chinese]") == (
         n("[Kase Daiki] Real o Tsuikyuu 1-5 | 追求真實感 1-5 [Chinese]")
     )
@@ -68,7 +59,99 @@ def test_normalize_update_title_strips_prefix_variants_punctuation():
     )
 
 
-# --- detection scan ---------------------------------------------------------
+@pytest.mark.parametrize(
+    "name",
+    [
+        "English Breakfast",
+        "Colorful Days",
+        "山田組",
+        "Digital Lantern (Someone)",
+        "Oakcolor",
+        "長夜進行中",
+        "9000Prototype",
+        "架空組 (架空太郎)",
+    ],
+)
+def test_a_name_holding_a_noise_word_stays_in_the_title(name):
+    n = normalize_update_title
+    for left, right in ("[]", "()", "【】"):
+        titled = n(f"{left}{name}{right} Summer Days")
+        assert titled != n("Summer Days")
+        assert titled != n(f"{left}Another Circle{right} Summer Days")
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "English",
+        "中国翻訳",
+        "中国語",
+        "DL版",
+        "無修正",
+        "AI Generated",
+        "Digital",
+        "Decensored",
+        "Uncensored",
+        "Digital, Uncensored",
+        "Colorized",
+        "Full Color",
+        "進行中",
+        "架空汉化组",
+        "架空漢化組",
+        "架空个人机翻",
+        "架空字幕组",
+        "架空漫画组",
+        "中国語、英語、日本語",
+        "アニメーション",
+        "AI無修正",
+        "Full Color Ban",
+    ],
+)
+def test_a_release_note_is_still_removed(note):
+    n = normalize_update_title
+    assert n(f"Summer Days [{note}]") == n("Summer Days")
+    assert n(f"Summer Days ({note})") == n("Summer Days")
+
+
+@pytest.mark.parametrize("note", ["500Pics", "45P"])
+def test_a_page_count_is_removed_from_square_brackets_only(note):
+    n = normalize_update_title
+    assert n(f"Summer Days [{note}]") == n("Summer Days")
+    assert n(f"Summer Days ({note})") != n("Summer Days")
+
+
+def test_a_bonus_named_in_parentheses_stays_in_the_title():
+    n = normalize_update_title
+    assert n("Summer Days [架空特典小冊子]") == n("Summer Days")
+    assert n("Summer Days (架空特典小冊子)") != n("Summer Days")
+
+
+def test_removing_a_note_does_not_cut_off_what_follows_it():
+    n = normalize_update_title
+    for note in ("[Chinese]", "[AI生成]", "(Uncensored)"):
+        first = n(f"Summer Days {note} Extra Story")
+        assert first == n("Summer Days Extra Story")
+        assert first != n(f"Summer Days {note} Another Story")
+
+
+def test_a_bar_inside_brackets_does_not_split_the_title():
+    n = normalize_update_title
+    for left, right in ("[]", "()", "【】"):
+        maker = f"{left}Alpha | Harbor Works{right}"
+        assert n(f"{maker} Summer Days") != n(f"{maker} Winter Nights")
+        assert n(f"{maker} Summer Days | 架空の夏") == n(f"{maker} Summer Days")
+
+
+def test_an_unclosed_bracket_does_not_swallow_the_bar():
+    n = normalize_update_title
+    assert n("[Alpha Summer Days | 架空の夏") == n("Alpha Summer Days")
+
+
+def test_a_bar_inside_nested_brackets_does_not_split_the_title():
+    assert split_title_parts("[Alpha (Harbor | Works)] Summer Days | 架空の夏") == [
+        "[Alpha (Harbor | Works)] Summer Days",
+        "架空の夏",
+    ]
 
 
 async def test_detect_gallery_updates_finds_old_versions(monkeypatch):
@@ -77,9 +160,9 @@ async def test_detect_gallery_updates_finds_old_versions(monkeypatch):
         (201, "tokc", "Title B", 1),
     ]
     gallery_rows = [
-        (1, 100, "100-Title A [中国翻訳]", None),  # old version of fav 200 (title matches, gid not favorited)
-        (2, 101, "Title B", None),  # title matches fav 201, gid not favorited
-        (3, 200, "Title A", None),  # gid IS favorited -> excluded
+        (1, 100, "100-Title A [中国翻訳]", None),
+        (2, 101, "Title B", None),
+        (3, 200, "Title A", None),
         (4, 999, "Completely Different Title", None),
     ]
 
@@ -137,6 +220,57 @@ async def test_detect_gallery_updates_finds_old_versions(monkeypatch):
     assert by_gid[101]["new_gid"] == 201
     assert app_state.task_manager.gallery_updates_state["found"] == 2
     assert app_state.task_manager.gallery_updates_state["last_error"] is None
+
+
+async def test_detect_does_not_match_on_half_a_bracketed_name(monkeypatch):
+    maker = "[Alpha | Harbor Works]"
+    fav_rows = [(200, "tok", f"{maker} Summer Days", 0)]
+    gallery_rows = [
+        (1, 100, f"{maker} Winter Nights", None),
+        (2, 101, f"{maker} Summer Days [Chinese]", None),
+    ]
+    seen = []
+
+    class Sess:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        def begin(self):
+            return self
+
+        async def execute(self, stmt):
+            return _Res(fav_rows if "favorite_items" in str(stmt) else gallery_rows)
+
+    class FakeRepo:
+        def __init__(self, session):
+            pass
+
+        async def tracking_by_gallery_id(self):
+            return {}
+
+        async def local_new_gids(self, gids):
+            return set()
+
+        async def replacement_chain_pairs(self, pairs):
+            return set()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
+
+        async def detect_many(self, entries, *, known_gallery_ids):
+            seen.extend(entries)
+            return len(entries)
+
+    monkeypatch.setattr(app_state, "session_factory", lambda: Sess())
+    monkeypatch.setattr(updates_detect, "GalleryUpdatesRepository", FakeRepo)
+
+    await detect_gallery_updates()
+
+    assert app_state.task_manager.gallery_updates_state["last_error"] is None
+    assert [e["gallery_id"] for e in seen] == [2]
 
 
 async def test_detect_gallery_updates_skips_already_tracked(monkeypatch):
@@ -229,6 +363,9 @@ async def test_detect_autofinalizes_with_parent_chain(monkeypatch):
         async def active_task_ids_for_gids(self, gids):
             return {}
 
+        async def ensure_row(self, entry):
+            return 9
+
         async def detect_many(self, entries, *, known_gallery_ids):
             seen.extend(entries)
             return len(entries)
@@ -251,7 +388,6 @@ async def test_detect_autofinalizes_with_parent_chain(monkeypatch):
 
 
 async def test_detect_does_not_autofinalize_title_only_match(monkeypatch):
-    """A title match with no official replace link must not delete unattended."""
     fav_rows = [(200, "tok", "Title A", 0)]
     gallery_rows = [(1, 100, "Title A", None)]
     finalized = []
@@ -309,11 +445,10 @@ async def test_detect_does_not_autofinalize_title_only_match(monkeypatch):
     assert len(seen) == 1
     assert seen[0]["gallery_id"] == 1
     assert seen[0]["new_gid"] == 200
-    assert "status" not in seen[0]  # inserted as pending, user decides
+    assert "status" not in seen[0]
 
 
 async def test_detect_marks_many_to_one_ambiguous(monkeypatch):
-    """One new gid matching several local galleries without a link is ambiguous."""
     fav_rows = [(200, "tok", "Title A", 0)]
     gallery_rows = [
         (1, 100, "Title A", None),
@@ -380,7 +515,7 @@ async def test_detect_marks_many_to_one_ambiguous(monkeypatch):
     assert all(
         e["error_message"] == "ambiguous: 2 local galleries match" for e in seen
     )
-    assert parked == []  # new rows carry the message themselves
+    assert parked == []
 async def test_detect_gallery_updates_skips_ignored_even_if_new_local(monkeypatch):
     fav_rows = [(200, "tok", "Title A", 0)]
     gallery_rows = [(1, 100, "Title A", None)]
@@ -494,9 +629,6 @@ async def test_detect_gallery_updates_pins_active_download(monkeypatch):
     assert seen[0]["download_task_id"] == 77
 
 
-# --- update execution -------------------------------------------------------
-
-
 async def test_run_gallery_updates_enqueues_download(monkeypatch):
     created = []
 
@@ -507,13 +639,17 @@ async def test_run_gallery_updates_enqueues_download(monkeypatch):
         new_token = "tok"
         title = "New version"
         download_task_id = None
+        confirmed_at = None
 
     class FakeRepo:
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return FakeUpdate()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {}
@@ -521,8 +657,8 @@ async def test_run_gallery_updates_enqueues_download(monkeypatch):
         async def local_new_gids(self, gids):
             return set()
 
-        async def mark_downloading(self, update_id, task_id):
-            return True
+        async def mark_confirmed(self, update_id, task_id):
+            return None
 
     class Sess:
         def __init__(self):
@@ -567,13 +703,17 @@ async def test_run_gallery_updates_wakes_download_worker(monkeypatch):
         new_token = "tok"
         title = "New version"
         download_task_id = None
+        confirmed_at = None
 
     class FakeRepo:
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return FakeUpdate()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {}
@@ -581,8 +721,8 @@ async def test_run_gallery_updates_wakes_download_worker(monkeypatch):
         async def local_new_gids(self, gids):
             return set()
 
-        async def mark_downloading(self, update_id, task_id):
-            return True
+        async def mark_confirmed(self, update_id, task_id):
+            return None
 
     class Sess:
         async def __aenter__(self):
@@ -628,13 +768,17 @@ async def test_run_gallery_updates_archives(monkeypatch):
         new_token = "tok2"
         title = "Archive version"
         download_task_id = None
+        confirmed_at = None
 
     class FakeRepo:
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return FakeUpdate()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {}
@@ -642,8 +786,8 @@ async def test_run_gallery_updates_archives(monkeypatch):
         async def local_new_gids(self, gids):
             return set()
 
-        async def mark_downloading(self, update_id, task_id):
-            return True
+        async def mark_confirmed(self, update_id, task_id):
+            return None
 
     class Sess:
         def __init__(self):
@@ -678,21 +822,25 @@ async def test_run_gallery_updates_archives(monkeypatch):
     assert created == [(501, "tok2", "Archive version", "archive", "original")]
 
 
-async def test_run_gallery_updates_skips_non_pending(monkeypatch):
+async def test_run_gallery_updates_skips_ignored(monkeypatch):
     class FakeUpdate:
-        status = "failed"  # not pending -> skipped
+        status = "ignored"
         id = 2
         new_gid = 500
         new_token = "tok"
         title = "New version"
         download_task_id = None
+        confirmed_at = None
 
     class FakeRepo:
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return FakeUpdate()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {}
@@ -739,13 +887,17 @@ async def test_run_gallery_updates_finalizes_when_already_local(monkeypatch):
         new_token = "tok"
         title = "New version"
         download_task_id = None
+        confirmed_at = None
 
     class FakeRepo:
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return FakeUpdate()
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {}
@@ -753,8 +905,8 @@ async def test_run_gallery_updates_finalizes_when_already_local(monkeypatch):
         async def local_new_gids(self, gids):
             return {500}
 
-        async def mark_downloading(self, update_id, task_id):
-            raise AssertionError("should not enqueue")
+        async def mark_confirmed(self, update_id, task_id):
+            assert task_id is None, "should not enqueue"
 
     class Sess:
         async def __aenter__(self):
@@ -798,6 +950,7 @@ async def test_bulk_update_skips_ambiguous_title_matches(monkeypatch):
             self.new_token = f"tok{new_gid}"
             self.title = f"Old {update_id}"
             self.download_task_id = None
+            self.confirmed_at = None
 
     updates = {1: FakeUpdate(1, 500), 2: FakeUpdate(2, 501)}
 
@@ -805,8 +958,11 @@ async def test_bulk_update_skips_ambiguous_title_matches(monkeypatch):
         def __init__(self, session):
             pass
 
-        async def get(self, update_id):
+        async def get_for_update(self, update_id):
             return updates[update_id]
+
+        async def active_task_ids_for_gids(self, gids):
+            return {}
 
         async def match_evidence(self, rows):
             return {
@@ -817,8 +973,8 @@ async def test_bulk_update_skips_ambiguous_title_matches(monkeypatch):
         async def local_new_gids(self, gids):
             return set()
 
-        async def mark_downloading(self, update_id, task_id):
-            return True
+        async def mark_confirmed(self, update_id, task_id):
+            return None
 
     class Sess:
         async def __aenter__(self):
@@ -847,9 +1003,7 @@ async def test_bulk_update_skips_ambiguous_title_matches(monkeypatch):
     finally:
         app_state.session_factory = orig_factory
 
-    # Bulk mode: the title-only N→1 row is parked, the parent-chain row runs.
     assert bulk == {"started": 1, "skipped": 1, "skipped_ambiguous": 1}
-    # Explicit per-row confirmation processes the parked row.
     assert forced == {"started": 1, "skipped": 0, "skipped_ambiguous": 0}
     assert created == [501, 500]
 
@@ -861,8 +1015,8 @@ async def test_finalize_updates_for_new_gid_skips_ignored(monkeypatch):
 
         async def actionable_by_new_gid(self, new_gid):
             return [
-                SimpleNamespace(id=1, gallery_id=10, status="pending"),
-                SimpleNamespace(id=2, gallery_id=11, status="downloading"),
+                SimpleNamespace(id=1, gallery_id=10, status="pending", confirmed_at=None),
+                SimpleNamespace(id=2, gallery_id=11, status="downloading", confirmed_at=None),
             ]
 
         async def gallery_gids(self, gallery_ids):
@@ -898,7 +1052,6 @@ async def test_finalize_updates_for_new_gid_skips_ignored(monkeypatch):
 
 
 async def test_finalize_updates_for_new_gid_keeps_ambiguous_pending(monkeypatch):
-    """Several local galleries, no official link: delete nothing, stay pending."""
     parked = []
 
     class FakeRepo:
@@ -907,8 +1060,8 @@ async def test_finalize_updates_for_new_gid_keeps_ambiguous_pending(monkeypatch)
 
         async def actionable_by_new_gid(self, new_gid):
             return [
-                SimpleNamespace(id=1, gallery_id=10, status="downloading"),
-                SimpleNamespace(id=2, gallery_id=11, status="pending"),
+                SimpleNamespace(id=1, gallery_id=10, status="downloading", confirmed_at=None),
+                SimpleNamespace(id=2, gallery_id=11, status="pending", confirmed_at=None),
             ]
 
         async def gallery_gids(self, gallery_ids):
@@ -951,21 +1104,12 @@ async def test_finalize_updates_for_new_gid_keeps_ambiguous_pending(monkeypatch)
     assert parked == [([1, 2], "ambiguous: 2 local galleries match")]
 
 
-# --- API surface ------------------------------------------------------------
-
-
 async def test_finalize_loop_marks_removed_task_failed(monkeypatch):
-    """A downloading update whose task row vanished must not stay stuck.
-
-    Regression: the loop used to ``continue`` on ``task is None``, so an
-    update whose download task was deleted (downloads page) stayed
-    ``downloading`` forever.
-    """
     marked = []
 
     class FakeRow:
         id = 99
-        download_task_id = 555  # task was deleted
+        download_task_id = 555
         status = "downloading"
 
     class FakeRepo:
@@ -990,7 +1134,7 @@ async def test_finalize_loop_marks_removed_task_failed(monkeypatch):
             return self
 
         async def get(self, model, task_id):
-            return None  # the download task no longer exists
+            return None
 
     sleeps = {"n": 0}
 
@@ -1100,7 +1244,6 @@ async def test_updates_list_shapes_rows(monkeypatch):
     assert item["id"] == 9 and item["old_gid"] == 100 and item["new_gid"] == 200
     assert item["favcat_name"] == "Wonderful"
     assert item["cover_url"] == "/api/galleries/12/thumb/0"
-    # Evidence keys are always present, even without lookup data.
     for key in (
         "match_source",
         "new_title",
@@ -1118,13 +1261,12 @@ async def test_match_evidence_merges_chain_title_and_page_counts():
 
     class _EvidenceSession:
         async def execute(self, stmt):
-            # Every statement must be valid PostgreSQL SQL.
             stmt.compile(dialect=postgresql.dialect())
             sql = str(stmt)
             if "favorite_items" in sql:
                 return _Res([(2001, "New Alpha (favorite)")])
             if "gallery_metadata.parent_gid" in sql:
-                return _Res([(2001, 1001, None)])
+                return _Res([(2001, 1001)])
             if "gallery_metadata.file_count" in sql:
                 return _Res([(2001, "Cached Alpha", 24)])
             if "count(" in sql.lower() and "gallery_updates" in sql:
@@ -1403,7 +1545,7 @@ async def test_finalize_gallery_update_migrates_metadata_and_deletes_old(monkeyp
         def begin(self):
             return self
 
-        async def get(self, model, pk):
+        async def get(self, model, pk, **options):
             if model is Gallery and pk == 10:
                 return old_gal
             if model is GalleryUpdate and pk == 1:
@@ -1417,6 +1559,9 @@ async def test_finalize_gallery_update_migrates_metadata_and_deletes_old(monkeyp
             if "gallery_updates" in sql:
                 return update_row
             return None
+
+        async def execute(self, stmt):
+            return _Res([(200, 100)])
 
         async def scalars(self, stmt):
             class _Rows(list):
@@ -1446,16 +1591,12 @@ async def test_finalize_gallery_update_migrates_metadata_and_deletes_old(monkeyp
     finally:
         app_state.session_factory = orig_factory
 
-    # T3.1: user data moves to the new gallery id before the old row is dropped.
     assert transfer_calls == [(10, 20, 100, 200)]
-    # Check that metadata transferred to new_gal
     assert new_gal.local_rating == 5
     assert new_gal.local_note == "Awesome note"
     assert new_gal.category == "Manga"
     assert new_gal.page_count == 5
-    # Check that old gallery was marked for deletion
     assert old_gal in deleted
-    # Check that update_row status was completed
     assert update_row.status == "completed"
 
 
@@ -1491,7 +1632,7 @@ async def test_finalize_gallery_update_rolls_back_and_resets_downloading_on_fail
         def begin(self):
             return self
 
-        async def get(self, model, pk):
+        async def get(self, model, pk, **options):
             if model is Gallery:
                 if self.should_fail:
                     raise RuntimeError("DB connection dropped")
@@ -1524,6 +1665,5 @@ async def test_finalize_gallery_update_rolls_back_and_resets_downloading_on_fail
     finally:
         app_state.session_factory = orig_factory
 
-    # Status must be reset to downloading for automatic retry
     assert update_row.status == "downloading"
     assert "DB connection dropped" in (update_row.error_message or "")

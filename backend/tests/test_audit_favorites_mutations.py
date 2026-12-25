@@ -1,24 +1,3 @@
-"""Contract tests for the extracted favorites mutation service (R2 batch F1).
-
-Pins the split boundary:
-
-1. ``services/favorites_mutations.py`` exports exactly the public API the
-   router delegates to and imports nothing from ``galleryvault.app`` (so the
-   service layer stays below the HTTP layer).
-2. Importing the service must not import any router module.
-3. ``favorites_set_note`` remains a thin shell: the repository class, session
-   release, task recorder and logger still come from the router module globals,
-   so ``monkeypatch.setattr("galleryvault.app.routers.favorites.FavoritesRepository")``
-   keeps working and the response shape is unchanged.
-4. Behaviour/order is unchanged: 422 validation happens before any cloud call,
-   the pooled connection is released before the cloud call, and the local write
-   only happens after cloud confirmation.
-5. ``remove_favorites`` keeps the cloud-first contract: the injected
-   ``delete_local`` (the router's ``delete_galleries_local`` patch target) is
-   only reached for cloud-confirmed gids, and the router still records the task
-   log from the returned counters.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -43,11 +22,6 @@ from galleryvault.app.schemas import (
 from galleryvault.services import favorites_mutations as fm
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
-
-
-# ---------------------------------------------------------------------------
-# 1. module boundary
-# ---------------------------------------------------------------------------
 
 
 def test_service_exports_only_public_api() -> None:
@@ -106,14 +80,7 @@ def test_importing_service_does_not_import_routers() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-# ---------------------------------------------------------------------------
-# fakes
-# ---------------------------------------------------------------------------
-
-
 class _FakeSession:
-    """Async session double recording transaction boundaries and scalars."""
-
     def __init__(self, scalars: list[Any] | None = None) -> None:
         self._scalars = list(scalars or [])
         self.events: list[str] = []
@@ -169,11 +136,6 @@ def _patch_task_manager(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return tm
 
 
-# ---------------------------------------------------------------------------
-# 2. router is a thin shell over the patched globals
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_router_uses_patched_favorites_repository(
     monkeypatch: pytest.MonkeyPatch,
@@ -210,7 +172,6 @@ async def test_router_uses_patched_favorites_repository(
         eh_client_mgr=_manager(Client()),
     )
 
-    # The service received the patched class, not its own import.
     assert seen == {"constructed": 2, "item_for_gid": 1, "update_note": 1}
     assert set(result) == {"gid", "cloud_ok", "local_updated", "note"}
     assert result == {"gid": 77, "cloud_ok": True, "local_updated": 1, "note": "hi"}
@@ -250,11 +211,6 @@ async def test_router_records_task_through_patched_task_manager(
     assert tm.recorded == [
         {"kind": "favorites-note", "status": "success", "done": 1, "total": 1}
     ]
-
-
-# ---------------------------------------------------------------------------
-# 3. unchanged validation / ordering
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -404,11 +360,6 @@ async def test_cloud_failure_skips_local_write(monkeypatch: pytest.MonkeyPatch) 
     ]
 
 
-# ---------------------------------------------------------------------------
-# 4. remove: cloud confirmation gates every local delete
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_remove_uses_patched_delete_local_for_confirmed_gids(
     monkeypatch: pytest.MonkeyPatch,
@@ -463,7 +414,6 @@ async def test_remove_uses_patched_delete_local_for_confirmed_gids(
     }
     assert removed == [[100]]
     assert deleted == [([1000], {"delete_files": True, "delete_all_copies": False})]
-    # The task log still comes from the router helper, fed by the service result.
     assert tm.recorded == [
         {"kind": "favorites-remove", "status": "failed", "done": 1, "total": 2}
     ]
@@ -542,11 +492,6 @@ async def test_remove_empty_gids_is_422_before_any_cloud_call(
     assert excinfo.value.message == "no galleries selected"
 
 
-# ---------------------------------------------------------------------------
-# 5. move: one deduped gid list feeds both phases, log stays in the router
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_move_uses_patched_repository_and_records_move_log(
     monkeypatch: pytest.MonkeyPatch,
@@ -591,19 +536,11 @@ async def test_move_uses_patched_repository_and_records_move_log(
         "cloud_failed": [200],
         "local_moved": 1,
     }
-    # Same deduped list for the cloud call and the local transaction, and the
-    # repository class comes from the router module (patch target stays valid).
     assert client.calls == [([100, 200], 3)]
     assert moved == [([100], 3)]
-    # The task log is still emitted by the router helper, fed by the result.
     assert tm.recorded == [
         {"kind": "favorites-move", "status": "failed", "done": 1, "total": 2}
     ]
-
-
-# ---------------------------------------------------------------------------
-# 6. add: per-item note 422 first, missing tokens fail without a cloud call
-# ---------------------------------------------------------------------------
 
 
 class _NoRepo:
@@ -644,7 +581,6 @@ async def test_add_per_item_note_mismatch_is_422_before_any_cloud_call(
 
     assert excinfo.value.status_code == 422
     assert "note" in str(excinfo.value.message)
-    # No cloud call, no local write, no task log on a rejected body.
     assert tm.recorded == []
 
 
@@ -677,7 +613,6 @@ async def test_add_missing_token_is_a_failure_and_never_reaches_the_cloud(
             return [SimpleNamespace(gid=100, token="tok100", title="Local 100")]
 
         async def metadata_map(self, gids: list[int]) -> dict[int, Any]:
-            # gid 101 has no metadata row at all -> unresolvable token.
             return {}
 
     class Client:
@@ -697,8 +632,6 @@ async def test_add_missing_token_is_a_failure_and_never_reaches_the_cloud(
         eh_client_mgr=_manager(Client()),
     )
 
-    # Only the resolvable token is sent to the cloud; the missing one is a
-    # pre-classified failure.
     assert cloud_pairs == [[(100, "tok100")]]
     assert result["cloud_failed"] == [101]
     assert result["successful_gids"] == [100]
@@ -746,8 +679,6 @@ async def test_add_all_tokens_missing_skips_the_cloud_entirely(
         eh_client_mgr=_manager(AssertionError("cloud must not be called")),
     )
 
-    # Existing behaviour: with no callable pair the cloud gate is never entered,
-    # so ``cloud_ok`` stays True while the gid is still reported failed.
     assert result["cloud_ok"] is True
     assert result["cloud_added"] == 0
     assert result["cloud_failed"] == [55]

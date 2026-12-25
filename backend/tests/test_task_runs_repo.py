@@ -1,11 +1,3 @@
-"""T7.4: ``TaskRun`` model + ``TaskRunRepository`` (DB-free).
-
-Host runs have no PostgreSQL, so these tests assert the generated SQL/params
-(the same approach as ``test_audit_gallery_repo_contract.py``) and the model
-shape.  The real table/backfill/constraints are exercised by the PG integration
-test in ``test_alembic_0046.py`` (container-only).
-"""
-
 from __future__ import annotations
 
 import json
@@ -80,11 +72,6 @@ class _Session:
         return _Scalars(self.rows)
 
 
-# --------------------------------------------------------------------------- #
-# payload bound
-# --------------------------------------------------------------------------- #
-
-
 def test_small_payload_is_kept_verbatim() -> None:
     payload = {"corrupt_ids": [1, 2], "categories": {"doujinshi": 3}}
 
@@ -95,7 +82,7 @@ def test_small_payload_is_kept_verbatim() -> None:
 def test_payload_is_truncated_with_marker_above_256kb() -> None:
     marker_overhead = len(json.dumps({"data": ""}, separators=(",", ":"), sort_keys=True).encode())
     payload = {"data": "a" * (MAX_PAYLOAD_BYTES - marker_overhead)}
-    assert truncate_payload(payload) == payload  # exactly at the limit
+    assert truncate_payload(payload) == payload
 
     oversized = {"data": "a" * (MAX_PAYLOAD_BYTES - marker_overhead + 1)}
     truncated = truncate_payload(oversized)
@@ -109,11 +96,6 @@ def test_payload_is_truncated_with_marker_above_256kb() -> None:
 def test_payload_must_be_a_mapping() -> None:
     with pytest.raises(TypeError):
         truncate_payload(["not", "a", "mapping"])  # type: ignore[arg-type]
-
-
-# --------------------------------------------------------------------------- #
-# start / heartbeat / finish
-# --------------------------------------------------------------------------- #
 
 
 async def test_start_interrupts_stale_running_row_then_inserts() -> None:
@@ -201,7 +183,7 @@ async def test_finish_sets_terminal_status_and_reason() -> None:
 
     stmt = session.statements[0]
     sql = _sql(stmt)
-    assert "task_runs.status = 'running'" in sql  # only closes a live row
+    assert "task_runs.status = 'running'" in sql
     params = _params(stmt)
     assert params["status"] == "failed"
     assert params["reason"] == "boom"
@@ -226,11 +208,6 @@ async def test_finish_rejects_non_terminal_status() -> None:
         await repo.finish("scan", "running")
     with pytest.raises(ValueError):
         await repo.finish("scan", "unknown")
-
-
-# --------------------------------------------------------------------------- #
-# reads / reconciliation / prune
-# --------------------------------------------------------------------------- #
 
 
 async def test_latest_returns_newest_row_for_name() -> None:
@@ -290,11 +267,6 @@ async def test_prune_keeps_newest_n_finished_runs_per_name() -> None:
 async def test_prune_rejects_non_positive_keep() -> None:
     with pytest.raises(ValueError):
         await TaskRunRepository(_Session()).prune(0)
-
-
-# --------------------------------------------------------------------------- #
-# model shape / exports
-# --------------------------------------------------------------------------- #
 
 
 def test_task_run_table_shape_matches_plan() -> None:

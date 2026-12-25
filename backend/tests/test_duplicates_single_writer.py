@@ -1,17 +1,3 @@
-"""T5.2: every duplicate scanner writes ``duplicate_groups`` and nothing else.
-
-RED targets from PLAN-backend-hardening Batch 5:
-
-* the cross-gid scan persists its groups through
-  ``DuplicateGroupRepository.sync('cross_gid', ...)`` (T5.3 removed the
-  process-local ``app_state.cross_gid_duplicates`` snapshot entirely);
-* the favorites duplicate scan persists through
-  ``DuplicateGroupRepository.sync('favorites', ...)`` while
-  ``tm.duplicates_state`` keeps progress only;
-* ``POST /api/library/duplicates/cross-gid/refresh`` answers 202 without
-  waiting for the scan and returns 409 while one is already running.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -92,8 +78,6 @@ class _FakeFavoritesRepo:
 
 
 class _RecordingDuplicateRepo:
-    """Stands in for ``DuplicateGroupRepository``; records ``sync`` calls."""
-
     calls: ClassVar[list[tuple[str, list]]] = []
 
     def __init__(self, session):
@@ -142,9 +126,10 @@ async def test_cross_gid_scan_persists_groups(monkeypatch):
     assert not hasattr(state_module.app_state, "cross_gid_duplicates"), (
         "the in-memory snapshot no longer exists (T5.3)"
     )
-    assert _FakeSession.last_marker == "duplicates_scan_cross_gid", (
-        "a completed scan must persist its ready marker"
-    )
+    assert _FakeSession.last_marker is None
+    from galleryvault.services import duplicate_groups as duplicate_groups_module
+
+    assert not hasattr(duplicate_groups_module, "mark_kind_scanned")
 
 
 @pytest.mark.asyncio
@@ -166,7 +151,6 @@ async def test_favorites_scan_persists_groups_not_state(monkeypatch):
 
     class _Repo(_FakeFavoritesRepo):
         async def all_items(self):
-            # (favcat, gid, token, title, url, gallery_id, ...)
             return [(1, 1001, "tok", "[Alice] Book", "", 10, 1000)]
 
         async def gallery_titles_by_gid(self, gids):

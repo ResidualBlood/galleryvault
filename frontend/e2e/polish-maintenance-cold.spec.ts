@@ -8,17 +8,6 @@ import { mockGalleryBackend } from "./fixtures/gallery/mock";
 import { COLD_GALLERY_ID } from "./fixtures/gallery/data";
 import { watchCsp } from "./support/polish";
 
-/**
- * T4.4 cold-storage UI gate.
- *
- *   - the library storage filter round-trips URL ↔ `storage_tier`;
- *   - the detail page shows the cold badge + cold date only for archived rows,
- *     and the manage section confirms before asking the backend to unarchive;
- *   - the archive page lists the cold library, links to the filtered list and
- *     restores the checked rows through `POST /api/archive/restore`;
- *   - the logs page translates the `unarchive` task name.
- */
-
 interface ColdBackendState {
   restored: number[] | null;
 }
@@ -59,7 +48,6 @@ async function json(route: Route, status: number, body: unknown): Promise<void> 
   });
 }
 
-/** Archive cold section + logs task name backend. */
 async function installColdBackend(page: Page): Promise<ColdBackendState> {
   const state: ColdBackendState = { restored: null };
   const COLD = [

@@ -27,7 +27,6 @@ export const ONLINE_CATEGORY_TOKENS: Record<OnlineCategory, string> = {
   misc: "--gv-cat-misc",
 };
 
-/** Backend category names → chip token (unknown categories fall back to misc). */
 export function categoryToken(category: string | null | undefined): string {
   const key = (category ?? "").trim().toLowerCase().replace(/[- ]/g, "_");
   const normalized = key === "non_h" ? "non-h" : key;

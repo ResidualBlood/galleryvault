@@ -13,10 +13,6 @@ from ..messages import (
     favorites_enqueue_failed,
     favorites_summary,
 )
-
-# Public surface for the other domains (T11.3): the cover-cache helpers live in
-# ``favorites.cover_cache``, but callers import them from the package so that
-# ``galleryvault.services.favorites.*`` internals stay private.
 from .cover_cache import (
     _get_background_session_factory as _get_background_session_factory,
 )
@@ -120,22 +116,13 @@ class FavoritesService:
             if mode == "force"
             else [item for item in unique.values() if item.gid not in known]
         )
-        # Deduplicate against the local library: a gallery already present on
-        # disk (e.g. an Ehviewer export under a mounted library root) must not
-        # be downloaded again into the downloads directory.
         if candidates:
             local_gids = await repo.existing_gallery_gids(
                 [item.gid for item in candidates]
             )
             if local_gids:
                 candidates = [item for item in candidates if item.gid not in local_gids]
-        # Drop rows for gids no longer in the folder (unfavorited / expunged
-        # galleries vanish from the listing) so the recorded set stays in sync
-        # with the cloud — otherwise the scheduled "count unchanged" skip never
-        # fires again and phantom cloud items linger in lists.
         if getattr(items, "truncated", False):
-            # The listing stopped short of the count in the page header; deleting
-            # the recorded rows it did not mention would drop real favorites.
             logger.warning(
                 "favorites prune skipped because the listing looks truncated",
                 extra=log_extra(
@@ -145,8 +132,6 @@ class FavoritesService:
                 ),
             )
         elif getattr(items, "confirmed_empty", False):
-            # The cloud header confirmed the folder is empty on a valid
-            # favorites page: every recorded row is stale.
             await repo.prune(favcat, set(), allow_empty=True)
         else:
             await repo.prune(favcat, set(unique))
@@ -164,7 +149,6 @@ class FavoritesService:
 
                     sf = getattr(app_state, "background_session_factory", None) or app_state.session_factory
                     if sf is not None:
-                        # Fresh session: refresh_gdata releases before network.
                         async with sf() as sess:
                             gmeta = await refresh_gdata(sess, pairs, client=self.fetcher)
                     else:
@@ -173,7 +157,7 @@ class FavoritesService:
                     int(gid): int(meta.get("file_count") or 0)
                     for gid, meta in gmeta.items()
                 }
-            except Exception as exc:  # noqa: BLE001 - fall back to page-by-page
+            except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "favorites archive sizing failed; falling back to page-by-page",
                     extra=log_extra(favcat=favcat, error=type(exc).__name__),
@@ -202,12 +186,6 @@ class FavoritesService:
                         except TypeError:
                             accepted = await queue.enqueue(item)
                     if accepted is False:
-                        # The queue refuses a duplicate: an active
-                        # pending/downloading task already exists for this gid
-                        # (DownloadRepository.create returns None).  The
-                        # gallery is being handled, so this is benign rather
-                        # than a failure — treating it as one would make force
-                        # checks spin forever on the same gid.
                         logger.debug(
                             "favorite download already queued",
                             extra=log_extra(favcat=favcat, gid=item.gid),
@@ -224,10 +202,6 @@ class FavoritesService:
                     await self.notifier.send_message(
                         favorites_enqueue_failed(favcat, cat_name, item.gid, lang)
                     )
-        # A gid whose enqueue failed must not stay recorded as seen: the row
-        # would filter it out of every later incremental candidate set (force
-        # re-offers it, incremental does not).  Drop the "seen" row so the next
-        # incremental check offers the gid again and retries the download.
         previously_known = failed_gids & known
         if previously_known:
             await repo.forget(favcat, sorted(previously_known))
@@ -235,11 +209,6 @@ class FavoritesService:
                 "favorites enqueue failures forgotten",
                 extra=log_extra(favcat=favcat, forgotten=len(previously_known)),
             )
-        # Record the folder items as seen only after the enqueue pass: a gid
-        # whose enqueue failed must stay absent from ``known`` so the next
-        # incremental check offers it again instead of silently skipping it.
-        # Galleries already local or in monitor-only mode never needed an
-        # enqueue and are recorded here as successfully handled.
         seen = [item for item in unique.values() if item.gid not in failed_gids]
         if seen:
             await repo.remember_many(favcat, seen)
@@ -271,12 +240,6 @@ async def sync_favorite_categories(
     eh_client_mgr: Any,
     settings: Any | None = None,
 ) -> list[dict[str, object]]:
-    """Refresh local favorite category names from ExHentai.
-
-    Shared by ``POST /api/favorites/sync-categories`` and the Telegram
-    ``/fav_sync`` command.  Raises domain errors; the global handler maps them
-    to HTTP responses.
-    """
     from ...app.exceptions import GalleryVaultError, ValidationError
     from ...db.models import FavoritesMonitor
     from ...db.repository import FavoritesRepository

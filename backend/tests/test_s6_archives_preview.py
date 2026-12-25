@@ -1,6 +1,3 @@
-"""S6: archives preview leases the ExHentai client; download-missing refuses
-to start a second metadata sync while one is already running (03 #7 / #17)."""
-
 from __future__ import annotations
 
 import inspect
@@ -19,10 +16,6 @@ from galleryvault.app.schemas import ArchivePreviewRequest
 from galleryvault.app.state import app_state
 from galleryvault.services.tasks import TaskManager
 
-# ---------------------------------------------------------------------------
-# Fakes
-# ---------------------------------------------------------------------------
-
 
 class _Session:
     def __init__(self) -> None:
@@ -33,8 +26,6 @@ class _Session:
 
 
 class _BoomClient:
-    """Any use of the unleased app_state client must fail loudly."""
-
     def __getattr__(self, item: str) -> Any:
         raise AssertionError(f"app_state.eh_client.{item} must not be used")
 
@@ -92,11 +83,6 @@ def patched_repos(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(favorites, "GalleryUpdatesRepository", _FavRepo)
     monkeypatch.setattr(favorites, "GalleryRepository", _FavRepo)
     monkeypatch.setattr(favorites, "prepare_galleries", _prepare)
-
-
-# ---------------------------------------------------------------------------
-# 03 #7: archives preview must use the leased client
-# ---------------------------------------------------------------------------
 
 
 def test_archives_preview_depends_on_leased_client() -> None:
@@ -162,7 +148,6 @@ async def test_archives_preview_returns_503_without_leased_client(
 def test_archives_preview_http_uses_lease_not_app_state(
     monkeypatch: pytest.MonkeyPatch, patched_repos: None
 ) -> None:
-    """Regression: FastAPI's leased client must win over app_state.eh_client."""
     monkeypatch.setattr(app_state, "eh_client", _BoomClient())
     leased = _ArchiveClient()
     session = _Session()
@@ -186,11 +171,6 @@ def test_archives_preview_http_uses_lease_not_app_state(
     assert resp.json()["funds"] == 500
     assert leased.gp_calls == 1
     assert session.rollbacks >= 1
-
-
-# ---------------------------------------------------------------------------
-# 03 #17: download-missing must not stack another metadata sync
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture

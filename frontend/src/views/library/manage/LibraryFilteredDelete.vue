@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * "Delete every match of this filter" entry + its two-phase confirmation.
- *
- * Moved into the filter panel: it is a filter-scoped action, so it belongs
- * next to the filters instead of the flat batch row (audit LB-05 / LB-13), and
- * it stays reachable with an empty selection while the selection bar is gone.
- * The large-set guard (type the match count) is unchanged.
- */
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -15,6 +7,7 @@ import Dialog from "@/components/ui/Dialog.vue";
 import Input from "@/components/ui/Input.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   deleteGalleriesFiltered,
   type FilteredDeletePayload,
@@ -99,12 +92,6 @@ const deleteFiles = ref(false);
 const busy = ref(false);
 const error = ref("");
 
-function message(cause: unknown): string {
-  if (cause instanceof ApiError) return cause.message;
-  if (cause instanceof Error) return cause.message;
-  return String(cause);
-}
-
 function openDialog(): void {
   if (!hasFilters.value) return;
   phase.value = "confirm";
@@ -135,7 +122,6 @@ async function run(payload: FilteredDeletePayload): Promise<void> {
     if (failed) ui.error(t("libraryManage.deletedFailed", { count: failed }));
     open.value = false;
     emit("removed");
-    // Legacy resets to the unfiltered library after a filtered delete.
     void router.push({ name: "library" });
   } catch (cause) {
     const detail = cause instanceof ApiError ? cause.detail : null;
@@ -153,7 +139,13 @@ async function run(payload: FilteredDeletePayload): Promise<void> {
       confirmValue.value = "";
       return;
     }
-    error.value = message(cause);
+    if (isDeleteUncertainError(cause)) {
+      open.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("removed");
+      return;
+    }
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }

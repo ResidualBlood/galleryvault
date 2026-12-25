@@ -1,7 +1,6 @@
 import type { PageProgress, PageRef, PageSource, PageSourceKind } from "./source";
 import { readerPagePath, saveReaderProgress } from "@/api/reader";
 
-/** Pages served by the GalleryVault backend (`/api/galleries/{id}/pages/{n}`). */
 export class LocalPageSource implements PageSource {
   readonly kind: PageSourceKind = "local";
 
@@ -27,7 +26,6 @@ export class LocalPageSource implements PageSource {
     return null;
   }
 
-  /** Local galleries persist to the local progress endpoint. */
   saveProgress(progress: PageProgress): Promise<unknown> {
     return saveReaderProgress(this.galleryId, progress);
   }

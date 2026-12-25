@@ -1,5 +1,3 @@
-"""Settings endpoints."""
-
 from __future__ import annotations
 
 import logging
@@ -8,7 +6,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,12 +22,15 @@ from ...logging import (
     get_log_level,
     get_log_root,
     get_recent_logs,
+    iter_redacted_file,
     log_extra,
     mask_sensitive,
     set_log_level,
 )
 from ...secrets import encrypt, encrypt_json, encryption_enabled, is_encrypted
+from ...services.dedup.status import switch_blockers
 from ...services.eh_client import probe_cookie_health
+from ...services.http_client import check_proxy, proxy_usable
 from ...services.settings_service import (
     SettingsService,
     is_public_site,
@@ -51,7 +52,7 @@ from ..dependencies import (
     spawn_task,
 )
 from ..schemas import LogLevelRequest, SettingsRequest
-from ..state import app_state
+from ..state import app_state, sync_state
 from . import saved_searches
 from .saved_searches import (
     saved_searches_add,
@@ -70,11 +71,6 @@ __all__ = [
     "spawn_task",
 ]
 
-# Settings that decide who may reach the app at all, where files are read from,
-# or which proxies are trusted to supply the client IP.  A single ordinary
-# settings POST must not be able to change them silently (e.g. an XSS/stolen
-# session moving the library boundary), so a change requires a fresh password or
-# an explicit confirmation flag.
 _SECURITY_SENSITIVE_KEYS = ("auth_required", "trusted_proxies", "download_root", "library_roots")
 
 
@@ -90,7 +86,6 @@ def _comparable_setting(key: str, value: object) -> object:
 
 
 def _changed_security_keys(values: dict[str, Any], current: Any) -> list[str]:
-    """Return the security-sensitive keys this request would actually change."""
     changed: list[str] = []
     for key in _SECURITY_SENSITIVE_KEYS:
         if key not in values:
@@ -102,7 +97,6 @@ def _changed_security_keys(values: dict[str, Any], current: Any) -> list[str]:
 
 
 def _confirmation_method(current_password: str, confirm_flag: bool, settings: Any) -> str | None:
-    """Return how the caller confirmed a sensitive change, or None."""
     if confirm_flag:
         return "confirm_flag"
     if current_password:
@@ -115,12 +109,6 @@ def _confirmation_method(current_password: str, confirm_flag: bool, settings: An
 
 
 async def _read_confirmation(request: Request | None) -> tuple[bool, str]:
-    """Read the confirmation flag / password sent with a settings save.
-
-    The flag can travel either as the ``X-Confirm-Security-Change`` header or as
-    ``confirm_security_change`` in the JSON body (unknown fields would be
-    dropped by the pydantic schema).
-    """
     if request is None:
         return False, ""
     header = request.headers.get("x-confirm-security-change", "")
@@ -158,10 +146,9 @@ async def settings_get(
 ) -> dict[str, object]:
     try:
         persisted = await service.get_persisted_settings()
-        update_runtime_settings(persisted)
+        if not app_state.extra.get("persisted_settings_loaded"):
+            update_runtime_settings(persisted)
     except SQLAlchemyError as exc:
-        # A failed re-read must not look like a successful load: the in-memory
-        # values may be stale, so fail loudly with a generic message.
         raise db_error(exc) from exc
     except Exception as exc:
         logger.error(
@@ -255,12 +242,6 @@ async def settings_test_exhentai() -> JSONResponse:
 
 
 def _validate_choice_values(values: dict[str, Any]) -> None:
-    """Reject enum/quality values the runtime Settings model would refuse.
-
-    The API schema lives in ``app/schemas.py``; validating here keeps a POST
-    from persisting values that ``config.Settings`` rejects (which would then
-    silently drive downstream ``!= "original"`` branches).
-    """
     quality_keys = ("download_quality", "archive_quality")
     for key in quality_keys:
         value = values.get(key)
@@ -287,6 +268,35 @@ def _validate_choice_values(values: dict[str, Any]) -> None:
         )
 
 
+def _dedup_refusal(code: str, message: str, **extra: object) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code, "message": message, **extra})
+
+
+async def _check_dedup_change(values: dict[str, object], session: AsyncSession) -> None:
+    if "dedup_engine" not in values and "dedup_worker_enabled" not in values:
+        return
+    current = get_current_settings()
+    serving = current.active_dedup_engine == "content"
+    if "dedup_engine" not in values and not serving:
+        return
+    engine = values.get("dedup_engine", current.dedup_engine)
+    worker = bool(values.get("dedup_worker_enabled", current.dedup_worker_enabled))
+    if engine != "content":
+        return
+    if not serving:
+        blockers = await switch_blockers(session, worker_enabled=worker)
+        if blockers:
+            raise _dedup_refusal(
+                "dedup_not_ready",
+                "The content engine is not ready to be switched on",
+                blockers=blockers,
+            )
+    elif not worker:
+        raise _dedup_refusal(
+            "dedup_worker_required", "The content engine needs the dedup worker"
+        )
+
+
 async def _save_settings(
     body: SettingsRequest,
     session: AsyncSession | None = None,
@@ -310,6 +320,7 @@ async def _save_settings(
 
     values = body.model_dump(exclude_none=True)
     _validate_choice_values(values)
+    await _check_dedup_change(values, session)
     if "cold_storage_root" in values and isinstance(values["cold_storage_root"], str):
         values["cold_storage_root"] = values["cold_storage_root"].strip()
     if "telegram_bot_token" in values and not str(values["telegram_bot_token"]).strip():
@@ -327,6 +338,7 @@ async def _save_settings(
     for proxy_key in ("http_proxy", "socks5_proxy"):
         if values.get(proxy_key) == "":
             values[proxy_key] = None
+        check_proxy(values.get(proxy_key))
     if "favorites" in values:
         favorites = values.pop("favorites")
 
@@ -363,9 +375,6 @@ async def _save_settings(
     if cookie_fields:
         values["exhentai_cookies"] = {**current_settings.exhentai_cookies, **cookie_fields}
 
-    # Security-sensitive keys need an explicit confirmation: either the current
-    # admin password or a deliberate ``confirm_security_change`` flag.  Nothing
-    # is written when confirmation is missing (fail closed).
     changed_security_keys = _changed_security_keys(values, current_settings)
     confirm_method = None
     if changed_security_keys:
@@ -390,10 +399,6 @@ async def _save_settings(
                 },
             )
 
-    # Read the persisted document for two reasons: a broken read must fail the
-    # request (never apply runtime state from an unsaved write), and the base
-    # URL comparison below needs the previous value.  The write itself is a
-    # partial merge, so keys absent from this request survive untouched.
     repo = SettingsRepository(session)
     try:
         db_settings = await repo.get()
@@ -404,13 +409,8 @@ async def _save_settings(
         )
         raise db_error(exc) from exc
 
-    # The running app needs the plaintext values; only the persisted copy is
-    # encrypted.  Feeding ciphertext to the runtime would wipe the cookies (and
-    # corrupt the bot token) until the next restart.
     runtime_values = dict(values)
 
-    # Encrypt only the values this request actually carries.  Persisted
-    # ciphertext is never decrypted/re-encrypted just because it exists.
     cookies = values.get("exhentai_cookies")
     if isinstance(cookies, (dict, list)) and cookies:
         if not encryption_enabled():
@@ -444,8 +444,6 @@ async def _save_settings(
         raise db_error(exc) from exc
 
     if changed_security_keys:
-        # Audit trail for account/security boundary changes.  Values are not
-        # logged (they may contain internal paths), only which keys moved.
         logger.warning(
             "security-sensitive settings changed",
             extra=log_extra(
@@ -455,9 +453,19 @@ async def _save_settings(
             ),
         )
 
-    # Runtime (in-memory) settings only change once the database write succeeded,
-    # so a failed save cannot make the running app diverge from disk state.
+    recovering_proxy = not proxy_usable(get_current_settings())
     update_runtime_settings(runtime_values)
+    if recovering_proxy:
+        cleared = {
+            key: None
+            for key in ("http_proxy", "socks5_proxy")
+            if key in runtime_values and runtime_values[key] is None
+        }
+        app_state.settings = get_current_settings().model_copy(update=cleared)
+        sync_state()
+    if "dedup_engine" in runtime_values:
+        app_state.settings = get_current_settings().with_dedup_fallback(())
+        sync_state()
 
     old_base = str(db_settings.get("exhentai_base_url") or "")
     new_base = str(values.get("exhentai_base_url") or old_base)
@@ -472,6 +480,13 @@ async def _save_settings(
         except Exception as exc:  # noqa: BLE001
             logger.warning("could not resume not-visible galleries", extra={"error": str(exc)})
     await refresh_services()
+    if any(
+        key in runtime_values
+        for key in ("http_proxy", "socks5_proxy", "exhentai_cookies", "exhentai_base_url")
+    ):
+        from ...services.favorites_worker import clear_remote_cover_negative
+
+        clear_remote_cover_negative()
 
     disp = dispatcher or _resolve_dispatcher(None)
     disp.spawn(probe_cookie_health(), "cookie health probe after settings save")
@@ -479,13 +494,6 @@ async def _save_settings(
 
 
 def _sanitize_log_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Mask credentials in every field the logs API echoes back.
-
-    ``message``/``context`` are already masked when the record is buffered, but
-    ``exception`` (formatted traceback) is stored raw and can contain cookies,
-    proxy URLs or bot tokens.  Mask defensively here so the HTTP response never
-    leaks them.
-    """
     sanitized: list[dict[str, Any]] = []
     for entry in entries:
         item = dict(entry)
@@ -557,10 +565,10 @@ def system_logs_download() -> Response:
         if not resolved.exists() or not resolved.is_file():
             raise HTTPException(status_code=404, detail="Log file not found")
 
-        return FileResponse(
-            str(resolved),
+        return StreamingResponse(
+            iter_redacted_file(resolved),
             media_type="text/plain; charset=utf-8",
-            filename=download_filename,
+            headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
         )
 
     recent = get_recent_logs(min_level="DEBUG", limit=2000)
@@ -593,7 +601,6 @@ def system_logs_download() -> Response:
     )
 
 
-# Registered where the handlers used to live so the route table keeps its order.
 router.include_router(saved_searches.router)
 
 

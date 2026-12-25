@@ -1,17 +1,3 @@
-"""T3.4: ``favorites_cloud_open`` user setting (app vs external).
-
-Invariants J6 x J5: favourites cloud rows open the in-app online detail by
-default so reading progress and enqueue context stay continuous; opening on the
-ExHentai site remains an explicit preference.
-
-Each test pins one step of the settings plumbing (PLAN Batch 3 / T3.4):
-
-* the runtime ``Settings`` model accepts only ``app`` / ``external``
-* ``settings_public()`` exposes the value with the ``app`` default
-* ``update_runtime_settings`` keeps it in its whitelist
-* ``POST /api/settings`` persists it, echoes it back, and rejects junk with 422
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -52,8 +38,6 @@ class _FakeSession:
 
 
 class _Repo:
-    """Settings repository double recording what a save would persist."""
-
     def __init__(self, session: object, *, stored: dict | None = None) -> None:
         self.session = session
         self.stored = dict(stored or {})
@@ -117,9 +101,6 @@ def settings_client() -> TestClient:
         app.state.settings = original
 
 
-# --- settings model + public projection ------------------------------------
-
-
 def test_settings_model_enforces_favorites_cloud_open_choices() -> None:
     assert Settings(favorites_cloud_open="app").favorites_cloud_open == "app"
     assert Settings(favorites_cloud_open="external").favorites_cloud_open == "external"
@@ -147,9 +128,6 @@ def test_update_runtime_settings_whitelists_favorites_cloud_open() -> None:
         assert app_state.settings.favorites_cloud_open == "external"
     finally:
         app_state.settings = original
-
-
-# --- POST /api/settings ----------------------------------------------------
 
 
 def test_favorites_cloud_open_roundtrip(

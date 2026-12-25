@@ -1,11 +1,3 @@
-"""Single-gallery endpoints: detail, local metadata, downloads and tag sync.
-
-The handlers were moved out of the ``galleries`` package ``__init__`` verbatim.
-:data:`router`, :data:`background_router` and :data:`sync_router` are included at
-the registration positions the handlers occupied before the split.  Test-patched
-collaborators stay on the package and are resolved through :func:`_gal`.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -31,7 +23,6 @@ from ...params import _IMAGE_QUALITY
 from ...schemas import DownloadOriginalRequest, GalleryLocalRequest
 from ...schemas.gallery import GalleryDetail
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.galleries")
 router = APIRouter()
 background_router = APIRouter()
@@ -39,7 +30,6 @@ sync_router = APIRouter()
 
 
 def _gal(name: str) -> Any:
-    """Resolve a name from the ``galleries`` package at call time (test patch points)."""
     from .. import galleries
 
     return getattr(galleries, name)
@@ -68,8 +58,9 @@ async def get_gallery(
     session = await _gal("resolve_session")(session, fallback_dep=_gal("get_session"))
     row, pages = await _gal("_invoke_gallery")(identifier, session=session)
     tags = await _gal("_gallery_tags")(row.id, session=session)
+    series = await _gal("_gallery_series")(row.id, session=session)
     settings = _gal("get_current_settings")()
-    return _gal("serialize_gallery_detail")(row, pages, tags, settings)
+    return _gal("serialize_gallery_detail")(row, pages, tags, settings, series=series)
 
 
 gallery_detail = get_gallery
@@ -135,8 +126,6 @@ async def download_gallery_original(
     mode = "gallery_archive" if body.archive else "gallery"
     if not body.archive:
         client = _gal("get_eh_client")()
-        # Finish the read transaction before the availability check so the
-        # request does not hold a pooled connection for the whole HTTP call.
         await release_session(session)
         try:
             with eh_cooldown.needs_quota():
@@ -202,12 +191,6 @@ async def gallery_favorite_status(
 
 
 def _storage_outside_download_root(storage_path: str | None) -> bool:
-    """True when an ingested copy exists outside ``download_root``.
-
-    Redownloading such a gallery writes a second copy into the download root and
-    keeps the original library directory. The client must acknowledge that with
-    ``allow_copy=true`` (T2.4); otherwise the request is rejected with 409.
-    """
     if not storage_path:
         return False
     try:
@@ -218,7 +201,6 @@ def _storage_outside_download_root(storage_path: str | None) -> bool:
     return not resolved.is_relative_to(download_root)
 
 
-# ``redownload``/``archive``/``unarchive`` were registered after the progress routes.
 @background_router.post("/api/galleries/{identifier}/redownload", status_code=202)
 async def redownload_gallery(
     identifier: int,
@@ -307,7 +289,6 @@ async def unarchive_gallery(
     return {"status": "started", "id": row.id}
 
 
-# ``sync-tags`` was registered after the delete routes.
 @sync_router.post("/api/galleries/{identifier}/sync-tags")
 async def sync_gallery_tags(
     identifier: int,

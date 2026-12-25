@@ -12,7 +12,7 @@ The frontend is a **Vue 3 + Vite + TypeScript** single-page app. It builds to `d
 - **State**: Pinia (`auth`, `settings`, `ui`, `downloads`, `favorites`, …).
 - **i18n**: vue-i18n with build-time precompiled messages — no runtime compiler, no `eval` / `new Function`.
 - **Styling**: no UI component library; `src/styles/tokens.css` is the only source of colour, type, radius, and spacing values, and primitives live in `src/components/ui/`.
-- **Requests**: `src/api/client.ts` is the single entry point (credentials, CSRF double-submit header, 30 s timeout, 401 handling); endpoints are declared only in `src/api/<domain>.ts`.
+- **Requests**: `src/api/client.ts` is the single entry point (credentials, CSRF double-submit header, 30 s default timeout, 401 handling); endpoints that acquire the backend local delete lock share `DELETE_LOCK_TIMEOUT_MS` (110 s — above the 30 s lock wait and live verification time, below the 120 s proxy timeout (`location /api/` in `nginx.conf` must stay above 110 s) so 409 `delete_busy` and completions are not aborted early), and on timeout the UI reloads the list with an uncertain-outcome notice without auto-retrying; endpoints are declared only in `src/api/<domain>.ts`.
 - **Service Worker**: built with injectManifest and handles shell/static caching plus update prompts; it never caches `/api/` responses or gallery images.
 
 ## Layout

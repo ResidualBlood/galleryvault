@@ -48,8 +48,6 @@ def test_exhentai_tag_link_markup_is_parsed() -> None:
 def test_gdata_tag_normalization_from_cache_dicts() -> None:
     from galleryvault.metadata.sidecar import normalize_tags
 
-    # metadata_map returns {"namespace": ..., "name": ...} dicts; the favorites
-    # metadata builder must NOT unpack the dict keys as the tag values.
     dict_tags = [
         {"namespace": "artist", "name": "alice"},
         {"namespace": "misc", "name": "twintails"},
@@ -60,7 +58,6 @@ def test_gdata_tag_normalization_from_cache_dicts() -> None:
         {"namespace": "misc", "name": "twintails"},
     ]
 
-    # The DB-pair shape must also round-trip.
     assert normalize_tags([["language", "chinese"]]) == [
         {"namespace": "language", "name": "chinese"}
     ]
@@ -121,14 +118,14 @@ async def test_favorites_deduplicates_and_monitor_only_does_not_enqueue() -> Non
 @pytest.mark.asyncio
 async def test_favorites_prunes_stale_items_after_full_check() -> None:
     repo = FakeFavoritesRepo()
-    repo.known = {1, 99}  # 99 was unfavorited / expunged on the cloud
+    repo.known = {1, 99}
     queue = type("Queue", (), {"enqueue": lambda self, item: True})()
     result = await FavoritesService(FakeFetcher(), repo, queue).check_category(
         0, mode="incremental"
     )
     assert result.new == 0 and result.downloaded == 0
     assert repo.pruned[-1] == (0, {1})
-    assert repo.known == {1}  # the stale gid 99 is gone
+    assert repo.known == {1}
 
 
 @pytest.mark.asyncio
@@ -139,7 +136,7 @@ async def test_telegram_without_token_is_noop() -> None:
 @pytest.mark.asyncio
 async def test_favorites_skip_galleries_already_in_local_library() -> None:
     repo = FakeFavoritesRepo()
-    repo.local = {1}  # gid 1 already exists locally (e.g. under /Ehviewer)
+    repo.local = {1}
     queued = []
 
     async def enqueue(item):
@@ -212,8 +209,6 @@ async def test_telegram_summary_events_are_stale_after_interval() -> None:
     notifier = TelegramNotifier(settings)
     assert not notifier.events_stale(60)
     await notifier.record_download_outcome("ok", "A", "3 页")
-    # Freshly recorded events are not stale, so an active batch is not split
-    # into premature partial digests by the timer.
     assert not notifier.events_stale(60)
     assert notifier.events_stale(0)
 
@@ -236,7 +231,6 @@ async def test_telegram_summary_buffers_until_flush() -> None:
         await notifier.record_download_outcome("ok", "A", "3 页")
         await notifier.record_download_outcome("ok", "B", "5 页")
         await notifier.record_download_outcome("fail", "C", "Timeout")
-        # Nothing sent while the digest is buffered.
         assert not bodies
         assert notifier.pending_events
         assert await notifier.flush_summary()
@@ -328,10 +322,7 @@ async def test_telegram_shared_client_survives_send_message() -> None:
     settings = Settings(telegram_bot_token="secret", telegram_chat_ids=["7"])
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         notifier = TelegramNotifier(settings, client=client)
-        # First send uses the shared client and must NOT close it.
         assert await notifier.send_message("hello", chat_id="7")
-        # The same shared client must still be usable afterwards (the Telegram
-        # bot polls through this same client; closing it would raise).
         assert notifier.client is client
         assert await notifier.send_message("again", chat_id="7")
         assert len(calls) == 2
@@ -365,7 +356,6 @@ async def test_eh_client_resolve_page_with_skip_hath(monkeypatch: pytest.MonkeyP
     res = await client.resolve_page(1, page, skip_hath=True)
     assert res.image_url == "https://hath.test/next.jpg"
     assert len(called_pages) == 1
-    # Check old nl was removed and new nl was appended
     assert "nl=skip123" in called_pages[0].url
     assert "old_key" not in called_pages[0].url
     assert "foo=bar" in called_pages[0].url
@@ -380,7 +370,6 @@ def test_retry_backoff_progression() -> None:
     assert retry_backoff(4) == 1800
     assert retry_backoff(5) == 3600
     assert retry_backoff(10) == 21600
-    # Beyond the table the last (longest) backoff is reused.
     assert retry_backoff(99) == 21600
     assert retry_backoff(0) == 30
 
@@ -430,14 +419,6 @@ async def test_telegram_bot_uses_mock_transport_and_allowed_user() -> None:
 
 @pytest.mark.asyncio
 async def test_telegram_bot_status_reply_uses_force() -> None:
-    """/status must force the reply through the chat_ids allowlist.
-
-    The real TelegramNotifier drops non-forced messages to chats that are not
-    listed in telegram_chat_ids, so /pause, /resume, /queued and /status all
-    pass force=True — a bot reply must never be swallowed by the notify
-    allowlist even when the operator did not add their chat to it.
-    """
-
     class Notifier:
         def __init__(self):
             self.calls: list[tuple[str, int, bool]] = []
@@ -474,7 +455,6 @@ async def test_telegram_bot_status_reply_uses_force() -> None:
 @pytest.mark.asyncio
 async def test_fetch_gallery_resolves_viewer_images_and_tags() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        # Any further gallery sub-page is empty: the gallery has only 2 pages.
         if request.url.path == "/g/7/token/" and request.url.params:
             return httpx.Response(200, text="<html>no more</html>")
         if request.url.path == "/g/7/token/":
@@ -483,7 +463,6 @@ async def test_fetch_gallery_resolves_viewer_images_and_tags() -> None:
                 text="""<h1 class="gm">A title</h1><div class="gt">artist: alice</div>
                 <a href="/s/91ea4b6d89/7-1">one</a><a href="/s/f12f15c685/7-2">two</a>""",
             )
-        # Current viewer URL format: /s/<pToken>/<gid>-<page>
         if request.url.path == "/s/91ea4b6d89/7-1":
             return httpx.Response(
                 200,
@@ -494,8 +473,6 @@ async def test_fetch_gallery_resolves_viewer_images_and_tags() -> None:
             )
         if request.url.path == "/api.php" and request.method == "POST":
             payload = request.read().decode(errors="replace")
-            # gdata sizes the page enumeration; the remaining pages then use the
-            # lightweight showpage API.
             if '"gdata"' in payload:
                 return httpx.Response(
                     200,
@@ -529,8 +506,6 @@ async def test_fetch_gallery_resolves_viewer_images_and_tags() -> None:
         "https://exhentai.org/s/91ea4b6d89/7-1",
         "https://exhentai.org/s/f12f15c685/7-2",
     ]
-    # pTokens must be the 10-hex viewer keys written into .ehviewer (fixes the
-    # broken legacy regex that left them empty and broke Ehviewer interop).
     assert [page.token for page in gallery.pages] == [
         "91ea4b6d89",
         "f12f15c685",
@@ -549,17 +524,8 @@ async def test_fetch_gallery_resolves_viewer_images_and_tags() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_gallery_serial_tail_walks_beyond_512() -> None:
-    """fetch_gallery must collect pages past the 512-page concurrent batch.
-
-    Regression: a gallery whose gdata filecount implies more than 512 gallery
-    sub-pages (>10240 pages) used to be truncated — the concurrent batch capped
-    at 512 and the serial fallback ``range(start, 512)`` was empty once
-    ``start`` reached 512, so everything after offset 512 was dropped.  The
-    serial tail now walks until the first empty page.
-    """
     gid = 77
     token = "token"
-    # 20 viewer links per gallery sub-page; filecount claims ~513 sub-pages.
     total_sub_pages = 513
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -599,10 +565,7 @@ async def test_fetch_gallery_serial_tail_walks_beyond_512() -> None:
         gallery = await client.fetch_gallery(gid, token, resolve_urls=False)
 
     assert len(gallery.pages) == (total_sub_pages + 1) * 20
-    # The final page (offset 513, page index 10280) must have been reached: it
-    # lives well past the old 512-offset hard cap (10240 pages).
     assert gallery.pages[-1].url.endswith(f"/77-{total_sub_pages * 20 + 20}")
-    # Lazy mode fills tokens from the viewer hrefs.
     assert len({p.token for p in gallery.pages}) == len(gallery.pages)
 
 
@@ -636,7 +599,6 @@ async def test_fetch_gallery_falls_back_to_html_when_showpage_fails() -> None:
                         ]
                     },
                 )
-            # showpage is throttled / stale: the client must degrade to HTML.
             return httpx.Response(200, json={"error": "Key mismatch"})
         raise AssertionError(request.url)
 
@@ -655,7 +617,6 @@ async def test_fetch_gallery_falls_back_to_html_when_showpage_fails() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_gallery_enumerates_long_galleries_concurrently() -> None:
-    """A 40-page gallery spans 2 gallery sub-pages; both must be collected."""
     page1 = "".join(f'<a href="/s/{pt:010x}/7-{i}">x</a>' for i, pt in enumerate(range(20), 1))
     page2 = "".join(f'<a href="/s/{pt:010x}/7-{i}">x</a>' for i, pt in enumerate(range(20, 40), 21))
 
@@ -708,9 +669,6 @@ async def test_fetch_gallery_enumerates_long_galleries_concurrently() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_gallery_lazy_mode_skips_showpage() -> None:
-    """``resolve_urls=False`` returns index/url/token without image URLs and
-    without any showpage API calls — the downloader resolves each page lazily
-    so a long gallery never serves an expired keystamp."""
     showpage_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -750,7 +708,6 @@ async def test_fetch_gallery_lazy_mode_skips_showpage() -> None:
         "https://exhentai.org/s/91ea4b6d89/7-1",
         "https://exhentai.org/s/f12f15c685/7-2",
     ]
-    # Lazy mode: no image_url, but the pToken is still extracted for .ehviewer.
     assert [p.image_url for p in gallery.pages] == [None, None]
     assert [p.token for p in gallery.pages] == ["91ea4b6d89", "f12f15c685"]
     assert showpage_calls == 0
@@ -758,8 +715,6 @@ async def test_fetch_gallery_lazy_mode_skips_showpage() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_page_uses_showpage_api_with_showkey() -> None:
-    """resolve_page prefers the lightweight showpage API when a showkey is
-    known, returning a fresh image URL (fresh keystamp) for that page."""
     showpage_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -810,9 +765,6 @@ async def test_resolve_page_uses_showpage_api_with_showkey() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_page_falls_back_to_html_on_stale_showkey() -> None:
-    """A stale/expired showkey must fall back to full HTML, which re-seeds the
-    showkey from the viewer page."""
-
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/s/f12f15c685/7-2":
             return httpx.Response(
@@ -841,7 +793,6 @@ async def test_resolve_page_falls_back_to_html_on_stale_showkey() -> None:
         resolved = await client.resolve_page(7, page, showkey)
     assert resolved.image_url == "https://img.test/b.jpg"
     assert resolved.skip_hath_key == "skipkey2"
-    # The HTML path re-seeded the shared showkey for later pages.
     assert showkey.value == "newshowkey123"
 
 
@@ -855,7 +806,7 @@ async def test_tag_sync_deduplicates_and_replaces_relations() -> None:
             return gallery
 
         async def metadata_for_gid(self, gid: int):
-            return None  # cold cache: fall through to a live fetch
+            return None
 
         async def replace_tags(self, row, tags, synced_at, category=None):
             assert row is gallery
@@ -896,7 +847,7 @@ async def test_tag_sync_deduplicates_and_replaces_relations() -> None:
     result = await TagSyncService(client, Repo()).sync(3)
     assert result.gid == 7 and result.title == "Remote title" and result.count == 2
     assert gallery.tags_synced_at == result.synced_at
-    assert gallery.category == "manga"  # sync refreshes the category too
+    assert gallery.category == "manga"
     assert client.downloads == 0
 
 
@@ -959,10 +910,6 @@ async def test_repository_replaces_tag_rows_and_reuses_tag_names() -> None:
             self.lookups = 0
 
         async def execute(self, statement):
-            # pg_insert ... ON CONFLICT DO NOTHING: the fake has no real DB, so
-            # just record the delete statement and capture any GalleryTag
-            # inserts (replace_tags now uses a bulk ON CONFLICT insert instead
-            # of session.add) for the assertions below.
             from sqlalchemy.sql.expression import Insert
 
             if isinstance(statement, Insert):
@@ -985,7 +932,6 @@ async def test_repository_replaces_tag_rows_and_reuses_tag_names() -> None:
             self.lookups += 1
 
         async def scalars(self, statement):
-            # After the upsert, return the existing artist tag plus a new one.
             fox = Tag(namespace="female", name="fox")
             fox.id = 22
             result = _RowResult([existing, fox])
@@ -1041,7 +987,6 @@ async def test_pending_category_refresh_returns_ids() -> None:
     count = await repo.count_pending_category_refresh()
     assert count == 2
 
-    # Verify both 'other' and 'misc' are captured in queries
     for stmt in captured_statements:
         sql = str(stmt.compile(compile_kwargs={"literal_binds": True})).lower()
         assert "'other'" in sql and "'misc'" in sql
@@ -1096,8 +1041,6 @@ class _SelectSession:
 
 
 class _KeysetSession:
-    """Emulates pending_tag_sync_ids keyset pagination off an in-memory id list."""
-
     def __init__(self, ids):
         self.ids = sorted(ids)
 
@@ -1150,7 +1093,6 @@ def test_thumbnail_service_renders_static_jpeg(tmp_path: Path) -> None:
         assert img.format == "JPEG"
         assert img.size[0] <= 240
     assert service.missing_pages(7, 3) == [1, 2]
-    # A second call returns the same cached file without re-rendering.
     path2 = service.get_or_create(7, 0, b"")
     assert path2 == path
 
@@ -1198,7 +1140,6 @@ def test_thumbnail_service_decompression_bomb_protected(tmp_path: Path, monkeypa
 
     service = ThumbnailService(tmp_path / "thumbs")
     buf = _make_jpeg_bytes(100, 100)
-    # Mock MAX_IMAGE_PIXELS to a tiny number so standard image triggers DecompressionBombError
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 50)
     with pytest.raises(ThumbnailError, match="maximum safe dimensions"):
         service.get_or_create(1, 0, buf)
@@ -1206,14 +1147,6 @@ def test_thumbnail_service_decompression_bomb_protected(tmp_path: Path, monkeypa
 
 @pytest.mark.asyncio
 async def test_upsert_many_all_gidless_batch_does_not_crash() -> None:
-    """A scan batch of only gid-less galleries must not raise TypeError.
-
-    The existing-row lookup used ``(col.in_(gids) if gids else False) | ...``;
-    with ``gids`` empty that compiled to ``False | ColumnElement`` which raises
-    ``TypeError`` (a Python bool has no reflected ``__or__``).  Regression: the
-    condition is now assembled conditionally, so all-gid-less batches (e.g.
-    calibre CBZ exports) ingest instead of crashing the whole scan batch.
-    """
     next_id = iter(range(1, 10**6))
 
     class _EmptyRows:
@@ -1307,7 +1240,6 @@ def test_observability_gauges_and_counters() -> None:
 
 
 async def test_clear_progress_repository_methods() -> None:
-    """Test GalleryRepository clear_progress and delete_progress methods."""
     from sqlalchemy.dialects import postgresql
 
     from galleryvault.db.models import ReadingHistory, ReadingProgress
@@ -1378,16 +1310,13 @@ async def test_thumbnail_remote_cover_and_router_fallback(tmp_path: Path, monkey
     remote_root = tmp_path / "cache" / "remote-covers"
     service = ThumbnailService(thumb_root)
 
-    # 1. ThumbnailService remote_cover_dir and cached_remote_cover
     assert service.remote_cover_dir() == remote_root
     assert service.cached_remote_cover(12345) is None
 
-    # Write a fake remote cover
     fake_cover = remote_root / "12345.jpg"
     fake_cover.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 20)
     assert service.cached_remote_cover(12345) == fake_cover
 
-    # 2. Router get_thumbnail: page 0 with gid -> returns remote cover
     monkeypatch.setattr(galleries_router, "_get_thumb_service", lambda: service)
 
     gallery_with_gid = Gallery(id=1, gid=12345, token="abcde", storage_path=str(tmp_path / "g1"))
@@ -1402,7 +1331,6 @@ async def test_thumbnail_remote_cover_and_router_fallback(tmp_path: Path, monkey
     resp0 = await galleries_router.get_thumbnail(1, 0)
     assert Path(resp0.path) == fake_cover
 
-    # 3. Router get_thumbnail: page > 0 -> uses local thumb, not remote cover
     local_page1_thumb = thumb_root / "1" / "1.jpg"
     local_page1_thumb.parent.mkdir(parents=True, exist_ok=True)
     local_page1_thumb.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 10)
@@ -1410,7 +1338,6 @@ async def test_thumbnail_remote_cover_and_router_fallback(tmp_path: Path, monkey
     resp1 = await galleries_router.get_thumbnail(1, 1)
     assert Path(resp1.path) == local_page1_thumb
 
-    # 4. Router get_thumbnail: no gid -> uses local 0.jpg
     gallery_no_gid = Gallery(id=2, gid=None, token=None, storage_path=str(tmp_path / "g2"))
     pages2 = [GalleryPage(gallery_id=2, page_index=0, member_name="01.jpg", media_type="jpg")]
 
@@ -1425,7 +1352,6 @@ async def test_thumbnail_remote_cover_and_router_fallback(tmp_path: Path, monkey
     resp_no_gid = await galleries_router.get_thumbnail(2, 0)
     assert Path(resp_no_gid.path) == local_page0_no_gid
 
-    # 5. Router get_thumbnail: with gid but remote fetch fails -> degrades to local 0.jpg without writing 0.jpg to remote-covers
     gallery_fail_gid = Gallery(id=3, gid=99999, token="failtok", storage_path=str(tmp_path / "g3"))
     pages3 = [GalleryPage(gallery_id=3, page_index=0, member_name="01.jpg", media_type="jpg")]
 

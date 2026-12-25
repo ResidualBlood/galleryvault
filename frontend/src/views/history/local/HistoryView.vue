@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Reading history.
- *
- * The page is a three-view collection (list by default, table and grid
- * available) built on the shared GalleryCollection. History rows carry no
- * tags: the list / table only show title, progress, last-read time, pages and
- * the continue-reading action (audit HS-05, PLAN §P5).
- */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -28,6 +20,7 @@ import { useViewMode } from "@/composables/useViewMode";
 import { PAGE_SIZES, clampPageSize } from "@/stores/library";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
+import { galleryThumbUrl } from "@/api/galleries";
 import {
   clearAllProgress,
   clearGalleryProgress,
@@ -71,6 +64,7 @@ const pageSizeOptions = computed(() =>
 );
 
 const historyColumns: readonly TableColumn[] = [
+  { key: "cover", labelKey: "cover", width: 56, align: "center", priority: 100, pinned: true },
   { key: "title", labelKey: "title", minWidth: 160, flex: 1, align: "start", priority: 100, pinned: true },
   { key: "progress", labelKey: "progress", width: 88, align: "end", priority: 60 },
   { key: "posted", labelKey: "readAt", width: 120, align: "end", hideBelow: 520, priority: 30 },
@@ -93,6 +87,14 @@ const mappedItems = computed<GalleryItem[]>(() =>
   items.value.map((entry) => {
     const totalPages = entry.total_pages ?? 0;
     const current = entry.current_page ?? 0;
+    const coverUrl =
+      entry.cover_url !== undefined
+        ? entry.cover_url
+        : entry.gallery_id > 0 &&
+            Boolean(entry.display_title || entry.title || entry.raw_title) &&
+            totalPages > 0
+          ? galleryThumbUrl(entry.gallery_id, 0)
+          : null;
     return {
       id: entry.gallery_id,
       gid: entry.gid,
@@ -100,13 +102,14 @@ const mappedItems = computed<GalleryItem[]>(() =>
       title: titleOf(entry),
       category: entry.category ?? "misc",
       page_count: totalPages,
-      cover_url: null,
+      cover_url: coverUrl,
       tags: [],
       tag_count: 0,
       uploader: null,
       posted_at: entry.last_read_at,
       file_size: null,
-      reading_progress: totalPages > 0 ? Math.min(current + 1, totalPages) : 0,
+      reading_progress: totalPages > 0 ? Math.min(Math.max(0, current), totalPages - 1) : 0,
+      has_reading_progress: totalPages > 0 && current >= 0,
     };
   }),
 );

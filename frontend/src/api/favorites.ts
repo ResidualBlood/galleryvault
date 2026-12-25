@@ -1,4 +1,4 @@
-import { ep, request } from "./client";
+import { DELETE_LOCK_TIMEOUT_MS, ep, request } from "./client";
 
 export const favoriteCategoriesEp = ep("GET", "/api/favorites/categories");
 export const favoriteItemsEp = ep("GET", "/api/favorites/{id}/items");
@@ -22,31 +22,6 @@ export const downloadSelectedFavoritesEp = ep(
   "/api/favorites/download-selected",
 );
 export const saveFavoriteMonitorSettingsEp = ep("POST", "/api/settings");
-
-/* --------------------------------------------------- favorite duplicates */
-
-export const favoriteDuplicatesStatusEp = ep(
-  "GET",
-  "/api/favorites/duplicates/status",
-);
-export const scanFavoriteDuplicatesEp = ep(
-  "POST",
-  "/api/favorites/duplicates/scan",
-);
-export const ignoreFavoriteDuplicateEp = ep(
-  "POST",
-  "/api/favorites/duplicates/ignore",
-);
-export const unignoreFavoriteDuplicateEp = ep(
-  "DELETE",
-  "/api/favorites/duplicates/ignore",
-);
-export const ignoredFavoriteDuplicatesEp = ep(
-  "GET",
-  "/api/favorites/duplicates/ignored",
-);
-
-/* ------------------------------------------------------------ quick actions */
 
 export interface FavoriteCategory {
   favcat: number;
@@ -79,8 +54,8 @@ export interface FavoriteItem {
   cover_url: string | null;
   file_size: number | null;
   note: string | null;
-  /** When the gallery was first recorded as a favourite (no posted date here). */
   first_seen_at: string | null;
+  posted_at?: string | null;
   is_local: boolean;
   tags: FavoriteItemTag[];
 }
@@ -151,14 +126,12 @@ export interface AddFavoriteInput {
 
 export interface FavoriteAddBatchItem {
   gid: number;
-  token: string;
+  token?: string;
   title?: string;
 }
 
 export interface FavoriteAddBatchOptions {
-  /** ExHentai budget guard: the legacy discover flow used 25 per request. */
   chunkSize?: number;
-  /** Pause between chunks so the backend Semaphore is not the only brake. */
   delayMs?: number;
 }
 
@@ -166,13 +139,6 @@ function gidListBody(gids: number[]): { gids: number[] } {
   return { gids: gids.map((gid) => Math.trunc(gid)).filter((gid) => gid > 0) };
 }
 
-/**
- * Cloud-first favorite mutations.
- *
- * The backend only writes local state for `successful_gids`; callers must use
- * that field (never the request arguments) to update UI state. See
- * PLAN-frontend-rewrite §4.1 and inv-backend.md §3.
- */
 export async function fetchFavoriteCategories(
   signal?: AbortSignal,
 ): Promise<FavoriteCategory[]> {
@@ -219,14 +185,6 @@ export async function addFavorite(
   };
 }
 
-/**
- * Add several galleries through `/api/favorites/add`.
- *
- * The backend applies one cloud call per request and caps concurrency with its
- * own Semaphore; the legacy discover batch still sent 25 items per request with
- * a short pause, so keep that cadence here. Local state follows the returned
- * `successful_gids` only (never the request arguments).
- */
 export async function addFavoritesBatch(
   items: FavoriteAddBatchItem[],
   targetFavcat: number,
@@ -257,8 +215,8 @@ export async function addFavoritesBatch(
         items: chunk.map((item) => {
           const next: Record<string, unknown> = {
             gid: item.gid,
-            token: item.token,
           };
+          if (item.token) next.token = item.token;
           if (item.title) next.title = item.title;
           return next;
         }),
@@ -315,6 +273,7 @@ export async function removeFavorite(
 ): Promise<FavoriteMutationResult> {
   const data = await request<FavoriteMutationResult>(removeFavoritesEp, {
     body: gidListBody(gids),
+    timeoutMs: DELETE_LOCK_TIMEOUT_MS,
     signal,
   });
   return {
@@ -347,8 +306,6 @@ export async function setFavoriteNote(
   };
 }
 
-/* ---------------------------------------------------------- monitor / list */
-
 function favoriteItemPath(favcat: number, params: URLSearchParams): string {
   const suffix = params.toString();
   const path = favoriteItemsEp.path.replace("{id}", String(favcat));
@@ -372,6 +329,7 @@ function normalizeFavoriteItem(raw: FavoriteItem): FavoriteItem {
     note: typeof raw?.note === "string" ? raw.note : null,
     first_seen_at:
       typeof raw?.first_seen_at === "string" ? raw.first_seen_at : null,
+    posted_at: typeof raw?.posted_at === "string" ? raw.posted_at : null,
     is_local: Boolean(raw?.is_local) || typeof raw?.gallery_id === "number",
     tags: Array.isArray(raw?.tags)
       ? raw.tags.map((tag) => ({
@@ -383,7 +341,6 @@ function normalizeFavoriteItem(raw: FavoriteItem): FavoriteItem {
   };
 }
 
-/** One page of a favourite folder; callers build `params` with buildFavListParams. */
 export async function fetchFavoriteItems(
   favcat: number,
   params: URLSearchParams,

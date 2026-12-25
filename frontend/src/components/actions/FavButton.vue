@@ -10,13 +10,6 @@ import { ensureActionMessages } from "./messages";
 
 ensureActionMessages();
 
-/**
- * Favourite control.
- *
- * `card` / `toolbar` render one icon-only button; `detail` renders a split
- * button (icon + label | chevron) whose two segments share the `lg` ladder
- * height, so the detail action row stays exactly as tall as the read button.
- */
 const props = withDefaults(
   defineProps<{
     gid: number;
@@ -244,8 +237,6 @@ onBeforeUnmount(clearPress);
   position: relative;
 }
 
-/* The split button reads as one outlined pill: both segments share the outer
-   radius, the inner edge is square and the divider is the toggle's border. */
 .fav--detail .fav__main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -322,9 +313,6 @@ onBeforeUnmount(clearPress);
   width: 100%;
 }
 
-/* --gv-bp-compact = 600px: the detail row must stay on one line above the
-   mobile bottom bar, so the split button keeps both segments but drops the
-   label (the aria-label still names it). */
 @media (max-width: 599.98px) {
   .fav--detail .fav__main {
     width: var(--gv-size-control-lg);

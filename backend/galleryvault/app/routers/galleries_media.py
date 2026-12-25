@@ -1,13 +1,3 @@
-"""Gallery page streaming, page meta, CBZ export and thumbnail endpoints.
-
-The handlers were moved out of ``galleries`` verbatim; ``galleries`` re-exports
-them and includes this router at the end of its own router so URL paths,
-response codes, exceptions and authentication are unchanged.
-
-Test-patched helpers (``_invoke_gallery``, ``spawn_task``, ...) stay on the
-``galleries`` module and are resolved at call time through ``_gal()``.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -45,7 +35,6 @@ from ..dependencies import (
 )
 from .media_probe import _inspect_image_meta
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.galleries")
 router = APIRouter()
 
@@ -53,21 +42,18 @@ _PAGE_STREAM_CHUNK = 256 * 1024
 
 
 def _gal():
-    """Return the ``galleries`` module for runtime attribute lookup (no import cycle)."""
     from . import galleries
 
     return galleries
 
 
 def _page_media_type(ext: str) -> str:
-    """Map a page file extension to a standards-compliant media type."""
     return {"jpg": "image/jpeg", "jpe": "image/jpeg", "jpeg": "image/jpeg"}.get(
         (ext or "").lower(), f"image/{ext}"
     )
 
 
 def _closing_stream(stream: BinaryIO) -> Iterator[bytes]:
-    """Yield a sync page stream in 256KB chunks, closing the file when exhausted."""
     try:
         while True:
             chunk = stream.read(_PAGE_STREAM_CHUNK)
@@ -197,8 +183,6 @@ async def get_page(
         )
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    # Streaming starts after this coroutine returns; release the pooled
-    # connection now instead of when the response finishes.
     await release_session(session)
     return StreamingResponse(
         _closing_stream(stream),
@@ -222,8 +206,6 @@ async def get_page_meta(
     scanner = registry.for_path(storage_path)
     if scanner is None:
         raise HTTPException(status_code=500, detail="No scanner for gallery storage")
-    # File access happens in a worker thread; the request no longer needs its
-    # DB transaction while the page is opened and inspected.
     meta = _meta(row, pages)
     await release_session(session)
     try:
@@ -291,8 +273,6 @@ async def get_thumbnail(
     row: Gallery | None = None
 
     gal = _gal()
-    # Runtime identity comparison: tests patch ``galleries._gallery``, so this
-    # must be read from the module object on every call.
     if gal._gallery is not gal._default_gallery:
         try:
             resolved_session = await resolve_session(session, fallback_dep=get_session)
@@ -308,7 +288,7 @@ async def get_thumbnail(
         raise HTTPException(status_code=404, detail="Gallery not found")
 
     if row.page_count is not None and row.page_count > 0 and page_index >= row.page_count:
-        raise HTTPException(status_code=404, detail="Page allowance exceeded" if False else "Page not found")
+        raise HTTPException(status_code=404, detail="Page not found")
 
     service = gal._get_thumb_service()
 
@@ -323,7 +303,6 @@ async def get_thumbnail(
             response = _thumb_file_response(
                 remote_cover,
                 media_type=media_type,
-                # Covers are immutable per gid: let browsers/proxies keep them.
                 cache_control="public, max-age=604800",
                 gallery_id=row.id,
                 page_index=page_index,
@@ -343,8 +322,6 @@ async def get_thumbnail(
         is_fallback = True
 
     cache_control = (
-        # Cover not ready yet: only a short cache so the browser retries soon
-        # instead of hammering the endpoint on every render.
         "public, max-age=300"
         if is_fallback
         else ("public, max-age=31536000, immutable" if page_index > 0 else "public, max-age=86400")

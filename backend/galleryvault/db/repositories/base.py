@@ -12,24 +12,19 @@ def path_hash(path: Path) -> str:
     return hashlib.sha256(str(path.resolve()).encode()).hexdigest()
 
 
-# asyncpg binds ~32767 parameters per statement; every ``column.in_(...)`` with
-# a caller-supplied list must go through this to stay under the limit.
 _CHUNK_SIZE = 500
 
 
 def escape_like_wildcards(val: str) -> str:
-    """Escape SQL LIKE/ILIKE wildcards (%, _, \\) to treat user input as literal text."""
     return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _chunked(values: Sequence[Any], size: int = _CHUNK_SIZE) -> list[list[Any]]:
-    """Split ``values`` into fixed-size slices for ``in_``-style queries."""
     values_list = list(values)
     return [values_list[start : start + size] for start in range(0, len(values_list), size)]
 
 
 async def count_select(session: AsyncSession, query: Any) -> int:
-    """Count matching rows without wrapping ``SELECT *`` as a subquery."""
     stmt = query.with_only_columns(func.count(), maintain_column_froms=True).order_by(None)
     return int(await session.scalar(stmt) or 0)
 
@@ -38,7 +33,6 @@ ModelT = TypeVar("ModelT")
 
 
 class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
-    """Generic repository base class providing standard CRUD, batch, pagination, and count operations."""
 
     def __init__(
         self,
@@ -54,14 +48,12 @@ class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
         return self.model_cls
 
     async def get_by_id(self, id_val: Any) -> ModelT | None:
-        """Fetch single model entity by primary key."""
         model_cls = self._require_model_cls()
         return await self.session.get(model_cls, id_val)
 
     async def get_by_ids(
         self, ids: Sequence[Any], id_attr: str = "id"
     ) -> list[ModelT]:
-        """Fetch multiple model entities by list of IDs using batch chunks."""
         valid_ids = [i for i in ids if i is not None]
         if not valid_ids:
             return []
@@ -75,16 +67,13 @@ class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
         return results
 
     def add(self, entity: ModelT) -> ModelT:
-        """Add new entity to session."""
         self.session.add(entity)
         return entity
 
     async def delete(self, entity: ModelT) -> None:
-        """Delete an entity from session."""
         await self.session.delete(entity)
 
     async def count(self, *predicates: Any) -> int:
-        """Count rows matching given predicates."""
         model_cls = self._require_model_cls()
         stmt = select(func.count()).select_from(model_cls)
         if predicates:
@@ -99,7 +88,6 @@ class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
         limit: int | None = None,
         offset: int = 0,
     ) -> list[ModelT]:
-        """Query all entities matching optional predicates and order."""
         model_cls = self._require_model_cls()
         stmt = select(model_cls)
         if predicates:
@@ -120,7 +108,6 @@ class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
         *predicates: Any,
         order_by: Sequence[Any] | None = None,
     ) -> tuple[int, list[ModelT]]:
-        """Paginated query returning (total_count, items)."""
         total = await self.count(*predicates)
         offset = max(0, (page - 1) * page_size)
         items = await self.list_all(
@@ -129,6 +116,5 @@ class BaseRepository(ABC, Generic[ModelT]):  # noqa: UP046
         return total, items
 
     async def flush(self) -> None:
-        """Flush pending changes to database."""
         await self.session.flush()
 

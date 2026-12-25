@@ -26,7 +26,7 @@ Mount Ehviewer export directories and browse them in the browser. Renaming or re
 
 ⭐ **Favorites and Discover** — Each of the ten favorite folders can incremental-download or watch only. Discover provides Popular, Watched, and Toplist. When a re-upload changes the GID, the local copy can be replaced in one step.
 
-🧹 **Dedupe, integrity, and cold archive** — Same-GID copies, favorite-folder duplicates, cross-GID clusters (different translations or quality), series grouping, and missing-page / corrupt-image checks. Additional disks can store cold-archive CBZ files.
+🧹 **Dedupe, series, integrity, and cold archive** — Same-GID copies, favorite duplicates, and cross-GID deduplication (title-based plus optional page-content engine with live-read delete checks and metadata transfer), paginated series cards and detail view, and missing-page / corrupt-image checks. Additional disks can store cold-archive CBZ files.
 
 📖 **Reader** — Right-to-left, dual-page, and webtoon. The slideshow follows GIF/WebP frame duration. OPDS works with Tachiyomi / Mihon. An optional Telegram bot enqueues a gallery from a pasted URL.
 
@@ -62,7 +62,7 @@ docker compose up -d
 | `./cache` | `/gv-cache` | Thumbnail and cover cache |
 | `./archive` | `/archive` | Optional; commented out in compose. After enabling, set `archive_roots` in Settings (one container path per line) |
 
-Cold archive: uncomment `- ./archive:/archive`, save `archive_roots` in Settings, then run **Manage → Cold archive** (`#/archive`). CBZ files land under `cbz/{hh}/{ii}/` partitions, named `{gid}-{title}.cbz` (the title is only sanitized, not transliterated; see `compute_cold_path` in `backend/galleryvault/services/cold/paths.py`). Disk balancing and source cleanup: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).
+Cold archive: uncomment `- ./archive:/archive`, save `archive_roots` in Settings, then run **Manage → Maintenance → Cold archive** (`#/archive`). CBZ files land under `cbz/{hh}/{ii}/` partitions, named `{gid}-{title}.cbz` (the title is only sanitized, not transliterated; see `compute_cold_path` in `backend/galleryvault/services/cold/paths.py`). Disk balancing and source cleanup: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).
 
 ### Environment
 
@@ -71,7 +71,7 @@ Set these on the backend service in `docker-compose.yml`:
 - `ENCRYPTION_KEY`: any sufficiently long random string (the key is derived with PBKDF2-SHA256; no fixed format). Cookies, bot token, and password hashes are then stored with AES-256-GCM. If the key is lost, ciphertext cannot be decrypted; see [Encryption](https://github.com/ResidualBlood/galleryvault/wiki/Encryption-EN).
 - `AUTH_SECRET`: session signing key. If unset, the first boot generates one and stores it in the database.
 - `PUID` / `PGID`: on NAS hosts, keeps downloaded files from being owned by root.
-- `TRUSTED_PROXIES`: reverse-proxy CIDRs, e.g. `127.0.0.1,192.168.1.0/24`.
+- `TRUSTED_PROXIES`: trusted reverse-proxy host addresses, e.g. `127.0.0.1,192.168.1.10/32` (pin to the proxy host rather than a whole client `/24` subnet so clients cannot spoof `X-Forwarded-For`).
 - `POSTGRES_PASSWORD`: database password, default `galleryvault`.
 
 Library, download, and archive roots, and concurrency, are configured in the web UI. Connection-pool tuning: [Deployment](https://github.com/ResidualBlood/galleryvault/wiki/Deployment-EN).

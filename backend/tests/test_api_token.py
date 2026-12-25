@@ -1,5 +1,3 @@
-"""Bearer API token: generation, whitelist enforcement and cookie CSRF parity."""
-
 from __future__ import annotations
 
 import asyncio
@@ -42,13 +40,6 @@ class _Row:
 
 
 class FakeSession:
-    """Minimal AsyncSession double for the ``runtime_auth`` settings row.
-
-    ``lock`` models ``SELECT ... FOR UPDATE``: ``execute`` acquires it until
-    commit/rollback.  ``isolated`` gives each session a snapshot that is only
-    published on commit, so a stale read-modify-write can be reproduced.
-    """
-
     def __init__(
         self,
         store: dict[str, Any],
@@ -250,10 +241,15 @@ async def test_password_change_after_revoke_does_not_restore_token(
     assert not token_matches(KNOWN_TOKEN, token_store["runtime_auth"]["api_token_hash"])
 
 
+def test_settings_service_does_not_shadow_locked_save_runtime_auth() -> None:
+    from galleryvault.services.settings_service import SettingsService
+
+    assert not hasattr(SettingsService, "save_runtime_auth")
+
+
 async def test_concurrent_password_change_cannot_resurrect_revoked_token(
     token_store: dict[str, Any],
 ) -> None:
-    """A stale password write must wait for the revoke, not overwrite it."""
     row_lock = asyncio.Lock()
     password_flushed = asyncio.Event()
     resume_password = asyncio.Event()
@@ -274,7 +270,7 @@ async def test_concurrent_password_change_cannot_resurrect_revoked_token(
         revoke_token(FakeSession(token_store, lock=row_lock, isolated=True))
     )
     await asyncio.sleep(0)
-    assert not revoke_task.done()  # blocked on the runtime_auth row lock
+    assert not revoke_task.done()
 
     resume_password.set()
     await asyncio.gather(password_task, revoke_task)
@@ -298,7 +294,6 @@ async def test_bootstrap_auth_after_revoke_does_not_restore_token(
     stored = token_store["runtime_auth"]
     assert stored.get("api_token_hash") is None
     assert not token_matches(KNOWN_TOKEN, stored.get("api_token_hash"))
-    # Bootstrap still fills the missing credential keys.
     assert stored.get("auth_secret")
     assert stored.get("auth_password_hash")
 
@@ -328,7 +323,7 @@ async def test_bootstrap_auth_locks_runtime_auth_before_writing(
         revoke_token(FakeSession(token_store, lock=row_lock, isolated=True))
     )
     await asyncio.sleep(0)
-    assert not revoke_task.done()  # bootstrap holds the row lock while writing
+    assert not revoke_task.done()
 
     resume_bootstrap.set()
     await asyncio.gather(bootstrap_task, revoke_task)
@@ -418,7 +413,6 @@ def test_empty_bearer_is_unauthorized_and_never_falls_back_to_cookie(
 def test_mixed_cookie_and_valid_bearer_still_runs_cookie_csrf(
     auth_settings: dict[str, Any], extra_headers: dict[str, str]
 ) -> None:
-    """A valid Bearer header must not let a cookie session skip CSRF."""
     mini = _mini_app()
     with TestClient(
         mini, client=("192.168.1.50", 50000), base_url="http://galleryvault.local"
@@ -515,8 +509,6 @@ def test_cookie_post_without_csrf_still_blocked(auth_settings: dict[str, Any]) -
 
 
 def _mini_app() -> FastAPI:
-    """Stand-in routes for every whitelist entry, to test only the middleware."""
-
     mini = FastAPI()
     mini.middleware("http")(auth_and_csrf_middleware)
 

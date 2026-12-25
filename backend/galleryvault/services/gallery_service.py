@@ -9,11 +9,6 @@ from .base_service import BaseService
 
 
 class GalleryService(BaseService):
-    """Service encapsulating gallery querying, modification, tagging,
-
-    reading progress, and deletion workflows.
-    """
-
     async def list_galleries(
         self,
         page_params: PageParams | None = None,
@@ -41,11 +36,9 @@ class GalleryService(BaseService):
         list_id: int | None = None,
         title_display: str | None = None,
     ) -> PageResponse[Any]:
-        """Query galleries with filtering, search, and pagination."""
         actual_page = page or (page_params.page if page_params else 1)
         actual_page_size = page_size or (page_params.page_size if page_params else 50)
 
-        # Resolve exact tags map if tags are provided
         tag_id_map = None
         if tags or exclude_tags:
             all_tags = list(tags) + list(exclude_tags)
@@ -85,21 +78,18 @@ class GalleryService(BaseService):
         )
 
     async def get_gallery(self, identifier: int) -> Gallery:
-        """Fetch gallery by id or gid; raises NotFoundError if missing."""
         gallery = await self.uow.galleries.get_by_identifier(identifier)
         if gallery is None:
             raise NotFoundError(f"Gallery {identifier} not found")
         return gallery
 
     async def get_pages(self, gallery_id: int) -> list[GalleryPage]:
-        """Fetch all pages belonging to a gallery."""
         gallery = await self.uow.galleries.get_by_id(gallery_id)
         if gallery is None:
             raise NotFoundError(f"Gallery {gallery_id} not found")
         return await self.uow.galleries.get_pages(gallery_id)
 
     async def set_local_rating(self, gallery_id: int, rating: int | None) -> Gallery:
-        """Set or clear local rating for a gallery."""
         if rating is not None and not (0 <= rating <= 5):
             raise ValidationError("Rating must be between 0 and 5")
         async with self.transaction():
@@ -114,7 +104,6 @@ class GalleryService(BaseService):
     async def set_local_tags(
         self, gallery_id: int, tags: Sequence[str]
     ) -> int:
-        """Update local tags for a gallery."""
         async with self.transaction():
             gallery = await self.uow.galleries.get_by_id(gallery_id)
             if gallery is None:
@@ -122,7 +111,6 @@ class GalleryService(BaseService):
             return await self.uow.galleries.set_local_tags(gallery_id, tags)
 
     async def restore_galleries(self, gallery_ids: Sequence[int]) -> BatchOperationResult:
-        """Restore trashed galleries back to active library."""
         valid_ids = [gid for gid in gallery_ids if gid is not None]
         if not valid_ids:
             return BatchOperationResult(total=0, succeeded=0, failed=0, errors=[])
@@ -149,7 +137,6 @@ class GalleryService(BaseService):
         page: int = 1,
         page_size: int = 50,
     ) -> PageResponse[Any]:
-        """Fetch paginated list of trashed galleries."""
         total, items = await self.uow.galleries.list_trashed(page, page_size)
         return PageResponse.create(
             items=items,
@@ -162,7 +149,6 @@ class GalleryService(BaseService):
         page: int = 1,
         page_size: int = 50,
     ) -> PageResponse[Any]:
-        """Fetch paginated list of expunged galleries."""
         total, items = await self.uow.galleries.list_expunged(page, page_size)
         return PageResponse.create(
             items=items,
@@ -177,7 +163,6 @@ class GalleryService(BaseService):
         page_size: int = 50,
         namespace: str | None = None,
     ) -> PageResponse[dict[str, Any]]:
-        """Search tags by pattern and optional namespace filter."""
         total, items = await self.uow.galleries.search_tags(
             q=q, page=page, page_size=page_size, namespace=namespace
         )
@@ -192,7 +177,6 @@ class GalleryService(BaseService):
         )
 
     async def tag_facets(self) -> list[dict[str, Any]]:
-        """Retrieve aggregated tag counts grouped by namespace."""
         facets = await self.uow.galleries.tag_facets()
         return [{"namespace": ns, "count": count} for ns, count in facets]
 

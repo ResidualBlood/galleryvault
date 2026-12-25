@@ -1,11 +1,3 @@
-"""Dead HTTP routes removed in Batch 2 must stay gone.
-
-T2.5 drops four gallery routes that had no callers. The route table is the
-contract: checking ``app.routes`` catches both a missing decorator and an
-accidental re-registration. The GET favourite-status route and the PUT
-progress route stay because the frontend still uses them.
-"""
-
 from __future__ import annotations
 
 from galleryvault.app.main import app
@@ -13,8 +5,6 @@ from galleryvault.app.main import app
 
 def _iter_routes(routes):
     for route in routes:
-        # FastAPI keeps included routers lazy: newer versions expose them as
-        # ``_IncludedRouter`` wrappers instead of copying the child routes.
         original = getattr(route, "original_router", None)
         if original is not None:
             yield from _iter_routes(original.routes)

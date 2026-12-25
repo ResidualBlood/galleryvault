@@ -1,5 +1,3 @@
-"""Background-task endpoints: scan, activity log, tag-sync, thumbnails."""
-
 from __future__ import annotations
 
 import logging
@@ -29,7 +27,6 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-# Guard so repeated /api/tag-sync/start clicks do not run concurrent seed passes.
 _tag_sync_seed_state: dict[str, bool] = {"running": False}
 
 
@@ -41,11 +38,6 @@ _TASK_STATE_ATTRS = {
 
 
 def _begin_task(tm: object, name: str, *, cancellable: bool = False) -> None:
-    """Use the manager lifecycle method, tolerating legacy test doubles.
-
-    Production always has ``TaskManager.begin_task``; a few router unit tests
-    pass a minimal fake that only exposes the state dict.
-    """
     begin = getattr(tm, "begin_task", None)
     if callable(begin):
         begin(name, cancellable=cancellable)
@@ -73,7 +65,6 @@ async def set_pause(
     body: dict, session: AsyncSession = Depends(get_session)  # noqa: B008
 ) -> dict[str, object]:
     session = await resolve_session(session, fallback_dep=get_session)
-    # Accept {"paused": bool} or {"global_paused": bool}
     if "paused" in body:
         paused = bool(body["paused"])
     elif "global_paused" in body:
@@ -87,8 +78,6 @@ async def set_pause(
     app_state.settings = new_settings
     update_runtime_settings({"global_paused": paused})
     if not paused:
-        # "Resume" also retries after a quota pause. An IP ban stays until it
-        # expires: requests sent during one only prolong it.
         eh_cooldown.clear(eh_cooldown.QUOTA)
     try:
         async with safe_transaction(session):
@@ -97,14 +86,6 @@ async def set_pause(
         from ..dependencies import db_error
 
         raise db_error(exc) from exc
-    # Mirror to telegram bot in-memory flag if running
-    try:
-
-        # No direct global bot reference; app_state.telegram holds notifier, not bot service
-        # But bot service's paused is now backed by global_paused, so nothing to do
-        pass
-    except Exception:  # noqa: BLE001, S110
-        pass
     return {"paused": paused}
 
 
@@ -233,13 +214,10 @@ async def thumb_status() -> dict[str, object]:
 async def trigger_thumbnail_generation() -> dict[str, object]:
     """Queue every gallery missing thumbnails for background generation."""
     tm = get_task_manager()
-    # A previous run may have been cancelled and left its marker behind.
     tm.clear_cancelled("thumbs")
     if tm.thumb_state.get("seeding"):
         return {"status": "running", "message": "Thumbnail seeding already in progress"}
     tm.thumb_state["seeding"] = True
-    # Thumbs are driven by the job queue, so open the ledger row here; the
-    # worker (or the empty-seed branch below) closes it with ``record_task``.
     await tm.begin_persisted_task("thumbs", cancellable=True)
 
     async def _run_seed() -> None:
@@ -261,12 +239,6 @@ async def trigger_thumbnail_generation() -> dict[str, object]:
 
 
 async def _seed_pending_tag_sync() -> None:
-    """Queue every pending tag-sync id in the background.
-
-    The full table walk used to run inside the HTTP request and could take
-    minutes on a large library; it now runs as a background task so the
-    endpoint returns immediately.
-    """
     session_factory = app_state.session_factory
     if session_factory is None:
         _tag_sync_seed_state["running"] = False
@@ -309,7 +281,6 @@ async def _seed_pending_tag_sync() -> None:
 async def trigger_tag_sync() -> dict[str, object]:
     """Re-queue every gallery that still needs tag sync (manual full run)."""
     tm = get_task_manager()
-    # A previous run may have been cancelled and left its marker behind.
     tm.clear_cancelled("tag-sync")
     settings = app_state.settings or get_settings()
     if getattr(settings, "global_paused", False):

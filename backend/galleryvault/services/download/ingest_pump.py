@@ -1,5 +1,3 @@
-"""Post-download ingest, cold-archive hook and the DB-driven ingest pump."""
-
 from __future__ import annotations
 
 import asyncio
@@ -41,7 +39,6 @@ logger = logging.getLogger("galleryvault.services.download_worker")
 def infer_image_quality(
     storage_size: int | None, original_size: int | None, storage_type: str | None = None
 ) -> str | None:
-    """Infer original/resample from local size vs the ExHentai original size."""
     if not storage_size or not original_size:
         return None
     threshold = 0.8 if storage_type == "cbz" else 0.85
@@ -49,17 +46,9 @@ def infer_image_quality(
 
 
 class IngestError(RuntimeError):
-    """The main ingest step of a finished download failed.
-
-    Raised by :func:`ingest_downloaded_gallery` so the ingest pump can persist
-    ``failed`` instead of leaving the task ``downloading`` forever. Secondary
-    steps (update finalize, cold archive hook) stay best-effort warnings.
-    """
+    pass
 
 
-# Every field ``ingest_downloaded_gallery`` reads from the download result.
-# ``ingest_payload`` must round-trip all of them so a restarted pump behaves
-# exactly like the first run (T2.1 risk note in PLAN).
 _INGEST_PAYLOAD_FIELDS = (
     "path",
     "quality",
@@ -78,7 +67,6 @@ _INGEST_PAYLOAD_FIELDS = (
 
 
 def _jsonable(value: Any) -> Any:
-    """Convert sets/tuples/paths from a download result into JSON values."""
     if isinstance(value, dict):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set)):
@@ -89,7 +77,6 @@ def _jsonable(value: Any) -> Any:
 
 
 def serialize_ingest_payload(result: Any) -> dict[str, Any]:
-    """Snapshot enough of a download result to replay the ingest after a restart."""
     return {
         field: _jsonable(getattr(result, field, None))
         for field in _INGEST_PAYLOAD_FIELDS
@@ -97,7 +84,6 @@ def serialize_ingest_payload(result: Any) -> dict[str, Any]:
 
 
 def ingest_result_from_payload(payload: dict[str, Any]) -> Any:
-    """Rebuild the object shape ``ingest_downloaded_gallery`` expects."""
     from types import SimpleNamespace
 
     return SimpleNamespace(
@@ -106,7 +92,6 @@ def ingest_result_from_payload(payload: dict[str, Any]) -> Any:
 
 
 def _path_is_relative_to(path: Path, root: str | Path) -> bool:
-    """Resolve ``path``/``root`` and report whether ``path`` sits under ``root``."""
     try:
         return path.resolve().is_relative_to(Path(root).resolve())
     except (OSError, RuntimeError, ValueError, TypeError):
@@ -114,12 +99,6 @@ def _path_is_relative_to(path: Path, root: str | Path) -> bool:
 
 
 def _is_library_only_copy(path: Path, settings: Any) -> bool:
-    """True for an old copy under a library root but not under ``download_root``.
-
-    Copies outside the download root may live on a read-only library mount.  They
-    must never be removed by a download/supersede (T2.4); callers register them
-    as duplicates instead so the user decides.
-    """
     download_root = getattr(settings, "download_root", None)
     if download_root and _path_is_relative_to(path, download_root):
         return False
@@ -130,7 +109,6 @@ def _is_library_only_copy(path: Path, settings: Any) -> bool:
 def _merge_duplicate_copies(
     existing: list[Any], additions: list[Any]
 ) -> list[dict[str, Any]]:
-    """Merge new copies into an existing duplicate record without losing others."""
     merged: dict[str, dict[str, Any]] = {}
     for copy in existing:
         if isinstance(copy, dict) and copy.get("path"):
@@ -146,7 +124,6 @@ def _merge_duplicate_copies(
 async def _register_superseded_duplicate(
     result: Any, old_path: Path, old_pages: int
 ) -> None:
-    """Record the kept old copy as a duplicate of the freshly ingested gid."""
     gid = getattr(result, "gid", None)
     if gid is None:
         return
@@ -185,9 +162,6 @@ async def _register_superseded_duplicate(
     from ...db.repositories.duplicates import DuplicateGroupRepository
 
     async with session_cm() as session, session.begin():
-        # Single source of truth (T2.4/T5.3): reconcile the whole same-gid kind
-        # so registering one superseded copy cannot drop the other open groups.
-        # ``sync`` keeps a dismissed row dismissed (the user's decision wins).
         repo = DuplicateGroupRepository(session)
         existing_groups = [
             {
@@ -232,12 +206,6 @@ async def _register_superseded_duplicate(
 async def _supersede_old_copy(
     result: Any, old_path: Path, old_pages: int
 ) -> None:
-    """Delete a superseded *download-root* copy, or register a library copy.
-
-    The removal path always receives the configured scan roots (the old call
-    omitted them, so a mis-configured root could silently delete a library
-    directory). Library-root copies are never deleted here.
-    """
     new_path = Path(result.path)
     try:
         if old_path.resolve() == new_path.resolve():
@@ -258,14 +226,6 @@ async def _supersede_old_copy(
 
 
 async def ingest_downloaded_gallery(result: Any, *, strict: bool = False) -> None:
-    """Ingest a freshly downloaded gallery directly from memory metadata.
-
-    ``strict=True`` (used by the ingest pump) raises :class:`IngestError` when
-    the main import (scanner lookup, page scan, library upsert) fails, so the
-    pump can record ``failed``. The default keeps the legacy best-effort
-    behaviour for direct callers. Best-effort follow-ups (update finalize, cold
-    archive) only warn in both modes.
-    """
     try:
         path = Path(result.path)
         reg = registry
@@ -430,7 +390,6 @@ async def ingest_downloaded_gallery(result: Any, *, strict: bool = False) -> Non
 
 
 async def _archive_downloaded_gallery(gid: int) -> None:
-    """Background task to archive a freshly ingested gallery into cold storage."""
     session_cm = wake._get_background_session_factory()
     if session_cm is None:
         return
@@ -507,12 +466,6 @@ def _scan_running() -> bool:
 async def _resolve_notify_old_gid(
     session: Any, gid: int, replaced_from_gid: int | None
 ) -> int | None:
-    """Gid old copy for the ok/updated wording, resolved *before* the ingest.
-
-    Must run in transaction A (files on disk, gallery not yet in the library):
-    once the ingest has inserted ``Gallery.gid == gid`` every download would
-    look like an update, so this cannot be queried after the import.
-    """
     if replaced_from_gid is not None:
         return replaced_from_gid
     if not hasattr(session, "scalar"):
@@ -537,8 +490,6 @@ async def _resolve_notify_old_gid(
 async def _notify_ingested(payload: dict[str, Any]) -> None:
     gid = payload.get("gid")
     title = payload.get("title") or str(gid)
-    # ``notify_old_gid`` was resolved before the ingest; never look the gallery
-    # up here, because the just-inserted row would always look pre-existing.
     old_gid = payload.get("notify_old_gid")
     try:
         if old_gid is not None:
@@ -553,14 +504,6 @@ async def _notify_ingested(payload: dict[str, Any]) -> None:
 
 
 async def _notify_ingest_failed(payload: dict[str, Any], error: str) -> None:
-    """Report a download whose files landed but whose import failed.
-
-    Reuses the ``fail`` kind so it lands in the same Telegram digest and in-app
-    notification ring, with a detail that says the download itself completed.
-    Named ``notifier`` guard: without a notifier there is no channel (the
-    callee would return immediately anyway), and the ingest state transition
-    stays free of notification side effects.
-    """
     if app_state.telegram is None:
         return
     gid = payload.get("gid")
@@ -581,7 +524,6 @@ async def _notify_ingest_failed(payload: dict[str, Any], error: str) -> None:
 def _record_ingest_history(
     payload: dict[str, Any], *, ok: bool, error: str | None = None
 ) -> None:
-    """Append the ingest outcome to the TaskManager ledger and persist it (G5)."""
     tm = app_state.task_manager
     if tm is None:
         return
@@ -619,12 +561,6 @@ async def _record_ingest_outcome(task_id: int, *, error: str | None) -> bool:
 
 
 async def run_pending_ingest_once() -> bool:
-    """Ingest one persisted ``downloading + ingest_status='pending'`` row.
-
-    Returns ``True`` when a row was claimed (and processed), ``False`` when the
-    queue is empty. Safe to call from tests with a fresh pump instance: the
-    queue lives in the database, not in process memory.
-    """
     session_cm = wake._get_background_session_factory()
     if session_cm is None:
         return False
@@ -647,7 +583,6 @@ async def run_pending_ingest_once() -> bool:
         await _notify_ingest_failed(payload, error)
         _record_ingest_history(payload, ok=False, error=error)
         return True
-    # ``success`` is only written here, after the gallery is in the library.
     if await _record_ingest_outcome(task_id, error=None):
         _record_ingest_history(payload, ok=True)
         await _notify_ingested(payload)
@@ -655,7 +590,6 @@ async def run_pending_ingest_once() -> bool:
 
 
 async def ingest_pump_loop() -> None:
-    """DB-driven ingest pump: survives restarts and outlives download slots."""
     while True:
         try:
             if not _scan_running():
@@ -673,11 +607,5 @@ async def ingest_pump_loop() -> None:
 
 
 def maybe_scan_after_download(result: Any) -> None:
-    """Deprecated no-op: ingestion is now driven by the DB queue.
-
-    Kept as an import-compatible name for external callers/tests; the pump
-    reads ``download_tasks.ingest_status='pending'`` rows instead of holding
-    results in process memory.
-    """
     return
 

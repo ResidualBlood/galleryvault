@@ -68,7 +68,6 @@ describe("online image mode", () => {
     });
     expect(direct.kind).toBe("online-direct");
     expect(proxy.kind).toBe("online-proxy");
-    // Online sources never own the local progress writer.
     expect(direct.saveProgress).toBeUndefined();
     expect(proxy.saveProgress).toBeUndefined();
     expect(proxy.officialUrl()).toBe(
@@ -116,13 +115,11 @@ describe("direct source expiry", () => {
     await source.page(0);
     expect(resolve).toHaveBeenCalledTimes(1);
 
-    // Remaining 6 s > 5 s skew: still valid.
     now += 4_000;
     expect(source.isExpired(0)).toBe(false);
     await source.page(0);
     expect(resolve).toHaveBeenCalledTimes(1);
 
-    // Remaining 4 s <= 5 s skew: stale, resolve again.
     now += 2_000;
     expect(source.isExpired(0)).toBe(true);
     await source.page(0);
@@ -196,7 +193,6 @@ describe("direct source retry ladder", () => {
     expect(resolve).toHaveBeenCalledTimes(3);
     expect(events).toEqual([{ type: "blocked", page: 2, reason: "image_failed" }]);
 
-    // A blocked page is not retried again by a later preload call.
     await expect(source.page(2)).rejects.toBeInstanceOf(OnlineSourceError);
     expect(resolve).toHaveBeenCalledTimes(3);
   });
@@ -315,5 +311,45 @@ describe("direct source concurrency", () => {
     const [a, b] = await Promise.all([source.page(0), source.page(0)]);
     expect(a.url).toBe(b.url);
     expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects queued waiters on dispose instead of hanging forever", async () => {
+    const resolvers: Array<() => void> = [];
+    const resolve = vi.fn(
+      (page: number, retry: number) =>
+        new Promise<ResolvedOnlinePage>((done) => {
+          resolvers.push(() => done(resolved(page, retry)));
+        }),
+    );
+    const source = new OnlineDirectPageSource({
+      gid: GID,
+      token: TOKEN,
+      pageCount: 6,
+      resolve,
+      probe: async () => ({ width: 800, height: 1200 }),
+      maxResolveInFlight: 2,
+    });
+
+    const p0 = source.page(0).catch((error) => error);
+    const p1 = source.page(1).catch((error) => error);
+    const p2 = source.page(2).catch((error) => error);
+
+    await Promise.resolve();
+    source.dispose();
+
+    const settled = await Promise.race([
+      p2.then((value) => ({ status: "settled" as const, value })),
+      new Promise<{ status: "timeout" }>((done) =>
+        setTimeout(() => done({ status: "timeout" }), 50),
+      ),
+    ]);
+
+    expect(settled.status).toBe("settled");
+    if (settled.status === "settled") {
+      expect(settled.value).toBeInstanceOf(OnlineSourceError);
+    }
+    expect(resolve).toHaveBeenCalledTimes(2);
+    for (const release of resolvers) release();
+    await Promise.all([p0, p1]);
   });
 });

@@ -6,10 +6,19 @@
   "retry": "Retry",
   "read": "Read",
   "continueReading": "Continue reading",
+  "continueReadingAt": "Continue reading (P.{page})",
   "restart": "Read from start",
   "coverAlt": "Cover of {title}",
   "coverMissing": "No cover",
   "coldBadge": "Cold storage",
+  "hotBadge": "Hot storage",
+  "inLibraryBadge": "In library",
+  "progressOverlay": "Read P.{current} / {total} · {percent}%",
+  "jumpToPage": "Jump to page",
+  "jumpAction": "Go",
+  "manageTitle": "Manage & Edit",
+  "manageExpand": "Expand",
+  "manageCollapse": "Collapse",
   "meta": {
     "uploader": "Uploader",
     "posted": "Posted",
@@ -17,7 +26,8 @@
     "size": "Size",
     "rating": "Rating",
     "quality": "Quality",
-    "coldSince": "In cold storage since"
+    "coldSince": "In cold storage since",
+    "series": "Series"
   },
   "quality": {
     "original": "Original",

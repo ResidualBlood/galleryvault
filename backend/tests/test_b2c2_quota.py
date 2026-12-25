@@ -1,11 +1,3 @@
-"""B2-C2: ``/api/quota`` must not echo exception text to clients.
-
-Review 03 #19: ``get_quota`` returned ``type(exc).__name__ + ": " + str(exc)``
-in the JSON body. Exception strings can embed cookies, tokens or internal
-paths, so the endpoint now answers with a generic message and logs the details
-(masked) instead.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -66,7 +58,6 @@ async def test_quota_failure_returns_generic_error_and_logs_details(caplog) -> N
         and record.getMessage() == "quota check failed"
     ]
     assert logged, "quota failure must be logged"
-    # Details reach the log, with credential-looking values masked.
     assert any("/srv/private" in detail for detail in logged)
     assert any("***" in detail for detail in logged)
     assert all("topsecret" not in detail for detail in logged)

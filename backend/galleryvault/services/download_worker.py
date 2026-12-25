@@ -1,10 +1,3 @@
-"""Compatibility facade for the split :mod:`galleryvault.services.download` package.
-
-All implementation now lives in ``services/download/{wake,notify,ingest_pump,
-attempt,worker}.py``. This module only re-exports the names other modules and
-tests have always imported; it must not grow new logic.
-"""
-
 from __future__ import annotations
 
 from ..db.repository import DownloadRepository

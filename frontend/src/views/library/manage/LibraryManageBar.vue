@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * Batch actions for the local library.
- *
- * The old block always rendered a management card with five same-weight 32px
- * buttons, disabled until something was selected (audit LB-05 / LB-13). The
- * actions now live in the shared `SelectionBar`: it only exists while a
- * selection exists, the primary actions use the outlined variant, and the
- * destructive one sits in the danger slot at the end.
- *
- * Flows are unchanged: batch favourite still follows the cloud result, adding to
- * a list still accepts an existing list or a new name, and deleting still asks
- * for confirmation twice (files toggle on the first step).
- */
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "@/components/ui/Button.vue";
@@ -21,6 +8,7 @@ import Select from "@/components/ui/Select.vue";
 import SelectionBar from "@/components/ui/SelectionBar.vue";
 import Switch from "@/components/ui/Switch.vue";
 import { ApiError } from "@/api/client";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   addGalleriesToFavorites,
   deleteGalleriesBulk,
@@ -37,7 +25,6 @@ const props = withDefaults(
   defineProps<{
     selected: GalleryItem[];
     lists: GalleryList[];
-    /** List currently filtered in the URL; preselected in the add-to-list dialog. */
     defaultListId?: string;
   }>(),
   { defaultListId: "" },
@@ -85,8 +72,6 @@ function message(cause: unknown): string {
   return String(cause);
 }
 
-/* ------------------------------------------------------------------- lists */
-
 const addListOpen = ref(false);
 const addListTarget = ref("");
 const addListNewName = ref("");
@@ -123,13 +108,11 @@ async function submitAddToList(): Promise<void> {
     addListOpen.value = false;
     emit("clear");
   } catch (cause) {
-    error.value = message(cause);
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }
 }
-
-/* ------------------------------------------------------------ batch delete */
 
 const deleteOpen = ref(false);
 const deleteStep = ref<1 | 2>(1);
@@ -165,13 +148,18 @@ async function confirmBatchDelete(): Promise<void> {
     emit("clear");
     emit("removed", ids, deleted);
   } catch (cause) {
-    error.value = message(cause);
+    if (isDeleteUncertainError(cause)) {
+      deleteOpen.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("clear");
+      emit("removed", [], 0);
+      return;
+    }
+    error.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }
 }
-
-/* ---------------------------------------------------------- batch favourite */
 
 const favOpen = ref(false);
 const favTarget = ref("0");
@@ -259,8 +247,6 @@ async function submitBatchFavorite(): Promise<void> {
         </Button>
       </template>
     </SelectionBar>
-    <!-- Legacy e2e hook (`selection-count`): the readable count lives in the
-         SelectionBar label; this duplicate is intentionally not painted. -->
     <span class="manage__count" data-testid="selection-count">{{ selectedCount }}</span>
 
     <Dialog
@@ -381,7 +367,6 @@ async function submitBatchFavorite(): Promise<void> {
   gap: var(--gv-space-3);
 }
 
-/* Legacy hook, kept out of the visual flow: the SelectionBar shows the count. */
 .manage__count {
   position: absolute;
   width: 1px;

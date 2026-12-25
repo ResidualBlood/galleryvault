@@ -21,10 +21,6 @@ const emit = defineEmits<{
   fullscreen: [];
 }>();
 
-/**
- * The page text owns the current number; the jump field stays empty until the
- * user types, so the same page is never printed twice (OR-03 / RD-03).
- */
 const draft = ref("");
 const jumpWrap = ref<HTMLElement | null>(null);
 
@@ -104,8 +100,6 @@ defineExpose({ focusJump });
   transition: transform var(--gv-motion-duration-medium) var(--gv-motion-ease-standard);
 }
 
-/* Flex spacer: the right-hand controls stay flush with the bar padding even
-   when the title is hidden at 390 (OR-02 / RD-02). */
 .reader-topbar__title-box {
   display: flex;
   flex: 1 1 auto;

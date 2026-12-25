@@ -59,12 +59,6 @@ const props = withDefaults(
     initialFit?: ReaderFit | null;
     initialSlideshow?: number | null;
     source?: PageSource | null;
-    /**
-     * Optional progress writer supplied by the host view. Online reading passes
-     * one so no request ever reaches `/api/galleries/{id}/progress` (an EH gid
-     * may collide with a local gallery id). Local reading uses
-     * `LocalPageSource.saveProgress` instead.
-     */
     progressSender?: ((progress: PageProgress) => Promise<unknown>) | null;
     title?: string;
     fileSize?: number;
@@ -137,17 +131,25 @@ let pendingTapTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClick = false;
 let lastKeyAt = 0;
 let mounted = false;
+let loadSeq = 0;
 
 const source = computed<PageSource>(
   () => props.source ?? new LocalPageSource(props.galleryId, total.value),
 );
 
-/** Progress sink: host callback › source-owned writer › local endpoint. */
-function sendProgress(payload: PageProgress): Promise<unknown> {
-  if (props.progressSender) return props.progressSender(payload);
-  const current = source.value;
-  if (current.saveProgress) return current.saveProgress(payload);
-  return saveReaderProgress(props.galleryId, payload);
+function createProgressSender(
+  galleryId: number | string,
+  boundSource: PageSource,
+  boundSender: ((progress: PageProgress) => Promise<unknown>) | null,
+): (payload: PageProgress) => Promise<unknown> {
+  return (payload: PageProgress): Promise<unknown> => {
+    if (boundSender) return boundSender(payload);
+    if (boundSource.saveProgress) return boundSource.saveProgress(payload);
+    if (boundSource.kind !== "local") {
+      return Promise.reject(new Error(`Missing progressSender for ${boundSource.kind} source`));
+    }
+    return saveReaderProgress(galleryId, payload);
+  };
 }
 
 const nav = computed(() => getReaderNav(currentPage.value, total.value, mode.value));
@@ -187,16 +189,21 @@ const zoomStyle = computed(() => ({
   transformOrigin: `${originX.value}px ${originY.value}px`,
 }));
 
-/* --------------------------------------------------------------- loading */
-
 async function loadGallery(): Promise<void> {
+  const seq = ++loadSeq;
+  const boundGalleryId = props.galleryId;
+  const boundSender = props.progressSender;
+  const explicitSource = props.source;
+  progress?.flushAndDispose();
+  progress = null;
   loading.value = true;
   loadError.value = "";
   try {
     let data: ReaderGallery | null = null;
     if (props.pageCount === null) {
-      data = await getReaderGallery(props.galleryId);
+      data = await getReaderGallery(boundGalleryId);
     }
+    if (seq !== loadSeq || !mounted) return;
     gallery.value = data;
     const count =
       props.pageCount ??
@@ -218,8 +225,10 @@ async function loadGallery(): Promise<void> {
     retryNonce.value = {};
     resolving.clear();
 
-    progress?.dispose();
-    progress = new ProgressWriter({ send: sendProgress });
+    const boundSource = explicitSource ?? new LocalPageSource(boundGalleryId, total.value);
+    progress = new ProgressWriter({
+      send: createProgressSender(boundGalleryId, boundSource, boundSender),
+    });
     preloader?.dispose();
     preloader = new PreloadPool({
       limit: 2,
@@ -230,17 +239,18 @@ async function loadGallery(): Promise<void> {
     });
 
     await preparePages();
-    if (!mounted) return;
+    if (seq !== loadSeq || !mounted) return;
     progress.queue(currentPage.value, total.value, { immediate: true });
     if (props.initialSlideshow && !slideshowOn.value) {
       slideshowInterval.value = writeSlideshowInterval(props.initialSlideshow);
       startSlideshow();
     }
   } catch (error) {
+    if (seq !== loadSeq) return;
     loadError.value =
       error instanceof Error && error.message ? error.message : tr("loadFailed");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -251,6 +261,7 @@ function baseUrlFor(page: number): string | null {
 function urlFor(page: number): string | null {
   const base = baseUrlFor(page);
   if (!base) return null;
+  if (source.value.kind === "online-direct") return base;
   const nonce = retryNonce.value[page];
   if (!nonce) return base;
   return `${base}${base.includes("?") ? "&" : "?"}r=${nonce}`;
@@ -318,11 +329,17 @@ function retryPage(page: number): void {
     ...retryNonce.value,
     [page]: (retryNonce.value[page] ?? 0) + 1,
   };
+  if (source.value.kind !== "local") {
+    source.value.invalidate?.(page);
+    if (page in urls.value) {
+      const next = { ...urls.value };
+      delete next[page];
+      urls.value = next;
+    }
+  }
   failedVersion.value += 1;
   void ensurePage(page);
 }
-
-/* ------------------------------------------------------------- navigation */
 
 function goToPage(target: number, options: { immediate?: boolean } = {}): void {
   if (total.value <= 0) return;
@@ -388,11 +405,6 @@ watch(currentPage, (page) => {
   if (slideshowOn.value) scheduleSlide();
 });
 
-/**
- * The shell stays router-agnostic (the E2E harness mounts it standalone), so
- * the routed wrapper mirrors every committed page into `#/reader/:id/:page`
- * with a history-replacing navigation. Legacy `syncReaderUrl` did the same.
- */
 watch(currentPage, (page) => {
   if (total.value <= 0) return;
   emit("pageChange", page);
@@ -424,8 +436,6 @@ function setFit(value: ReaderFit): void {
   fit.value = value;
 }
 
-
-/* --------------------------------------------------------------- the bars */
 
 function clearHideTimer(): void {
   if (hideTimer !== null) clearTimeout(hideTimer);
@@ -467,8 +477,6 @@ function closeSettings(): void {
   scheduleHide();
 }
 
-/* -------------------------------------------------------------- slideshow */
-
 function startSlideshow(): void {
   slideshowOn.value = true;
   writeSlideshowInterval(slideshowInterval.value);
@@ -496,11 +504,6 @@ function pageMediaType(page: number): string {
   return typeof entry?.media_type === "string" ? entry.media_type.toLowerCase() : "";
 }
 
-/**
- * Legacy `reader.js:scheduleNextSlide`: animated GIF/WebP pages stay visible
- * for at least one full animation cycle (+150ms) while never shortening the
- * user interval. Static pages and probe failures keep the plain interval.
- */
 async function slideDelayFor(page: number): Promise<number> {
   const base = slideshowInterval.value * 1_000;
   const mediaType = pageMediaType(page);
@@ -568,8 +571,6 @@ async function goNextGallery(auto = false): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------------------- zoom */
-
 const scale = ref(1);
 const translateX = ref(0);
 const translateY = ref(0);
@@ -598,8 +599,6 @@ function zoomAt(clientX: number, clientY: number): void {
   originY.value = clientY - rect.top;
   scale.value = 2.2;
 }
-
-/* --------------------------------------------------------------- gestures */
 
 interface Point {
   x: number;
@@ -632,8 +631,6 @@ function isZoneTarget(target: EventTarget | null): boolean {
 function isControlTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
   if (!element || typeof element.closest !== "function") return false;
-  // Tap zones are transparent gesture surfaces: they must stay hit-testable for
-  // click-to-toggle but never swallow pinch/pan/swipe or double-click zoom.
   if (isZoneTarget(element)) return false;
   return Boolean(
     element.closest(
@@ -740,7 +737,6 @@ function onPointerUp(event: PointerEvent): void {
   const wasPinch = gesture?.kind === "pinch";
   pointers.delete(event.pointerId);
   if (wasPinch && pointers.size > 0) {
-    // Keep the current zoom; the remaining finger becomes a pan anchor.
     gesture = null;
     suppressClick = true;
     return;
@@ -785,8 +781,6 @@ function onPointerCancel(event: PointerEvent): void {
   gesture = null;
 }
 
-/* ------------------------------------------------------------------ taps */
-
 function cancelPendingTap(): void {
   if (pendingTapTimer !== null) clearTimeout(pendingTapTimer);
   pendingTapTimer = null;
@@ -823,7 +817,6 @@ function onZoneClick(zone: "left" | "center" | "right", event: MouseEvent): void
 
 function onStageClick(event: MouseEvent): void {
   if (suppressClick || isControlTarget(event.target)) return;
-  // The zone buttons already dispatched this click; avoid queueing it twice.
   if (isZoneTarget(event.target)) return;
   const rect = stageRef.value?.getBoundingClientRect();
   if (!rect) return;
@@ -839,8 +832,6 @@ function onDoubleClick(event: MouseEvent): void {
   cancelPendingTap();
   zoomAt(event.clientX, event.clientY);
 }
-
-/* ---------------------------------------------------------------- keyboard */
 
 function isTypingTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
@@ -861,9 +852,6 @@ function onKeyDown(event: KeyboardEvent): void {
   }
   if (event.repeat) return;
   const now = Date.now();
-  // Only page-turn keys participate in the 80 ms throttle. Escape (close the
-  // settings sheet) and other controls must not reset it, otherwise the next
-  // ArrowRight is dropped while the panel is still closing.
   if (isReaderPageKey(event.key, mode.value)) {
     if (!shouldHandleReaderKey(now, lastKeyAt, false)) return;
     lastKeyAt = now;
@@ -919,8 +907,6 @@ function onKeyDown(event: KeyboardEvent): void {
   if (handled) event.preventDefault();
 }
 
-/* ------------------------------------------------------------- fullscreen */
-
 async function toggleFullscreen(): Promise<void> {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -930,10 +916,12 @@ async function toggleFullscreen(): Promise<void> {
   }
 }
 
-/* ------------------------------------------------------------------ misc */
-
 function onVisibility(): void {
   if (document.visibilityState === "hidden") progress?.flushNow();
+}
+
+function onPageHide(): void {
+  progress?.flushNow({ force: true });
 }
 
 function onResize(): void {
@@ -947,6 +935,7 @@ onMounted(() => {
   void loadGallery();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", onResize);
+  window.addEventListener("pagehide", onPageHide);
   document.addEventListener("visibilitychange", onVisibility);
 });
 
@@ -954,12 +943,12 @@ onBeforeUnmount(() => {
   mounted = false;
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("pagehide", onPageHide);
   document.removeEventListener("visibilitychange", onVisibility);
   clearHideTimer();
   stopSlideshow();
   cancelPendingTap();
-  progress?.flushNow();
-  progress?.dispose();
+  progress?.flushAndDispose();
   preloader?.dispose();
 });
 
@@ -1218,8 +1207,6 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
-  /* The transparent tap zones sit below the stage (z-index 2). Pages must not
-     intercept their clicks, while real controls (retry) re-enable events. */
   pointer-events: none;
   will-change: transform;
 }
@@ -1295,9 +1282,11 @@ defineExpose({
   transition: opacity var(--gv-motion-duration-medium) var(--gv-motion-ease-standard);
 }
 
-/* Fades out while the bars are open: the top bar already prints the page. */
 .reader__page-indicator--muted {
+  bottom: calc(var(--gv-size-reader-bar) + var(--gv-space-3));
   opacity: 0;
+  visibility: hidden;
+  transition: none;
 }
 
 .reader__zones {
@@ -1355,8 +1344,6 @@ defineExpose({
   transform: translateY(100%);
 }
 
-/* Host-provided actions (online reader: image source, favorite, download) ride
-   with the bottom bar so they appear and hide together (OR-05). */
 .reader__bar-actions {
   position: absolute;
   right: var(--gv-space-3);

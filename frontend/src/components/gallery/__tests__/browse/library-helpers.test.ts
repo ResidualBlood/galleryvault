@@ -7,6 +7,7 @@ import {
   computeColumnCount,
   computeColumnWidth,
   computeRowHeight,
+  displayPageNumber,
   MAX_INFINITE_ERRORS,
   mergeUniqueById,
   normalizeQuery,
@@ -48,11 +49,11 @@ describe("virtual grid column math", () => {
 
   it("derives card width and row height from the column count", () => {
     expect(computeColumnWidth(390, 2, 12)).toBe(189);
-    expect(computeColumnWidth(390, 2, 12) * (4 / 3) + 76 + 12).toBeCloseTo(
+    expect(computeColumnWidth(390, 2, 12) * (4 / 3) + 80 + 12).toBeCloseTo(
       computeRowHeight(390, 2, 12),
       5,
     );
-    expect(computeRowHeight(390, 2, 12)).toBe(340);
+    expect(computeRowHeight(390, 2, 12)).toBe(344);
   });
 });
 
@@ -122,6 +123,11 @@ describe("list helpers", () => {
   });
 
   it("calculates reading progress and formats sizes", () => {
+    expect(displayPageNumber(0, 100)).toBe(1);
+    expect(displayPageNumber(3, 10)).toBe(4);
+    expect(displayPageNumber(10, 10)).toBe(10);
+    expect(displayPageNumber(15, 10)).toBe(10);
+    expect(displayPageNumber(0, 0)).toBe(1);
     expect(progressPercent(0, 100)).toBe(1);
     expect(progressPercent(49, 100)).toBe(50);
     expect(progressPercent(-1, 0)).toBe(0);

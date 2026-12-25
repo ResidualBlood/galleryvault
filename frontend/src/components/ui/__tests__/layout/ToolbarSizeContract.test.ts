@@ -7,16 +7,6 @@ import Input from "../../Input.vue";
 import { globalPlugins } from "./helpers";
 import type { ControlSizeProp } from "../../control-size";
 
-/**
- * Contract: a Toolbar is the single provider of the control size ladder.
- * Descendants without their own `size` must inherit the toolbar step, which is
- * the exact bug that used to happen when Toolbar published a string key while
- * every control injected `gvControlSize` (a Symbol).
- *
- * The step maps to tokens.css: `md` = 36px, `sm` = 32px (the legacy
- * `compact` alias resolves to `sm`).
- */
-
 function mountToolbar(size: ControlSizeProp) {
   return mount(Toolbar, {
     props: { size },

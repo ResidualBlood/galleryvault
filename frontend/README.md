@@ -9,11 +9,11 @@ prefix.
 - i18n: vue-i18n with **build-time precompiled** messages (no runtime compiler,
   no `eval` / `new Function`).
 - No UI component library: thin primitives under `src/components/ui/` follow
-  `docs/design/DESIGN.md` (its C numbers are referenced from source comments and
+  `docs/design/DESIGN.md` (its C numbers are referenced from other documents and
   must not be renumbered).
 - Service Worker: `vite-plugin-pwa` in `injectManifest` mode with the
   hand-written `src/pwa/sw.ts`; the legacy `gv-shell-*` caches are dropped on
-  activation.
+  activation. See [Service worker](#service-worker).
 
 ## Commands
 
@@ -164,7 +164,8 @@ and `#/_kit` remains the specimen page for components.
   `X-CSRF-Token` (double-submit, cookie is not httpOnly);
 - default 30 s timeout plus caller `AbortSignal` support (`code: "timeout"`);
 - any 401 calls the handler registered in `main.ts` (clears the auth store and
-  routes to `#/login`); the session probe and login opt out;
+  routes to `#/login`); the session probe, login, logout and the cookie health probe
+  (`fetchCookieHealth`, advisory only) opt out;
 - non-2xx throws `ApiError` with `status` and structured `detail`.
 
 Endpoints are declared only in `src/api/<domain>.ts`:
@@ -178,6 +179,9 @@ new endpoint is needed, add it to the matching domain file first, then call it.
 `parity/legacy-endpoints.json` and `scripts/check-parity.mjs` use these
 declarations to measure coverage. The legacy `frontend/assets` tree is gone, so
 the snapshot is the only source and the self-check reports 0 unrecorded hits.
+Declaring an endpoint does not cover it: the constant or a wrapper around it must
+be imported by a non-test `.ts` or `.vue` file in `src/` outside `src/api/`, or by
+an `e2e/real` file that contains `@parity`.
 
 ## i18n
 
@@ -231,6 +235,27 @@ Hash mode. The authoritative route → view → data map is `docs/ui/README.md`;
   `GV_E2E_PASSWORD`. **Writers do not run it**; the tester runs it against the
   shared environment after integration. Password/cookies never go into source,
   plans, commits, screenshots or logs.
+- Harness specs serve the app from a Vite dev server, whose modules live under
+  `/src/api/*.ts`. The `**/api/**` route of `installMockBackend`
+  (`e2e/fixtures/mock.ts`) matches those URLs too, so such a spec also needs
+  `page.route("**/src/**", (route) => route.continue())`, or a matcher on the
+  first path segment as in `installShellMock` (`e2e/fav-dl.spec.ts`).
+- `shotMatrix` changes a query parameter for every variant, because a hash-only
+  `goto` does not boot the app again and would keep the previous theme.
+- Real specs share one library, one account and one EH quota. They do not submit
+  a password change, generate an API token (it would end up in traces), run a
+  library scan or purge archived sources. Restore changed rows and settings in
+  `finally`. Known gaps: V-09, G-05 (global pause) and V-15 (ignored group)
+  restore without `finally`, N-02 leaves a page 1 progress entry when there was
+  none, and G-04 marks notifications read for good. `online.spec.ts` skips when the sample search
+  is not `ok` instead of retrying, and `audit.spec.ts` captures online pages only
+  with `GV_AUDIT_ONLINE=1`.
+- In real specs the `app` fixture has already loaded `/`, and hash navigation
+  does not load a new document, so `page.addInitScript` has no effect there. Use
+  `app.context.addInitScript` and open a new page (N-04 in `online.spec.ts`).
+- `upgrade.spec.ts` is a three-stage drill: legacy build → `@upgrade-a`, new
+  build → `@upgrade-b`, legacy build again → `@upgrade-c`. All stages must use the
+  same `GV_E2E_PROFILE` directory, otherwise the service worker state is lost.
 - `playwright install --dry-run` must report the browser revision already on
   the host; `@playwright/test` is pinned to the matching version.
 
@@ -242,11 +267,52 @@ Hash mode. The authoritative route → view → data map is `docs/ui/README.md`;
 - `scripts/check-dist.mjs` fails on inline `<script>`, `eval(` /
   `new Function(`, external script/link URLs, and external
   fetch/WebSocket/EventSource/XHR/import targets. The production nginx CSP is
-  `script-src 'self'`.
+  `script-src 'self'`. Only the companion userscript is exempt from the
+  connection check (`USERSCRIPT_EXEMPT`): it is not part of the SPA and calls an
+  origin the user configures.
+
+## Service worker
+
+- `sw.ts` calls `skipWaiting()` during install only when a legacy `gv-shell-*`
+  cache exists or no other `gv-precache-*` cache does. In that swap a waiting
+  worker would leave the first start on the stale shell, whose assets are gone
+  (white screen). Every other update waits for the prompt so an open reader is
+  not swapped mid-session.
+- `reloadControlledWindows` navigates to a URL with `gv_sw_migrate` added and does
+  not await the navigation; `MIGRATION_SETTLE_MS` keeps the worker alive until it
+  commits. The original author recorded that a same-URL or awaited navigation
+  tore the tab down in Chromium (not re-checked); run `e2e/sw-legacy.spec.ts`
+  after changing this.
+- `clients.claim()` fires `controllerchange` on a first install too, so
+  `registerPwa` reloads only after `applyUpdate`.
+- Keep the literal `self` … `.__WB_MANIFEST` expression in `sw.ts`:
+  workbox-build replaces it in the bundled worker.
+- `update-toast.ts` imports its messages with `?raw`; a normal import from
+  `src/locales/**` is compiled into message functions that this non-Vue module
+  cannot render.
+- `src/pwa/init.ts` is a separate Rollup input. `pwaEntryScript` in
+  `vite.config.ts` adds its chunk to `index.html` in `generateBundle`, once the
+  hashed file name is known.
+
+## nginx
+
+- A location that has its own `add_header` inherits none from the server block,
+  so each of them repeats all four security headers. The CSP `img-src` list must
+  stay the same in every copy and in `SECURITY_HEADERS`
+  (`backend/galleryvault/app/middleware.py`).
+- `resolver … ipv6=off` plus the `$gv_backend` variable make nginx resolve the
+  backend again after a container is recreated, over IPv4 only (uvicorn listens on
+  `0.0.0.0`). A fixed `proxy_pass` host broke logins right after upgrades.
+- The thumbnail / page location and the online image proxy location have no
+  `limit_req` on purpose: the 30 r/s API limit answered thumbnail bursts with 503
+  and left broken images.
+- The manifest type is set with `default_type`; `add_header Content-Type` would
+  send a second header.
 
 ## Image and CI
 
 `Dockerfile` builds `dist/` with node 22 and copies it into `nginx:1.27-alpine`
-with `nginx.conf`. CI (`ci-frontend.yml`) runs `npm ci`, typecheck, lint, unit
+with `nginx.conf`. `.dockerignore` drops `parity/` except `settings-map.json`,
+which `src/views/settings/schema.ts` imports at build time. CI (`ci-frontend.yml`) runs `npm ci`, typecheck, lint, unit
 tests, build, `check-dist`, `check-design`, `check-parity --strict` and
 `nginx -t`.

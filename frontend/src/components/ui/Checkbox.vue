@@ -2,15 +2,9 @@
 import { onMounted, ref, watchEffect } from "vue";
 import Icon from "@/components/icons/Icon.vue";
 
-/**
- * Checkbox replaces the native 13px checkbox used by pages: an 18px visual box
- * inside a 40px hit area, with a real (but visually hidden) native input so
- * keyboard, form and assistive semantics stay native.
- */
 const props = withDefaults(
   defineProps<{
     modelValue?: boolean;
-    /** Mixed state; the visual shows a dash and aria-checked becomes "mixed". */
     indeterminate?: boolean;
     label?: string;
     ariaLabel?: string;

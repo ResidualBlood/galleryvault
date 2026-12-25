@@ -1,16 +1,3 @@
-"""Reading progress and history for online galleries that are not in the library.
-
-These endpoints never talk to ExHentai: they only persist the page counter the
-browser reader already knows. ``GET`` is fetched separately after the detail
-call (the detail response deliberately carries no progress) and a missing row is
-a plain ``404`` so the reader can start from page 1 without a special case.
-
-Resolved page-image URLs from ``.../pages/{n}/resolve`` are short-lived and
-host-allowlisted per request; storing them here would leak expiring links into
-the history, so the only URL kept is the gallery thumbnail from EH metadata and
-it is accepted only for the EH thumbnail host.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -55,12 +42,6 @@ class OnlineProgressRequest(BaseModel):
 
 
 def _clean_thumb(url: str | None) -> str | None:
-    """Accept only EH-hosted thumbnail URLs (never a resolved page image).
-
-    Display metadata must never fail a progress save, so an oversized URL is
-    dropped instead of rejected; anything pointing at a non-EH host is a
-    client bug and gets an explicit 422.
-    """
     if url is None or len(url) > _MAX_THUMB_LEN:
         return None
     parts = urlsplit(url)
@@ -73,7 +54,6 @@ def _clean_thumb(url: str | None) -> str | None:
 
 
 def _deps() -> OnlineReadingDeps:
-    """Collaborators for the extracted online reading use-cases."""
     return OnlineReadingDeps(
         online_repo=OnlineProgressRepository,
         db_error=db_error,

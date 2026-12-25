@@ -42,8 +42,6 @@ test("archive dialog closes on a press and release outside the panel @gaps", asy
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveRole("dialog");
 
-  // The root <dialog> spans the viewport; the panel is smaller. A corner press
-  // must count as outside and dismiss, otherwise the scrim is dead.
   await page.mouse.click(4, 4);
   await expect(dialog).toHaveCount(0);
 });
@@ -58,7 +56,6 @@ test("archive dialog default follows the archive_quality setting @gaps", async (
 
   const dialog = page.getByTestId("archive-dialog");
   await expect(dialog).toBeVisible();
-  // The shared dialog reads GET /api/settings instead of hard-coding resample.
   await expect(dialog.locator("select")).toHaveValue("original");
   await expect.poll(() => state.settingsCalls).toBeGreaterThan(0);
 
@@ -224,7 +221,6 @@ test("online list batch download and favourite follow cloud results @gaps2", asy
   await expect
     .poll(() => state.favoriteAdds.at(-1)?.items.map((item) => item.gid))
     .toEqual([GAP_ONLINE_ITEMS[0].gid, GAP_ONLINE_ITEMS[1].gid]);
-  // Only the gid confirmed by the cloud flips the favourite action.
   await expect(cards.nth(0).getByTestId("fav-button")).toHaveAttribute(
     "aria-pressed",
     "true",

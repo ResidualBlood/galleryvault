@@ -1,5 +1,3 @@
-"""Tests for 0041_backfill_gallery_uploader migration logic."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -39,7 +37,6 @@ def test_0041_migration_metadata():
 
 @pytest.mark.asyncio
 async def test_0041_backfill_sql_execution():
-    """验证 0041 迁移中的 SQL 能够正确回填 galleries.uploader 并生成关联标签。"""
     db_url = get_settings().database_url
     try:
         engine = create_async_engine(db_url)
@@ -50,11 +47,6 @@ async def test_0041_backfill_sql_execution():
 
     async with engine.connect() as conn:
         try:
-            # 构造临时测试表
-            # gallery 1: gid=1001, uploader 为 NULL, metadata 中有有效 uploader
-            # gallery 2: gid=1002, uploader 为空白 '   ', metadata 中有有效 uploader
-            # gallery 3: gid=1003, uploader 已有 'existing_user', metadata 为 'diff_user' -> 不被覆盖
-            # gallery 4: gid=1004, uploader 为 NULL, metadata 也为 NULL/空白 -> 不回填
             await conn.execute(
                 text(
                     """
@@ -123,7 +115,6 @@ async def test_0041_backfill_sql_execution():
                 )
             )
 
-            # 执行 0041 迁移中的核心逻辑
             await conn.execute(
                 text(
                     """
@@ -163,24 +154,21 @@ async def test_0041_backfill_sql_execution():
                 )
             )
 
-            # 验证 galleries 回填结果
             res = await conn.execute(
                 text("SELECT id, uploader FROM temp_galleries ORDER BY id")
             )
             rows = dict(res.fetchall())
             assert rows[1] == "alpha_uploader"
             assert rows[2] == "beta_uploader"
-            assert rows[3] == "existing_user"  # 未被覆写
-            assert rows[4] is None  # 无效来源不回填
+            assert rows[3] == "existing_user"
+            assert rows[4] is None
 
-            # 验证 tags 结果
             tags_res = await conn.execute(
                 text("SELECT name FROM temp_tags WHERE namespace = 'uploader' ORDER BY name")
             )
             tags = [r[0] for r in tags_res.fetchall()]
             assert tags == ["alpha_uploader", "beta_uploader", "existing_user"]
 
-            # 验证 gallery_tags 关联结果
             gt_res = await conn.execute(
                 text(
                     """

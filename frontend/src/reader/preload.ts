@@ -1,12 +1,3 @@
-/**
- * Small bounded image preloader.
- *
- * At most `limit` HTTP requests are in flight (2 by default, matching the
- * reader budget). Pages known to be broken are skipped; an error while
- * preloading marks the page failed so the reader can render its placeholder
- * without issuing the same request again.
- */
-
 export interface PreloadPoolOptions {
   limit?: number;
   onError?: (url: string) => void;

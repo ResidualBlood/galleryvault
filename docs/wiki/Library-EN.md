@@ -12,7 +12,7 @@ Browse, Discover, Series, Library, local lists, tags, and reading history.
   - **Namespace Shortcuts**: Quick filter strip for Tag, Artist, Character, Parody, Group, Female, Male, and Language.
   - **Random Gallery**: Click the "🎲" button to jump to a random gallery's detail page.
 - **Keyboard Navigation**:
-  - Press `/` anywhere to focus the global search box in the top bar; press Enter to jump to the Library and run a title search.
+  - Press `Ctrl+K` (`⌘+K` on macOS) anywhere to focus the global search box in the top bar; press Enter to jump to the Library and run a title search.
   - The gallery grid supports arrow key navigation: `←` / `→` / `↑` / `↓` to move focus, and `Enter` to open the detail page.
 - **Late responses**: After switching views or re-rendering, a response that arrives late from an earlier request is discarded and never overwrites the current view; the same applies to Browse, Tags, the gallery detail page, and the reader.
 
@@ -32,14 +32,13 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
   - Toplist always requests `https://e-hentai.org/toplist.php?tl=` with page numbers, ignoring the configured custom ExHentai base URL.
 - **Status Warnings**: Distinctly alerts for no results, Sad Panda, empty-body anti-bot responses, 509 quota exhaustion, expired cookies, permission errors, and IP bans; requests do not continue paging when encountering these errors.
 
-## Series (#/series)
+## Series (#/series & #/series/:id)
 
-- **Automatic Clustering**: Automatically identifies doujinshi and manga series, stripping convention prefixes (such as C100, COMIC1, Reitaisai) to group related works together.
-- **Category Filtering**: Defaults to filtering Doujinshi and Manga categories with pagination; click "Show All" to view complete series across all categories.
-- **Cloud Collection Backfill**: Aggregates favorited cloud items not yet downloaded locally, marked with dedicated badges, and supports one-click batch download to complete local collections.
-- **Manual Adjustments**: Allows manually adding works via gallery GID or favorites, removing mismatched galleries, creating custom series groups, renaming, deleting, and reallocating members between groups.
-- **Reorganization**: A filesystem scan automatically triggers series rebuilding upon completion; you can also click "Re-cluster" manually on the page, with background progress and results logged in the Logs page (`#/logs`).
-- **Series Covers**: Series cards display corresponding gallery thumbnail covers.
+- **Paginated Card Grid**: The list view renders one card per series (cover matching the first volume in detail, name, item count, plus the author when several series share a name) with name search, sorting (Recently updated / Count / Name), and pagination. "Recently updated" uses the latest local member ingest time (or latest cloud posted time for cloud-only series), unaffected by tag sync or cold archiving. Query parameters persist in the URL so browser back returns to the same page and scroll position.
+- **Category Filtering**: Filter by **Doujinshi & Manga** (default), **Other**, or **All**.
+- **Series Detail (`#/series/:id`)**: Clicking a card opens the series detail page where members are sorted by volume number (date-named works by date, otherwise by posted date) and paginated when exceeding one page. Supports grid/list view switching, renaming, deleting (auto series record tombstones), adding local or cloud favorite items, removing members, and cross-page multi-select batch downloads.
+- **Automatic Clustering & Rebuild**: Groups serialized works behind an author gate (works by different authors are never merged), recognizing volume, chapter, parenthesized parts, post-subtitle volume numbers, compact EX numbers, finale markers, and omnibus editions while ignoring convention prefixes (C100, COMIC1, Reitaisai), translator and parody brackets. Date-named collections by one creator are grouped per month (named "Creator 2026.03"). Magazines and image sets that differ only in character or outfit are not grouped. Manual member edits and deleted-auto-series tombstones survive rebuilds; when the `content` dedup engine is actively serving, full-work version relations pull standalone galleries into the series of their counterpart version. Existing series are not automatically regrouped on upgrade — click **Rebuild series** on the Series page or run **Scan library** once (scans trigger a rebuild upon completion), with progress recorded in Logs (`#/logs`).
+- **Gallery Detail Link**: Galleries belonging to a series show the series name (plus the author when several series share a name) in the metadata section of `#/gallery/:id`, linking directly to the series detail page.
 
 ## Library (#/library)
 
@@ -50,7 +49,7 @@ The Library is used to browse and search all locally indexed galleries, supporti
 - **Title Display Fallback**: When Title Display is configured to Japanese, galleries with an empty Japanese title or a numeric-only GID automatically fall back to the English title, preventing blank titles or raw numeric IDs.
 - **Infinite Scroll & Pagination**: Automatically loads the next page when scrolling near the bottom (defaults to 24 items per page; options include 24 / 50 / 100 / 200 / 500 items). The bottom pager remains available as a fallback. The browser remembers the selected page size. If loading fails, a "Click to retry" button appears at the bottom of the list (in the UI language); clicking it retries that load.
 - **Cover Navigation**: Click a gallery cover to enter the detail page; see [Gallery Details & Reader](Reading-EN).
-- **Grid / List / Table views**: Browse-type pages (Browse, Library, Online list, favorite folder, Series, History, Recycle Bin, Integrity check) expose a view toggle at the right end of the toolbar and switch **in place**, without rebuilding the page. The preference is remembered per page (one key per page inside the browser's `gv_view_mode` local storage entry), so a reload or a later visit keeps the last choice; Browse and Library default to grid, the Online list and History default to list. Series, Recycle Bin, and Integrity check offer grid / list only. Below 600px the table is not offered: a saved table preference renders as a list temporarily and **is not overwritten**, so widening the window restores the table.
+- **Grid / List / Table views**: Browse-type pages (Browse, Library, Online list, favorite folder, Series detail, History, Recycle Bin, Integrity check) expose a view toggle at the right end of the toolbar and switch **in place**, without rebuilding the page. The preference is remembered per page (one key per page inside the browser's `gv_view_mode` local storage entry), so a reload or a later visit keeps the last choice; Browse and Library default to grid, the Online list and History default to list. Series detail, Recycle Bin, and Integrity check offer grid / list only (the Series list page uses a paginated card grid). Below 600px the table is not offered: a saved table preference renders as a list temporarily and **is not overwritten**, so widening the window restores the table.
 - **Table view**: columns are title (primary) / category / tags / pages / rating / time / status / actions. Library header sorting maps to `order_by`; the Online list keeps fixed columns and offers no sorting (the ExHentai search itself does not support it). Narrow screens do not render the table, avoiding horizontal scrolling.
 
 ### Sorting & Reading Status
@@ -149,10 +148,11 @@ Cards, list rows, table rows, and the Online list all show tags. Where and how m
 
 ## Tags (#/tags)
 
-- **Browsing & Category Filtering**: Search the local tag taxonomy and view usage counts; the top filter strip supports filtering by namespace (All, Tag, Artist, Character, Parody, Group, Female, Male, Language, Category). Uploader tags also belong to the local tag taxonomy (`namespace="uploader"`); see [Gallery Details & Reader](Reading-EN) for backfill rules. The top namespace filter strip remains fixed across pagination.
-- **Search & Autocomplete**: The search box supports Chinese autocomplete; selecting a suggestion remains on the tags page and filters the tag cloud for that namespace. Submitting Chinese directly also matches local tags via translations. Click "Search Tags" to query the current page, while the top bar search box performs global gallery searches and jumps to the Library.
+- **Browsing & Namespace Filtering**: Search the local tag taxonomy and view usage counts; the top filter strip filters by namespace (All, Artist, Character, Parody, Group, Female, Male, Language, etc.) and includes a **Series** entry with its count at the end. Uploader tags also belong to the local tag taxonomy (`namespace="uploader"`); see [Gallery Details & Reader](Reading-EN) for backfill rules.
+- **Series Cloud**: Selecting **Series** displays series names and item counts in the same tag-chip style (ordered by item count descending), sharing the same search bar and pagination, and navigating directly to `#/series/:id`. Series are not stored in the tag table, do not count toward the "All" tag total, and do not expose tag context/exclusion menus.
+- **Search & Autocomplete**: The search box supports Chinese autocomplete; selecting a suggestion remains on the tags page and filters the tag cloud for that namespace. Submitting Chinese directly also matches local tags via translations. Click "Search" to query the current page, while the top bar search box performs global gallery searches and jumps to the Library.
 - **Tag Integration**: Clicking a tag in the tag cloud or detail page navigates to the Library and appends that tag to active filter criteria (multi-tag AND combination).
-- **Language & Pagination**: In Chinese UI mode, tags prioritize displaying translations; multi-value tags (`A | B`) display only the translated portion. Results display a fixed 100 entries per page.
+- **Language & Pagination**: In Chinese UI mode, tags prioritize displaying translations; multi-value tags (`A | B`) display only the translated portion. Supports switching between 50 / 100 / 200 items per page.
 
 ## History (#/history)
 

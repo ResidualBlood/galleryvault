@@ -363,15 +363,12 @@ async def test_admin_commands(monkeypatch) -> None:
     orig_factory = app_state.session_factory
     app_state.session_factory = None
     try:
-        # /ping
         await _update(bot, "/ping")
         assert any("Pong" in c[0] for c in notifier.calls)
 
-        # /status
         await _update(bot, "/status")
         assert any("系统" in c[0] or "System" in c[0] or "running" in c[0].lower() for c in notifier.calls)
 
-        # /cookie
         async def fake_cookie():
             return {"state": "valid", "detail": None, "checked_at": "2026-09-11"}
 
@@ -379,7 +376,6 @@ async def test_admin_commands(monkeypatch) -> None:
         await _update(bot, "/cookie")
         assert any("cookie" in c[0].lower() for c in notifier.calls)
 
-        # /quota
         async def fake_quota():
             return {"image_limit": {"current": 50, "limit": 1000}, "gp": 5000}
 
@@ -387,12 +383,6 @@ async def test_admin_commands(monkeypatch) -> None:
         await _update(bot, "/quota")
         assert any("配额" in c[0] or "Quota" in c[0] or "50" in c[0] for c in notifier.calls)
 
-        # /storage
-        # The real dashboard starts a fire-and-forget ``storage_tracker.calibrate()``
-        # task that walks the configured roots in a worker thread. That task outlives
-        # the test, so pytest-asyncio's loop teardown (and xdist worker shutdown)
-        # waits for the walk to finish. Stub the dashboard and keep the handler's
-        # formatting path covered without touching the filesystem.
         async def fake_storage(*_args, **_kwargs):
             return {
                 "library": {"bytes": 1024, "gallery_count": 3},
@@ -407,7 +397,6 @@ async def test_admin_commands(monkeypatch) -> None:
         await _update(bot, "/storage")
         assert any("存储" in c[0] or "Storage" in c[0] or "图库" in c[0] for c in notifier.calls)
 
-        # /scan
         await _update(bot, "/scan")
         assert any("扫描" in c[0] or "scan" in c[0].lower() for c in notifier.calls)
     finally:
@@ -424,34 +413,27 @@ async def test_queue_extended_and_callbacks(monkeypatch) -> None:
     orig_factory = app_state.session_factory
     app_state.session_factory = None
     try:
-        # /retry usage
         await _update(bot, "/retry")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /retry all (without db)
         await _update(bot, "/retry all")
         assert any("Database" in c[0] or "数据库" in c[0] for c in notifier.calls)
 
-        # /clear (without db)
         await _update(bot, "/clear")
         assert any("Database" in c[0] or "数据库" in c[0] for c in notifier.calls)
 
-        # mock snapshot for callbacks
         async def fake_snapshot():
             return ([], {"pending": 0, "downloading": 0, "failed": 0})
 
         monkeypatch.setattr("galleryvault.services.tgbot.handlers.queue.list_queue_snapshot", fake_snapshot)
 
-        # callback queue:refresh
         await _callback_update(bot, "queue:refresh")
         assert len(notifier.edit_calls) >= 1
         assert len(notifier.cb_answers) >= 1
 
-        # callback queue:clear
         await _callback_update(bot, "queue:clear")
         assert len(notifier.edit_calls) >= 2
 
-        # callback queue:retry_all
         await _callback_update(bot, "queue:retry_all")
         assert len(notifier.edit_calls) >= 3
     finally:
@@ -477,23 +459,18 @@ async def test_tasks_extended_and_callbacks(monkeypatch) -> None:
 
         monkeypatch.setattr("galleryvault.services.tgbot.handlers.tasks.cancel_background_task", fake_cancel_bg)
 
-        # /tasks
         await _update(bot, "/tasks")
         assert any("scan" in c[0] for c in notifier.calls)
 
-        # /kill usage
         await _update(bot, "/kill")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /kill with name
         await _update(bot, "/kill fake_task")
         assert any("fake_task" in c[0] for c in notifier.calls)
 
-        # callback tasks:refresh
         await _callback_update(bot, "tasks:refresh")
         assert len(notifier.edit_calls) >= 1
 
-        # callback tasks:kill:scan
         await _callback_update(bot, "tasks:kill:scan")
         assert len(notifier.edit_calls) >= 2
     finally:
@@ -509,51 +486,39 @@ async def test_library_commands_and_callbacks(monkeypatch) -> None:
     orig_factory = app_state.session_factory
     app_state.session_factory = None
     try:
-        # /search without query
         await _update(bot, "/search")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /search with query (db not configured fallback)
         await _update(bot, "/search touhou")
         assert any("数据库" in c[0] or "Database" in c[0] or "未就绪" in c[0] for c in notifier.calls)
 
-        # /info without gid
         await _update(bot, "/info")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /info with gid
         await _update(bot, "/info 123456")
         assert any("数据库" in c[0] or "Database" in c[0] or "未就绪" in c[0] for c in notifier.calls)
 
-        # /random
         await _update(bot, "/random")
         assert any("数据库" in c[0] or "Database" in c[0] or "未就绪" in c[0] for c in notifier.calls)
 
-        # /redownload without gid
         await _update(bot, "/redownload")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /redownload with gid
         await _update(bot, "/redownload 999999")
         assert any("数据库" in c[0] or "Database" in c[0] or "未就绪" in c[0] for c in notifier.calls)
 
-        # callback lib:p:test:p:2
         await _callback_update(bot, "lib:p:test:p:2")
         assert len(notifier.cb_answers) >= 1
 
-        # callback lib:info:123456
         await _callback_update(bot, "lib:info:123456")
         assert len(notifier.cb_answers) >= 2
 
-        # callback lib:random
         await _callback_update(bot, "lib:random")
         assert len(notifier.cb_answers) >= 3
 
-        # callback lib:redownload:123456
         await _callback_update(bot, "lib:redownload:123456")
         assert len(notifier.cb_answers) >= 4
 
-        # callback lib:noop
         await _callback_update(bot, "lib:noop")
         assert len(notifier.cb_answers) >= 5
     finally:
@@ -568,29 +533,24 @@ async def test_favorites_commands(monkeypatch) -> None:
     bot, notifier, _queue, orig = _bot()
     bot.router = get_root_router()
     try:
-        # /fav_sync without cookies
         await _update(bot, "/fav_sync")
         assert any("Cookie" in c[0] or "cookie" in c[0] for c in notifier.calls)
 
-        # /fav_download with invalid arg
         await _update(bot, "/fav_download abc")
         assert any("用法" in c[0] or "Usage" in c[0] for c in notifier.calls)
 
-        # /fav_download valid
         await _update(bot, "/fav_download 2")
         assert any(
             "触发" in c[0] or "分类 2" in c[0] or "category 2" in c[0] or "Started" in c[0]
             for c in notifier.calls
         )
 
-        # /fav_download all
         await _update(bot, "/fav_download")
         assert any(
             "触发" in c[0] or "全部分类" in c[0] or "all categories" in c[0] or "Started" in c[0]
             for c in notifier.calls
         )
 
-        # /fav_check
         await _update(bot, "/fav_check")
         assert any(
             "收藏夹" in c[0] or "检查" in c[0] or "Favorites" in c[0] or "favorites" in c[0]
@@ -610,13 +570,10 @@ async def test_comprehensive_help_coverage() -> None:
         await _update(bot, "/help")
         assert len(notifier.calls) == 1
         text = notifier.calls[0][0]
-        # Core original commands
         for cmd in ("/pause", "/resume", "/status", "/help", "/queue", "/cancel", "/stats"):
             assert cmd in text
-        # New admin / queue / task commands
         for cmd in ("/ping", "/cookie", "/quota", "/storage", "/scan", "/retry", "/clear", "/tasks", "/kill"):
             assert cmd in text
-        # New library / favorites commands
         for cmd in ("/search", "/info", "/random", "/redownload", "/fav_sync", "/fav_download", "/fav_check"):
             assert cmd in text
     finally:

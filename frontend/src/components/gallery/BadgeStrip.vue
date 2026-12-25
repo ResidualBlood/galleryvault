@@ -6,7 +6,6 @@ export type BadgeTone = "neutral" | "primary" | "tertiary" | "error" | "success"
 export interface GalleryBadge {
   label: string;
   tone?: BadgeTone;
-  /** For `tone: "category"`, the `--gv-cat-*` token name (without `var()`). */
   colorToken?: string;
   title?: string;
 }
@@ -14,14 +13,15 @@ export interface GalleryBadge {
 const props = withDefaults(
   defineProps<{
     badges?: GalleryBadge[];
-    /** Same-group limit from DESIGN.md C04; extra badges collapse to "+N". */
     max?: number;
     align?: "start" | "end";
+    wrap?: boolean;
   }>(),
   {
     badges: () => [],
     max: 3,
     align: "start",
+    wrap: false,
   },
 );
 
@@ -42,7 +42,11 @@ function badgeStyle(badge: GalleryBadge): Record<string, string> {
 </script>
 
 <template>
-  <span class="badge-strip" :class="`badge-strip--${align}`" aria-hidden="true">
+  <span
+    class="badge-strip"
+    :class="[`badge-strip--${align}`, { 'badge-strip--wrap': wrap }]"
+    aria-hidden="true"
+  >
     <span
       v-for="(badge, index) in visible"
       :key="`${badge.label}-${index}`"
@@ -64,6 +68,14 @@ function badgeStyle(badge: GalleryBadge): Record<string, string> {
   gap: var(--gv-space-1);
   min-width: 0;
   max-width: 100%;
+}
+
+.badge-strip--wrap {
+  flex-wrap: wrap;
+}
+
+.badge-strip--end {
+  justify-content: flex-end;
 }
 
 .badge {

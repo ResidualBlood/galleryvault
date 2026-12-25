@@ -4,7 +4,8 @@ import { routes } from "./routes";
 import legacyRoutes from "../../parity/legacy-routes.json";
 import waivers from "../../parity/waivers.json";
 
-const waiverPaths = new Set(waivers.routes.map((item) => item.path));
+const waiverList = waivers.routes as Array<{ path: string }>;
+const waiverPaths = new Set(waiverList.map((item) => item.path));
 
 function concretePath(path: string): string {
   return path.replace("{id}", "42").replace("{page}", "0");
@@ -37,10 +38,10 @@ describe("legacy route parity", () => {
     expect(router.resolve("/updates/ignored").name).toBe("updates-ignored");
   });
 
-  it("redirects the waived dead series detail route", () => {
+  it("resolves the series detail route with id param", () => {
     const resolved = router.resolve("/series/7");
-    expect(resolved.matched.length).toBeGreaterThan(0);
-    expect(String(resolved.matched.at(-1)?.redirect)).toBe("/series");
+    expect(resolved.name).toBe("series-detail");
+    expect(resolved.params).toMatchObject({ id: "7" });
   });
 
   it("adds the new online routes with gid/token/page params", () => {

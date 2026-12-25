@@ -1,10 +1,3 @@
-"""Audit T17: pure parsers live in ``eh_parsers`` and ``eh_client`` re-exports them.
-
-The transport module must keep every symbol it exported before the split (the
-rest of the code and 17 test modules import from ``galleryvault.services.eh_client``)
-while the parser module must stay importable without ``httpx`` or ``EhClient``.
-"""
-
 from __future__ import annotations
 
 import subprocess
@@ -12,7 +5,6 @@ import sys
 
 from galleryvault.services import eh_client, eh_parsers
 
-# Every module-level symbol ``eh_client`` exposed before the split.
 _EXPECTED_EXPORTS = (
     "ALLOWED_EH_DOMAINS",
     "ARCHIVER_DOWNLOAD_LINK_RE",
@@ -57,7 +49,7 @@ _EXPECTED_EXPORTS = (
     "VIEWER_HREF_RE",
     "_FAVORITES_AUTH_FAILURE_MARKERS",
     "_FAVORITES_PAGE_FAVCAT_RE",
-    "_NEWER_HINT",
+    "_NEWER_BLOCK",
     "_NEXT_CURSOR_RE",
     "_SHARED_LIMITERS",
     "_TOPLIST_CURSOR_RE",

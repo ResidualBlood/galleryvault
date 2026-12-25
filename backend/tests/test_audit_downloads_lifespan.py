@@ -1,14 +1,3 @@
-"""Audit regressions: download-task delete order and partial-sweep fail-closed.
-
-T8:
-- ``DELETE /api/downloads/{id}`` must mark linked gallery-update rows failed
-  *before* deleting the task. The FK is ``ON DELETE SET NULL``, so a delete
-  first (flushed by autoflush) leaves the update stuck in ``downloading``.
-- ``cleanup_partial_downloads`` must skip the sweep when it cannot read the
-  active download set (no session factory / query error), instead of treating
-  every ``.gv-*`` directory as inactive and ``rmtree``-ing it.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,8 +14,6 @@ class _Row:
 
 
 class _OrderSession:
-    """Minimal async session double; enough for ``safe_transaction``."""
-
     def __init__(self) -> None:
         self.in_transaction = lambda: False
 

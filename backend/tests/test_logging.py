@@ -1,5 +1,3 @@
-"""Tests for enhanced logging, formatters, masking, ring buffer, and log level APIs."""
-
 from __future__ import annotations
 
 import json
@@ -141,7 +139,6 @@ def test_worker_context_binding() -> None:
         assert parsed["task_id"] == 42
         assert parsed["gid"] == 888
 
-    # After leaving context manager, context is reset
     record2 = logger.makeRecord(
         name="test_context_logger",
         level=logging.INFO,
@@ -170,24 +167,20 @@ def test_ring_buffer_handler() -> None:
     except KeyError:
         test_logger.exception("error message 4")
 
-    # Filter by minimum level
     warnings_and_errors = handler.get_logs(min_level="WARNING", limit=10)
     assert len(warnings_and_errors) == 2
     assert warnings_and_errors[0]["level"] == "ERROR"
     assert warnings_and_errors[0]["exception_type"] == "KeyError"
     assert warnings_and_errors[1]["level"] == "WARNING"
 
-    # Filter by search
     searched = handler.get_logs(min_level="DEBUG", search="important")
     assert len(searched) == 1
     assert searched[0]["message"] == "info message 2"
 
-    # Search in exception
     exc_searched = handler.get_logs(min_level="DEBUG", search="missing_key")
     assert len(exc_searched) == 1
     assert exc_searched[0]["level"] == "ERROR"
 
-    # Clear
     handler.clear()
     assert len(handler.get_logs(min_level="DEBUG")) == 0
 
@@ -212,10 +205,8 @@ def test_system_logs_api_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     client = TestClient(app)
 
     try:
-        # Log an event into global ring buffer
         logging.getLogger("test_api").warning("system logs api test event", extra=log_extra(source="unit_test"))
 
-        # GET /api/system/logs
         resp = client.get("/api/system/logs?min_level=WARNING&limit=50&search=api+test")
         assert resp.status_code == 200
         data = resp.json()
@@ -223,25 +214,21 @@ def test_system_logs_api_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "logs" in data
         assert any("system logs api test event" in item["message"] for item in data["logs"])
 
-        # POST /api/system/logs/level
         orig = data["level"]
         try:
             resp_level = client.post("/api/system/logs/level", json={"level": "DEBUG"})
             assert resp_level.status_code == 200
             assert resp_level.json()["level"] == "DEBUG"
 
-            # Invalid level
             bad_level = client.post("/api/system/logs/level", json={"level": "INVALID_LEVEL"})
             assert bad_level.status_code == 422
         finally:
             set_log_level(orig)
 
-        # DELETE /api/system/logs
         resp_del = client.delete("/api/system/logs")
         assert resp_del.status_code == 200
         assert resp_del.json()["status"] == "cleared"
 
-        # GET /api/system/logs/download
         resp_dl = client.get("/api/system/logs/download")
         assert resp_dl.status_code == 200
         assert "text/plain" in resp_dl.headers.get("content-type", "")
@@ -255,7 +242,6 @@ def test_file_rotation_and_hydration(tmp_path: Path) -> None:
     log_file_1 = tmp_path / "test_gv.log.1"
     handler = RingBufferHandler(capacity=50)
 
-    # Write rotated backup (.1) and current (.log)
     log_file_1.write_text(
         "2026-09-02T12:00:00+08:00 INFO     test_runner: oldest line in backup [task_id=10]\n",
         encoding="utf-8",
@@ -274,7 +260,6 @@ def test_file_rotation_and_hydration(tmp_path: Path) -> None:
     logs = handler.get_logs(min_level="DEBUG", limit=10)
 
     assert len(logs) == 4
-    # logs are ordered newest first
     assert logs[0]["message"] == "json line"
     assert logs[0]["level"] == "INFO"
     assert logs[0]["context"]["gid"] == 456
@@ -378,14 +363,12 @@ def test_system_logs_download_file_scenarios(tmp_path: Path, monkeypatch: pytest
     client = TestClient(app)
 
     try:
-        # Case 1: valid log file within log root -> 200
         monkeypatch.setattr(gv_logging, "_current_log_file", valid_file)
         monkeypatch.setattr(gv_logging, "_current_log_root", log_dir)
         resp = client.get("/api/system/logs/download")
         assert resp.status_code == 200
         assert "valid log line" in resp.text
 
-        # Case 2: outside log root -> 403
         outside_file = tmp_path / "outside.log"
         outside_file.write_text("secret\n")
         monkeypatch.setattr(gv_logging, "_current_log_file", outside_file)
@@ -393,7 +376,6 @@ def test_system_logs_download_file_scenarios(tmp_path: Path, monkeypatch: pytest
         resp_outside = client.get("/api/system/logs/download")
         assert resp_outside.status_code == 403
 
-        # Case 3: configured file under root but missing on disk -> 404
         missing_file = log_dir / "nonexistent.log"
         monkeypatch.setattr(gv_logging, "_current_log_file", missing_file)
         monkeypatch.setattr(gv_logging, "_current_log_root", log_dir)
@@ -421,7 +403,6 @@ async def test_cover_hit_miss_and_fallback_logging(
     cache_dir.mkdir(parents=True, exist_ok=True)
     cover_file = cache_dir / "12345.jpg"
 
-    # 1. Hit on ensure_remote_cover -> no INFO
     cover_file.write_bytes(b"dummy image")
     caplog.clear()
     with caplog.at_level(logging.INFO):
@@ -429,7 +410,6 @@ async def test_cover_hit_miss_and_fallback_logging(
         assert res == cover_file
         assert not any("cover miss:" in rec.message for rec in caplog.records)
 
-    # 2. Miss on ensure_remote_cover -> 1 INFO log with source=thumb0, event=miss, gid=67890
     mock_client = AsyncMock()
     mock_client.download_image = AsyncMock(return_value=b"downloaded image")
     orig_client = app_state.eh_client
@@ -442,7 +422,6 @@ async def test_cover_hit_miss_and_fallback_logging(
                 token="def",
                 cache_dir=cache_dir,
                 source="thumb0",
-                # Known thumb URL keeps this test independent of a live database.
                 cached_meta={"thumb": "https://ehgt.org/t/dummy.jpg"},
             )
             assert res2 is not None
@@ -460,7 +439,6 @@ async def test_cover_hit_miss_and_fallback_logging(
     finally:
         app_state.eh_client = orig_client
 
-    # 3. Hit on favorite_cover -> no INFO
     orig_settings = app_state.settings
     app_state.settings = Settings(
         auth_required=False,
@@ -469,7 +447,6 @@ async def test_cover_hit_miss_and_fallback_logging(
     )
     fav_cache_dir = Path(app_state.settings.thumbnail_cache_dir).parent / "remote-covers"
     fav_cache_dir.mkdir(parents=True, exist_ok=True)
-    # _cover_cache_file scans _COVER_SUFFIXES (.img, .jpg, etc.)
     fav_cover_file = fav_cache_dir / "11111.jpg"
     fav_cover_file.write_bytes(b"fav image")
     mock_eh = AsyncMock()
@@ -503,7 +480,6 @@ async def test_cover_hit_miss_and_fallback_logging(
             assert resp.status_code == 200
             assert not any("cover miss:" in rec.message for rec in caplog.records)
 
-        # 4. Miss on favorite_cover -> 1 INFO log with source=cover, event=miss, gid=22222
         caplog.clear()
         with caplog.at_level(logging.INFO):
             resp2 = await favorite_cover(22222, token=dummy_hex)
@@ -523,7 +499,6 @@ async def test_cover_hit_miss_and_fallback_logging(
         app_state.settings = orig_settings
         app_state.eh_client = orig_client
 
-    # 5. Fallback on get_thumbnail: page_index=0 with gid, remote fetch fails -> 1 INFO log with source=thumb0, event=fallback
     thumb_root = tmp_path / "cache" / "thumbs"
     service = ThumbnailService(thumb_root)
     monkeypatch.setattr(galleries_router, "_get_thumb_service", lambda: service)
@@ -561,14 +536,12 @@ async def test_cover_hit_miss_and_fallback_logging(
         assert "source=thumb0" in rec_fb.message
         assert "event=fallback" in rec_fb.message
 
-    # 6. page > 0 with gid -> no fallback INFO
     caplog.clear()
     with caplog.at_level(logging.INFO):
         resp_page1 = await galleries_router.get_thumbnail(101, 1)
         assert resp_page1.status_code == 200
         assert not any("cover fallback:" in rec.message for rec in caplog.records)
 
-    # 7. page_index=0 without gid -> no fallback INFO
     gallery_no_gid = Gallery(id=102, gid=None, token=None, storage_path=str(tmp_path / "g102"))
     pages_no_gid = [GalleryPage(gallery_id=102, page_index=0, member_name="01.jpg", media_type="jpg")]
     local_page0_no_gid = thumb_root / "102" / "0.jpg"
@@ -588,7 +561,6 @@ async def test_cover_hit_miss_and_fallback_logging(
 
 
 def test_mask_sensitive_url_and_dict() -> None:
-    # 1. New dictionary sensitive keys
     data = {
         "refresh_token": "rt_secret_12345",
         "cookie": "session=abcde",
@@ -607,7 +579,6 @@ def test_mask_sensitive_url_and_dict() -> None:
     assert masked["auth_code"] == "***"
     assert masked["safe_field"] == "visible_value"
 
-    # 2. URL query parameters regex masking
     url = (
         "https://example.com/oauth/callback?"
         "token=tok123&refresh_token=ref456&client_secret=cs789&key=priv000&"
@@ -625,7 +596,6 @@ def test_mask_sensitive_url_and_dict() -> None:
     assert "tok123" not in masked_url
     assert "cs789" not in masked_url
 
-    # 3. Fragment, quotes, and standalone params
     edge_cases = [
         "https://example.com/path?secret=my_secret#heading",
         "'https://example.com/api?api_key=secret_key'",
@@ -660,22 +630,18 @@ def test_formatter_context_mutation() -> None:
         extra=log_extra(**shared_copy),
     )
 
-    # Format with text formatter
     text_out = text_formatter.format(record)
     assert "req-shared-123" in text_out
     assert "task_id=42" in text_out
-    # Ensure shared_copy and record.context were not mutated in place
     assert shared_copy == original_context
     assert record.context == original_context
 
-    # Format the exact same record with JSON formatter
     json_out = json_formatter.format(record)
     parsed = json.loads(json_out)
     assert parsed["request_id"] == "req-shared-123"
     assert parsed["task_id"] == 42
     assert parsed["worker"] == "test_worker"
 
-    # Context still untouched
     assert shared_copy == original_context
     assert record.context == original_context
 
@@ -685,7 +651,7 @@ def test_formatter_truncation() -> None:
     json_formatter = _Formatter(as_json=True)
     logger = logging.getLogger("test_truncation_logger")
 
-    huge_msg = "X" * 15000  # > 10KB
+    huge_msg = "X" * 15000
     record = logger.makeRecord(
         name="test_truncation_logger",
         level=logging.INFO,
@@ -696,18 +662,15 @@ def test_formatter_truncation() -> None:
         exc_info=None,
     )
 
-    # Text mode
     formatted_text = text_formatter.format(record)
     assert "...[TRUNCATED]" in formatted_text
     assert len(formatted_text) < 15000
 
-    # JSON mode
     formatted_json = json_formatter.format(record)
     parsed = json.loads(formatted_json)
     assert parsed["message"].endswith("...[TRUNCATED]")
     assert len(parsed["message"]) == 10 * 1024 + len("...[TRUNCATED]")
 
-    # Context value truncation
     record_ctx = logger.makeRecord(
         name="test_truncation_logger",
         level=logging.INFO,
@@ -721,7 +684,6 @@ def test_formatter_truncation() -> None:
     json_ctx_out = json.loads(json_formatter.format(record_ctx))
     assert json_ctx_out["large_payload"].endswith("...[TRUNCATED]")
 
-    # Exception traceback truncation
     huge_exc = "Traceback (most recent call last):\n" + ("  line in foo\n" * 1000)
     record_exc = logger.makeRecord(
         name="test_truncation_logger",
@@ -742,7 +704,6 @@ def test_configure_logging_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     orig_level = logging.getLogger().level
 
     try:
-        # 1. Environment variable GALLERYVAULT_LOG_FORMAT=json
         monkeypatch.setenv("GALLERYVAULT_LOG_FORMAT", "json")
         log_file = tmp_path / "app_json.log"
         configure_logging(log_file=log_file)
@@ -756,7 +717,6 @@ def test_configure_logging_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         file_handler = next(h for h in root.handlers if isinstance(h, logging.FileHandler))
         assert getattr(file_handler.formatter, "as_json", False) is True
 
-        # Emit log and check JSON formatting
         root.info("test json env log", extra=log_extra(event_id=123))
         file_content = log_file.read_text(encoding="utf-8").strip()
         assert file_content
@@ -764,7 +724,6 @@ def test_configure_logging_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         assert parsed["message"] == "test json env log"
         assert parsed["event_id"] == 123
 
-        # 2. Environment variable unset / text
         monkeypatch.delenv("GALLERYVAULT_LOG_FORMAT", raising=False)
         log_file_text = tmp_path / "app_text.log"
         configure_logging(log_file=log_file_text, as_json=False)
@@ -787,10 +746,8 @@ def test_api_download_logs_masked(monkeypatch: pytest.MonkeyPatch) -> None:
     client = TestClient(app)
 
     try:
-        # Force in-memory fallback path by setting log file to None
         monkeypatch.setattr(gv_logging, "_current_log_file", None)
 
-        # Clear buffer and inject log records with sensitive context and message
         gv_logging.clear_recent_logs()
         test_logger = logging.getLogger("test_mask_download")
         test_logger.warning(
@@ -806,10 +763,8 @@ def test_api_download_logs_masked(monkeypatch: pytest.MonkeyPatch) -> None:
         assert resp.status_code == 200
         content = resp.text
 
-        # Verify fallback header
         assert "In-Memory Fallback" in content
 
-        # Verify sensitive info is masked
         assert "super_secret_password" not in content
         assert "e10adc3949ba59abbe56e057f20f883e" not in content
         assert "my_secret_token" not in content

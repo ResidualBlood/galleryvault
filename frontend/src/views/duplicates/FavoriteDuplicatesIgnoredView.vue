@@ -17,6 +17,7 @@ import {
   type FavoriteDuplicateItem,
   type IgnoredFavoriteDuplicate,
 } from "@/api/duplicates";
+import { apiErrorCode } from "@/api/errors";
 import { useUiStore } from "@/stores/ui";
 import { formatBytes, formatDate } from "@/stores/library";
 import { galleryThumbUrl } from "@/views/updates/url";
@@ -78,15 +79,20 @@ async function restore(keys: string[]): Promise<void> {
     return;
   }
   let ok = 0;
+  let notFound = 0;
   for (const key of keys) {
     try {
       await unignoreFavoriteDuplicate(key);
       ok += 1;
-    } catch {
-      /* report only the successful count below */
+    } catch (cause) {
+      if (apiErrorCode(cause) === "group_not_found") notFound += 1;
     }
   }
-  ui.success(t("maintenance.duplicates.favorites.ignoredPage.restored", { n: ok }));
+  if (ok > 0) {
+    ui.success(t("maintenance.duplicates.favorites.ignoredPage.restored", { n: ok }));
+  } else if (notFound > 0) {
+    ui.info(t("maintenance.duplicates.content.decision.groupNotFound"));
+  }
   selected.value = [];
   await load();
 }

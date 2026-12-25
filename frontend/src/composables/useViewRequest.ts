@@ -9,11 +9,6 @@ export interface ViewRequestContext {
   api: <T = unknown>(endpoint: Endpoint, options?: Omit<RequestOptions, "signal">) => Promise<T>;
 }
 
-/**
- * Port of the legacy view-runtime contract (inv-frontend.md §2.2):
- * every render gets a monotonically increasing token plus an AbortController;
- * responses whose token or route is stale are ignored by callers.
- */
 export function useViewRequest() {
   let seq = 0;
   let controller: AbortController | null = null;

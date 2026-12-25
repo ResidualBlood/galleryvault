@@ -1,11 +1,3 @@
-"""Batch 13: online gallery detail, preview pages and local-only status.
-
-Covers the §3.3 contract: detail fields + local badges, lazy preview-page
-thumbnails (ptoken stays server-side), process-local TTL caches, state
-passthrough for challenge/auth/banned, and ``/api/eh/status`` never touching
-ExHentai.
-"""
-
 from __future__ import annotations
 
 import json
@@ -55,8 +47,6 @@ class _Rows:
 
 
 class _FakeSession:
-    """Dispatch the three local badge queries by table name."""
-
     def __init__(
         self,
         library: list[tuple[Any, ...]] | None = None,
@@ -105,8 +95,6 @@ class _PreviewClient:
 
 
 class _ExplodingClient:
-    """Any EH touch is a test failure for the local-only endpoint."""
-
     def __init__(self) -> None:
         self.calls = 0
 
@@ -123,9 +111,6 @@ def _parsed_detail() -> OnlineGalleryDetail:
     return parse_online_gallery(_fixture(), GID, TOKEN)
 
 
-# --- parsing ---------------------------------------------------------------
-
-
 def test_parse_online_gallery_fields_complete() -> None:
     detail = _parsed_detail()
     assert detail.gid == GID
@@ -136,7 +121,7 @@ def test_parse_online_gallery_fields_complete() -> None:
     assert detail.uploader == "sample-uploader"
     assert detail.pages == 26
     assert detail.rating == pytest.approx(2.65)
-    assert detail.file_size == 146276352  # 139.5 MiB
+    assert detail.file_size == 146276352
     assert detail.posted is not None and detail.posted > 0
     assert detail.thumb == "https://ehgt.org/w/02/793/65983-nlonteat.webp"
     assert {"namespace": "female", "name": "big breasts"} in detail.tags
@@ -206,9 +191,6 @@ def test_parse_gallery_preview_degrades_to_null_thumb() -> None:
     assert page.items[0].index == 1
     assert page.items[0].thumb is None
     assert page.ptokens == {1: "abcdef0123"}
-
-
-# --- EhClient state classification ----------------------------------------
 
 
 def _client(handler: Any) -> EhClient:
@@ -302,9 +284,6 @@ async def test_client_detail_merges_gdata() -> None:
     assert detail.title == "Gdata Title"
 
 
-# --- detail endpoint -------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_detail_endpoint_fields_and_badges(runtime: Any) -> None:
     app_state.extra.pop("eh_online_detail_cache", None)
@@ -395,9 +374,6 @@ async def test_detail_state_passthrough(
     assert out["gallery"] is None
 
 
-# --- pages endpoint --------------------------------------------------------
-
-
 def _preview_page(indices: list[int]) -> PreviewPage:
     items = [
         PreviewItem(
@@ -436,7 +412,6 @@ async def test_pages_endpoint_thumbs_and_no_ptoken(runtime: Any) -> None:
     assert "ptoken" not in serialized
     for ptoken in client.pages[0].ptokens.values():
         assert ptoken not in serialized
-    # cached: second call is served locally
     await eh_online_pages(GID, TOKEN, p=0)
     assert client.calls == [0]
 
@@ -455,7 +430,7 @@ async def test_pages_second_preview_uses_meta_per_page(runtime: Any) -> None:
     await eh_online_pages(GID, TOKEN, p=0)
     out = await eh_online_pages(GID, TOKEN, p=1)
     assert out["p"] == 1
-    assert out["per_page"] == 20  # inferred from the first preview page
+    assert out["per_page"] == 20
     assert [item["index"] for item in out["items"]] == [21, 22, 23, 24, 25, 26]
     assert client.calls == [0, 1]
 
@@ -495,9 +470,6 @@ async def test_pages_state_passthrough(
     out = await eh_online_pages(GID, TOKEN, p=0)
     assert out["state"] == expected_state
     assert out["items"] == []
-
-
-# --- local status ----------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -551,9 +523,6 @@ async def test_status_invalid_gids_422(runtime: Any) -> None:
         assert excinfo.value.status_code == 422
 
 
-# --- search badges ---------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_attach_search_badges_four_download_states() -> None:
     items = [
@@ -578,7 +547,6 @@ async def test_attach_search_badges_four_download_states() -> None:
         "failed",
         None,
     ]
-    # Existing fields keep their meaning; ``downloaded`` still mirrors the library.
     assert out[0]["in_library"] is True
     assert out[0]["downloaded"] is True
     assert out[1]["in_library"] is False

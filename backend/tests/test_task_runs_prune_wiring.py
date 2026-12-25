@@ -1,11 +1,3 @@
-"""T11.2c: startup restore wires the unbounded ``task_runs`` history to ``prune``.
-
-The repository semantics themselves live in ``test_task_runs_repo.py``; here a
-fake repository double pins the contract that ``TaskManager.restore_state``
-prunes exactly once with the in-memory history limit and that a failing prune
-never blocks startup.
-"""
-
 from __future__ import annotations
 
 from typing import Any, ClassVar, Self
@@ -28,8 +20,6 @@ class _FakeSession:
 
 
 class _FakeRunRepository:
-    """Records prune calls; ``latest``/``mark_interrupted`` are restore no-ops."""
-
     keep_args: ClassVar[list[Any]] = []
     prune_error: ClassVar[Exception | None] = None
 

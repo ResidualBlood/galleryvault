@@ -1,6 +1,4 @@
-# Local runtime data (not source files) — never commit these.
 library/
-# Frontend source directories that share the name above.
 !frontend/src/views/library/
 !frontend/e2e/fixtures/library/
 !backend/galleryvault/services/library/
@@ -16,7 +14,6 @@ volumes/
 *.sqlite3
 .DS_Store
 
-# Python build artifacts and test caches
 __pycache__/
 *.py[cod]
 *$py.class
@@ -26,13 +23,11 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
-# Frontend / node build artifacts
 node_modules/
 dist/
 build/
 *.local
 
-# VitePress docs site (generated + deps)
 docs-site/node_modules
 docs-site/*.md
 docs-site/.vitepress/dist

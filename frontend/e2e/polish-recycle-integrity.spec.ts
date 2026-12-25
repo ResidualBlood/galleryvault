@@ -16,28 +16,6 @@ import {
 import { restoreGalleriesEp } from "@/api/recycle";
 import { redownloadGalleryEp, scanIntegrityEp } from "@/api/integrity";
 
-/**
- * po-recycle-integrity polish gate (batch 23).
- *
- * Closes the 14 audit defects of the recycle bin and the integrity check:
- *
- *   - RC-01 / IG-02 the empty state carries a body and one primary exit;
- *   - RC-02 the two source pills are the shared SegmentedControl with counts,
- *     one line of text and the chip height;
- *   - RC-03 / IG-03 destructive and disabled actions use the shared Button
- *     states (purge is a `danger` text action inside the selection bar);
- *   - RC-04 / IG-07 selection uses the shared 40px Checkbox, and the grid /
- *     list are the shared GalleryCard (same root class as the library);
- *   - RC-05 / IG-07 no self-written `minmax(180px)` grid: 390 opens as a list
- *     with `--gv-size-list-row` rows;
- *   - IG-01 scan is the single filled action; repair only appears with a
- *     selection and uses one label;
- *   - IG-04 the native `<details>` arrow is a registry chevron button;
- *   - IG-05 select-all is disabled with no rows; IG-06 the scan summary is
- *     independent of the list and also reaches the empty state;
- *   - RC-06 / IG-08 maintenance tabs stay on one scrollable line at 390.
- */
-
 const PROJECT_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.GV_SHOTS || join(process.cwd(), "test-results/shots");
 
@@ -69,7 +47,6 @@ async function switchView(page: Page, testid: string, mode: "grid" | "list"): Pr
   await page.getByTestId(testid).locator(`[data-view-mode="${mode}"]`).click();
 }
 
-/** Geometry of a toolbar row: ladder controls plus the segmented wrapper. */
 async function toolbarMetrics(page: Page, testid: string) {
   return page.evaluate((id) => {
     const toolbar = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -149,12 +126,10 @@ test("recycle toolbar, shared card, selection and tags are aligned @polish-recyc
   const state = await installMaintenanceMock(page);
   await openRecycle(page);
 
-  // The self-written `.recycle__card` is gone: every row is the shared card.
   await expect(page.locator('[data-testid="recycle-grid"] .gallery-card').first()).toBeVisible();
   await expect(page.locator(".recycle__card")).toHaveCount(0);
   await expect(page.getByTestId("recycle-grid")).toHaveAttribute("data-variant", "grid");
 
-  // RC-02: one SegmentedControl with real counts, label-large text only.
   const segmented = page.getByTestId("recycle-tabs");
   await expect(segmented).toContainText("已删除 2");
   await expect(segmented).toContainText("已失踪 1");
@@ -170,8 +145,6 @@ test("recycle toolbar, shared card, selection and tags are aligned @polish-recyc
   expect(labelSizes.length).toBeGreaterThan(0);
   expect(Math.min(...labelSizes)).toBeGreaterThan(11);
 
-  // Toolbar ladder + one centre line (the segmented control keeps chip height
-  // per DESIGN C17 and is centred against the lg buttons).
   await expectControlHeights(
     page.getByTestId("recycle-toolbar").locator("[data-gv-control]"),
     40,
@@ -182,7 +155,6 @@ test("recycle toolbar, shared card, selection and tags are aligned @polish-recyc
 
   await expectNoGlyphIcons(page, { selector: '[data-testid="recycle-view"]' });
 
-  // RC-04: selection uses the shared Checkbox and shows the selection bar.
   await page.getByTestId("recycle-select-21").locator("input").check();
   const selection = page.getByTestId("recycle-selection");
   await expect(selection).toBeVisible();
@@ -203,7 +175,6 @@ test("recycle toolbar, shared card, selection and tags are aligned @polish-recyc
     .toMatchObject({ ids: [21] });
   await expect(page.getByTestId("recycle-selection")).toHaveCount(0);
 
-  // Switch to the list: shared row, list-row token, inline tags + N.
   await switchView(page, "recycle-view-toggle", "list");
   await expect(page.getByTestId("recycle-grid")).toHaveAttribute("data-variant", "list");
   await expect(page.locator('[data-testid="recycle-item-21"] .gallery-list-row')).toBeVisible();
@@ -215,7 +186,6 @@ test("recycle toolbar, shared card, selection and tags are aligned @polish-recyc
   await expect(chips).toHaveCount(4);
   await expect(page.getByTestId("recycle-item-21").getByTestId("tag-more")).toHaveText("+2");
 
-  // A tag click goes to the local library filter with tag_mode=and.
   await expect(chips.first()).toContainText("单女");
   await chips.first().click();
   await expect(page).toHaveURL(/#\/library\?/);
@@ -257,7 +227,6 @@ test("view mode is per page and 390 defaults to a list row @polish-recycle-integ
   await page.goto(harnessUrl("/recycle"));
   await expect(page.getByTestId("recycle-grid")).toHaveAttribute("data-variant", "list");
 
-  // A fresh context (no stored preference) opens 390 as a list.
   await page.evaluate(() => localStorage.removeItem("gv_view_mode"));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(harnessUrl("/recycle"));
@@ -269,7 +238,6 @@ test("view mode is per page and 390 defaults to a list row @polish-recycle-integ
   await expectNoHorizontalOverflow(page);
   await expectNoGlyphIcons(page, { selector: '[data-testid="recycle-view"]' });
 
-  // RC-05: no 3:4 single-column card; the list row is the narrow default.
   await expect(page.locator('[data-testid="recycle-grid"] .gallery-card-list')).toHaveCount(2);
   await expect(page.locator('[data-testid="recycle-grid"] .gallery-card')).toHaveCount(0);
   await expect(page.locator('[data-testid="recycle-grid"] .gallery-list-row')).toHaveCount(2);
@@ -296,7 +264,6 @@ test("maintenance tabs stay on one scrollable line at 390 (RC-06/IG-08)", async 
       scroll: node.scrollHeight,
       client: node.clientHeight,
     }));
-    // Allow the 1px underline overflow; a wrapped strip would add a whole row.
     expect(height.scroll).toBeLessThanOrEqual(height.client + 2);
   }
 });
@@ -326,16 +293,13 @@ test("integrity scan, summary, disclosure and list alignment @polish-recycle-int
   const state = await installMaintenanceMock(page);
   await openIntegrity(page);
 
-  // IG-06: summary is independent of the list.
   await expect(page.getByTestId("integrity-summary")).toContainText("已扫描 10/12");
   await expect(page.getByTestId("integrity-summary")).toContainText("完成于");
 
-  // IG-01 / IG-05: scan is the filled primary; select-all is a separate action.
   const scan = page.getByTestId("integrity-scan");
   expect(await scan.getAttribute("class")).toContain("btn--filled");
   await expect(page.getByTestId("integrity-select-all")).toBeEnabled();
 
-  // IG-04: the native details arrow is gone, replaced by a registry chevron.
   const info = page.getByTestId("integrity-info-toggle");
   await expect(info).toHaveAttribute("aria-expanded", "false");
   await info.click();
@@ -343,8 +307,6 @@ test("integrity scan, summary, disclosure and list alignment @polish-recycle-int
   await expect(page.getByTestId("integrity-info")).toBeVisible();
   await expectNoGlyphIcons(page, { selector: '[data-testid="integrity-view"]' });
 
-  // Toolbar rows stay on one ladder step and one centre line (no segmented
-  // control on this page, so the shared support assertion applies directly).
   await expectRowsAligned(page, {
     rowSelector: '[data-testid="integrity-toolbar"]',
     requireRows: true,
@@ -354,14 +316,12 @@ test("integrity scan, summary, disclosure and list alignment @polish-recycle-int
     40,
   );
 
-  // Selection bar only exists with a selection; repair is the single bulk label.
   await expect(page.getByTestId("integrity-repair")).toHaveCount(0);
   await page.getByTestId("integrity-select-41").locator("input").check();
   await expect(page.getByTestId("integrity-selection")).toBeVisible();
   await expect(page.getByTestId("integrity-repair")).toContainText("(1)");
   await page.screenshot({ path: join(SHOTS, "integrity-selection-dark-1280.png") });
 
-  // IG-07: the list view shows the problem type as a badge and a sub-line.
   await switchView(page, "integrity-view-toggle", "list");
   await expect(page.getByTestId("integrity-grid")).toHaveAttribute("data-variant", "list");
   const row = page.getByTestId("integrity-item-41");
@@ -372,7 +332,6 @@ test("integrity scan, summary, disclosure and list alignment @polish-recycle-int
     .getAttribute("data-list-row-height");
   expect(Number(height)).toBe(152);
 
-  // Repairs are still wired to the existing endpoint.
   await page.getByTestId("integrity-repair").click();
   await expect
     .poll(
@@ -384,7 +343,6 @@ test("integrity scan, summary, disclosure and list alignment @polish-recycle-int
     )
     .toBe(1);
 
-  // IG-01: scan hits the existing endpoint once.
   await page.getByTestId("integrity-scan").click();
   await expect
     .poll(

@@ -3,27 +3,12 @@ import { createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/**
- * Shared polish-phase assertions. These are deliberately DOM-measured (no
- * screenshots as the source of truth) so every later page task can prove the
- * audit findings are actually closed:
- *
- *   - expectNoGlyphIcons     no Unicode character stands in for an icon
- *   - expectControlHeights   one control ladder step per row
- *   - expectRowsAligned      same toolbar: equal heights, centres within 1px
- *   - expectNoHorizontalOverflow
- *   - expectTouchTargets     >= 44x44 hit areas
- *   - shotMatrix             dark/light x 1280/390 screenshots into $GV_SHOTS
- */
-
-/** Unicode ranges the audit counted as character icons (whitelist: · separators). */
 const GLYPH_SOURCE =
   "[\\u00D7\\u2039\\u203A\\u2190-\\u21FF\\u2300-\\u23FF\\u25A0-\\u27BF\\u2900-\\u2BFF\\u2261\\u2263\\u29C9\\u{1F300}-\\u{1FAFF}]";
 
 const SHOT_DIR =
   process.env.GV_SHOTS || "/tmp/opencode/gv-frontend-rewrite/shots/polish";
 
-/** Collect CSP console/page errors raised by a page (one watcher per page). */
 export function watchCsp(page: Page): string[] {
   const issues: string[] = [];
   page.on("console", (message) => {
@@ -41,7 +26,6 @@ export function watchCsp(page: Page): string[] {
   return issues;
 }
 
-/** Reserve an ephemeral 127.0.0.1 TCP port for a per-suite Vite harness. */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createTcpServer();
@@ -55,24 +39,18 @@ export function freePort(): Promise<number> {
 }
 
 export interface RowsAlignedOptions {
-  /** CSS selector for the row container. */
   rowSelector?: string;
-  /** Allowed centre-line difference in CSS px. */
   tolerance?: number;
-  /** Fail when no row container exists. */
   requireRows?: boolean;
 }
 
 export interface TouchTargetOptions {
-  /** Minimum width and height in CSS px. */
   min?: number;
   selector?: string;
 }
 
 export interface ShotMatrixOptions {
-  /** URL to capture; defaults to the current page URL. */
   url?: string;
-  /** Output directory; defaults to $GV_SHOTS. */
   dir?: string;
   fullPage?: boolean;
 }
@@ -84,7 +62,6 @@ export interface ShotMatrixResult {
 
 let shotSeq = 0;
 
-/** Add/replace a deterministic cache-buster before the hash so every variant boots. */
 function withShotBuster(url: string, token: string): string {
   const hashAt = url.indexOf("#");
   const base = hashAt === -1 ? url : url.slice(0, hashAt);
@@ -98,7 +75,6 @@ function withShotBuster(url: string, token: string): string {
   return `${cleaned}${sep}_gvshot=${token}${hash}`;
 }
 
-/** Fail when visible text contains a character-icon glyph. */
 export async function expectNoGlyphIcons(
   page: Page,
   options: { selector?: string } = {},
@@ -129,11 +105,6 @@ export async function expectNoGlyphIcons(
   expect(offenders, "character icons must be replaced by <Icon name=…>").toEqual([]);
 }
 
-/**
- * Every visible tag chip must keep a readable text run: at least 24px of text
- * or a fully shown short label (`scrollWidth <= clientWidth + 1`). This is the
- * regression guard for flex rows squeezing chips down to the namespace dot.
- */
 export async function expectTagChipsReadable(chips: Locator): Promise<void> {
   const boxes = await chips.evaluateAll((nodes) =>
     nodes
@@ -164,7 +135,6 @@ export async function expectTagChipsReadable(chips: Locator): Promise<void> {
   }
 }
 
-/** Every visible control in `controls` must use the same ladder step. */
 export async function expectControlHeights(
   controls: Locator,
   expected: number,
@@ -188,7 +158,6 @@ export async function expectControlHeights(
   }
 }
 
-/** Within one toolbar: equal heights and centre lines within `tolerance` px. */
 export async function expectRowsAligned(
   page: Page,
   options: RowsAlignedOptions = {},
@@ -250,7 +219,6 @@ export async function expectRowsAligned(
   expect(result.violations, `toolbar rows must be equal-height and centre-aligned`).toEqual([]);
 }
 
-/** Document must not scroll horizontally at the current viewport. */
 export async function expectNoHorizontalOverflow(page: Page, tolerance = 1): Promise<void> {
   const result = await page.evaluate((limit) => {
     const width = document.documentElement.scrollWidth;
@@ -274,20 +242,12 @@ export async function expectNoHorizontalOverflow(page: Page, tolerance = 1): Pro
   ).toBeLessThanOrEqual(result.viewport + tolerance);
 }
 
-/**
- * Effective hit area check for controls whose *visual* box is smaller than
- * `min` (e.g. a 40px Material 3 icon button): probe points just inside the
- * required radius around the centre and require the topmost hit at every point
- * to be the control itself. That proves a pseudo-element / padding expansion
- * exists, and that no neighbouring control covers it.
- */
 export async function expectHitTargets(
   controls: Locator,
   min = 44,
   options: { tolerance?: number } = {},
 ): Promise<void> {
   const tolerance = options.tolerance ?? 0.5;
-  // Just inside the required edge, so a box of exactly `min` passes.
   const reach = Math.max(min / 2 - tolerance, 0);
   const failures = await controls.evaluateAll(
     (nodes, { reach }) => {
@@ -329,7 +289,6 @@ export async function expectHitTargets(
   ).toEqual([]);
 }
 
-/** Every visible hit area must be at least `min` x `min` CSS px. */
 export async function expectTouchTargets(
   page: Page,
   options: TouchTargetOptions = {},
@@ -362,11 +321,6 @@ export async function expectTouchTargets(
   expect(small, `touch targets must be >= ${min}x${min}px`).toEqual([]);
 }
 
-/**
- * Four screenshots per page: dark/light x 1280/390. Theme is applied through
- * both `prefers-color-scheme` and the persisted `gv_theme` key so the capture
- * matches how users actually resolve the theme.
- */
 export async function shotMatrix(
   page: Page,
   name: string,
@@ -390,9 +344,6 @@ export async function shotMatrix(
     await page.setViewportSize({ width: variant.width, height: variant.height });
     await page.emulateMedia({ colorScheme: variant.theme });
     await page.evaluate((theme) => localStorage.setItem("gv_theme", theme), variant.theme);
-    // A hash-only goto does not re-run app boot, and `reload()` can abort while
-    // a router guard replaces the hash route. A unique query parameter forces
-    // a fresh document (the persisted theme applies) without racing the guard.
     shotSeq += 1;
     await page.goto(withShotBuster(target, `${variant.theme}-${variant.width}-${shotSeq}`));
     await page.waitForLoadState("networkidle").catch(() => {});

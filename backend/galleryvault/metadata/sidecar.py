@@ -1,5 +1,3 @@
-"""SSOT for GalleryVault .galleryvault.json sidecar metadata."""
-
 from __future__ import annotations
 
 import json
@@ -17,8 +15,6 @@ logger = logging.getLogger(__name__)
 
 SIDECAR_FILENAME = ".galleryvault.json"
 
-# ExHentai tokens are 10 hex characters; the looser class keeps legacy/fake
-# tokens (and tests) working while rejecting path/URL injection characters.
 _TOKEN_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
 
 CATEGORIES = (
@@ -36,8 +32,6 @@ CATEGORIES = (
     "other",
 )
 
-# ExHentai "Misc" and our generic fallback are the same bucket; unknown or
-# unclassifiable galleries land here too.
 GENERIC_CATEGORY = "misc"
 
 __all__ = [
@@ -59,7 +53,6 @@ __all__ = [
 
 
 def normalize_tags(tags_input: Any) -> list[dict[str, str]]:
-    """Normalize tags into a list of {namespace, name} dicts."""
     if not tags_input or isinstance(tags_input, (str, bytes)):
         return []
     tags: list[dict[str, str]] = []
@@ -93,7 +86,6 @@ def normalize_tags(tags_input: Any) -> list[dict[str, str]]:
 
 
 def normalize_category(value: object) -> str | None:
-    """Normalize category name to lowercase stripped string or fallback to generic."""
     if value is None:
         return None
     raw = str(value).strip()
@@ -101,7 +93,6 @@ def normalize_category(value: object) -> str | None:
         return None
     candidate = raw.casefold().replace(" ", "_")
     if candidate == "other":
-        # 'other' (our generic bucket) and ExHentai's 'misc' are the same class.
         return GENERIC_CATEGORY
     if candidate in CATEGORIES:
         return candidate
@@ -112,7 +103,6 @@ def normalize_category(value: object) -> str | None:
 
 
 def normalize_quality(quality: str | None) -> str | None:
-    """Normalize image quality to 'original' | 'resample' | None."""
     if not quality:
         return None
     val = str(quality).strip().lower()
@@ -122,14 +112,12 @@ def normalize_quality(quality: str | None) -> str | None:
 
 
 def normalize_p_tokens(tokens: Sequence[str | None] | None) -> list[str]:
-    """Normalize p_tokens into a dense array where missing tokens are empty strings."""
     if not tokens:
         return []
     return [str(x).strip() if x is not None else "" for x in tokens]
 
 
 def normalize_title_jpn(title_jpn: str | None) -> str:
-    """Normalize Japanese title; convert pure numeric titles to empty string."""
     if not title_jpn:
         return ""
     val = str(title_jpn).strip()
@@ -139,7 +127,6 @@ def normalize_title_jpn(title_jpn: str | None) -> str:
 
 
 def parse_datetime_utc(posted: Any) -> datetime | None:
-    """Parse various datetime representations into a UTC-aware datetime."""
     if posted is None:
         return None
     if isinstance(posted, datetime):
@@ -185,7 +172,6 @@ def parse_datetime_utc(posted: Any) -> datetime | None:
 
 
 def normalize_posted(posted: Any) -> str | None:
-    """Normalize posted timestamp to ISO 8601 string with trailing 'Z' or None."""
     dt = parse_datetime_utc(posted)
     if dt is None:
         return None
@@ -211,7 +197,6 @@ def build_galleryvault_json(
     extra: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> bytes:
-    """Build unified .galleryvault.json (version 1) bytes."""
     clean_gid: int | None = None
     if gid is not None:
         try:
@@ -277,12 +262,6 @@ def build_galleryvault_json(
 
 
 def parse_galleryvault_json(data: dict[str, Any] | str | bytes) -> dict[str, Any]:
-    """Parse and normalize .galleryvault.json data from dict, str, or bytes.
-
-    Fully compatible with legacy downloader format (has quality, lacks gid/token/p_tokens)
-    and legacy cold-archive format (has gid/token/p_tokens, lacks quality, optional category).
-    Preserves unknown extra keys for forward compatibility.
-    """
     if isinstance(data, (bytes, bytearray)):
         raw = json.loads(data.decode("utf-8"))
     elif isinstance(data, str):
@@ -308,8 +287,6 @@ def parse_galleryvault_json(data: dict[str, Any] | str | bytes) -> dict[str, Any
         except (ValueError, TypeError):
             clean_gid = None
         else:
-            # Gallery ids are positive; 0/negative values would build broken
-            # ``/g/{gid}/{token}/`` URLs downstream.
             if clean_gid <= 0:
                 clean_gid = None
 
@@ -376,10 +353,6 @@ def parse_galleryvault_json(data: dict[str, Any] | str | bytes) -> dict[str, Any
 
 
 def read_galleryvault_json(source: Path | str | zipfile.ZipFile) -> dict[str, Any] | None:
-    """Read and parse .galleryvault.json from directory, CBZ/ZIP, or json file.
-
-    Returns parsed dictionary on success, or None if missing or corrupt.
-    """
     try:
         if isinstance(source, zipfile.ZipFile):
             if SIDECAR_FILENAME in source.namelist():
@@ -432,7 +405,6 @@ def write_galleryvault_json(
     extra: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> Path:
-    """Write unified .galleryvault.json into target directory."""
     data_bytes = build_galleryvault_json(
         gid=gid,
         token=token,
@@ -454,8 +426,6 @@ def write_galleryvault_json(
     dest_dir = Path(target_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out_file = dest_dir / SIDECAR_FILENAME
-    # Atomic replace: a crash mid-write must not leave a truncated sidecar
-    # (read_galleryvault_json would then fall back to directory-name metadata).
     fd, tmp_name = tempfile.mkstemp(
         dir=dest_dir, prefix=f".{SIDECAR_FILENAME}.", suffix=".tmp"
     )

@@ -45,11 +45,6 @@ const sortOptions = computed(() => [
   { value: "id_asc", label: t("ui.controls.sort.oldest") },
 ]);
 
-/**
- * Local scope used only by this specimen page: a Toolbar will provide the same
- * key later. It proves that a control without an explicit `size` inherits the
- * surrounding step.
- */
 const ControlScope = defineComponent({
   name: "ControlScope",
   props: {
@@ -320,7 +315,6 @@ const page = ref(12);
   min-width: 0;
 }
 
-/* TextField / Select ask for 100% width; in a specimen row the cell decides. */
 .controls__row > .field,
 .controls__row > .select-field {
   flex: 1 1 180px;

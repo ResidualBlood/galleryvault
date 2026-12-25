@@ -12,7 +12,7 @@
 - **状态**：Pinia（`auth`、`settings`、`ui`、`downloads`、`favorites` 等）。
 - **国际化**：vue-i18n，消息在构建期预编译，不使用运行时编译器，也没有 `eval` / `new Function`。
 - **样式**：不引入 UI 组件库；`src/styles/tokens.css` 是颜色、字号、圆角、间距的唯一来源，组件位于 `src/components/ui/`。
-- **请求**：`src/api/client.ts` 是唯一入口，统一 `credentials: "include"`、CSRF 双提交头、30 秒超时与 401 处理；端点只在 `src/api/<domain>.ts` 声明。
+- **请求**：`src/api/client.ts` 是唯一入口，统一 `credentials: "include"`、CSRF 双提交头、30 秒超时与 401 处理；会取后端本地删除锁的接口统一使用 `DELETE_LOCK_TIMEOUT_MS`（110 秒，大于服务端 30 秒等锁与现读校验耗时、低于反代 120 秒上限（`nginx.conf` 的 `/api/` 要保持大于 110 秒），避免在 409 `delete_busy` 返回前被客户端提前掐断），超时后刷新列表并提示结果不确定而不自动重试；端点只在 `src/api/<domain>.ts` 声明。
 - **Service Worker**：构建期注入（injectManifest），负责页面壳与静态资源的更新提示；不缓存 `/api/` 响应与画廊图片。
 
 ## 目录

@@ -17,6 +17,7 @@ export interface HistoryEntry {
   gid: number | null;
   category: string | null;
   url: string | null;
+  cover_url?: string | null;
 }
 
 export interface HistoryPage {
@@ -32,6 +33,7 @@ function queryPath(path: string, params: URLSearchParams): string {
 }
 
 function normalizeEntry(raw: HistoryEntry): HistoryEntry {
+  const hasCover = raw !== null && typeof raw === "object" && "cover_url" in raw;
   return {
     gallery_id: Number(raw?.gallery_id) || 0,
     current_page: Number(raw?.current_page) || 0,
@@ -44,6 +46,7 @@ function normalizeEntry(raw: HistoryEntry): HistoryEntry {
     gid: typeof raw?.gid === "number" ? raw.gid : null,
     category: typeof raw?.category === "string" ? raw.category : null,
     url: typeof raw?.url === "string" ? raw.url : null,
+    ...(hasCover ? { cover_url: typeof raw.cover_url === "string" ? raw.cover_url : null } : {}),
   };
 }
 

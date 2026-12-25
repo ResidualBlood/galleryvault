@@ -1,5 +1,3 @@
-"""Unit tests for ExHentai 302 anti-abuse challenge handling and auto-resume."""
-
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -72,13 +70,11 @@ async def test_eh_probe_challenge() -> None:
     settings = Settings(exhentai_base_url="https://exhentai.org")
     client = EhClient(settings)
 
-    # 1. Challenged response (redirected to remoteapi / poni=no)
     resp_challenged = MagicMock()
     resp_challenged.url = httpx.URL("https://exhentai.org/?poni=no")
     with patch.object(client, "_get", new_callable=AsyncMock, return_value=resp_challenged):
         assert not await client.probe_challenge("/g/123/abc/")
 
-    # 2. Cleared response (remains on /g/ path)
     resp_cleared = MagicMock()
     resp_cleared.url = httpx.URL("https://exhentai.org/g/123/abc/")
     with patch.object(client, "_get", new_callable=AsyncMock, return_value=resp_cleared):
@@ -96,14 +92,12 @@ async def test_download_worker_challenge_handling_and_probe_loop() -> None:
     mock_telegram.send_message = AsyncMock()
     app_state.telegram = mock_telegram
 
-    # Test trigger pause
     await _trigger_challenge_pause("/g/100/tok/")
     assert app_state.settings.global_paused is True
     assert app_state.extra.get("auto_resume_challenge") is True
     assert app_state.extra.get("challenge_sample_path") == "/g/100/tok/"
     mock_telegram.send_message.assert_awaited_once_with("🚨 触发 302 临时挑战，系统自动暂停下载")
 
-    # Test resume pause
     mock_telegram.send_message.reset_mock()
     await _resume_challenge_pause()
     assert app_state.settings.global_paused is False
@@ -157,7 +151,7 @@ async def test_download_worker_handles_challenge_error() -> None:
         await _run_download_inner(task)
 
     assert mock_row.status == "pending"
-    assert mock_row.retry_count == 0  # not incremented
+    assert mock_row.retry_count == 0
     assert "302 临时挑战" in mock_row.error_message
     assert app_state.settings.global_paused is True
     assert app_state.extra.get("auto_resume_challenge") is True

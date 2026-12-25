@@ -1,11 +1,3 @@
-"""Favorites check orchestration and the per-folder poll loop.
-
-Owns the scheduled/manual check flow (skip heuristics, progress tracking,
-persistence of check timestamps) and the poll tick/loop.  Leaf module of the
-favorites domain package: it must not import the legacy
-``galleryvault.services.favorites_worker`` facade.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,44 +10,29 @@ from ...app.state import app_state
 from ...config import get_settings
 from ...db.repository import FavoritesRepository
 from ...logging import bind_log_context, log_extra
+from ...redaction import mask_sensitive
 from . import counts as favorite_counts
 from .cover_cache import _get_background_session_factory
 
 if TYPE_CHECKING:
     from . import FavoritesService
 
-# Same logger name as the legacy module (CR1).
 logger = logging.getLogger("galleryvault.services.favorites_worker")
 
 FAVORITES_FULL_CHECK_MAX_AGE_DAYS = 15
-# Fixed scheduler heartbeat.  Every tick re-reads the per-folder rows from the
-# database, so an interval change takes effect on the next tick instead of
-# waiting out the previous global sleep.  Tests patch this constant.
 FAVORITES_POLL_TICK_SECONDS = 60
-# ExHentai request budget: no folder may be checked more often than once every
-# ten minutes, even if the stored/UI value is smaller.  Failures also advance
-# ``last_checked_at`` (see ``FavoritesRepository.checked``), so a broken folder
-# is retried on this interval rather than on every tick.
 FAVORITES_MIN_POLL_INTERVAL_SECONDS = 600
-# Used only when a stored interval is missing/invalid.  The legacy global
-# ``favorites_poll_interval_minutes`` no longer drives the tick cadence; it is
-# kept as a compatibility fallback for rows that never got a per-folder value.
 FAVORITES_DEFAULT_INTERVAL_MINUTES = 720
 
-# Late-bound collaborator: the facade owns ``favorite_size_sync`` (it also
-# serves the size-sync UI/telegram entry points) and registers it here so the
-# check flow can spawn it without poll importing the facade.
 _size_sync_runner: Callable[[int], Awaitable[None]] | None = None
 
 
 def register_size_sync(runner: Callable[[int], Awaitable[None]]) -> None:
-    """Register the size-sync coroutine spawned after a successful check."""
     global _size_sync_runner
     _size_sync_runner = runner
 
 
 def full_check_expired(last_check: datetime | None, *, now: datetime | None = None) -> bool:
-    """Whether a full folder listing is due (older than the max age or missing)."""
     if last_check is None:
         return True
     current = now or datetime.now(UTC)
@@ -67,13 +44,6 @@ def full_check_expired(last_check: datetime | None, *, now: datetime | None = No
 
 
 async def favorites_first_page_all_known(favcat: int, known: set[int]) -> bool:
-    """Probe page 1 only: every gid there must already be recorded locally.
-
-    A version replacement keeps the cloud count identical but swaps in a gid we
-    have never seen, so the count alone is not enough to skip a folder.  Any
-    error, empty page or unparseable body is treated as "not proven unchanged"
-    and the caller falls back to a full check.
-    """
     client = app_state.eh_client
     if client is None:
         return False
@@ -104,16 +74,11 @@ def favorites_skip_decision(
     now: datetime | None = None,
 ) -> bool:
     if mode == "force":
-        # A force folder must re-offer every cloud gid on each check.  Skipping
-        # it because the local rows happen to match the live count would hide
-        # gids whose earlier enqueue failed and was therefore never recorded.
         return False
     if not scheduled or not category_ready or live_count <= 0 or known != live_count:
         return False
     if not first_page_known:
         return False
-    # Persisted deadline replaces the old in-memory "5 consecutive skips"
-    # counter, which a container restart (watchtower) reset before it fired.
     return not full_check_expired(last_full_check, now=now)
 
 
@@ -186,7 +151,6 @@ async def _run_favorites_check_inner(
                         known = await repo.known_gids(favcat)
                         last_full_check = (await repo.full_check_times()).get(favcat)
                     except Exception as exc:  # noqa: BLE001
-                        # Unknown local state must never authorise a skip.
                         known = set()
                         last_full_check = None
                         logger.warning(
@@ -230,15 +194,12 @@ async def _run_favorites_check_inner(
                 if should_skip:
                     entry["done"] = entry["total"] = live_count
                     entry["skipped"] = True
-                    # Fresh session: the read session above has left its
-                    # autobegun transaction, and a nested begin() would raise.
                     async with session_cm() as session, session.begin():
                         await FavoritesRepository(session).checked(favcat, True)
                     logger.info(
                         "favorites check skipped (count unchanged and first page known)",
                         extra=log_extra(favcat=favcat, cloud=live_count, known=len(known)),
                     )
-                    # Cheap DB-only pass; it has its own "detecting" guard.
                     _spawn_gallery_updates_detect()
                     return
 
@@ -263,9 +224,6 @@ async def _run_favorites_check_inner(
             result = await service.check_category(favcat, **check_kwargs)
             failed = int(getattr(result, "failed", 0) or 0)
             if failed > 0:
-                # Keep the failure visible: a failed enqueue must not be
-                # reported as a successful check, and the full-check deadline
-                # must not move so the next poll retries the missing gids.
                 entry["error"] = f"{failed} favorite download(s) failed to enqueue"
                 tracker.update(last_error=entry["error"])
                 logger.warning(
@@ -278,9 +236,6 @@ async def _run_favorites_check_inner(
                 entry["error"] = None
                 async with session_cm() as session, session.begin():
                     await FavoritesRepository(session).checked(favcat, True)
-                # Only a successful full listing refreshes the deadline; skipped
-                # runs must not extend it.  A failed write is logged, not retried as
-                # a failed check (the listing itself succeeded).
                 try:
                     async with session_cm() as session, session.begin():
                         await FavoritesRepository(session).set_full_check_time(favcat)
@@ -296,7 +251,7 @@ async def _run_favorites_check_inner(
                 spawn_task(_size_sync_runner(favcat), f"favorite size sync {favcat}")
             _spawn_gallery_updates_detect()
         except Exception as exc:  # noqa: BLE001
-            entry["error"] = str(exc)
+            entry["error"] = mask_sensitive(str(exc))
             tracker.update(last_error=str(exc))
             logger.error(
                 "favorites check failed",
@@ -322,7 +277,6 @@ def _favorites_fallback_interval_seconds(settings: Any) -> int:
 
 
 def _favorites_effective_interval_seconds(category: Any, fallback_seconds: int) -> int:
-    """Return the clamped per-folder interval (seconds)."""
     raw = getattr(category, "poll_interval_seconds", None)
     try:
         seconds = int(raw)
@@ -332,12 +286,6 @@ def _favorites_effective_interval_seconds(category: Any, fallback_seconds: int) 
 
 
 def favorites_check_due(category: Any, now: datetime, fallback_seconds: int) -> bool:
-    """Whether ``category`` is due, based on its own interval and last check.
-
-    A missing ``last_checked_at`` counts as due (first run / new folder).
-    ``last_checked_at`` is written for failed checks too, so errors do not
-    retry on every tick.
-    """
     last_checked = getattr(category, "last_checked_at", None)
     if last_checked is None:
         return True
@@ -354,7 +302,6 @@ async def _run_favorites_poll_tick(
     *,
     now: datetime | None = None,
 ) -> None:
-    """One scheduler tick: check only the folders whose own interval elapsed."""
     async with session_factory() as session:
         categories = await FavoritesRepository(session).categories()
     fallback_seconds = _favorites_fallback_interval_seconds(settings)
@@ -369,9 +316,6 @@ async def _run_favorites_poll_tick(
 
 async def favorites_poll_loop(service: FavoritesService | None = None) -> None:
     while True:
-        # Sleep for a fixed tick, then re-read settings and folder rows.  The
-        # per-folder interval is evaluated inside the tick; the legacy global
-        # interval is only a fallback for invalid rows.
         await asyncio.sleep(FAVORITES_POLL_TICK_SECONDS)
         settings = app_state.settings or get_settings()
         if not settings.exhentai_cookies:

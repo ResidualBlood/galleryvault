@@ -11,12 +11,6 @@ import {
 } from "./tag-utils";
 import "./i18n";
 
-/**
- * One tag chip. The visible text is the tag body only; the namespace is
- * carried by a 6px colour dot and by the tooltip / aria-label
- * (`<namespace title>：<raw ns:name>`). It renders a button so it can sit
- * inside a card link without triggering that link.
- */
 const props = withDefaults(
   defineProps<{
     tag: TagLike;

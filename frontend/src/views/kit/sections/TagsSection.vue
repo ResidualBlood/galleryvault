@@ -13,11 +13,6 @@ import {
 } from "@/components/tags/tag-utils";
 import "@/components/tags/i18n";
 
-/**
- * Tag specimen: chip sizes, truncation with `+N`, language switching without a
- * request, click containment inside a link, and the long-press / right-click
- * menu. Data is static so the kit never touches the backend.
- */
 const allTags: TagLike[] = [
   { namespace: "female", name: "big breasts", display: "巨乳" },
   { namespace: "male", name: "sole male", display: "单男" },

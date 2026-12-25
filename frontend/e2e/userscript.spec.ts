@@ -1,16 +1,4 @@
-/**
- * Companion userscript E2E (mock backend, sanitized EH sample page).
- *
- * The userscript is not part of the SPA; this suite loads the built
- * `public/galleryvault-companion.user.js` into a trimmed E-Hentai gallery page
- * with a GM shim, and drives a local HTTP mock of the GalleryVault API.
- *
- * Covered: status badges, download POST + bearer header, favourite favcat,
- * first-run configuration, 401 reconfiguration, no foreign requests, zero CSP
- * violations, light/dark × desktop/mobile screenshots.
- */
-
-/* eslint-disable no-restricted-syntax -- standalone userscript E2E asserts raw API paths outside the SPA client */
+/* eslint-disable no-restricted-syntax */
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,7 +52,6 @@ async function openGallery(
   page.on("pageerror", (error) => consoleLines.push(`pageerror: ${String(error)}`));
   page.on("request", (request) => pageRequests.push(request.url()));
 
-  // GM requests run outside the page: forward them to Node like the extension.
   await page.exposeFunction(
     "__gvGmRequest",
     async (request: {
@@ -139,12 +126,10 @@ test.describe("@userscript companion", () => {
     await expect(panel).toContainText("已收藏（分类 2）");
     await expect(panel).toContainText("下载中");
 
-    // Status came from GET /api/eh/status with the bearer token.
     const statusRequest = apiRequests(backend, "/api/eh/status")[0];
     expect(statusRequest?.path).toContain(`gids=${MOCK_GID}`);
     expect(authorizationOf(statusRequest)).toBe(`Bearer ${MOCK_API_TOKEN}`);
 
-    // Download with an explicit quality.
     await panel.locator('[data-role="quality"]').selectOption("original");
     await panel.getByRole("button", { name: "下载到 GalleryVault" }).click();
     await expect(panel).toContainText("已加入 GalleryVault 下载队列");
@@ -158,7 +143,6 @@ test.describe("@userscript companion", () => {
       quality: "original",
     });
 
-    // Favorite into an explicitly chosen favcat.
     await panel.locator('[data-role="favcat"]').selectOption("3");
     await panel.getByRole("button", { name: "收藏到 GalleryVault" }).click();
     await expect(panel).toContainText("已收藏到 GalleryVault");
@@ -218,7 +202,6 @@ test.describe("@userscript companion", () => {
     expect(stored.base).toBe(JSON.stringify(backend.baseUrl));
     expect(stored.token).toBe(JSON.stringify(MOCK_API_TOKEN));
 
-    // The saved token must leave the form behind (no DOM echo).
     await expect(panel.locator('[data-role="token"]')).toHaveCount(0);
     expectNoTokenLeak(harness, await page.content());
     expect(cspViolations(harness.consoleLines)).toEqual([]);

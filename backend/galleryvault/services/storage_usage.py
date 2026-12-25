@@ -1,5 +1,3 @@
-"""In-memory storage usage snapshot and delta tracking."""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +28,6 @@ class StorageSnapshot:
 
 
 def safe_stat_size(path: Path | str) -> int:
-    """Safely calculate total byte size of a file or directory before removal."""
     try:
         p = Path(path)
         if not p.exists():
@@ -51,14 +48,10 @@ def safe_stat_size(path: Path | str) -> int:
     return 0
 
 
-# ``du`` prints a single size line; cap the consumed output so a future flag
-# change (or a pathological path name containing newlines) cannot buffer
-# unbounded data into memory.
 _DU_OUTPUT_CAP = 64 * 1024
 
 
 async def _read_capped(stream: asyncio.StreamReader, cap: int) -> tuple[bytes, bool]:
-    """Read at most ``cap`` bytes from ``stream``; return ``(data, truncated)``."""
     chunks: list[bytes] = []
     total = 0
     while True:
@@ -72,11 +65,6 @@ async def _read_capped(stream: asyncio.StreamReader, cap: int) -> tuple[bytes, b
 
 
 async def measure_dir_bytes(path: Path) -> int:
-    """Measure directory size via ``du -sbx`` if available, else a bounded walk.
-
-    ``-x`` keeps the measurement on the starting filesystem so a nested cold
-    archive mount under the library root is not double counted.
-    """
     if not path.exists():
         return 0
     if path.is_file():
@@ -124,7 +112,6 @@ async def measure_dir_bytes(path: Path) -> int:
                 "du -sb failed, falling back to controlled walk", extra={"error": str(exc)}
             )
 
-    # Fallback to controlled walk run in a thread
     def _walk() -> int:
         total = 0
         seen_inodes: set[tuple[int, int]] = set()
@@ -135,7 +122,6 @@ async def measure_dir_bytes(path: Path) -> int:
                         st = (Path(root) / f).stat()
                     except OSError:
                         continue
-                    # Hard links share an inode; ``du`` counts them once.
                     key = (st.st_dev, st.st_ino)
                     if key in seen_inodes:
                         continue
@@ -194,7 +180,6 @@ class StorageUsageTracker:
         cache_root: Path | str,
         library_root: Path | str | None = None,
     ) -> None:
-        """Run low-priority background calibration."""
         from ..app.dependencies import get_task_manager
 
         tm = get_task_manager()
@@ -213,7 +198,6 @@ class StorageUsageTracker:
                 self.library.computing = True
                 self._delta_library = 0
 
-            # Calibrate downloads
             try:
                 dl_bytes = await measure_dir_bytes(dl_path)
                 self.downloads.bytes = max(0, dl_bytes + self._delta_downloads)
@@ -227,7 +211,6 @@ class StorageUsageTracker:
                 logger.warning("downloads storage calibration failed", extra={"error": str(exc)})
                 self.downloads.computing = False
 
-            # Calibrate cache
             try:
                 c_bytes = await measure_dir_bytes(c_path)
                 self.cache.bytes = max(0, c_bytes + self._delta_cache)
@@ -241,7 +224,6 @@ class StorageUsageTracker:
                 logger.warning("cache storage calibration failed", extra={"error": str(exc)})
                 self.cache.computing = False
 
-            # Calibrate library if provided
             if lib_path is not None:
                 try:
                     lib_bytes = await measure_dir_bytes(lib_path)
@@ -321,10 +303,6 @@ async def _query_storage_aggregates(
     library_images = 0
 
     size_col = func.coalesce(Gallery.storage_size, Gallery.file_size)
-    # Cold rows are counted by their explicit tier (not a path prefix), so
-    # multiple ``archive_roots`` and still-trash-listed cold items (which keep
-    # consuming cold space) are all represented.  Hot rows keep the historic
-    # expunged/trashed exclusion.
     cold_stmt = select(
         func.count(Gallery.id),
         func.coalesce(func.sum(Gallery.page_count), 0),
@@ -353,7 +331,6 @@ async def _query_storage_aggregates(
 
 
 async def system_storage(session: object | None = None) -> dict[str, object]:
-    """Storage dashboard use case shared by the settings router and the bot."""
     from ..app.dependencies import display_title, get_current_settings
     from ..db.repository import GalleryRepository
 
@@ -392,7 +369,6 @@ async def system_storage(session: object | None = None) -> dict[str, object]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("storage dashboard db failed", extra={"error": str(exc)})
 
-    # Ensure background calibration is initiated if not already running and no snapshot exists
     lib_path = (settings.library_roots or [None])[0]
     dl_snap = storage_tracker.get_downloads_snapshot()
     c_snap = storage_tracker.get_cache_snapshot()

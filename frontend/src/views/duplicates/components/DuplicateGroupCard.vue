@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * One duplicate group: title row (gid + work title) and a metadata row
- * (chips + group action). Splitting the header into two rows means the work
- * title keeps a readable width even when the action and two chips are present
- * at 390 (DP-01). The title is single-line desktop, two-line clamp compact.
- */
 withDefaults(
   defineProps<{
     title: string;

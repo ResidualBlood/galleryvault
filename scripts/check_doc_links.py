@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Check relative Markdown links (and optionally docs/ paths in code comments).
-
-Usage:
-  check_doc_links.py --root DIR [--json] [--anchors] [--code-comments]
-
-Exit codes: 0 = no broken links, 1 = broken links, 2 = refused/unusable root.
-
-The check is read-only, bounded (file count, per-file bytes, report size) and
-uses only the Python standard library. External URLs, mail links and pure
-in-page anchors are skipped; relative links are resolved from the Markdown
-file that contains them.
-"""
 
 from __future__ import annotations
 
@@ -55,7 +43,6 @@ def slugify(text: str) -> str:
 
 
 def iter_files(root: Path, suffixes, limit: int, skip_dirs=None):
-    """Yield files under root with bounded traversal; returns (files, truncated)."""
     skip = SKIP_DIRS if skip_dirs is None else skip_dirs
     found = 0
     for base, dirs, names in os.walk(root):
@@ -71,7 +58,6 @@ def iter_files(root: Path, suffixes, limit: int, skip_dirs=None):
 
 
 def strip_code(text: str) -> str:
-    """Blank fenced code blocks and inline code so examples are not treated as links."""
     lines = text.splitlines()
     out: list[str] = []
     fence: str | None = None
@@ -99,7 +85,6 @@ def link_targets(raw: str) -> str | None:
     if target.startswith("<") and ">" in target:
         target = target[1:target.index(">")]
     else:
-        # Drop an optional Markdown title: (path "title").
         target = target.split()[0]
     return target or None
 

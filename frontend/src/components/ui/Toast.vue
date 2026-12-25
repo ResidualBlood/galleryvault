@@ -8,9 +8,6 @@ const { t } = useI18n();
 
 const hostEl = ref<HTMLElement | null>(null);
 
-// Popover is Baseline newly available (2025-01); keep the fixed-position host
-// as the fallback when the API is missing. Feature detect on the prototype so
-// the attribute is never set in unsupporting browsers.
 const supportsPopover =
   typeof HTMLElement !== "undefined" &&
   Object.hasOwn(HTMLElement.prototype, "popover") &&
@@ -20,11 +17,6 @@ let topLayerShown = false;
 
 type PopoverHost = HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
 
-/**
- * A popover sits above a modal dialog's top layer only if it was opened after
- * it, so re-show the host whenever the stack grows. Skipping the re-show while
- * focus is inside avoids blurring a paused toast.
- */
 function syncTopLayer(): void {
   const host = hostEl.value as PopoverHost | null;
   if (!host || !supportsPopover) return;
@@ -58,8 +50,6 @@ function syncTopLayer(): void {
   }
 }
 
-// flush: "pre" shows the (top layer) host before the new text is inserted, so
-// the live region is visible when the announcement fires.
 watch(
   () => ui.toasts.map((toast) => toast.id).join(","),
   () => syncTopLayer(),

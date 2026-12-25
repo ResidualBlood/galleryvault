@@ -34,7 +34,6 @@ function favorite(overrides: Partial<FavoriteItem> = {}): FavoriteItem {
   };
 }
 
-/** Mimics vue-i18n's `t`: named interpolation plus a key echo. */
 function t(key: string, named?: Record<string, unknown>): string {
   if (!named) return key;
   return `${key}:${JSON.stringify(named)}`;
@@ -64,6 +63,17 @@ describe("favorites item adapter", () => {
     expect(local.favorite).toBe(true);
     expect(local.favorite_category).toBe(3);
     expect(local.posted_at).toBe("2025-10-01T10:00:00Z");
+  });
+
+  it("does not display first_seen_at as posted date when sorted by posted_at_desc", () => {
+    const withoutPosted = favoriteToGalleryItem(favorite(), "posted_at_desc");
+    expect(withoutPosted.posted_at).toBeNull();
+
+    const withPosted = favoriteToGalleryItem(
+      favorite({ posted_at: "2024-05-01T00:00:00Z" } as Partial<FavoriteItem>),
+      "posted_at_desc",
+    );
+    expect(withPosted.posted_at).toBe("2024-05-01T00:00:00Z");
   });
 
   it("falls back to a gid title and misc category", () => {

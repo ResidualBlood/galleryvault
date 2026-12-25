@@ -9,6 +9,7 @@ import Select from "@/components/ui/Select.vue";
 import Switch from "@/components/ui/Switch.vue";
 import TextArea from "@/components/ui/TextArea.vue";
 import { ApiError } from "@/api/client";
+import { formatDeleteError, isDeleteUncertainError } from "@/api/errors";
 import {
   deleteGallery,
   downloadGalleryOriginal,
@@ -23,10 +24,11 @@ import {
   type GalleryDetail,
 } from "@/api/gallery";
 import { fetchGalleryLists, fetchLists, addListItems, removeListItems, type GalleryList } from "@/api/lists";
-import { addSeriesItems, fetchSeries, type SeriesGroup } from "@/api/series";
+import { addSeriesItems, fetchSeries, seriesLabel, type SeriesSummary } from "@/api/series";
 import { syncGalleryTags } from "@/api/tags";
 import { useUiStore } from "@/stores/ui";
 import { ensureLibraryManageMessages } from "@/views/library/manage/messages";
+import "../i18n";
 
 ensureLibraryManageMessages();
 
@@ -38,8 +40,7 @@ const router = useRouter();
 const ui = useUiStore();
 
 const busy = ref(false);
-
-/* --------------------------------------------------------------- local data */
+const expanded = ref(true);
 
 const rating = ref("");
 const localTags = ref("");
@@ -95,8 +96,6 @@ async function saveLocal(): Promise<void> {
   }
 }
 
-/* -------------------------------------------------------------------- lists */
-
 const allLists = ref<GalleryList[]>([]);
 const mine = ref<Set<number>>(new Set());
 const listsError = ref("");
@@ -137,36 +136,102 @@ async function toggleList(list: GalleryList, inList: boolean): Promise<void> {
   }
 }
 
-/* ----------------------------------------------------------------- series */
-
-const allSeries = ref<SeriesGroup[]>([]);
+const allSeries = ref<SeriesSummary[]>([]);
+const seriesQuery = ref("");
 const seriesTarget = ref("");
 const seriesError = ref("");
+const seriesLoaded = ref(false);
+const hasAnySeries = ref(false);
+let seriesController: AbortController | null = null;
+let seriesSearchTimer: number | null = null;
 
-const seriesOptions = computed(() =>
-  allSeries.value.map((item) => ({ value: String(item.id), label: item.name })),
-);
+const seriesOptions = computed(() => {
+  const list = allSeries.value.map((item) => ({
+    value: String(item.id),
+    label: seriesLabel(item),
+  }));
+  const current = props.gallery.series;
+  if (current && !allSeries.value.some((item) => item.id === current.id)) {
+    list.unshift({ value: String(current.id), label: seriesLabel(current) });
+  }
+  return list;
+});
 
-async function loadSeries(): Promise<void> {
+function stopSeriesSearch(): void {
+  if (seriesSearchTimer !== null) {
+    window.clearTimeout(seriesSearchTimer);
+    seriesSearchTimer = null;
+  }
+  seriesController?.abort();
+  seriesController = null;
+}
+
+async function loadSeries(query = seriesQuery.value.trim()): Promise<void> {
+  seriesController?.abort();
+  const current = new AbortController();
+  seriesController = current;
   try {
-    const data = await fetchSeries({ page: 1, page_size: 200, show_all: true });
+    const data = await fetchSeries(
+      { page: 1, page_size: 50, category: "all", sort: "updated", q: query },
+      current.signal,
+    );
+    if (seriesController !== current) return;
     allSeries.value = data.items ?? [];
-    if (!allSeries.value.some((item) => String(item.id) === seriesTarget.value)) {
-      seriesTarget.value = allSeries.value[0] ? String(allSeries.value[0].id) : "";
+    seriesLoaded.value = true;
+    if (allSeries.value.length > 0 || (data.total ?? 0) > 0) {
+      hasAnySeries.value = true;
+    } else if (!query) {
+      hasAnySeries.value = false;
+    }
+    const options = seriesOptions.value;
+    if (!options.some((opt) => opt.value === seriesTarget.value)) {
+      const currentSeriesId = props.gallery.series?.id;
+      if (currentSeriesId && options.some((opt) => opt.value === String(currentSeriesId))) {
+        seriesTarget.value = String(currentSeriesId);
+      } else {
+        seriesTarget.value = options[0]?.value ?? "";
+      }
     }
     seriesError.value = "";
   } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "AbortError") return;
+    if (seriesController !== current) return;
     allSeries.value = [];
-    seriesTarget.value = "";
+    seriesLoaded.value = true;
+    const currentSeriesId = props.gallery.series?.id;
+    seriesTarget.value = currentSeriesId ? String(currentSeriesId) : "";
     seriesError.value = message(cause);
   }
 }
 
+function searchSeriesNow(): void {
+  if (seriesSearchTimer !== null) {
+    window.clearTimeout(seriesSearchTimer);
+    seriesSearchTimer = null;
+  }
+  void loadSeries();
+}
+
+watch(seriesQuery, () => {
+  if (seriesSearchTimer !== null) {
+    window.clearTimeout(seriesSearchTimer);
+  }
+  seriesSearchTimer = window.setTimeout(() => {
+    seriesSearchTimer = null;
+    void loadSeries();
+  }, 200);
+});
+
 watch(
   () => props.gallery.id,
   () => {
+    if (seriesSearchTimer !== null) {
+      window.clearTimeout(seriesSearchTimer);
+      seriesSearchTimer = null;
+    }
+    seriesQuery.value = "";
     seriesTarget.value = "";
-    void loadSeries();
+    void loadSeries("");
   },
   { immediate: true },
 );
@@ -190,8 +255,6 @@ async function addToSeries(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ------------------------------------------------------------ favourite note */
 
 const favNote = ref("");
 const favLoaded = ref(false);
@@ -242,8 +305,6 @@ async function saveNote(): Promise<void> {
     busy.value = false;
   }
 }
-
-/* ------------------------------------------------------------------ actions */
 
 async function syncTags(): Promise<void> {
   if (busy.value) return;
@@ -324,7 +385,6 @@ function stopRestorePoll(): void {
   }
 }
 
-/** Unarchive is a background task: refresh the detail once the row turns hot. */
 function scheduleRestorePoll(): void {
   stopRestorePoll();
   if (restorePolls >= RESTORE_MAX_POLLS) return;
@@ -344,7 +404,10 @@ function scheduleRestorePoll(): void {
   }, RESTORE_POLL_MS);
 }
 
-onBeforeUnmount(stopRestorePoll);
+onBeforeUnmount(() => {
+  stopRestorePoll();
+  stopSeriesSearch();
+});
 
 function openRestore(): void {
   restoreError.value = "";
@@ -384,7 +447,13 @@ async function confirmDelete(): Promise<void> {
     deleteOpen.value = false;
     await router.push({ name: "library" });
   } catch (cause) {
-    deleteError.value = message(cause);
+    if (isDeleteUncertainError(cause)) {
+      deleteOpen.value = false;
+      ui.info(t("common.deleteTimeout"));
+      emit("refresh");
+      return;
+    }
+    deleteError.value = formatDeleteError(cause, t);
   } finally {
     busy.value = false;
   }
@@ -394,7 +463,19 @@ async function confirmDelete(): Promise<void> {
 <template>
   <section class="manage" data-testid="gallery-manage">
     <div class="manage__head">
-      <h2 class="manage__title">{{ t("legacy.more") }}</h2>
+      <div class="manage__title-group">
+        <h2 class="manage__title">{{ t("gallery.manageTitle") }}</h2>
+        <Button
+          variant="text"
+          size="sm"
+          :icon="expanded ? 'chevron-up' : 'chevron-down'"
+          :aria-expanded="expanded"
+          data-testid="manage-toggle"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? t("gallery.manageCollapse") : t("gallery.manageExpand") }}
+        </Button>
+      </div>
       <div class="manage__actions" data-gv-toolbar="manage-actions">
         <Button
           v-if="isCold"
@@ -458,7 +539,7 @@ async function confirmDelete(): Promise<void> {
       </div>
     </div>
 
-    <div class="manage__grid">
+    <div v-show="expanded" class="manage__grid">
       <section class="card" data-testid="local-fields">
         <div class="card__row">
           <Select
@@ -520,27 +601,42 @@ async function confirmDelete(): Promise<void> {
       <section class="card" data-testid="gallery-series">
         <h3 class="card__title">{{ t("libraryManage.seriesTitle") }}</h3>
         <p v-if="seriesError" class="card__error">{{ seriesError }}</p>
-        <p v-if="!allSeries.length" class="card__hint">{{ t("libraryManage.seriesNone") }}</p>
-        <template v-else>
-          <Select
-            :model-value="seriesTarget"
-            :options="seriesOptions"
-            :label="t('libraryManage.seriesSelect')"
-            data-testid="gallery-series-select"
-            @update:model-value="seriesTarget = $event"
-          />
-          <p class="card__hint">{{ t("libraryManage.seriesAddHint") }}</p>
-          <Button
-            variant="outlined"
-            size="compact"
-            :disabled="!seriesTarget || busy"
-            :loading="busy"
-            data-testid="gallery-add-to-series"
-            @click="addToSeries"
-          >
-            {{ t("libraryManage.seriesAddAction") }}
-          </Button>
-        </template>
+        <Input
+          v-model="seriesQuery"
+          icon="search"
+          :aria-label="t('libraryManage.seriesSearchPlaceholder')"
+          :placeholder="t('libraryManage.seriesSearchPlaceholder')"
+          data-testid="gallery-series-search"
+          @enter="searchSeriesNow"
+        />
+        <Select
+          v-if="seriesOptions.length"
+          :model-value="seriesTarget"
+          :options="seriesOptions"
+          :label="t('libraryManage.seriesSelect')"
+          data-testid="gallery-series-select"
+          @update:model-value="seriesTarget = $event"
+        />
+        <p v-else-if="!seriesError && seriesLoaded && seriesQuery.trim()" class="card__hint">
+          {{ t("libraryManage.seriesSearchEmpty") }}
+        </p>
+        <p
+          v-else-if="!seriesError && seriesLoaded && !hasAnySeries && !seriesQuery.trim()"
+          class="card__hint"
+        >
+          {{ t("libraryManage.seriesNone") }}
+        </p>
+        <p class="card__hint">{{ t("libraryManage.seriesAddHint") }}</p>
+        <Button
+          variant="outlined"
+          size="compact"
+          :disabled="!seriesTarget || busy"
+          :loading="busy"
+          data-testid="gallery-add-to-series"
+          @click="addToSeries"
+        >
+          {{ t("libraryManage.seriesAddAction") }}
+        </Button>
       </section>
 
       <section class="card" data-testid="favorite-note">
@@ -684,6 +780,12 @@ async function confirmDelete(): Promise<void> {
   font: var(--gv-type-title-medium);
 }
 
+.manage__title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gv-space-2);
+}
+
 .manage__actions {
   display: flex;
   flex-wrap: wrap;
@@ -691,8 +793,6 @@ async function confirmDelete(): Promise<void> {
   gap: var(--gv-space-2);
 }
 
-/* GD-08: the export entry is a real download link, laid out on the same `sm`
-   step as the buttons beside it so the row keeps one height and one baseline. */
 .manage__link {
   display: inline-flex;
   align-items: center;
@@ -764,8 +864,6 @@ async function confirmDelete(): Promise<void> {
   min-width: 120px;
 }
 
-/* GD-10: the verb stays in the button label; the list name is a separate
-   truncating span so four buttons no longer differ by 10-15px in width. */
 .card__chips {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

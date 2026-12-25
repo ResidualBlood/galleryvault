@@ -26,7 +26,7 @@
 
 ⭐ **收藏夹与发现页** — 十个收藏夹可增量下载或仅监控。发现页提供 Popular、Watched、Toplist。画廊重传导致 GID 变化时，可一键替换本地旧版本。
 
-🧹 **查重、缺页与冷归档** — 同一 GID 的多份副本、收藏夹内重复项、跨 GID 聚类（不同汉化或画质），以及系列分组、缺页与坏图检查。额外磁盘可写入冷归档 CBZ。
+🧹 **查重、系列、缺页与冷归档** — 同 GID 多份副本、收藏夹重复与跨 GID 查重（支持按标题与可选按页面内容三分区查重、删前现读复核与用户数据迁移）、系列卡片分页与详情页、缺页与坏图检查。额外磁盘可写入冷归档 CBZ。
 
 📖 **阅读器** — 支持从右向左、双页、条漫。幻灯片跟随 GIF/WebP 帧时长。可通过 OPDS 在 Tachiyomi / Mihon 中阅读。可选 Telegram Bot：发送画廊 URL 即可入队。
 
@@ -62,7 +62,7 @@ docker compose up -d
 | `./cache` | `/gv-cache` | 缩略图与封面缓存 |
 | `./archive` | `/archive` | 可选；compose 中默认注释。启用后在设置中填写 `archive_roots`（每行一个容器路径） |
 
-冷归档：取消注释 `- ./archive:/archive`，在设置中保存 `archive_roots`，然后到 **管理 → 冷库归档**（`#/archive`）执行打包。CBZ 落在 `cbz/{hh}/{ii}/` 两级分区下，文件名为 `{gid}-{标题}.cbz`（标题只清洗非法字符，不做英文转换，见 `backend/galleryvault/services/cold/paths.py` 的 `compute_cold_path`）。多盘分配与源目录清理见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。
+冷归档：取消注释 `- ./archive:/archive`，在设置中保存 `archive_roots`，然后到 **管理 → 维护中心 → 归档**（`#/archive`）执行打包。CBZ 落在 `cbz/{hh}/{ii}/` 两级分区下，文件名为 `{gid}-{标题}.cbz`（标题只清洗非法字符，不做英文转换，见 `backend/galleryvault/services/cold/paths.py` 的 `compute_cold_path`）。多盘分配与源目录清理见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。
 
 ### 环境变量
 
@@ -71,7 +71,7 @@ docker compose up -d
 - `ENCRYPTION_KEY`：任意足够长的随机字符串（经 PBKDF2-SHA256 派生密钥，无固定格式要求）。启用后 Cookie、bot token、密码哈希以 AES-256-GCM 存储。密钥丢失后密文无法解密，见 [加密](https://github.com/ResidualBlood/galleryvault/wiki/Encryption)。
 - `AUTH_SECRET`：会话签名密钥。未设置时，首次启动会生成并写入数据库。
 - `PUID` / `PGID`：用于 NAS 环境，避免下载文件属主为 root。
-- `TRUSTED_PROXIES`：反向代理网段，例如 `127.0.0.1,192.168.1.0/24`。
+- `TRUSTED_PROXIES`：受信任的反向代理主机地址，例如 `127.0.0.1,192.168.1.10/32`（请填反代具体 IP，勿放宽到客户端所在整段 `/24` 以免伪造 `X-Forwarded-For`）。
 - `POSTGRES_PASSWORD`：数据库密码，默认 `galleryvault`。
 
 库根、下载根、归档根与并发仅在 Web 设置中修改。连接池等见 [部署](https://github.com/ResidualBlood/galleryvault/wiki/Deployment)。

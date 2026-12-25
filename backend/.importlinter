@@ -17,23 +17,11 @@ forbidden_modules =
 [importlinter:contract:2]
 name = The database layer must not import services
 type = forbidden
-# Direct imports only: db -> config -> services is a config layering concern,
-# not a db -> services dependency.
 allow_indirect_imports = true
 source_modules =
     galleryvault.db
 forbidden_modules =
     galleryvault.services
-
-# ---------------------------------------------------------------------------
-# Contract slots for the B9-B11 service splits (T9.0a).
-# Slots are inert ordering anchors: they register no contract by themselves.
-# Future batches append their contract section below the matching slot.
-#
-# slot: download
-#   Download service split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
 
 [importlinter:contract:download-no-facade-backref]
 name = download package must not import its legacy facade
@@ -43,11 +31,6 @@ source_modules =
     galleryvault.services.download
 forbidden_modules =
     galleryvault.services.download_worker
-
-# slot: library
-#   Library service split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
 
 [importlinter:contract:library-usecases-injected]
 name = library listing/deletion use-cases take collaborators by injection
@@ -60,11 +43,6 @@ forbidden_modules =
     galleryvault.app.state
     galleryvault.app.dependencies
 
-# slot: reading
-#   Reading service split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
-
 [importlinter:contract:reading-usecases-injected]
 name = reading use-cases take collaborators by injection
 type = forbidden
@@ -74,15 +52,6 @@ source_modules =
 forbidden_modules =
     galleryvault.app.state
     galleryvault.app.dependencies
-
-# slot: favorites
-#   Favorites service split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
-# slot: eh
-#   EH client split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
 
 [importlinter:contract:eh-parsers-pure]
 name = eh parsers are pure
@@ -107,10 +76,6 @@ source_modules =
     galleryvault.services.eh.images
 forbidden_modules =
     galleryvault.services.eh_client
-# slot: cold
-#   Cold archive split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
 
 [importlinter:contract:cold-no-facade-backref]
 name = cold package must not import its legacy facade
@@ -120,11 +85,6 @@ source_modules =
     galleryvault.services.cold
 forbidden_modules =
     galleryvault.services.cold_archive
-
-# slot: maintain
-#   Maintenance service split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
 
 [importlinter:contract:maintain-no-facade-backref]
 name = maintain package must not import its legacy facades
@@ -136,11 +96,6 @@ forbidden_modules =
     galleryvault.services.updates_worker
     galleryvault.services.favorites_worker
 
-# slot: edge
-#   Edge/telegram split lands its contract below this marker.
-#   Keep the marker line unchanged; batched writers depend on it as an anchor.
-#   The slot adds no constraint until a contract section follows it.
-
 [importlinter:contract:favorites-no-facade-backref]
 name = favorites cover_cache/poll/counts must not import the legacy worker facade
 type = forbidden
@@ -151,14 +106,6 @@ source_modules =
     galleryvault.services.favorites.counts
 forbidden_modules =
     galleryvault.services.favorites_worker
-
-# ---------------------------------------------------------------------------
-# Domain internals are private (T11.3).  A domain package may be imported by
-# the other domains and by the router layer, but only through its public
-# package surface: importing ``galleryvault.services.<domain>.<internal>``
-# from outside the domain is forbidden.  Indirect imports are allowed so the
-# contracts only police the import statements written in the source modules.
-# ---------------------------------------------------------------------------
 
 [importlinter:contract:download-internals-private]
 name = download internals are private

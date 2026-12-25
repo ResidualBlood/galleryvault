@@ -1,10 +1,3 @@
-"""Remote cover fetch throttling: negative cache, single-flight, cache headers.
-
-Motivation: during an EH anti-bot challenge every cover cache miss re-hit
-upstream, so one favorites heal round produced ~45 identical requests for the
-same gid. These tests pin the three guards that stop that burst.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +14,6 @@ THUMB = "https://ehgt.org/t/cover.jpg"
 
 
 class _FailingClient:
-    """EH client whose two cover paths always fail."""
-
     def __init__(self, exc: BaseException | None = None) -> None:
         self.exc = exc or EhChallengeError("challenge page")
         self.download_calls = 0
@@ -64,16 +55,9 @@ class _SucceedingClient:
 
 @pytest.fixture(autouse=True)
 def _fast_cover_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No real pacing interval; upstream call *counts* are what these tests pin."""
-    # ``raising=False`` keeps the failure mode behavioural: on a build without
-    # these knobs the tests must fail on their assertions, not at setup.
     monkeypatch.setattr(fw, "REMOTE_COVER_MIN_INTERVAL", 0.0, raising=False)
     monkeypatch.setattr(fw, "REMOTE_COVER_NEG_TTL_TRANSIENT", 30 * 60.0, raising=False)
     monkeypatch.setattr(fw, "REMOTE_COVER_NEG_TTL_MISSING", 6 * 3600.0, raising=False)
-    # Isolate from whatever database the surrounding process happens to own: a
-    # real session factory would let ``_fill_remote_cover`` look up a stored
-    # token for ``GID`` and take the download+fetch_gallery_cover path, turning
-    # the single-upstream-call assertions into flaky double calls.
     monkeypatch.setattr(fw, "_get_background_session_factory", lambda: None, raising=False)
 
 
@@ -97,7 +81,6 @@ async def test_repeated_misses_only_hit_upstream_once(
     ]
 
     assert results == [None] * 5
-    # One download attempt total; the negative cache absorbs the other four.
     assert client.upstream_calls == 1
     assert client.download_calls == 1
 
@@ -134,14 +117,12 @@ async def test_negative_cache_expires_then_retries_once(
     assert first is None
     assert client.upstream_calls == 1
 
-    # Still inside the transient (challenge) TTL: no upstream traffic.
     now["value"] += 29 * 60.0
     assert await fw.ensure_remote_cover(
         GID, None, cache_dir=tmp_path, cached_meta={"thumb": THUMB}
     ) is None
     assert client.upstream_calls == 1
 
-    # Past the 30 min TTL: exactly one retry, then the cache blocks again.
     now["value"] += 2 * 60.0
     assert await fw.ensure_remote_cover(
         GID, None, cache_dir=tmp_path, cached_meta={"thumb": THUMB}
@@ -157,16 +138,17 @@ async def test_negative_cache_expires_then_retries_once(
 async def test_missing_thumb_uses_long_negative_ttl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from galleryvault.services.eh_client import GalleryGoneError
+
     now = _clock(monkeypatch)
-    client = _FailingClient(RuntimeError("no usable thumb"))
+    client = _FailingClient(GalleryGoneError("no usable thumb"))
     monkeypatch.setattr(app_state, "eh_client", client)
 
     assert await fw.ensure_remote_cover(
         GID, "tok", cache_dir=tmp_path, cached_meta={"thumb": THUMB}
     ) is None
-    assert client.upstream_calls == 2  # download_image + fetch_gallery_cover
+    assert client.upstream_calls == 2
 
-    # A generic upstream failure is not a challenge: it waits 6h, not 30min.
     now["value"] += 31 * 60.0
     assert await fw.ensure_remote_cover(
         GID, "tok", cache_dir=tmp_path, cached_meta={"thumb": THUMB}
@@ -209,8 +191,6 @@ async def test_success_clears_previous_negative_entry(
     ) is None
     assert failing.upstream_calls == 1
 
-    # Even inside the TTL a successful fill must clear the entry, so the next
-    # call after a cache eviction can retry immediately.
     fw.clear_remote_cover_negative(GID)
     succeeding = _SucceedingClient()
     monkeypatch.setattr(app_state, "eh_client", succeeding)
@@ -250,8 +230,6 @@ async def test_cover_endpoint_cache_headers(
     hit = await galleries_router.get_thumbnail(7, 0)
     assert hit.headers["cache-control"] == "public, max-age=604800"
 
-    # Cover not filled yet -> the placeholder/local page response must only be
-    # cached briefly so the browser retries instead of spamming the endpoint.
     cover.unlink()
     monkeypatch.setattr(app_state, "eh_client", None)
     local_page = service.cache_path(7, 0)
@@ -260,3 +238,142 @@ async def test_cover_endpoint_cache_headers(
 
     miss = await galleries_router.get_thumbnail(7, 0)
     assert miss.headers["cache-control"] == "public, max-age=300"
+
+
+async def test_remote_cover_data_batch_skips_negative_cached_gids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FailingClient()
+    monkeypatch.setattr(app_state, "eh_client", client)
+    monkeypatch.setattr(fw, "_remote_cover_cache_dir", lambda: tmp_path)
+
+    meta = {GID: {"thumb": THUMB}}
+    first = await fw.remote_cover_data_batch([(GID, "a" * 10)], metadata=meta)
+    assert first == {}
+    assert client.download_calls == 1
+
+    second = await fw.remote_cover_data_batch([(GID, "a" * 10)], metadata=meta)
+    assert second == {}
+    assert client.download_calls == 1
+
+
+async def test_favorite_cover_uses_slot_and_negative_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from fastapi import HTTPException
+
+    from galleryvault.app.routers import favorites as favorites_router
+    from galleryvault.config import Settings
+
+    slot_entries = 0
+
+    @asynccontextmanager
+    async def counting_slot():
+        nonlocal slot_entries
+        slot_entries += 1
+        yield
+
+    monkeypatch.setattr(favorites_router, "_remote_cover_slot", counting_slot, raising=False)
+    monkeypatch.setattr(fw, "_remote_cover_slot", counting_slot, raising=False)
+
+    orig_settings = app_state.settings
+    orig_client = app_state.eh_client
+    client = _FailingClient()
+    app_state.eh_client = client
+    app_state.settings = Settings(
+        auth_required=False,
+        thumbnail_cache_dir=str(tmp_path / "thumbs" / "cache.db"),
+        exhentai_cookies='{"ipb_member_id": "1", "ipb_pass_hash": "abc"}',
+    )
+
+    class _DummySession:
+        async def scalar(self, *args, **kwargs):
+            return None
+
+        async def scalars(self, *args, **kwargs):
+            class _Empty:
+                def __iter__(self):
+                    return iter(())
+
+                def all(self):
+                    return []
+
+            return _Empty()
+
+    async def _dummy_get_session():
+        yield _DummySession()
+
+    monkeypatch.setattr(favorites_router, "get_session", _dummy_get_session)
+    token = "a" * 10
+    try:
+        with pytest.raises(HTTPException) as first_exc:
+            await favorites_router.favorite_cover(GID, token=token)
+        assert first_exc.value.status_code == 404
+        assert client.cover_calls == 1
+        assert slot_entries == 1
+        assert fw._cover_neg_get(GID) is True
+
+        with pytest.raises(HTTPException) as second_exc:
+            await favorites_router.favorite_cover(GID, token=token)
+        assert second_exc.value.status_code == 404
+        assert client.cover_calls == 1
+        assert slot_entries == 1
+    finally:
+        app_state.settings = orig_settings
+        app_state.eh_client = orig_client
+
+
+def test_cover_failure_ttl_distinguishes_missing_from_transient() -> None:
+    from galleryvault.services.eh_client import (
+        EhAuthRequiredError,
+        EhClientError,
+        GalleryGoneError,
+    )
+
+    assert fw._cover_failure_ttl(None) == fw.REMOTE_COVER_NEG_TTL_MISSING
+    assert fw._cover_failure_ttl(GalleryGoneError("gone")) == fw.REMOTE_COVER_NEG_TTL_MISSING
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 404"))
+        == fw.REMOTE_COVER_NEG_TTL_MISSING
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 410"))
+        == fw.REMOTE_COVER_NEG_TTL_MISSING
+    )
+
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai returned HTTP 503"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai request failed"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhClientError("ExHentai authentication is required or expired"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert (
+        fw._cover_failure_ttl(EhAuthRequiredError("expired"))
+        == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    )
+    assert fw._cover_failure_ttl(TimeoutError("timed out")) == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+    assert fw._cover_failure_ttl(OSError("conn refused")) == fw.REMOTE_COVER_NEG_TTL_TRANSIENT
+
+
+def test_updating_proxy_or_cookies_clears_remote_cover_negative_cache() -> None:
+    from galleryvault.services.settings_service import update_runtime_settings
+
+    fw._cover_neg_set(GID, fw.REMOTE_COVER_NEG_TTL_TRANSIENT)
+    assert fw._cover_neg_get(GID) is True
+    update_runtime_settings({"http_proxy": "http://127.0.0.1:8080"})
+    assert fw._cover_neg_get(GID) is False
+
+    fw._cover_neg_set(GID, fw.REMOTE_COVER_NEG_TTL_TRANSIENT)
+    assert fw._cover_neg_get(GID) is True
+    update_runtime_settings(
+        {"exhentai_cookies": {"ipb_member_id": "1", "ipb_pass_hash": "abc"}}
+    )
+    assert fw._cover_neg_get(GID) is False

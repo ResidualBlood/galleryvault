@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Icon-only grid / list / table switch for one page (DESIGN.md C18).
- *
- * It is a segmented control built from the shared IconButton: every segment
- * uses the current control ladder step, so the toggle sits on the same height
- * and centre line as the toolbar's search field and buttons. Each segment has
- * an `aria-label`, `title` and `aria-pressed`; the table segment disappears
- * below 600px (the mode itself falls back to list).
- */
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import IconButton from "@/components/ui/IconButton.vue";
@@ -19,7 +10,6 @@ ensureCollectionMessages();
 const props = withDefaults(
   defineProps<{
     modelValue: ViewMode;
-    /** Modes the page currently offers (narrow screens drop `table`). */
     options?: readonly ViewMode[];
     testid?: string;
   }>(),

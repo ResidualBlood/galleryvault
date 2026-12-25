@@ -1,10 +1,9 @@
-"""GalleryVault API routers package."""
-
 from . import (
     auth,
     core,
     downloads,
     duplicates,
+    duplicates_delete,
     eh,
     favorites,
     galleries,
@@ -22,6 +21,7 @@ __all__ = [
     "core",
     "downloads",
     "duplicates",
+    "duplicates_delete",
     "eh",
     "favorites",
     "galleries",

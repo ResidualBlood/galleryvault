@@ -116,41 +116,41 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 
 ### 3. Why does an updated gallery still appear under Updates after downloading?
 - **Cause**: Once a replacement gallery GID completes downloading, an update verification check is required.
-- **Remediation**: Click **Scan now**; the system verifies the new version on disk and purges the obsolete copy. Ignored entries are preserved without deletion.
+- **Remediation**: For rows with an official parent relation, click **Scan now**; the old copy is removed once the new version is verified on disk. Rows marked "title match only" are never deleted automatically: check them, then select and click **Update selected**, or ignore. Ignored entries are preserved without deletion.
 
 ### 4. What is Cross-GID Deduplication?
-- **Mechanism**: Strips convention prefixes, scanlation tags, and version suffixes to cluster matching works across different GIDs based on core title and `artist` namespace similarity.
-- **Operation**: Compare local ingested copies against upstream bookmark entries under Manage → Duplicates → Cross-GID. Select preferred versions to remove remote bookmarks, delete local copies, or ignore groups.
+- **Mechanism**: Supports two engines — the default title engine strips convention prefixes, scanlation tags, and version suffixes to cluster matching works by core title and `artist` namespace; optionally turn on **Enable background page indexing** under **Settings → Library**, pass **Run pre-switch check**, and switch **Duplicate detection mode** to `content`, which matches per-page bytes and thumbnail looks into three tiers (Deletable / Versions / Review) with live-read delete checks and user-data transfer.
+- **Operation**: Compare local ingested copies against upstream bookmark entries under **Manage → Maintenance → Cross-GID** (`#/duplicates/cross-gid`) to remove remote bookmarks, delete local copies, or mark pairs/groups ignored.
 
 ### 5. How do I resolve "File name too long" / "[Errno 36]" errors during archiving or downloads?
 - **Cause**: Linux filesystems enforce a 255-byte limit per filename component. Multi-byte UTF-8 titles combined with temporary staging suffixes like `.cbz.partial` (12 bytes) trigger `[Errno 36]`.
 - **Standards**: Base filenames are constrained to ≤ 243 bytes, and directory names to ≤ 247 bytes. Details in **[Client Compatibility & Metadata Specifications → CBZ / CBR Archives & Specifications](Compatibility-EN#graceful-degradation--fallback)**.
 - **Remediation**: Align legacy archive filenames using the host tool in the repo root (not bundled in backend image):
   ```bash
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive --dry-run
-  python scripts/repair_cbz_filenames.py --target-dir /path/to/archive
+  python scripts/repair_cbz_filenames.py --dry-run
+  python scripts/repair_cbz_filenames.py --execute
   ```
   See **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 
 ### 6. How do I batch-clean duplicated leading GID prefixes (e.g., [12345] 12345-Title)?
 - **Cause**: External migrations or scraping tools often stack prefixes (e.g. `[12345] 12345-Title`), causing malformed title parsing.
-- **Remediation**: Use `repair_cold_archives.py` to sanitize names and re-query ExHentai GData to refresh `.galleryvault.json`:
+- **Remediation**: Use `repair_cold_archives.py` to clean the titles in the database (from cached metadata, or the official GData API when missing) and rename the files and directories. The `.galleryvault.json` inside a gallery is not rewritten:
   ```bash
   # Dry-run inspection
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive --dry-run
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --dry-run
 
   # Execute cleanup
-  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --archive-dir /archive
+  docker compose exec backend python /app/galleryvault/scripts/repair_cold_archives.py --execute
   ```
   Background context is under **[Backup & Restore → Offline Full Repair & Metadata Sanitization Tools](Backup-EN#offline-full-repair--metadata-sanitization-tools)**; complete options are under **[Deployment Guide → Maintenance Tools & Offline Repair Scripts Reference](Deployment-EN#offline-maintenance--repair-utilities)**.
 
 ### 7. How does multi-root cold storage (archive_roots) balance capacity across multiple disks?
 - **Balancing**: Configure multiple paths under Settings → Archive & cold storage → Cold storage roots. Archiving inspects available disk space using `statvfs` and writes new CBZs to the volume with the largest free capacity. Single archives are capped at 500 pages and 2GiB, exceeding which generates an uncompressed cold directory.
-- **Purge Source Directories**: Select the purge button in the Storage panel (`POST /api/system/purge-archived-sources`). Pending/downloading tasks are skipped; loose images are removed only when complete CBZs exist in cold roots.
+- **Purge Source Directories**: Select the purge button in the Storage panel (`POST /api/system/purge-archived-sources`). Pending/downloading tasks are skipped; loose images are removed only when complete CBZs exist in cold roots. Folders holding content the cold copy lacks are kept.
 - **Details**: Mount patterns are documented in **[Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting)**.
 
 ### 8. How do I detect missing pages or corrupted image archives in the library?
-- **Inspection**: Open Manage → Integrity (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
+- **Inspection**: Open **Manage → Maintenance → Integrity** (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
 - **Remediation**: Corrupted items are highlighted in red. Click **Repair** or **Select all and repair** to re-download only missing or damaged pages with the original quality tier.
 - **A thumbnail never loads**: A page that cannot be decoded is recorded as failed (log line `thumbnail page failed`) and the background task stops retrying it. The integrity scan only reads file headers and re-downloading only checks the structure of existing files, so delete that page file by hand, re-download with Telegram `/redownload <gid>` (missing or structurally damaged pages are fetched, and with original as the default quality existing WebP pages are downloaded again too; this spends image quota; this works for galleries in the download root only, others get a second copy there), then run “Generate now” in Settings.
 

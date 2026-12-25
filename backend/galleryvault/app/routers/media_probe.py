@@ -1,11 +1,3 @@
-"""Fast media duration probes.
-
-Pure helpers used by the gallery page-meta endpoint. They intentionally avoid
-FastAPI/SQLAlchemy imports so they can be imported and unit-tested in isolation;
-``galleries`` re-exports them for existing callers. Pillow is only needed for the
-slow path of ``_inspect_image_meta``.
-"""
-
 from __future__ import annotations
 
 import io
@@ -14,7 +6,6 @@ from typing import Any, BinaryIO
 
 from PIL import Image, ImageSequence
 
-# Keep the pre-split logger name so log records stay attributed to the router.
 logger = logging.getLogger("galleryvault.app.routers.galleries")
 
 

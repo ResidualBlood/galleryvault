@@ -17,32 +17,25 @@ from galleryvault.services.cold_archive import compute_cold_path
 
 
 def test_is_title_contaminated_and_fallback_cleanse() -> None:
-    # 1. Genuine clean title
     assert is_title_contaminated("Clean English Title", "きれいなタイトル", 12345) is False
     assert is_title_contaminated("100% Orange Juice", None, 99999) is False
 
-    # 2. Leading GID prefix matching gallery gid
     assert is_title_contaminated("12345-[Dirty] Title", None, 12345) is True
     assert is_title_contaminated("12345_Dirty Title", None, 12345) is True
 
-    # 3. Generic numeric prefix
     assert is_title_contaminated("2849972-[Dirty] Title", None, None) is True
 
-    # 4. Double GID in title
     assert is_title_contaminated("12345-12345-Some Title", None, 12345) is True
 
-    # 5. Missing title_jpn with Japanese kana in title (scanner fallback pollution)
     assert is_title_contaminated("[雨と棘] 少女熱", None, 12345) is True
     assert is_title_contaminated("[雨と棘] 少女熱", "少女熱", 12345) is False
 
-    # 6. Fallback cleanse: strips gid and populates title_jpn if kana present
     clean_t, clean_j = fallback_cleanse_titles(
         "12345-[雨と棘] 少女熱", None, 12345
     )
     assert clean_t == "[雨と棘] 少女熱"
     assert clean_j == "[雨と棘] 少女熱"
 
-    # 7. Fallback cleanse with existing title_jpn
     clean_t2, clean_j2 = fallback_cleanse_titles(
         "12345-English Romaji Title", "既存の日本語タイトル", 12345
     )
@@ -52,7 +45,6 @@ def test_is_title_contaminated_and_fallback_cleanse() -> None:
 
 @pytest.mark.asyncio
 async def test_fetch_gdata_batch_concurrency_and_chunking() -> None:
-    # Generate 30 pairs -> should split into 2 chunks (25 + 5)
     pairs = [(1000 + i, f"tok_{i}") for i in range(30)]  # gitleaks:allow
 
     call_count = 0
@@ -176,6 +168,9 @@ class MockSession:
     async def commit(self):
         self.committed = True
 
+    async def rollback(self):
+        pass
+
 
 @pytest.mark.asyncio
 async def test_repair_cleanse_titles_cache_hit(tmp_path: Path) -> None:
@@ -217,7 +212,6 @@ async def test_repair_cleanse_titles_cache_hit(tmp_path: Path) -> None:
     assert gallery.title == "Pure Romaji Title"
     assert gallery.title_jpn == "清純な日本語タイトル"
     assert session.committed is True
-    # Verify cold CBZ file was renamed according to cleansed title
     assert not file_path.exists()
     assert Path(gallery.storage_path).name == f"{gid}-Pure Romaji Title.cbz"
     assert Path(gallery.storage_path).exists()
@@ -277,14 +271,12 @@ async def test_repair_cleanse_titles_gdata_hit_and_metadata_write(tmp_path: Path
     assert gallery.title_jpn == "雨と棘 少女熱"
     assert session.committed is True
 
-    # Check that gallery_metadata was inserted
     cached_meta = session.metadata.get(gid)
     assert cached_meta is not None
     assert cached_meta.title == "Ame to Toge - Shoujo Netsu"
     assert cached_meta.title_jpn == "雨と棘 少女熱"
     assert cached_meta.category == "Doujinshi"
 
-    # Cold CBZ was renamed cleanly
     assert not file_path.exists()
     assert Path(gallery.storage_path).name == f"{gid}-Ame to Toge - Shoujo Netsu.cbz"
     assert Path(gallery.storage_path).exists()
@@ -303,7 +295,7 @@ async def test_repair_cleanse_titles_fallback(tmp_path: Path) -> None:
     gallery = Gallery(
         id=3,
         gid=gid,
-        token=None,  # No token -> fallback immediately
+        token=None,
         title=f"{gid}-[Author] ふたりのわるだくみ",
         title_jpn=None,
         storage_type="cbz",
@@ -334,7 +326,6 @@ async def test_repair_cold_cbz_conflict_and_missing_source(tmp_path: Path) -> No
     cbz_dir.mkdir(parents=True)
 
     gid = 11223
-    # 1. Missing source test
     missing_file = cbz_dir / f"{gid}-{gid}-Missing.cbz"
     gallery_missing = Gallery(
         id=1,
@@ -344,10 +335,8 @@ async def test_repair_cold_cbz_conflict_and_missing_source(tmp_path: Path) -> No
         storage_path=str(missing_file),
     )
 
-    # 2. Conflict test: target already exists
     conflict_source = cbz_dir / f"{gid}-{gid}-Conflict.cbz"
     conflict_source.write_bytes(b"source-bytes")
-    # Target that compute_cold_path will point to
     conflict_target = compute_cold_path(cold_root, is_cbz=True, gid=gid, title="Conflict")
     conflict_target.parent.mkdir(parents=True, exist_ok=True)
     conflict_target.write_bytes(b"target-already-exists")
@@ -372,7 +361,6 @@ async def test_repair_cold_cbz_conflict_and_missing_source(tmp_path: Path) -> No
     assert summary["skipped_missing_source"] == 1
     assert summary["skipped_conflict"] == 1
     assert summary["repaired"] == 0
-    # Conflict source must remain untouched
     assert conflict_source.exists()
     assert conflict_target.read_bytes() == b"target-already-exists"
 
@@ -399,7 +387,6 @@ async def test_repair_local_directories_dry_run_and_execute(tmp_path: Path) -> N
 
     session = MockSession([gallery], [])
 
-    # 1. Dry run: does not modify disk or DB
     summary_dry = await repair_cold_archives(
         lambda: session,
         execute=False,
@@ -409,7 +396,6 @@ async def test_repair_local_directories_dry_run_and_execute(tmp_path: Path) -> N
     assert summary_dry["local_repaired"] == 0
     assert dirty_dir.exists()
 
-    # 2. Execute mode: renames local directory
     summary_exec = await repair_cold_archives(
         lambda: session,
         execute=True,
@@ -433,7 +419,6 @@ async def test_repair_local_directories_conflict_skipped(tmp_path: Path) -> None
     dirty_dir = downloads_root / f"{gid}-{gid}-Conflicted"
     dirty_dir.mkdir()
 
-    # Create target directory beforehand to induce conflict
     target_dir = downloads_root / f"{gid}-Conflicted"
     target_dir.mkdir()
     (target_dir / "existing.txt").write_text("existing")

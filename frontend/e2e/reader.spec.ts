@@ -103,11 +103,6 @@ async function mockPages(
 }
 
 async function openReader(page: Page, options: ReaderOptions = {}): Promise<void> {
-  /*
-   * The shared mock fixture routes `**\/api/**` to JSON. The Vite dev server
-   * serves TypeScript modules from `/src/api/...`, which would also match that
-   * glob, so let all `/src/**` requests reach Vite untouched.
-   */
   await page.route("**/src/**", (route) => route.continue());
   await page.goto(harnessUrl(options));
   await expect(page.getByTestId("reader-shell")).toBeVisible();
@@ -362,7 +357,6 @@ test("reader page turns mirror the URL and reload resumes in place @reader", asy
   await expect(page).toHaveURL(new RegExp(`#/reader/${SMALL_GALLERY_ID}/0$`));
   const shell = page.getByTestId("reader-shell");
   await expect(shell).toHaveAttribute("data-page", "0");
-  // Router.replace must update the URL without remounting the reader shell.
   await shell.evaluate((el) => el.setAttribute("data-e2e-marker", "keep"));
 
   const historyBefore = await page.evaluate(() => history.length);
@@ -374,7 +368,6 @@ test("reader page turns mirror the URL and reload resumes in place @reader", asy
   await expect(shell).toHaveAttribute("data-page", "3");
   await expect(page).toHaveURL(new RegExp(`#/reader/${SMALL_GALLERY_ID}/3$`));
   await expect(shell).toHaveAttribute("data-e2e-marker", "keep");
-  // History-replacing sync: page turns must not stack history entries.
   expect(await page.evaluate(() => history.length)).toBe(historyBefore);
 
   await page.reload();
@@ -383,7 +376,6 @@ test("reader page turns mirror the URL and reload resumes in place @reader", asy
   await expect(page.getByTestId("reader-shell")).toHaveAttribute("data-total", "12");
   await expect(page.getByTestId("reader-page-label")).toContainText("4");
 
-  // Back goes straight to the detail view instead of walking pages backwards.
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`#/gallery/${SMALL_GALLERY_ID}$`));
   await expect(page.getByTestId("gallery-detail")).toBeVisible();

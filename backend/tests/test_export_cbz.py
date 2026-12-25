@@ -69,19 +69,16 @@ def test_cbz_filename_sanitizes() -> None:
     assert name.endswith(".cbz")
     assert "/" not in name and ":" not in name
 
-    # Long title > 80 chars preserved
     long_title = "A" * 120
     name_long = cbz_filename(long_title, 12, 3)
     assert name_long == f"{long_title}.cbz"
 
-    # Truncate UTF-8 > 251 bytes
-    cjk_title = "画廊" * 70  # 140 chars, 420 bytes
+    cjk_title = "画廊" * 70
     name_cjk = cbz_filename(cjk_title, 12, 3)
     assert name_cjk.endswith(".cbz")
     assert len(name_cjk.encode("utf-8")) <= 255
     assert len(name_cjk[:-4].encode("utf-8")) <= 251
 
-    # Strip leading GID from contaminated title
     name_dirty = cbz_filename("2849972-[Artist] Some Title", 2849972, 10)
     assert name_dirty == "[Artist] Some Title.cbz"
 
@@ -128,7 +125,6 @@ def test_export_cbz_unauthenticated_returns_401(
 ) -> None:
     resp = export_test_client.get("/api/galleries/123/export.cbz")
     assert resp.status_code == 401
-    # OPDS acquisition links must advertise Basic auth so readers can prompt.
     assert resp.headers.get("www-authenticate") == 'Basic realm="GalleryVault OPDS"'
     assert resp.json() == {"detail": "Authentication required"}
 
@@ -138,7 +134,6 @@ def test_export_cbz_basic_auth_alone_accepted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OPDS readers only speak HTTP Basic; the export must not demand a cookie."""
     from galleryvault.app.routers import galleries as galleries_router
 
     cbz_file = tmp_path / "basic.cbz"
@@ -172,7 +167,7 @@ def test_export_cbz_valid_auth_success(
     from galleryvault.app.routers import galleries as galleries_router
 
     cbz_file = tmp_path / "valid.cbz"
-    cbz_file.write_bytes(b"PK\x05\x06" + b"\x00" * 18)  # dummy empty zip
+    cbz_file.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
     row = SimpleNamespace(
         id=123,
         gid=456,
@@ -186,7 +181,6 @@ def test_export_cbz_valid_auth_success(
 
     monkeypatch.setattr(galleries_router, "_gallery", fake_gallery)
 
-    # Valid session cookie allows export
     export_test_client.cookies.set(
         "galleryvault_session", create_session("unit-test-secret", 60)
     )
@@ -232,9 +226,7 @@ def test_export_cbz_directory_anchors_to_download_root(
     assert resp.status_code == 200
     assert resp.headers.get("content-type") == "application/zip"
 
-    # Verify .exports directory was created under download_root
     exports_dir = dl_root / ".exports"
     assert exports_dir.is_dir()
-    # Temporary files should have been cleaned up after response
     remaining = list(exports_dir.glob("*.cbz"))
     assert remaining == []

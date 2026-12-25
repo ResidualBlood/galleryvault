@@ -30,7 +30,6 @@ def test_trigger_thumbnail_generation_success(client, task_manager, monkeypatch)
 
     def fake_spawn_task(coro, name=None):
         captured_tasks.append((coro, name))
-        # Don't schedule automatically to verify initial return state first
 
     monkeypatch.setattr(tasks_router, "spawn_task", fake_spawn_task)
 
@@ -41,7 +40,6 @@ def test_trigger_thumbnail_generation_success(client, task_manager, monkeypatch)
     assert len(captured_tasks) == 1
     assert captured_tasks[0][1] == "thumbnail seeding"
 
-    # Now run the background closure to verify finally block and state transitions
     coro = captured_tasks[0][0]
     mock_seed = AsyncMock()
     mock_jobs_count = AsyncMock(return_value=5)
@@ -88,7 +86,6 @@ async def test_trigger_thumbnail_generation_closure_handles_error(task_manager, 
     assert task_manager.thumb_state.get("seeding") is True
     assert len(captured_tasks) == 1
 
-    # Run the closure and verify seeding flag is always cleaned up in finally
     with pytest.raises(RuntimeError, match="db connection failed"):
         await captured_tasks[0][0]
 

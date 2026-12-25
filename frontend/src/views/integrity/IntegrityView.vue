@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Missing-page integrity check (PLAN polish §P5/P7, batch 23).
- *
- * Rows go through the shared `GalleryCollection` / `GalleryCard`, so the grid
- * and list views match the library. The scan summary is independent of the
- * list (a clean scan must still be readable), `Scan` is the page's single
- * filled action, and bulk repair only exists in the selection bar.
- */
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -522,8 +514,6 @@ watch(
   margin: 0 var(--gv-space-3);
 }
 
-/* The virtual grid positions its direct children; the wrapper keeps the
-   page-level row test hook while the shared card stays the visible surface. */
 .integrity__cell {
   display: block;
   min-width: 0;

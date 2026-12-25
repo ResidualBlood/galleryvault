@@ -1,9 +1,3 @@
-"""Cold archive storage package.
-
-Modules are split by responsibility; the legacy
-:mod:`galleryvault.services.cold_archive` facade re-exports this public surface.
-"""
-
 from __future__ import annotations
 
 from .orchestrate import (

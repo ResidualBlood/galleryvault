@@ -162,23 +162,12 @@ async def test_alembic_0039_deduplicate_and_constraints():
             UNIQUE (gallery_id, page_index)
         )
         """,
-        # 脏数据插入：
-        # 重复组 1: path_hash='dup_hash_1' (winner 无元数据，从 loser 101 继承)
-        #   - 101: loser, gid=NULL, local_rating=4.5, local_note='note from 101'
-        #   - 102: winner, gid=99901, local_rating=NULL, local_note=NULL
-        #   - 103: loser, gid=NULL, local_rating=NULL, local_note=NULL
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (101, NULL, 'dup_hash_1', 4.5, 'note from 101')",
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (102, 99901, 'dup_hash_1', NULL, NULL)",
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (103, NULL, 'dup_hash_1', NULL, NULL)",
-        # 重复组 2: path_hash='dup_hash_2' (winner 已有元数据，不被 loser 301 覆盖)
-        #   - 301: loser, gid=NULL, local_rating=2.0, local_note='loser note'
-        #   - 302: winner, gid=99902, local_rating=5.0, local_note='winner note'
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (301, NULL, 'dup_hash_2', 2.0, 'loser note')",
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (302, 99902, 'dup_hash_2', 5.0, 'winner note')",
-        # 正常组: path_hash='normal_hash'
         "INSERT INTO galleries (id, gid, path_hash, local_rating, local_note) VALUES (201, 88801, 'normal_hash', 5.0, 'clean note')",
-        # 关联表数据：
-        # 关联 loser 101 和 winner 102
         "INSERT INTO tags VALUES (1, 'tag1'), (2, 'tag2')",
         "INSERT INTO gallery_tags VALUES (101, 1), (102, 2)",
         "INSERT INTO local_lists VALUES (10)",
@@ -202,7 +191,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
                 await conn.execute(text(s))
             await conn.commit()
 
-            # 运行 0039 upgrade
             def run_upgrade(sync_conn):
                 sync_conn.execute(text(f"SET search_path TO {schema_name}, public"))
                 ctx = MigrationContext.configure(sync_conn)
@@ -213,7 +201,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             await conn.commit()
             await conn.execute(text(f"SET search_path TO {schema_name}, public"))
 
-            # 验证去重与 winner 保留
             galleries = (
                 await conn.execute(
                     text("SELECT id, gid, path_hash, local_rating, local_note FROM galleries ORDER BY id")
@@ -240,7 +227,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             assert winner_row_2[3] == 5.0
             assert winner_row_2[4] == "winner note"
 
-            # 验证 tags 迁移合并
             tags = (
                 await conn.execute(
                     text("SELECT gallery_id, tag_id FROM gallery_tags ORDER BY tag_id")
@@ -248,7 +234,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             ).fetchall()
             assert tags == [(102, 1), (102, 2)]
 
-            # 验证 list 关联迁移
             lists = (
                 await conn.execute(
                     text("SELECT list_id, gallery_id FROM local_list_items")
@@ -256,7 +241,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             ).fetchall()
             assert lists == [(10, 102)]
 
-            # 验证 reading_progress 迁移：多 loser 取同一行（current_page 最大的 103）
             progress = (
                 await conn.execute(
                     text("SELECT gallery_id, current_page, total_pages FROM reading_progress")
@@ -264,7 +248,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             ).fetchall()
             assert progress == [(102, 20, 10)]
 
-            # 验证 reading_history 迁移：取 current_page 较大的 101，不拼 103 的 total
             history = (
                 await conn.execute(
                     text("SELECT gallery_id, current_page, total_pages FROM reading_history")
@@ -272,7 +255,6 @@ async def test_alembic_0039_deduplicate_and_constraints():
             ).fetchall()
             assert history == [(102, 15, 30)]
 
-            # 验证 series_items 迁移
             series_items = (
                 await conn.execute(
                     text("SELECT series_id, gallery_id FROM series_items")
@@ -280,14 +262,12 @@ async def test_alembic_0039_deduplicate_and_constraints():
             ).fetchall()
             assert series_items == [(20, 102)]
 
-            # 验证 UNIQUE 索引建立并生效（冲突插入必须抛出异常）
             with pytest.raises(Exception):  # noqa: B017
                 async with conn.begin_nested():
                     await conn.execute(
                         text("INSERT INTO galleries (path_hash) VALUES ('dup_hash_1')")
                     )
 
-            # 验证幂等性：无重复数据时重复执行清洗逻辑不报错
             await conn.run_sync(run_upgrade)
             await conn.commit()
 

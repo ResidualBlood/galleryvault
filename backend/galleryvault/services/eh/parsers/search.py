@@ -1,5 +1,3 @@
-"""Search / listing data classes, cursors and listing-page HTML parsing."""
-
 from __future__ import annotations
 
 import html
@@ -30,6 +28,7 @@ __all__ = [
     '_search_next_cursor',
     '_search_pages',
     '_search_posted',
+    '_search_posted_text',
     '_search_rating',
     '_search_tags',
     '_search_thumb',
@@ -57,11 +56,10 @@ class SearchGallery:
     category: str | None = None
     pages: int | None = None
     rating: float | None = None
-    # List-row tags parsed from the ``.gt``/``.gtl`` ``title`` attributes.
-    # Empty when the account uses a list mode without tags (thumbnail/minimal).
     tags: list[dict[str, str]] = field(default_factory=list)
     posted: int | None = None
     uploader: str | None = None
+    posted_text: str | None = None
 
 
 @dataclass
@@ -75,14 +73,10 @@ class EhSearchResult:
 _NEXT_CURSOR_RE = re.compile(r"^\d+(-\d+)?$")
 _TOPLIST_CURSOR_RE = re.compile(r"^\d+$")
 
-# Date-jump values accepted by E-Hentai / ExHentai list pages.
-# Reference: EhViewer_CN_SXJ `JumpDateSelector.nodePickerAppendBuild`
-# (`jump=1d|3d|1w|2w|1m|6m|1y|2y`).  ``seek`` always uses ``YYYY-MM-DD``.
 JUMP_VALUES = frozenset({"1d", "3d", "1w", "2w", "1m", "6m", "1y", "2y"})
 
 
 def normalize_jump(value: str | None) -> str | None:
-    """Validate an ExHentai ``jump`` interval (e.g. ``1m``)."""
     if value is None:
         return None
     raw = str(value).strip()
@@ -94,7 +88,6 @@ def normalize_jump(value: str | None) -> str | None:
 
 
 def normalize_seek(value: str | None) -> str | None:
-    """Validate an ExHentai ``seek`` date (``YYYY-MM-DD``)."""
     if value is None:
         return None
     raw = str(value).strip()
@@ -110,7 +103,6 @@ def normalize_seek(value: str | None) -> str | None:
 
 
 def _toplist_next_cursor(body: str, cur_p: int) -> str | None:
-    """Detect next page cursor for E-Hentai toplist (uses p=N query parameter)."""
     next_p = cur_p + 1
     if next_p < 200 and re.search(rf"(?:[?&]|&amp;)p={next_p}\b", body):
         return str(next_p)
@@ -128,7 +120,6 @@ def _cursor_from_url(value: str) -> str | None:
 
 
 def _search_next_cursor(body: str) -> str | None:
-    """ExHentai list paging cursor (``next=gid-ts``), same source as favorites."""
     cur = _cursor_from_url(_favorites_next_url(body))
     if cur:
         return cur
@@ -162,11 +153,6 @@ def _cursor_param(url: str, param: str) -> str | None:
 
 
 def parse_search_prev_cursor(body: str) -> str | None:
-    """ExHentai list ``prev`` cursor from the ``#uprev`` nav link.
-
-    The listing emits ``<a id="uprev" href="...&prev=gid-ts">``; the first page
-    has no such link, so ``None`` means "no previous page".
-    """
     for pattern in (
         r'<a[^>]+id=["\']uprev["\'][^>]*href=["\']([^"\']+)["\']',
         r'<a[^>]+href=["\']([^"\']+)["\'][^>]*id=["\']uprev["\']',
@@ -338,14 +324,9 @@ def _search_category(snippet: str) -> str | None:
     return normalize_category(_text(match.group(1)))
 
 
-# List rows render tags as ``<div class="gt" title="female:sole female">f:sole female</div>``.
-# The ``title`` attribute keeps the full ``namespace:name`` pair while the text is
-# abbreviated, so only the attribute is reliable for a machine-readable tag.
 _LIST_TAG_NODE_RE = re.compile(r"<(?:div|span)\b([^>]*)>", re.IGNORECASE)
 _LIST_CLASS_RE = re.compile(r'class=["\']([^"\']*)["\']', re.IGNORECASE)
 _LIST_TITLE_RE = re.compile(r'title=["\']([^"\']*)["\']', re.IGNORECASE)
-# Compact/extended list rows expose the post time in a hidden ``posted_<gid>``
-# node; thumbnail/minimal modes omit it, in which case ``posted`` is None.
 _LIST_POSTED_RE = re.compile(r'id=["\']posted_\d+["\'][^>]*>\s*([^<]+?)\s*<', re.IGNORECASE)
 _LIST_UPLOADER_RE = re.compile(
     r'href=["\'][^"\']*/uploader/[^"\']*["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL
@@ -353,12 +334,6 @@ _LIST_UPLOADER_RE = re.compile(
 
 
 def _search_tags(snippet: str) -> list[dict[str, str]]:
-    """Tags from a list-row window, read from ``.gt``/``.gtl`` ``title`` attrs.
-
-    The abbreviated text (``f:sole female``) is deliberately ignored: the
-    attribute carries the full namespace. A value without ``:`` is kept as a
-    ``misc`` tag. Order is preserved and duplicates are dropped.
-    """
     tags: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for node in _LIST_TAG_NODE_RE.finditer(snippet):
@@ -385,8 +360,7 @@ def _search_tags(snippet: str) -> list[dict[str, str]]:
     return tags
 
 
-def _search_posted(snippet: str) -> int | None:
-    """UTC timestamp from the row's ``posted_<gid>`` text (None when absent)."""
+def _search_posted_text(snippet: str) -> str | None:
     match = _LIST_POSTED_RE.search(snippet)
     if not match:
         return None
@@ -400,6 +374,14 @@ def _search_posted(snippet: str) -> int | None:
         parsed = datetime(*(int(part) for part in parts.groups()), tzinfo=UTC)
     except ValueError:
         return None
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+def _search_posted(snippet: str) -> int | None:
+    posted_text = _search_posted_text(snippet)
+    if not posted_text:
+        return None
+    parsed = datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
     return int(parsed.timestamp())
 
 
@@ -414,12 +396,6 @@ def _search_uploader(snippet: str) -> str | None:
 def parse_search_page(
     body: str, base_url: str = "https://exhentai.org"
 ) -> tuple[list[SearchGallery], str | None]:
-    """Parse an ExHentai gallery listing (search / front page) into rows + cursor.
-
-    Title / thumb / ``next=`` extraction matches ``fetch_favorites`` (same
-    ``parse_gallery_url`` + ``glink`` + ``var nexturl`` style). Category, page
-    count and rating are read from a window around each gallery URL.
-    """
     thumbs = _thumbs_from_listing_cells(body, base_url)
     for tm in re.finditer(
         r'<a[^>]+href=["\']([^"\']*(?:/g/|/gallery/)[^"\']*)["\'][^>]*>'
@@ -470,6 +446,7 @@ def parse_search_page(
                 _search_tags(snippet),
                 _search_posted(snippet),
                 _search_uploader(snippet),
+                _search_posted_text(snippet),
             )
         )
     return items, _search_next_cursor(body)

@@ -7,11 +7,6 @@ import { VitePWA } from "vite-plugin-pwa";
 
 const projectRoot = fileURLToPath(new URL("./", import.meta.url));
 
-/**
- * The PWA stays in its own entry module so the app shell does not import it
- * (and so the service worker is never registered during `vite dev`). The
- * manifest is a static file in public/, so only the link is injected here.
- */
 function pwaHtmlLink(): Plugin {
   return {
     name: "gv-pwa-html-link",
@@ -30,12 +25,6 @@ function pwaHtmlLink(): Plugin {
   };
 }
 
-/**
- * `src/pwa/init.ts` is a second Rollup input. Once the bundle exists, point
- * index.html at the hashed chunk (and its extracted CSS); doing this in
- * generateBundle is what makes Vite treat it as a real entry instead of an
- * unbundled `/src/...` URL.
- */
 function pwaEntryScript(): Plugin {
   return {
     name: "gv-pwa-entry-script",
@@ -58,8 +47,6 @@ function pwaEntryScript(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  // Development-only bridge to the FastAPI backend.
-  // Production serves the built SPA and proxies the same paths from nginx.
   const env = { ...loadEnv(mode, projectRoot, ""), ...process.env };
   const backend = env.GV_BACKEND || "http://127.0.0.1:8201";
   const proxy = {
@@ -84,8 +71,6 @@ export default defineConfig(({ mode }) => {
         strategies: "injectManifest",
         srcDir: "src/pwa",
         filename: "sw.ts",
-        // /sw.js is registered by src/pwa/register.ts, and the manifest link is
-        // injected by pwaHtmlLink(); both keep index.html under our control.
         injectRegister: false,
         registerType: "prompt",
         manifest: false,

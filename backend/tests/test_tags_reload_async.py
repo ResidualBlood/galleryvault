@@ -1,10 +1,3 @@
-"""T1.5: tag-translation reload must hand off to a background task.
-
-``POST /api/tags/search/reload`` used to await the whole EhTagTranslation
-download (measured 6.7s) and still answer 202.  It now answers immediately and
-the frontend polls ``GET /api/tags/search/status`` for completion.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -27,8 +20,6 @@ def task_manager(monkeypatch: pytest.MonkeyPatch) -> TaskManager:
 
 
 class _SpawnRecorder:
-    """Record spawned coroutines as real tasks so the test can await them."""
-
     def __init__(self) -> None:
         self.operations: list[str] = []
         self.tasks: list[asyncio.Task[Any]] = []
@@ -69,7 +60,6 @@ async def test_reload_returns_before_update_finishes(
     assert result == {"accepted": True}
     assert elapsed < 0.5
     assert recorder.operations == ["tag translation update"]
-    # Claiming the run before the coroutine starts closes the double-submit race.
     assert task_manager.translation_state["running"] is True
 
     await asyncio.sleep(0)
@@ -131,10 +121,7 @@ async def test_status_exposes_running_and_last_error(
 async def test_reload_completion_clears_running(
     task_manager: TaskManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real tracker lifecycle still flips the shared state back to idle."""
-
     async def update() -> bool:
-        # Mirrors translation_update_once: owns the track_task lifecycle.
         async with task_manager.track_task("translation") as tracker:
             await asyncio.sleep(0)
             tracker.update(entries=42, last="2026-01-01T00:00:00+00:00", last_error=None)
