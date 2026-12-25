@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    and_,
     delete,
     exists,
     func,
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 
 _INSERT_CHUNK = 5000
 _COMICS_CATEGORIES = ("doujinshi", "manga")
+_WHOLE_BOOK_KINDS = ("identical", "chain")
 
 
 def _escape_like(value: str) -> str:
@@ -563,12 +565,31 @@ class SeriesRepository(BaseRepository[Series]):
         return bool(result.rowcount)
 
     async def get_version_pairs(self) -> list[tuple[int, int]]:
+        pages = (
+            select(Gallery.gid, func.max(Gallery.page_count).label("pages"))
+            .where(Gallery.gid.is_not(None))
+            .group_by(Gallery.gid)
+            .cte("series_version_pages")
+        )
+        side_a, side_b = pages.alias("side_a"), pages.alias("side_b")
         rows = (
             await self.session.execute(
-                select(DuplicateLink.gid_a, DuplicateLink.gid_b).where(
+                select(DuplicateLink.gid_a, DuplicateLink.gid_b)
+                .outerjoin(side_a, side_a.c.gid == DuplicateLink.gid_a)
+                .outerjoin(side_b, side_b.c.gid == DuplicateLink.gid_b)
+                .where(
                     DuplicateLink.tier.in_(["deletable", "version"]),
                     DuplicateLink.kind != "contained",
                     DuplicateLink.inside_gid.is_(None),
+                    or_(
+                        DuplicateLink.kind.in_(_WHOLE_BOOK_KINDS),
+                        and_(
+                            side_a.c.pages.is_not(None),
+                            side_b.c.pages.is_not(None),
+                            func.least(side_a.c.pages, side_b.c.pages) * 4
+                            >= func.greatest(side_a.c.pages, side_b.c.pages) * 3,
+                        ),
+                    ),
                     ~exists().where(
                         DuplicateDecision.gid_a == DuplicateLink.gid_a,
                         DuplicateDecision.gid_b == DuplicateLink.gid_b,

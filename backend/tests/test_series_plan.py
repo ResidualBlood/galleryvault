@@ -661,6 +661,48 @@ async def test_versions_come_from_duplicate_links(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tier", "kind", "member_pages", "single_pages", "joins"),
+    [
+        ("version", "visual_dense", 53, 31, False),
+        ("version", "near", 53, 31, False),
+        ("version", "visual", 61, 31, False),
+        ("version", "visual_dense", 31, 53, False),
+        ("version", "visual_dense", 40, 30, True),
+        ("version", "near", 53, 50, True),
+        ("version", "chain", 53, 31, True),
+        ("deletable", "identical", 53, 31, True),
+        ("version", "visual_dense", 53, None, False),
+        ("version", "chain", None, 31, True),
+    ],
+)
+async def test_only_a_version_of_the_whole_book_follows_it_into_a_series(
+    monkeypatch, tier: str, kind: str, member_pages: int | None, single_pages: int | None, joins: bool
+) -> None:
+    serve_duplicates_with(monkeypatch, "content")
+    async with throwaway_database() as (_, factory):
+        g = await add_galleries(
+            factory,
+            {
+                1: "[Alpha] Quiet Harbor 1",
+                2: "[Alpha] Quiet Harbor 2",
+                3: "[Alpha] Lone Lantern",
+            },
+        )
+        async with factory() as session, session.begin():
+            for label, pages in ((1, member_pages), (3, single_pages)):
+                await session.execute(
+                    update(Gallery).where(Gallery.id == g[label]).values(page_count=pages)
+                )
+            session.add(DuplicateLink(gid_a=1001, gid_b=1003, tier=tier, kind=kind))
+
+        await rebuild_series_groups(factory)
+
+        expected = {g[1], g[2], g[3]} if joins else {g[1], g[2]}
+        assert members(await snapshot(factory), "Quiet Harbor") == expected
+
+
+@pytest.mark.asyncio
 async def test_moving_a_member_by_hand_leaves_the_rest_of_its_series() -> None:
     async with throwaway_database() as (_, factory):
         g = await add_galleries(
