@@ -1,3 +1,5 @@
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
+
 const CATEGORY_ALIASES: Record<string, string> = {
   "non-h": "nonh",
   nonh: "nonh",
@@ -74,9 +76,6 @@ export function formatRating(rating?: number | null): string {
   return value.toFixed(2);
 }
 
-const WALL_CLOCK_DATE_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-
 export function formatPosted(
   value?: string | number | null,
   locale = "zh-CN",
@@ -85,33 +84,17 @@ export function formatPosted(
   const raw = String(value).trim();
   if (!raw) return "";
 
-  const wall = WALL_CLOCK_DATE_RE.exec(raw);
-  if (wall) {
-    const year = Number(wall[1]);
-    const month = Number(wall[2]);
-    const day = Number(wall[3]);
-    if (year <= 1970) return "";
-    const date = new Date(Date.UTC(year, month - 1, day));
-    if (
-      date.getUTCFullYear() !== year ||
-      date.getUTCMonth() !== month - 1 ||
-      date.getUTCDate() !== day
-    ) {
-      return "";
-    }
-    if (wall[4] !== undefined && wall[5] !== undefined) {
-      const hour = Number(wall[4]);
-      const minute = Number(wall[5]);
-      const second = wall[6] !== undefined ? Number(wall[6]) : 0;
-      if (hour > 23 || minute > 59 || second > 59) return "";
-    }
+  if (isWallClockDateText(raw)) {
+    const wall = parseWallClockDate(raw, { minYear: 1971 });
+    if (!wall) return "";
+    const date = new Date(Date.UTC(wall.year, wall.month - 1, wall.day));
     try {
       return new Intl.DateTimeFormat(locale, {
         dateStyle: "medium",
         timeZone: "UTC",
       }).format(date);
     } catch {
-      return `${wall[1]}-${wall[2]}-${wall[3]}`;
+      return wall.dateText;
     }
   }
 

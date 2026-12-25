@@ -28,7 +28,7 @@
 页面与会话：
 
 - 站点对会话失效、封禁、限流的收藏 POST 也回 200，所以移动和移除收藏时，`_validate_favorites_write_response` 要看到收藏页特有的 `favcat` 标记才算写成功。加收藏（`add_favorite`）走弹窗页，只查登录失效和封禁。
-- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非致命错误时降级逐个 gid 重试以隔离坏 gid；空白页、非收藏页、HTTP 5xx、`EhChallengeError` 及认证/限流/封禁均由 `_is_fatal_favorites_error` 判为致命错误立即停止不降级；瞬时传输错误（`httpx.RequestError` / `TimeoutError` / `OSError` 及以其为 cause 的异常，由 `_is_transport_favorites_error` 判定）按全局连续失败次数计数，无论前序分块是否成功，连续达到 `_TRANSPORT_CIRCUIT_BREAKER_LIMIT`（3 次）立即熔断止损并将剩余 gid 记为失败，而单 gid 业务拒绝（非致命、非传输错误）会清零连续传输失败计数以免前 3 个坏 gid 误杀后续有效 gid；只要已有前序分块在云端成功，后续分块遇任何错误都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
+- `remove_favorites` 与 `move_favorites`（`_mutate_favorites_batched`）在分块大于 1 且遇到非致命错误时降级逐个 gid 重试以隔离坏 gid；空白页、非收藏页、`was not confirmed`、`disallowed redirect host`、HTTP 5xx、`EhChallengeError` 及认证/限流/封禁均由 `_is_fatal_favorites_error` 判为致命错误立即停止不降级；瞬时传输错误（`httpx.RequestError` / `TimeoutError` / `OSError` 及仅以之为 `__cause__` 的异常，由 `_is_transport_favorites_error` 判定，不读取 `__context__` 以免整块超时串染后续单 gid 业务拒绝）按全局连续失败次数计数，无论前序分块是否成功，连续达到 `_TRANSPORT_CIRCUIT_BREAKER_LIMIT`（3 次）立即熔断止损；若一整块降级逐个试完仍从未成功过（`not succeeded_any`），也立即停止并将剩余全部 gid 记为失败以防整站 4xx 放大请求；单 gid 业务拒绝会清零连续传输失败计数以免前 3 个坏 gid 误杀后续有效 gid；只要已有前序分块在云端成功，后续分块遇任何错误都返回未确认的失败 gid 列表而不再抛异常，保证调用方能为已成功项更新本地 DB。
 - `fetch_favorites` 离开 `/favorites.php` 就报错：首页一类的通用页面也有 `/g/` 链接，当成收藏导入后，清理会误删真实记录。
 - 只有页头的数量能证明收藏夹是空的（`confirmed_empty`）或没翻完（`truncated`）。调用方在 `confirmed_empty` 为假时不能因为列表为空就删本地记录。
 - 收藏页把整张标签表套在标题链接里，标题取 `<div class="glink">`，找不到这个标记才退回整个链接的文字。

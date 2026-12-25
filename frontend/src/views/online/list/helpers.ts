@@ -7,6 +7,7 @@ import {
 } from "@/components/tags/tag-utils";
 import type { TableColumn } from "@/components/gallery/table-columns";
 import type { OnlineSearchItem } from "@/api/eh";
+import { isWallClockDateText, parseWallClockDate } from "@/utils/wallClock";
 
 export function splitEhQuery(query: string | null | undefined): string[] {
   const text = typeof query === "string" ? query : "";
@@ -63,34 +64,6 @@ export function inlineTags(tags: readonly TagLike[] | null | undefined): TagLike
   return sortTagsForInline(tags);
 }
 
-const WALL_CLOCK_DATE_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-
-function parseWallClockDate(value: string): string | null {
-  const match = WALL_CLOCK_DATE_RE.exec(value);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (year <= 1970) return null;
-  const check = new Date(Date.UTC(year, month - 1, day));
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== month - 1 ||
-    check.getUTCDate() !== day
-  ) {
-    return null;
-  }
-  if (match[4] !== undefined && match[5] !== undefined) {
-    const hour = Number(match[4]);
-    const minute = Number(match[5]);
-    const second = match[6] !== undefined ? Number(match[6]) : 0;
-    if (hour > 23 || minute > 59 || second > 59) return null;
-    return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
-  }
-  return `${match[1]}-${match[2]}-${match[3]}`;
-}
-
 export function normalizePosted(
   value: string | number | null | undefined,
 ): string | null {
@@ -102,8 +75,10 @@ export function normalizePosted(
   } else {
     const trimmed = value.trim();
     if (!trimmed) return null;
-    const wall = parseWallClockDate(trimmed);
-    if (wall !== null) return wall;
+    if (isWallClockDateText(trimmed)) {
+      const wall = parseWallClockDate(trimmed, { minYear: 1971 });
+      return wall ? wall.normalized : null;
+    }
     if (/^\d+$/.test(trimmed)) {
       const seconds = Number(trimmed);
       if (!Number.isFinite(seconds) || seconds <= 0) return null;

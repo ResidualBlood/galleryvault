@@ -433,12 +433,6 @@ def parse_search_page(
         )
         title = _text(glink.group(1)) if glink else _text(label)
         snippet = _search_item_window(body, gid, token)
-        posted_text = _search_posted_text(snippet)
-        posted = (
-            int(datetime.strptime(posted_text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp())
-            if posted_text
-            else None
-        )
         items.append(
             SearchGallery(
                 gid,
@@ -450,9 +444,9 @@ def parse_search_page(
                 _search_pages(snippet),
                 _search_rating(snippet),
                 _search_tags(snippet),
-                posted,
+                _search_posted(snippet),
                 _search_uploader(snippet),
-                posted_text,
+                _search_posted_text(snippet),
             )
         )
     return items, _search_next_cursor(body)

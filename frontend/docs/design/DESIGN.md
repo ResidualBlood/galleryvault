@@ -535,7 +535,7 @@ CSS 媒体查询不能引用自定义属性，组件内可写 `@media (min-width
 
 **结构**：浏览类页面（本机库 `library`、首页 `browse`、在线列表 `online`、收藏单夹 `favlist`、系列 `series`、历史 `history`、完整性 `integrity`、回收站 `recycle`）在工具栏右端提供 `ViewModeToggle`（图标式分段：网格 / 列表 / 表格，带 `aria-label` 与 tooltip）。偏好按页面记忆：`localStorage.gv_view_mode = { <pageKey>: "grid" | "list" | "table" }`，不进设置页。`<600` 不提供表格；已存 table 偏好临时回退 list，**不覆盖原值**。默认：本机库 / 首页网格，在线列表列表。
 
-- 网格：封面 3:4 + 标题 2 行 + 类别角标；tag 默认不显示，卡片 hover 或 `:focus-within` 时用浮层展示前 4 条 + `+N`。
+- 网格：封面 3:4 + 标题 2 行 + 类别角标；tag 默认不显示，点击封面快捷栏标签按钮或触屏长按卡片时打开 `Sheet` 展示全部标签。
 - 列表：行高 `--gv-size-list-row`（152 / <600 132），左封面 3:4（`96×128`，`<600` 为 `80×107`），右标题 2 行 + 元信息行 + 前 3–4 条 tag + `+N` + 行尾操作。
 - 表格：行高 `--gv-size-table-row`（56），列为 标题（主列）/ 类别 / tag（前 3 + `+N`）/ 页数 / 评分 / 时间 / 状态图标 / 操作；表头 `label-small`，数值右对齐；本机库表头映射 `order_by`，在线列表不可排序（EH 搜索不支持）。窄屏表格不渲染，避免横向滚动。
 
