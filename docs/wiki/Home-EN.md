@@ -45,7 +45,7 @@ Downloads are saved to `downloads/`; cold archives are saved to configured `arch
 3. See [Favorites](Favorites-EN#favorites-favorites) and [Downloads](Downloads-EN).
 
 ### C. Dedupe and GID replacements
-1. Open **Maintenance → Favorite duplicates** (`#/duplicates/favorites`) or **Cross-GID duplicates** (`#/duplicates/cross-gid`) to clean up redundant items; to enable page-content dedupe, turn on background page comparison under **Settings → Library**, run verification, and switch engines.
+1. Open **Maintenance → Favorite duplicates** (`#/duplicates/favorites`) or **Cross-GID duplicates** (`#/duplicates/cross-gid`) to clean up redundant items; to enable page-content dedupe, turn on **Enable background page indexing** under **Settings → Library**, click **Run pre-switch check**, and switch **Duplicate detection mode** to `content`.
 2. Open **Updates** (`#/updates`) to detect re-uploaded galleries and migrate status.
 3. See [Manage](Manage-EN#duplicate-copies--deduplication-duplicates) and [Gallery updates](Favorites-EN#gallery-updates-updates).
 

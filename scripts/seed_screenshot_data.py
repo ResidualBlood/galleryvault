@@ -5,14 +5,16 @@ import asyncio
 import hashlib
 import json
 import math
-import os
+import re
 import shutil
+import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
 from sqlalchemy import delete, select
@@ -654,6 +656,267 @@ def write_cold_cbz(archive_root: Path, src_dir: Path, g: SyntheticGallery) -> Pa
     return cbz_path
 
 
+SEED_GALLERY_GIDS: frozenset[int] = frozenset(g.gid for g in GALLERIES)
+SEED_UPDATE_NEW_GIDS: frozenset[int] = frozenset({9000102, 9000106})
+SEED_DOWNLOAD_GIDS: frozenset[int] = frozenset({9000001, 9000005, 9000012, 9000014, 9000091, 9000092})
+SEED_ALL_META_GIDS: frozenset[int] = SEED_GALLERY_GIDS | SEED_UPDATE_NEW_GIDS
+SEED_LIST_NAMES: frozenset[str] = frozenset({"Color Studies", "Sketch Reference"})
+SEED_FAVCAT_NAMES: frozenset[str] = frozenset(f"Favorites {i}" for i in range(10))
+_PAGE_PNG_RE = re.compile(r"^\d{4}\.png$")
+
+
+class SeedSafetyError(RuntimeError):
+    pass
+
+
+def redact_database_url(url: str) -> str:
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    port = f":{parsed.port}" if parsed.port else ""
+    scheme = parsed.scheme or "db"
+    path = parsed.path or ""
+    if host:
+        return f"{scheme}://{host}{port}{path}"
+    return f"{scheme}:{path}" if path else scheme
+
+
+def validate_target_paths(library_root: Path, downloads_root: Path, archive_root: Path) -> None:
+    resolved = [
+        ("library", library_root.resolve()),
+        ("downloads", downloads_root.resolve()),
+        ("archive", archive_root.resolve()),
+    ]
+    for label, path in resolved:
+        if path == path.parent:
+            raise SeedSafetyError(f"{label} directory cannot be filesystem root: {path}")
+    for i in range(len(resolved)):
+        for j in range(i + 1, len(resolved)):
+            la, pa = resolved[i]
+            lb, pb = resolved[j]
+            if pa == pb or pa in pb.parents or pb in pa.parents:
+                raise SeedSafetyError(f"{la} ({pa}) and {lb} ({pb}) must be disjoint directories")
+
+
+def _inspect_gallery_dir_root(root: Path, expected: dict[str, int], label: str) -> None:
+    if not root.exists():
+        return
+    if not root.is_dir():
+        raise SeedSafetyError(f"{label} path is not a directory: {root}")
+    for child in sorted(root.iterdir()):
+        if child.name not in expected or not child.is_dir() or child.is_symlink():
+            raise SeedSafetyError(f"foreign entry in {label} directory: {child}")
+        expected_gid = expected[child.name]
+        sidecar_path = child / ".galleryvault.json"
+        if not sidecar_path.is_file():
+            raise SeedSafetyError(f"missing seed sidecar in {label} folder: {child}")
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SeedSafetyError(f"unreadable sidecar in {label} folder: {child}") from exc
+        if not isinstance(sidecar, dict) or sidecar.get("gid") != expected_gid:
+            raise SeedSafetyError(f"non-seed sidecar gid in {label} folder: {child}")
+        for entry in child.iterdir():
+            if entry.is_symlink() or not entry.is_file():
+                raise SeedSafetyError(f"foreign entry inside {label} folder: {entry}")
+            if entry.name != ".galleryvault.json" and not _PAGE_PNG_RE.match(entry.name):
+                raise SeedSafetyError(f"foreign file inside {label} folder: {entry}")
+
+
+def _inspect_archive_root(archive_root: Path) -> None:
+    if not archive_root.exists():
+        return
+    if not archive_root.is_dir():
+        raise SeedSafetyError(f"archive path is not a directory: {archive_root}")
+    allowed_files: set[Path] = set()
+    allowed_dirs: set[Path] = {archive_root.resolve()}
+    for g in GALLERIES:
+        if not g.cold:
+            continue
+        hh = f"{(g.gid // 1000) % 100:02d}"
+        ii = f"{g.gid % 100:02d}"
+        cbz = (archive_root / "cbz" / hh / ii / f"{g.gid}-{g.title}.cbz").resolve()
+        allowed_files.add(cbz)
+        cur = cbz.parent
+        while cur != archive_root.resolve() and archive_root.resolve() in cur.parents:
+            allowed_dirs.add(cur)
+            cur = cur.parent
+    for entry in sorted(archive_root.rglob("*")):
+        if entry.is_symlink():
+            raise SeedSafetyError(f"foreign symlink in archive directory: {entry}")
+        resolved = entry.resolve()
+        if entry.is_dir():
+            if resolved not in allowed_dirs:
+                raise SeedSafetyError(f"foreign directory in archive directory: {entry}")
+        elif resolved not in allowed_files:
+            raise SeedSafetyError(f"foreign file in archive directory: {entry}")
+
+
+def inspect_directories(library_root: Path, downloads_root: Path, archive_root: Path) -> None:
+    validate_target_paths(library_root, downloads_root, archive_root)
+    expected_library = {f"{g.gid}-{g.title}": g.gid for g in GALLERIES}
+    expected_downloads = {f"{g.gid}-{g.title}": g.gid for g in GALLERIES if g.duplicate_in_downloads}
+    _inspect_gallery_dir_root(library_root, expected_library, "library")
+    _inspect_gallery_dir_root(downloads_root, expected_downloads, "downloads")
+    _inspect_archive_root(archive_root)
+
+
+async def inspect_database() -> None:
+    from galleryvault.config import get_settings
+    from galleryvault.db.models import (
+        AppConfig,
+        DownloadTask,
+        DuplicateDecision,
+        DuplicateIgnore,
+        FavoriteItem,
+        FavoritesMonitor,
+        Gallery,
+        GalleryMetadata,
+        GalleryUpdate,
+        LocalList,
+        OnlineReadingProgress,
+        ReadingHistory,
+        ReadingProgress,
+        Series,
+        SeriesCloudExclusion,
+        SeriesCloudItem,
+        SeriesExclusion,
+        SeriesItem,
+        SeriesItemRemoval,
+        SeriesTombstone,
+    )
+    from galleryvault.db.session import create_database
+
+    settings = get_settings()
+    engine, session_factory = create_database(settings)
+    try:
+        async with session_factory() as session:
+            galleries = (await session.execute(select(Gallery.id, Gallery.gid))).all()
+            foreign_galleries = [
+                (gid, row_id)
+                for row_id, gid in galleries
+                if gid is None or int(gid) not in SEED_GALLERY_GIDS
+            ]
+            if foreign_galleries:
+                raise SeedSafetyError(
+                    f"database contains {len(foreign_galleries)} non-seed gallery row(s)"
+                )
+            seed_gallery_ids = {int(row_id) for row_id, _gid in galleries}
+
+            fav_gids = (await session.scalars(select(FavoriteItem.gid))).all()
+            foreign_favs = [gid for gid in fav_gids if int(gid) not in SEED_ALL_META_GIDS]
+            if foreign_favs:
+                raise SeedSafetyError(
+                    f"database contains {len(foreign_favs)} non-seed favorite item(s)"
+                )
+
+            fav_monitors = (await session.scalars(select(FavoritesMonitor.name))).all()
+            foreign_monitors = [
+                name for name in fav_monitors if name and name not in SEED_FAVCAT_NAMES
+            ]
+            if foreign_monitors:
+                raise SeedSafetyError(
+                    f"database contains customized favorite monitor folder(s): {', '.join(foreign_monitors[:3])}"
+                )
+
+            list_names = (await session.scalars(select(LocalList.name))).all()
+            foreign_lists = [name for name in list_names if name not in SEED_LIST_NAMES]
+            if foreign_lists:
+                raise SeedSafetyError(
+                    f"database contains non-seed local list(s): {', '.join(foreign_lists[:3])}"
+                )
+
+            dl_gids = (await session.scalars(select(DownloadTask.gid))).all()
+            foreign_dls = [gid for gid in dl_gids if gid is None or int(gid) not in SEED_DOWNLOAD_GIDS]
+            if foreign_dls:
+                raise SeedSafetyError(
+                    f"database contains {len(foreign_dls)} non-seed download task(s)"
+                )
+
+            update_rows = (
+                await session.execute(select(GalleryUpdate.old_gid, GalleryUpdate.new_gid))
+            ).all()
+            foreign_updates = [
+                row
+                for row in update_rows
+                if int(row[0]) not in SEED_GALLERY_GIDS or int(row[1]) not in SEED_UPDATE_NEW_GIDS
+            ]
+            if foreign_updates:
+                raise SeedSafetyError(
+                    f"database contains {len(foreign_updates)} non-seed gallery update(s)"
+                )
+
+            meta_gids = (await session.scalars(select(GalleryMetadata.gid))).all()
+            foreign_meta = [gid for gid in meta_gids if int(gid) not in SEED_ALL_META_GIDS]
+            if foreign_meta:
+                raise SeedSafetyError(
+                    f"database contains {len(foreign_meta)} non-seed gallery metadata row(s)"
+                )
+
+            for label, model in (
+                ("reading progress", ReadingProgress),
+                ("reading history", ReadingHistory),
+            ):
+                g_ids = (await session.scalars(select(model.gallery_id))).all()
+                foreign_ids = [gid for gid in g_ids if int(gid) not in seed_gallery_ids]
+                if foreign_ids:
+                    raise SeedSafetyError(
+                        f"database contains {len(foreign_ids)} non-seed {label} row(s)"
+                    )
+
+            series_rows = (
+                await session.execute(select(Series.id, Series.name, Series.name_manual))
+            ).all()
+            if series_rows:
+                if not seed_gallery_ids:
+                    raise SeedSafetyError(
+                        f"database contains {len(series_rows)} series row(s) without seed galleries"
+                    )
+                manual_series = [name for _sid, name, is_manual in series_rows if is_manual]
+                if manual_series:
+                    raise SeedSafetyError(
+                        f"database contains manual series: {', '.join(manual_series[:3])}"
+                    )
+                series_item_rows = (
+                    await session.execute(select(SeriesItem.gallery_id, SeriesItem.source))
+                ).all()
+                if any(
+                    int(gid) not in seed_gallery_ids or source != "auto"
+                    for gid, source in series_item_rows
+                ):
+                    raise SeedSafetyError("database contains non-seed or manual series item(s)")
+                cloud_item_rows = (
+                    await session.execute(select(SeriesCloudItem.gid, SeriesCloudItem.source))
+                ).all()
+                if any(
+                    int(gid) not in SEED_ALL_META_GIDS or source != "auto"
+                    for gid, source in cloud_item_rows
+                ):
+                    raise SeedSafetyError("database contains non-seed or manual series cloud item(s)")
+
+            for label, model in (
+                ("series exclusion", SeriesExclusion),
+                ("series cloud exclusion", SeriesCloudExclusion),
+                ("series item removal", SeriesItemRemoval),
+                ("series tombstone", SeriesTombstone),
+                ("online reading progress", OnlineReadingProgress),
+                ("duplicate ignore", DuplicateIgnore),
+                ("duplicate decision", DuplicateDecision),
+            ):
+                existing = (await session.scalars(select(model).limit(1))).first()
+                if existing is not None:
+                    raise SeedSafetyError(f"database contains user {label} record(s)")
+
+            cfg_row = await session.get(AppConfig, "user_settings")
+            if (
+                cfg_row
+                and isinstance(cfg_row.value, dict)
+                and (cfg_row.value.get("exhentai_cookies") or cfg_row.value.get("telegram_bot_token"))
+            ):
+                raise SeedSafetyError("database user_settings contains configured credentials")
+    finally:
+        await engine.dispose()
+
+
 def prepare_files(library_root: Path, downloads_root: Path, archive_root: Path, *, clean: bool) -> dict[int, Path]:
     if clean:
         for root in (library_root, downloads_root, archive_root):
@@ -1045,14 +1308,63 @@ async def seed_database(
         await engine.dispose()
 
 
+def _abort_with_context(
+    reason: str,
+    *,
+    library_root: Path,
+    downloads_root: Path,
+    archive_root: Path,
+    db_target: str,
+) -> None:
+    print(
+        f"Refusing to seed screenshot data: {reason}\n"
+        f"  library:   {library_root}\n"
+        f"  downloads: {downloads_root}\n"
+        f"  archive:   {archive_root}\n"
+        f"  database:  {db_target}",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--library", type=Path, default=Path(os.environ.get("GV_SEED_LIBRARY", "/library")))
-    parser.add_argument("--downloads", type=Path, default=Path(os.environ.get("GV_SEED_DOWNLOADS", "/downloads")))
-    parser.add_argument("--archive", type=Path, default=Path(os.environ.get("GV_SEED_ARCHIVE", "/archive")))
+    parser.add_argument("--library", type=Path, required=True)
+    parser.add_argument("--downloads", type=Path, required=True)
+    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--confirm-seed-overwrite", action="store_true")
     parser.add_argument("--files-only", action="store_true")
     parser.add_argument("--no-clean", action="store_true")
     args = parser.parse_args()
+
+    if args.files_only:
+        db_target = "(files-only)"
+    else:
+        from galleryvault.config import get_settings
+
+        db_target = redact_database_url(get_settings().database_url)
+
+    if not args.confirm_seed_overwrite:
+        _abort_with_context(
+            "missing --confirm-seed-overwrite confirmation flag",
+            library_root=args.library,
+            downloads_root=args.downloads,
+            archive_root=args.archive,
+            db_target=db_target,
+        )
+
+    try:
+        inspect_directories(args.library, args.downloads, args.archive)
+        if not args.files_only:
+            asyncio.run(inspect_database())
+    except SeedSafetyError as exc:
+        _abort_with_context(
+            str(exc),
+            library_root=args.library,
+            downloads_root=args.downloads,
+            archive_root=args.archive,
+            db_target=db_target,
+        )
 
     cold_paths = prepare_files(args.library, args.downloads, args.archive, clean=not args.no_clean)
     if not args.files_only:

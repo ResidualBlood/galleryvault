@@ -191,7 +191,9 @@ async function run() {
     });
     const galleries = Array.isArray(galleriesResp?.items) ? galleriesResp.items : [];
     if (!galleries.length) {
-      throw new Error("No galleries found; run scripts/seed_screenshot_data.py first.");
+      throw new Error(
+        "No galleries found; run scripts/seed_screenshot_data.py --library <dir> --downloads <dir> --archive <dir> --confirm-seed-overwrite first.",
+      );
     }
     onlineItems = buildOnlineItems(galleries, "zh");
 
@@ -202,7 +204,9 @@ async function run() {
     const seriesList = Array.isArray(seriesResp?.items) ? seriesResp.items : [];
     const targetSeries = seriesList[0];
     if (!targetSeries) {
-      throw new Error("No series found; run scripts/seed_screenshot_data.py first.");
+      throw new Error(
+        "No series found; run scripts/seed_screenshot_data.py --library <dir> --downloads <dir> --archive <dir> --confirm-seed-overwrite first.",
+      );
     }
 
     const readerGallery = galleries.find((g) => Number(g.gid) === 9000001) || galleries[0];

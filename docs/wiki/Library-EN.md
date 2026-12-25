@@ -12,7 +12,7 @@ Browse, Discover, Series, Library, local lists, tags, and reading history.
   - **Namespace Shortcuts**: Quick filter strip for Tag, Artist, Character, Parody, Group, Female, Male, and Language.
   - **Random Gallery**: Click the "🎲" button to jump to a random gallery's detail page.
 - **Keyboard Navigation**:
-  - Press `/` anywhere to focus the global search box in the top bar; press Enter to jump to the Library and run a title search.
+  - Press `Ctrl+K` (`⌘+K` on macOS) anywhere to focus the global search box in the top bar; press Enter to jump to the Library and run a title search.
   - The gallery grid supports arrow key navigation: `←` / `→` / `↑` / `↓` to move focus, and `Enter` to open the detail page.
 - **Late responses**: After switching views or re-rendering, a response that arrives late from an earlier request is discarded and never overwrites the current view; the same applies to Browse, Tags, the gallery detail page, and the reader.
 

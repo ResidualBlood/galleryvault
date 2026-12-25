@@ -34,7 +34,7 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 | 工作流 | 触发 | 作用 |
 | :--- | :--- | :--- |
 | `ci-backend.yml` | push 到 `main`/`dev` 且后端相关文件变更 | Postgres tmpfs + alembic 迁移 + `ruff` + `.importlinter` 契约 + contract 测试 + pytest（覆盖率 ≥45%）；通过后 buildx 多架构（amd64+arm64）构建镜像并 `imagetools create` 合成 manifest，推送 `:dev` |
-| `ci-frontend.yml` | push 到 `main`/`dev` 且前端相关文件变更 | npm 构建 + 单测 + mock E2E + 设计/parity 守门；构建并推送前端镜像 |
+| `ci-frontend.yml` | push 到 `main`/`dev` 且前端相关文件变更 | gitleaks + typecheck + lint + 单测 + 前端端点契约 + npm 构建 + `check-dist` + 设计/parity 守门 + `nginx -t`（不跑 Playwright E2E）；构建并推送前端镜像 |
 | `release-images.yml` | 打 `v*` tag | gitleaks 扫描 + 后端测试 + 发布版镜像构建 |
 | `sync-wiki.yml` | push 到 `main`/`dev` 且 `docs/wiki/**` 变更 | `rsync --delete` 把 `docs/wiki/` 同步到 wiki 仓 |
 | `sync-docs.yml` | push 到 `main`/`dev` 且 `backend/docs/**` 变更；可手动触发 | 把 `backend/docs/API.md → wiki/API.md`、`DEVELOPMENT.md → wiki/Development.md`、`openapi.json → wiki/openapi.json` |
@@ -60,4 +60,4 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 - `docs-site/scripts/sync-pages.sh` 生成站点页面时会补链接的 `.md` 后缀，并用 `escape-bare-html.py` 转义 `<host>` 这类尖括号（VitePress 会当成 HTML 标签），`docs/wiki/` 里照常写。
 - 本地 wiki clone 可能与远端分叉；一律以 CI 同步结果为准，不手工 push wiki。
 - wiki 图片引用 `raw.githubusercontent.com/.../main/docs/screenshots/...`，新截图要等 `main` 更新后才在 wiki 显示。
-- 往 `main` 推 docs/wiki 改动时提交信息必须带 `[skip ci]`，否则会用旧内容覆盖 wiki。
+- 发版时合并到 `main` 的提交**不能带 `[skip ci]`**，否则打在该提交上的 `v*` 标签不会触发 `release-images`；只有单独往 `main` 推文档、且内容比 `dev` 旧时才需要避免覆盖 wiki。

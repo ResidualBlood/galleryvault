@@ -85,4 +85,84 @@ describe("LogsView task names", () => {
       "Duplicate pre-switch check",
     );
   });
+
+  it("renders localized zh and en names for calibrate-storage and other background tasks", async () => {
+    vi.mocked(fetchBackgroundLogs).mockResolvedValue({
+      running: [],
+      finished: [
+        {
+          task: "calibrate-storage",
+          status: "success",
+          started_at: "2026-12-24T00:00:00Z",
+          completed_at: "2026-12-24T00:00:01Z",
+          done: 1,
+          total: 1,
+        },
+        {
+          task: "translation",
+          status: "success",
+          started_at: "2026-12-24T00:00:00Z",
+          completed_at: "2026-12-24T00:00:02Z",
+          done: 1,
+          total: 1,
+        },
+        {
+          task: "favorites-check",
+          status: "success",
+          started_at: "2026-12-24T00:00:00Z",
+          completed_at: "2026-12-24T00:00:03Z",
+          done: 1,
+          total: 1,
+        },
+        {
+          task: "series-rebuild",
+          status: "success",
+          started_at: "2026-12-24T00:00:00Z",
+          completed_at: "2026-12-24T00:00:04Z",
+          done: 1,
+          total: 1,
+        },
+        {
+          task: "integrity",
+          status: "success",
+          started_at: "2026-12-24T00:00:00Z",
+          completed_at: "2026-12-24T00:00:05Z",
+          done: 1,
+          total: 1,
+        },
+      ],
+    });
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/logs", name: "logs", component: Stub }],
+    });
+    await router.push("/logs");
+    await router.isReady();
+
+    activeWrapper = mount(LogsView, {
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const zhText = activeWrapper.text();
+    expect(zhText).toContain("存储用量校准");
+    expect(zhText).toContain("标签翻译更新");
+    expect(zhText).toContain("收藏夹检查");
+    expect(zhText).toContain("重建系列");
+    expect(zhText).toContain("缺页体检");
+    expect(zhText).not.toContain("calibrate-storage");
+
+    i18n.global.locale.value = "en";
+    await nextTick();
+    await flushPromises();
+
+    const enText = activeWrapper.text();
+    expect(enText).toContain("Storage usage calibration");
+    expect(enText).toContain("Tag translation update");
+    expect(enText).toContain("Favorites check");
+    expect(enText).toContain("Rebuild series");
+    expect(enText).toContain("Integrity scan");
+    expect(enText).not.toContain("calibrate-storage");
+  });
 });

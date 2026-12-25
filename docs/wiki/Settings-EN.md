@@ -35,7 +35,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 
 | Setting | Field / values | Notes and defaults |
 | :--- | :--- | :--- |
-| Theme | `gv_theme` | The top-bar theme button switches dark / light / follow-system (`system`); persisted in local storage, dark by default (obsidian + amber). |
+| Theme | `gv_theme` | The theme button at the bottom of the sidebar switches dark / light / follow-system (`system`); persisted in local storage, dark by default (obsidian + amber). |
 | UI language | `gv_lang` | Chinese / English; also updates `<html lang>`. |
 | Title display | `title_display` | `japanese` / `english` / `directory` for the library, browse, detail, favorites, favorite dedup, and duplicate pages. Default `japanese` (falls back to English). |
 | Page size | `gv_page_size` | List page size; list pages keep a quick selector. |
@@ -78,8 +78,8 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Library roots | `library_roots` | One path per line; defaults to `/library` and `/downloads`. A trailing slash does not affect deduplication; a scan root itself is never a valid deletion target. Read-only warnings are exposed via `library_root_warnings`. |
 | Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer` / `prefer_larger` / `prefer_smaller` / `manual`); the duplicates page links here. |
-| Background page comparison | `dedup_worker_enabled` | Off by default. When enabled, a background worker builds per-page checksums and thumbnail looks and keeps duplicate relations up to date (logged as `dedup-compute`); cannot be turned off while `dedup_engine` is `content`. |
-| Deduplication engine | `dedup_engine` | `title` (default, title-based) or `content` (page-content matching). Switching to `content` requires the worker enabled, backfill complete, and a passing **Run pre-switch verification** (`dedup-verify`), otherwise saving is rejected with blocker reasons; switching back to `title` has no prerequisites. The status panel below shows progress, verification results, skipped high-volume authors, and any fallback notice. |
+| Enable background page indexing | `dedup_worker_enabled` | Off by default. When enabled, a background worker builds per-page checksums and thumbnail looks and keeps duplicate relations up to date (logged as `dedup-compute`); cannot be turned off while `dedup_engine` is `content`. |
+| Duplicate detection mode | `dedup_engine` | `title` (default, title-based) or `content` (page-content matching). Switching to `content` requires the worker enabled, backfill complete, and a passing **Run pre-switch check** (`dedup-verify`), otherwise saving is rejected with blocker reasons; switching back to `title` has no prerequisites. The status panel below shows progress, verification results, skipped high-volume authors, and any fallback notice. |
 | Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and the background task does not re-queue it (the thumbnail fails to load in the UI) until its source file changes; “Generate now” forgets those records and retries every missing page. |
 | Cloud item open mode | `favorites_cloud_open` | Where an un-downloaded cloud item in Favorites opens: `app` (default, in-app online detail) or `external` (new browser tab). |
 | Archives and documents | `.7z` / `.pdf` | `.7z` indexes images only and decompresses pages in memory (128 MB per page); `.pdf` extracts embedded images and skips images over 128 MB or failed extractions. |
@@ -156,7 +156,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Security confirmation | Current password / explicit confirmation | Changing login required, trusted proxies, download root, or library roots needs the admin password, or an explicit confirmation when no password is configured (otherwise `428`). |
 | Login protection | `429` / `Retry-After` | Five consecutive failures start exponential backoff (5 s up to 15 min); a separate per-IP limit allows 10 attempts per minute. Counters are per process and reset on restart. |
 | Companion script API token | Generate / revoke | Bearer authentication for the companion userscript. Plaintext is shown once (`POST /api/auth/api-token`); `GET` reports configured state and creation time; `DELETE` revokes immediately. Only a logged-in session may manage it — a Bearer token cannot create or revoke tokens. See [Online Reading → Companion script](Online-Reading-EN#companion-script-optional-zero-server-quota). |
-| Logout | — | Clears the session cookie; also available in the top bar. |
+| Logout | — | Clears the session cookie; also available at the bottom of the sidebar. |
 
 ### 12. Integrations
 

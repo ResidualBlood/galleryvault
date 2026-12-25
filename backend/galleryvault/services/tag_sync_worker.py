@@ -614,12 +614,19 @@ async def _tag_sync_worker() -> None:
             continue
 
         _sync_context["last_activity"] = _time.monotonic()
-        if not tag_sync_state.get("running"):
+        if (
+            not tag_sync_state.get("running")
+            or tag_sync_state.get("history_recorded")
+            or not tag_sync_state.get("started_at")
+        ):
             tag_sync_state["running"] = True
             tag_sync_state["started_at"] = datetime.now(UTC).isoformat()
             tag_sync_state["completed_at"] = None
             tag_sync_state["history_recorded"] = False
             tag_sync_state["last_error"] = None
+            tag_sync_state["processed"] = 0
+            tag_sync_state["succeeded"] = 0
+            tag_sync_state["failed"] = 0
 
         gallery_id, attempts = claimed[0]
         _in_flight += 1
@@ -691,8 +698,13 @@ async def tag_sync_worker_loop() -> None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("tag sync seeding failed", extra=log_extra(error=type(exc).__name__))
     tag_sync_state["queued"] = await jobs_count(JOB_TAG_SYNC)
-    tag_sync_state["running"] = True
-    tag_sync_state["completed_at"] = None
+    if tag_sync_state["queued"] > 0:
+        tag_sync_state["running"] = True
+        tag_sync_state["started_at"] = datetime.now(UTC).isoformat()
+        tag_sync_state["completed_at"] = None
+        tag_sync_state["history_recorded"] = False
+    else:
+        tag_sync_state["running"] = False
 
     settings = app_state.settings or get_settings()
     base_interval = max(0.1, float(settings.tag_sync_interval_seconds))

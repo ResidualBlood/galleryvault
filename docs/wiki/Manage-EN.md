@@ -39,13 +39,13 @@ Groups different re-uploaded versions of the same title across favorite folders:
 
 ### Cross-GID duplicates (#/duplicates/cross-gid)
 
-Aggregates local library galleries with cloud favorites across distinct GIDs to identify exact duplicates and re-uploads (translations, revisions, uncensored releases), supporting two engines (configured under **Settings → Library → Deduplication engine**, default `title`):
+Aggregates local library galleries with cloud favorites across distinct GIDs to identify exact duplicates and re-uploads (translations, revisions, uncensored releases), supporting two engines (configured under **Settings → Library → Duplicate detection mode**, default `title`):
 
 - **Title engine (`title`, default)**:
   - **Clustering & scoring**: The algorithm strips doujinshi convention prefixes (e.g. `(C100)`, `(COMIC1☆15)`), scanlation group and circle tags (e.g. `[Group]`), and version suffixes (e.g. `[DL-raw]`, `[Chinese]`, `[Digital]`), extracting the canonical title and the `artist` namespace to score clusters via weighted edit distance and token similarity.
   - **Refresh & recomputation**: Clustering is computed in the background after scans and persisted; click **Refresh** to recompute.
 - **Page-content engine (`content`, optional)**:
-  - **Prerequisites**: Enable **Background page comparison** (`dedup_worker_enabled`) under **Settings → Library**, wait for the background worker to backfill page manifests and thumbnail looks, and pass **Run pre-switch verification** before switching `dedup_engine` to `content`; switching back to `title` has no prerequisites.
+  - **Prerequisites**: Turn on **Enable background page indexing** (`dedup_worker_enabled`) under **Settings → Library**, wait for the background worker to backfill page manifests and thumbnail looks, and pass **Run pre-switch check** before switching `dedup_engine` to `content`; switching back to `title` has no prerequisites.
   - **Three tiers**:
     - **Deletable**: Shown only when every page of one gallery is contained byte-for-byte in another, clearly marking the keeper and redundant copies. Preview the target first; upon confirmation the backend re-reads current files on disk before deleting (refusing if containment no longer holds or the delete lock is busy). Deletion transfers local lists, manual series memberships, ratings, notes, and `local:` tags to the keeper, plus reading progress when pages match page-for-page (CBZ and directory galleries only).
     - **Versions**: Shows translations, uncensored editions, rescans, and anthologies/parts for comparison and cloud unfavorite actions without offering automatic delete advice.

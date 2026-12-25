@@ -7,9 +7,9 @@
 GalleryVault is a single-page application built on hash routing (for example, `#/library`, `#/gallery/7`). Page transitions and interactions are driven entirely by the frontend; page refreshes and browser forward/back navigation operate without requesting a new HTML document. Stale responses that arrive during a view transition are discarded and never overwrite the new view.
 
 **Main Navigation Entries**:
-- **Desktop Left Sidebar (220px)**: Organised into four areas — **Primary** (Browse, Online, Library, Favorites, Downloads), **Explore** (Series, Tags, History), **Manage** (Updates `#/updates`, Maintenance), and pinned bottom items **Settings** (`#/settings`) and **Logs** (`#/logs`).
+- **Desktop Left Sidebar (220px)**: Organised into four areas — **Primary** (Browse, Online, Library, Favorites, Downloads), **Explore** (Series, Tags, History), **Manage** (Updates `#/updates`, Maintenance), and pinned bottom items **Settings** (`#/settings`), **Logs** (`#/logs`), plus theme/language toggles and logout.
 - **Maintenance Center**: Consolidates Duplicate Copies (`#/duplicates`), Favorite Duplicates (`#/duplicates/favorites`), Cross-GID Duplicates (`#/duplicates/cross-gid`), Recycle Bin (`#/recycle`), Missing Pages / Integrity (`#/integrity`), and Cold Archive (`#/archive`) behind a shared tab bar, remembering the last visited maintenance sub-page. All direct and legacy routes (including `#/favorites/manage`) remain functional.
-- **Top Bar**: Single global search bar (press `/` anywhere to focus, Enter to search in Library), random gallery, notification center, global pause controls, theme/language toggles, and logout.
+- **Top Bar**: Single global search bar (press `Ctrl+K` / `⌘+K` anywhere to focus, Enter to search in Library), random gallery, global pause controls, and notification center.
 - **Mobile**: Bottom tab bar for Browse, Online, Library, and Downloads, with a navigation drawer for all other destinations.
 
 **Top Banner Status Indicators**:

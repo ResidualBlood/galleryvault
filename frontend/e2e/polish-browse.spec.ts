@@ -117,12 +117,16 @@ test("@polish-browse grid meta keeps size and date and corners never overlap", a
   const meta = card.locator(".gallery-card__meta");
   await expect(meta.locator(".gallery-card__meta-size")).toContainText("MB");
   await expect(meta.locator(".gallery-card__meta-date")).toContainText("20");
+  const metaBox = await meta.boundingBox();
   const nameBox = await meta.locator(".gallery-card__meta-name").boundingBox();
+  const sizeBox = await meta.locator(".gallery-card__meta-size").boundingBox();
   const dateBox = await meta.locator(".gallery-card__meta-date").boundingBox();
-  expect(nameBox && dateBox).toBeTruthy();
-  expect(dateBox!.x + dateBox!.width).toBeLessThanOrEqual(
-    (await meta.boundingBox())!.x + (await meta.boundingBox())!.width + 1,
-  );
+  expect(metaBox && sizeBox && dateBox).toBeTruthy();
+  if (nameBox) {
+    expect(nameBox.width).toBeGreaterThanOrEqual(48);
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(sizeBox!.x + 1);
+  }
+  expect(dateBox!.x + dateBox!.width).toBeLessThanOrEqual(metaBox!.x + metaBox!.width + 1);
 
   const corners = await card.locator("[data-corner]").evaluateAll((nodes) =>
     nodes

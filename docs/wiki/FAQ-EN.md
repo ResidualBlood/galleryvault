@@ -119,7 +119,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 - **Remediation**: For rows with an official parent relation, click **Scan now**; the old copy is removed once the new version is verified on disk. Rows marked "title match only" are never deleted automatically: check them, then select and click **Update selected**, or ignore. Ignored entries are preserved without deletion.
 
 ### 4. What is Cross-GID Deduplication?
-- **Mechanism**: Supports two engines — the default title engine strips convention prefixes, scanlation tags, and version suffixes to cluster matching works by core title and `artist` namespace; optionally enable background page comparison under **Settings → Library**, pass verification, and switch to the `content` engine, which matches per-page bytes and thumbnail looks into three tiers (Deletable / Versions / Review) with live-read delete checks and user-data transfer.
+- **Mechanism**: Supports two engines — the default title engine strips convention prefixes, scanlation tags, and version suffixes to cluster matching works by core title and `artist` namespace; optionally turn on **Enable background page indexing** under **Settings → Library**, pass **Run pre-switch check**, and switch **Duplicate detection mode** to `content`, which matches per-page bytes and thumbnail looks into three tiers (Deletable / Versions / Review) with live-read delete checks and user-data transfer.
 - **Operation**: Compare local ingested copies against upstream bookmark entries under **Manage → Maintenance → Cross-GID** (`#/duplicates/cross-gid`) to remove remote bookmarks, delete local copies, or mark pairs/groups ignored.
 
 ### 5. How do I resolve "File name too long" / "[Errno 36]" errors during archiving or downloads?

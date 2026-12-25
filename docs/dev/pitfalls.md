@@ -31,7 +31,7 @@
 
 ## 发布 / CI
 
-- **往 main 推 docs 改动必须带 `[skip ci]`**：否则 `pages.yml`/`sync-wiki` 会用旧内容覆盖 wiki。
+- **发版合入 `main` 不能带 `[skip ci]`**：GitHub 对打在带 `[skip ci]` 提交上的 `v*` 标签也会跳过 `release-images`，导致不产出镜像；只有单独往 `main` 推文档、且内容比 `dev` 旧时才需要避免用旧内容覆盖 wiki。
 - **测试栈用 `docker compose`（v2）**：宿主 2026-11-12 起装 v2 插件，旧 v1 `docker-compose` 与系统 requests 2.34 不兼容，禁用（AGENTS.md）。
 - **生产 compose 跟 `:dev` + watchtower**：推 `dev` 可能被自动拉取并在启动时迁移；发布前先做生产 DB 备份。
 - **登录限流**：管理员账号指数退避（5 次起最长 15 分钟）+ 每 IP 10 次/分；真实 E2E 每测重登录会触发 nginx 503，用 global-setup 一次登录 + storageState 复用（`frontend/playwright.real.config.ts`）。

@@ -2,7 +2,7 @@
 
 > [中文](Screenshots) · English
 
-Screenshots of key pages in both English and Chinese, along with links to the corresponding documentation chapters. The interface language can be switched anytime in the top-right corner. Screenshots use synthetic test data and procedurally generated abstract covers.
+Screenshots of key pages in both English and Chinese, along with links to the corresponding documentation chapters. The interface language can be switched anytime at the bottom of the left sidebar. Screenshots use synthetic test data and procedurally generated abstract covers.
 
 | Page | English UI | Chinese UI |
 |------|------------|------------|

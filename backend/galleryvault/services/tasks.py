@@ -654,6 +654,8 @@ class TaskManager:
             state["started_at"] = started_at
         if "completed_at" in state:
             state["completed_at"] = completed_at
+        if "history_recorded" in state:
+            state["history_recorded"] = True
         if "last_error" in state:
             state["last_error"] = getattr(row, "last_error", None)
         if task_name == "gallery-updates":

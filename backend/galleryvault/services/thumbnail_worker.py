@@ -306,9 +306,14 @@ async def seed_thumbnails(*, retry_failed: bool = False) -> None:
         thumb_state = tm.thumb_state if tm else {}
         thumb_state["total"] = pending_total
         thumb_state["queued"] = await jobs_count(JOB_THUMB)
-        if added:
+        if added and (not thumb_state.get("running") or thumb_state.get("history_recorded")):
             thumb_state["running"] = True
+            thumb_state["started_at"] = datetime.now(UTC).isoformat()
             thumb_state["completed_at"] = None
+            thumb_state["history_recorded"] = False
+            thumb_state["processed"] = 0
+            thumb_state["succeeded"] = 0
+            thumb_state["failed"] = 0
         logger.info(
             "thumbnail seeding complete", extra=log_extra(queued=added, pending=pending_total)
         )
@@ -322,7 +327,6 @@ async def thumbnail_worker_loop() -> None:
     concurrency = settings.thumbnail_workers
     tm = app_state.task_manager
     thumb_state = tm.thumb_state if tm else {}
-    thumb_state["running"] = True
     last_activity = [_time.monotonic()]
     in_flight = [0]
     counted_run: list[str | None] = [None]
