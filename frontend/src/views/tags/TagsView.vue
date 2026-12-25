@@ -25,7 +25,7 @@ import { useTagNavigation } from "@/components/tags/useTagNavigation";
 import "@/components/tags/i18n";
 import { ApiError } from "@/api/client";
 import { fetchTagFacets, type TagSuggestion } from "@/api/library";
-import { fetchSeries, type SeriesSummary } from "@/api/series";
+import { fetchSeries, seriesLabel, type SeriesSummary } from "@/api/series";
 import { waitForTagTranslation } from "@/api/settings";
 import {
   fetchTags,
@@ -515,12 +515,14 @@ void load();
             <RouterLink
               class="tags__series-chip"
               :to="{ name: 'series-detail', params: { id: series.id } }"
-              :title="series.name"
-              :aria-label="t('tagsPage.seriesChipAria', { name: series.name, count: series.count })"
+              :title="seriesLabel(series)"
+              :aria-label="
+                t('tagsPage.seriesChipAria', { name: seriesLabel(series), count: series.count })
+              "
               data-testid="tags-series-link"
             >
               <span class="tags__series-dot" aria-hidden="true" />
-              <span class="tags__series-text">{{ series.name }}</span>
+              <span class="tags__series-text">{{ seriesLabel(series) }}</span>
             </RouterLink>
             <span class="tags__usage">{{ series.count }}</span>
           </span>

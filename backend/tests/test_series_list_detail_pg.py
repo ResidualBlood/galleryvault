@@ -407,7 +407,7 @@ async def test_series_list_sql_count_constant_and_700_series_latency_pg() -> Non
             async with factory() as session, session.begin():
                 series_rows = [
                     Series(
-                        name=f"Synthetic Series {i:04d}",
+                        name=f"Synthetic Series {i % 350:04d}",
                         match_key=f"s::synth::{i:04d}",
                         name_manual=False,
                         created_at=base + timedelta(minutes=i),
@@ -476,6 +476,43 @@ async def test_series_list_sql_count_constant_and_700_series_latency_pg() -> Non
                 assert len(res_large["items"]) == 24
                 assert sql_count_large == sql_count_small
                 assert sql_count_large <= 4
+                assert [item["author"] for item in res_large["items"]] == ["Synth"] * 24
                 assert elapsed_ms < 300.0, f"list_series took {elapsed_ms:.1f}ms (budget 300ms)"
         finally:
             event.remove(engine.sync_engine, "before_cursor_execute", _before_cursor_execute)
+
+
+@pytest.mark.asyncio
+async def test_series_list_names_the_author_only_for_shared_names_pg() -> None:
+    async with _throwaway_db() as (_, factory):
+        shelves = {
+            "Tide": ("[Maker North] Tide 1", "[Maker North] Tide 2"),
+            "Tide ": ("[Maker South] Tide 1",),
+            "Reef": ("[Maker East] Reef 1",),
+        }
+        async with factory() as session, session.begin():
+            index = 0
+            for key, titles in shelves.items():
+                row = Series(name=key.strip(), match_key=f"s::{index}", name_manual=False)
+                session.add(row)
+                await session.flush()
+                for title in titles:
+                    index += 1
+                    gallery = _make_gallery(index, title=title)
+                    session.add(gallery)
+                    await session.flush()
+                    session.add(SeriesItem(series_id=row.id, gallery_id=gallery.id, source="auto"))
+            session.add(Series(name="Reef Notes", match_key=None, name_manual=True))
+
+        async with factory() as session:
+            listed = await list_series(category="all", sort="name", session=session)
+            searched = await list_series(category="all", q="Tide", page_size=1, session=session)
+
+        assert sorted((item["name"], item["author"] or "") for item in listed["items"]) == [
+            ("Reef", ""),
+            ("Reef Notes", ""),
+            ("Tide", "Maker North"),
+            ("Tide", "Maker South"),
+        ]
+        assert all("name_shared" not in item for item in listed["items"])
+        assert searched["items"][0]["author"] in {"Maker North", "Maker South"}

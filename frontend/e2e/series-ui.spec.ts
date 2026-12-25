@@ -76,7 +76,9 @@ function buildSyntheticSeries(): MockSeries[] {
       name:
         i === 2
           ? "Crimson Harbor Omnibus"
-          : `Synthetic Series ${String(i).padStart(2, "0")}`,
+          : i === 3 || i === 7
+            ? "Twin Lantern"
+            : `Synthetic Series ${String(i).padStart(2, "0")}`,
       match_key: i % 2 === 0 ? `s::synth::${i}` : null,
       name_manual: i % 2 !== 0,
       category: isOther ? "other" : "comics",
@@ -159,6 +161,10 @@ async function installSeriesUiMock(page: Page) {
           name: item.name,
           match_key: item.match_key,
           name_manual: item.name_manual,
+          author:
+            seriesStore.filter((other) => other.name === item.name).length > 1
+              ? `Maker ${item.id}`
+              : null,
           count: item.members.length,
           local_count: localCount,
           cloud_count: item.members.length - localCount,
@@ -506,6 +512,34 @@ test.describe("series list, detail and tags series tab", () => {
     await expect(page.getByTestId("series-not-found")).toBeVisible();
     await page.getByTestId("series-not-found").locator("button").click();
     await expect(page).toHaveURL(/#\/series$/);
+  });
+
+  test("same-named series carry their author on cards, tags and join options", async ({ page }) => {
+    await installSeriesUiMock(page);
+
+    await page.goto("/#/series?q=Twin");
+    await expect(page.getByTestId("series-card")).toHaveCount(2);
+    await expect(page.getByTestId("series-card-author")).toHaveText(["Maker 7", "Maker 3"]);
+    await page.screenshot({ path: `${SHOTS}/series-same-name-cards.png` });
+
+    await page.goto("/#/series?q=Crimson");
+    await expect(page.getByTestId("series-card")).toHaveCount(1);
+    await expect(page.getByTestId("series-card-author")).toHaveCount(0);
+
+    await page.goto("/#/tags?ns=series&q=Twin");
+    await expect(page.getByTestId("tags-series-link")).toHaveText([
+      "Twin Lantern · Maker 3",
+      "Twin Lantern · Maker 7",
+    ]);
+    await page.screenshot({ path: `${SHOTS}/series-same-name-tags.png` });
+
+    await page.goto("/#/gallery/201");
+    const options = page.getByTestId("gallery-series-select").locator("option");
+    await expect(options.filter({ hasText: "Twin Lantern" })).toHaveText([
+      "Twin Lantern · Maker 7",
+      "Twin Lantern · Maker 3",
+    ]);
+    await expect(options.filter({ hasText: "Crimson" })).toHaveText(["Crimson Harbor Omnibus"]);
   });
 
   test("keyboard navigation and accessible names on series cards and tags series links", async ({

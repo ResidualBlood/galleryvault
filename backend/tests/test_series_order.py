@@ -359,3 +359,283 @@ def test_three_nin_series_keeps_volume_order() -> None:
         "[Studio] X no 3-nin 2",
         "[Studio] X no 3-nin 3",
     ]
+
+
+def _titles(members: list) -> list[str]:
+    return [member.title for member in sort_series_members(members)]
+
+
+def _assert_order(
+    expected: list[str], japanese: dict[str, str] | None = None
+) -> None:
+    members = [
+        _local(index, title, title_jpn=(japanese or {}).get(title))
+        for index, title in enumerate(reversed(expected), start=1)
+    ]
+    assert _titles(members) == expected
+
+
+def test_month_day_without_year_sorts_by_day_then_bracketed_number() -> None:
+    _assert_order(
+        [
+            "PaperMoth 9月11号 [AI Generated]",
+            "PaperMoth 9月18号 (2) [AI Generated]",
+            "PaperMoth 9月21号 [AI Generated]",
+            "PaperMoth 9月21号 (2) [AI Generated]",
+            "PaperMoth 9月23号 [AI Generated]",
+            "PaperMoth 9月23号 （2）[AI Generated]",
+        ]
+    )
+
+
+@pytest.mark.parametrize("marker", [("Sono 2", "Sono 3"), ("その2", "その3")])
+def test_sono_marker_puts_the_unnumbered_work_first(marker: tuple[str, str]) -> None:
+    second, third = marker
+    _assert_order(
+        [
+            "[Studio] Lantern-san no Koneko-chan. (Parody)",
+            f"(Fest46) [Studio] Lantern-san no Koneko-chan. {second} (Parody)",
+            f"(Fest48) [Studio] Lantern-san no Koneko-chan. {third} (Parody)",
+            "(C82) [Studio] Lantern-san no Koneko-chan. Soushuuhen (Parody)",
+        ]
+    )
+
+
+def test_formal_kanji_numerals_order_japanese_titles() -> None:
+    japanese = {
+        "[Studio] Shiroi Tegami…": "[工房] 白い手紙… (原作)",
+        "[Studio] Shiroi Tegami…Ni": "[工房] 白い手紙…弐 (原作)",
+        "[Studio] Shiroi Tegami…San": "[工房] 白い手紙…参 (原作)",
+    }
+    _assert_order(list(japanese), japanese)
+
+
+def test_lettered_parts_of_a_month_precede_its_extra() -> None:
+    _assert_order(
+        [
+            "PaperMoth 2031.9 Part A [AI Generated]",
+            "PaperMoth 2031.9 Part B [AI Generated]",
+            "PaperMoth 2031.9 Gif (to .webp) [AI Generated]",
+        ]
+    )
+
+
+def test_first_volume_with_another_catalogue_number_leads() -> None:
+    _assert_order(
+        [
+            "(Fest51) [Studio] KM 28 Paper Cranes (Parody)",
+            "(Fest52) [Studio] KM 29 Paper Cranes 2 (Parody)",
+            "(C81) [Studio] KM 31 Paper Cranes 4 (Parody)",
+            "(C82) [Studio] KM 32 Paper Cranes 5 (Parody)",
+        ]
+    )
+
+
+def test_first_volume_with_a_long_subtitle_leads() -> None:
+    _assert_order(
+        [
+            "[Studio] Mountain Diary ~ The first climb of the whole spring ~",
+            "[Studio] Mountain Diary 2 ~ Visiting the ridge ~",
+            "[Studio] Mountain Diary 3 ~ King of the hills ~",
+        ]
+    )
+
+
+def test_side_story_with_a_subtitle_does_not_displace_volume_one() -> None:
+    _assert_order(
+        [
+            "[Studio] Quiet Harbor 1",
+            "[Studio] Quiet Harbor 2",
+            "[Studio] Quiet Harbor ~ Night Extra ~",
+        ]
+    )
+
+
+def test_later_numbers_break_ties_between_parts_of_one_chapter() -> None:
+    _assert_order(
+        [
+            "[Studio] Kite and Lamb Ch.1 Part 1",
+            "[Studio] Kite and Lamb Ch.1 Part 2",
+            "[Studio] Kite and Lamb Ch.1 Part 3",
+            "[Studio] Kite and Lamb Ch. 2",
+        ]
+    )
+
+
+def test_ordinals_middle_dot_kanji_and_suffix_marks_follow_their_number() -> None:
+    _assert_order(
+        [
+            "[Studio] Paper Life",
+            "[Studio] Paper Life 2nd Lesson",
+            "[Studio] Paper Life 3rd Vacation",
+            "[Studio] Paper Life 5th Relation",
+        ]
+    )
+    _assert_order(["[Studio] 蓮の庭", "[Studio] 蓮の庭・五", "[Studio] 蓮の庭・六"])
+    _assert_order(
+        [
+            "[Studio] Tide Note 4a",
+            "[Studio] Tide Note 4b",
+            "[Studio] Tide Note 5 Summer Room",
+            "[Studio] Tide Note 5+",
+        ]
+    )
+
+
+def test_unnumbered_copies_sit_between_an_explicit_first_volume_and_the_second() -> None:
+    members = [
+        _local(1, "[Studio] Tidal Song"),
+        _local(2, "[Studio] Tidal Song [Colored]"),
+        _local(3, "[Studio] Tidal Song II"),
+        _local(4, "[Studio] Tidal Song I"),
+    ]
+    assert [member.id for member in sort_series_members(members)] == [4, 1, 2, 3]
+
+
+def test_a_half_volume_does_not_count_as_the_first() -> None:
+    _assert_order(["[Studio] Cloud Path", "[Studio] Cloud Path 1.5", "[Studio] Cloud Path 3"])
+
+
+@pytest.mark.parametrize("first", ["[Studio] Sunday Walks", "[Studio] Sunday Walks Part 0"])
+def test_side_story_does_not_join_volume_one_when_a_first_exists(first: str) -> None:
+    _assert_order(
+        [first, "[Studio] Sunday Walks 2", "[Studio] Sunday Walks ~ A neighbour's case ~"]
+    )
+
+
+def test_long_digit_suffix_is_not_the_unnumbered_first_volume() -> None:
+    _assert_order(["[Studio] 灯台守", "[Studio] 灯台守2", "[Studio] 灯台守_2512"])
+
+
+def test_extra_of_the_same_volume_or_month_follows_the_plain_one() -> None:
+    _assert_order(["[Studio] Harbor Muse - 1", "[Studio] Harbor Muse - 1 - Animations"])
+    _assert_order(["[Studio] 2031.11 [1]", "[Studio] 2031.11 Animated (WEBP)"])
+
+
+def test_daiji_compounds_and_parenthesised_source_are_read_correctly() -> None:
+    _assert_order(["[Studio] 庭の話 弐", "[Studio] 庭の話 十壱", "[Studio] 庭の話 十弐"])
+    _assert_order(
+        [
+            "[Studio] Lake Story (Lake Soushuuhen) 1",
+            "[Studio] Lake Story 2",
+            "[Studio] Lake Story Soushuuhen 1",
+        ]
+    )
+
+
+def test_unnumbered_first_volume_with_wrapped_subtitle_leads() -> None:
+    _assert_order(
+        [
+            "[Studio] Night Ferry -The first crossing-",
+            "[Studio] Night Ferry 2 -Second crossing-",
+            "[Studio] Night Ferry 3 -Third crossing-",
+        ]
+    )
+
+
+def test_bare_range_compilation_does_not_displace_the_first_volume() -> None:
+    _assert_order(["[Studio] Snow Cabin", "[Studio] Snow Cabin 1-2", "[Studio] Snow Cabin 2"])
+
+
+def test_month_and_day_after_a_shared_prefix_is_a_date_not_a_volume() -> None:
+    _assert_order(
+        [
+            "Maker_Box 07-03 lantern",
+            "Maker_Box 07-08 river",
+            "Maker_Box 07-19 meadow",
+            "Maker_Box 07-23 harbor",
+        ]
+    )
+
+
+def test_single_trailing_number_in_a_date_named_series_stays_on_its_date() -> None:
+    _assert_order(
+        [
+            "Daily 2032.01",
+            "Daily 2032.01 lake walk 2",
+            "Daily 2032.1.2",
+            "Daily 2032.1.3",
+        ]
+    )
+
+
+def test_title_reduced_to_an_id_still_leads_its_numbered_followups() -> None:
+    _assert_order(["(1000001) [Studio]", "(1000001) [Studio] 2", "(1000001) [Studio] 3"])
+
+
+def test_separately_titled_extra_of_a_month_follows_its_parts() -> None:
+    _assert_order(
+        [
+            "Willow (20000001) 2032.5 [Part 1]",
+            "Willow (20000001) 2032.5 [Part 2]",
+            "2032.05 Animated WEBP",
+        ]
+    )
+
+
+def test_fraction_and_numbered_collection_parts_read_the_leading_number() -> None:
+    _assert_order(["[Studio] Bay Log 1/3", "[Studio] Bay Log 2/3", "[Studio] Bay Log 3/3"])
+    _assert_order(
+        [
+            "[Studio] Bay Box 1",
+            "[Studio] Bay Box 2 Part 1",
+            "[Studio] Bay Box 2 Part 2",
+            "[Studio] Bay Box 3",
+        ]
+    )
+
+
+def test_release_date_in_brackets_does_not_hide_the_unnumbered_first_volume() -> None:
+    _assert_order(
+        ["[Studio] Reed Field [2022-10-31]", "[Studio] Reed Field 2", "[Studio] Reed Field 3"]
+    )
+
+
+def test_plain_date_title_precedes_longer_titles_of_the_same_month() -> None:
+    _assert_order(["2031.12", "2031.12 Animated"])
+
+
+def test_complete_book_is_not_placed_between_its_two_halves() -> None:
+    _assert_order(
+        [
+            "[Studio] Fern Gate",
+            "[Studio] Fern Gate [1/2]",
+            "[Studio] Fern Gate [2/2]",
+        ]
+    )
+
+
+@pytest.mark.parametrize("finale", ["~END~", "Final", "完", "Complete"])
+def test_finale_follows_the_numbered_volumes_of_its_work(finale: str) -> None:
+    _assert_order(
+        [
+            "[Studio] Moss Lamp",
+            "[Studio] Moss Lamp II",
+            "[Studio] Moss Lamp III",
+            f"[Studio] Moss Lamp {finale}",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        ["[Studio] Tin Kite 1", "[Studio] Tin Kite 2", "[Studio] Tin Kite 完"],
+        ["[Studio] Tin Kite", "[Studio] Tin Kite ~END~"],
+        ["[Studio] Tin Kite", "[Studio] Tin Kite II", "[Studio] Tin Kite III END"],
+        ["[Studio] Tin Kite 100", "[Studio] Tin Kite 101", "[Studio] Tin Kite END"],
+        [
+            "[Studio] Tin Kite 1",
+            "[Studio] Tin Kite 2",
+            "[Studio] Tin Kite END",
+            "[Studio] Tin Kite Soushuuhen",
+        ],
+        ["[Studio] Tin Kite", "[Studio] Tin Kite 2", "[Studio] Tin Kite ~Last Dusk~ END"],
+    ],
+)
+def test_finale_is_placed_by_its_number_or_after_the_numbered_volumes(titles: list[str]) -> None:
+    _assert_order(titles)
+
+
+def test_title_that_naturally_ends_in_end_still_leads_its_series() -> None:
+    _assert_order(["[Studio] Quiet End", "[Studio] Quiet End 2", "[Studio] Quiet End 3"])

@@ -12,6 +12,7 @@ from galleryvault.services.series import (
     determine_group_name,
     extract_artist_and_stripped_title,
 )
+from galleryvault.services.series_order import extract_volume_number
 from galleryvault.services.series_titles import parse_title
 
 LIMIT_SECONDS = 0.5
@@ -57,6 +58,13 @@ CASES: dict[str, tuple[Callable[[str], object], str]] = {
     "series-subtitle-run": (parsed_title, "y " + " ~a~" * 800),
     "series-subtitle-then-number": (parsed_title, "y " + " ~" * 2000 + " 1"),
     "series-date-run": (parsed_title, "y " + "2024.1 " * 400),
+    "series-order-number-run": (extract_volume_number, "y " + "1 " * 500),
+    "series-order-date-run": (extract_volume_number, "y " + "01-02 " * 400),
+    "series-order-filler-run": (extract_volume_number, "y" + " final" * 1000),
+    "series-order-bracket-run": (extract_volume_number, "y " + "[1]" * 1000),
+    "series-order-roman-run": (extract_volume_number, "y " + "I" * 8000),
+    "series-order-kanji-run": (extract_volume_number, "y " + "一" * 8000),
+    "series-order-separator-run": (extract_volume_number, "y " + " -" * 3000 + " 1"),
     "log-line": (log_line, "2026-01-01T00:00:00 A" + " " * 20000),
     "gallery-reference": (gallery_reference, " " * 10000 + "x"),
 }

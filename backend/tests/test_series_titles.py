@@ -7,6 +7,7 @@ from galleryvault.services.series import (
     compute_cluster_match_key,
     determine_group_name,
 )
+from galleryvault.services.series_titles import split_title
 
 
 def feat(local_id, title, title_jpn=None, tags=None, category="doujinshi"):
@@ -423,3 +424,46 @@ def test_sequel_markers_glued_to_the_name(titles):
 )
 def test_plus_and_motto_sequels(titles):
     assert grouped(library(*titles, category="manga")) == [[1, 2]]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Willow Fanbox [2024年6月14日-2031年01月01日]",
+        "[Fanbox] willow [-2022-06-30]",
+    ],
+)
+def test_a_dash_inside_a_date_range_bracket_does_not_name_an_author(title):
+    assert "[" not in split_title(title)[0]
+
+
+def test_a_dashed_work_before_an_omnibus_word_is_not_a_chapter_subtitle():
+    feats = [
+        feat(1, "[Lab (Maker)] NT Vol. 2"),
+        feat(2, "[Lab (Maker)] NT - Another Soushuuhen", "[工房 (作者)] NT - 別の森の総集編"),
+    ]
+
+    assert grouped(feats) == []
+
+
+@pytest.mark.parametrize(
+    "titles, name",
+    [
+        (
+            (
+                "[Maker] 2032.02 ~ 2032.03 part1 [Colored]",
+                "[Maker] 2032.02 ~ 2032.03 part2 [Colored]",
+            ),
+            "2032.02 ~ 2032.03 part1",
+        ),
+        (
+            (
+                "Patreon [ artist- Nova ] < made > (1)",
+                "Patreon [ artist- Nova ] < made > (2)",
+            ),
+            "Nova",
+        ),
+    ],
+)
+def test_the_name_carries_no_square_brackets(titles, name):
+    assert determine_group_name(library(*titles, category="misc")) == name

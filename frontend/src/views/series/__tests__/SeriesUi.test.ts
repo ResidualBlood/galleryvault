@@ -121,6 +121,7 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
           name: "Harbor Tales",
           match_key: "s::a::harbor",
           name_manual: false,
+          author: "Maker North",
           count: 8,
           local_count: 6,
           cloud_count: 2,
@@ -162,6 +163,9 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     expect(cardLink.attributes("href")).toBe("/series/11");
     expect(cardLink.attributes("aria-label")).toContain("Harbor Tales");
     expect(cardLink.attributes("aria-label")).toContain("8");
+    expect(cards[0].get('[data-testid="series-card-author"]').text()).toBe("Maker North");
+    expect(cardLink.attributes("aria-label")).toContain("Harbor Tales · Maker North");
+    expect(cards[1].find('[data-testid="series-card-author"]').exists()).toBe(false);
 
     await wrapper.get('[data-testid="series-cat-other"]').trigger("click");
     await flushPromises();
@@ -217,8 +221,8 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     });
     vi.mocked(fetchSeries).mockResolvedValue({
       items: [
-        { id: 30, name: "Big Anthology", count: 14 },
-        { id: 31, name: "Small Story", count: 3 },
+        { id: 30, name: "Big Anthology", count: 14, author: "Maker North" },
+        { id: 31, name: "Small Story", count: 3, author: null },
       ],
       total: 2,
       page: 1,
@@ -247,6 +251,10 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     expect(seriesLinks[0].attributes("href")).toBe("/series/30");
     expect(seriesLinks[0].attributes("aria-label")).toContain("Big Anthology");
     expect(seriesLinks[0].attributes("aria-label")).toContain("14");
+    expect(seriesLinks.map((link) => link.text())).toEqual([
+      "Big Anthology · Maker North",
+      "Small Story",
+    ]);
 
     await seriesLinks[0].trigger("contextmenu");
     await flushPromises();
@@ -471,6 +479,37 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     await wrapper.get('[data-testid="gallery-add-to-series"]').trigger("click");
     await flushPromises();
     expect(addSeriesItems).toHaveBeenCalledWith(700, [55]);
+    wrapper.unmount();
+  });
+
+  it("GalleryManageSection names the author only for series that share a name", async () => {
+    vi.mocked(fetchSeries).mockResolvedValue({
+      items: [
+        { id: 1, name: "Tide", count: 2, author: "Maker North" },
+        { id: 2, name: "Tide", count: 3, author: "Maker South" },
+        { id: 3, name: "Reef", count: 2, author: null },
+      ],
+      total: 3,
+      page: 1,
+      page_size: 50,
+    });
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const wrapper = mount(GalleryManageSection, {
+      props: { gallery: { id: 55, title: "Sample Gallery", page_count: 10 } },
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const select = wrapper.get('[data-testid="gallery-series-select"] select');
+    expect(select.findAll("option").map((option) => option.text())).toEqual([
+      "Tide · Maker North",
+      "Tide · Maker South",
+      "Reef",
+    ]);
     wrapper.unmount();
   });
 

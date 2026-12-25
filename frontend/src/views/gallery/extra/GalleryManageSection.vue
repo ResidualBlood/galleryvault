@@ -24,7 +24,7 @@ import {
   type GalleryDetail,
 } from "@/api/gallery";
 import { fetchGalleryLists, fetchLists, addListItems, removeListItems, type GalleryList } from "@/api/lists";
-import { addSeriesItems, fetchSeries, type SeriesSummary } from "@/api/series";
+import { addSeriesItems, fetchSeries, seriesLabel, type SeriesSummary } from "@/api/series";
 import { syncGalleryTags } from "@/api/tags";
 import { useUiStore } from "@/stores/ui";
 import { ensureLibraryManageMessages } from "@/views/library/manage/messages";
@@ -146,7 +146,10 @@ let seriesController: AbortController | null = null;
 let seriesSearchTimer: number | null = null;
 
 const seriesOptions = computed(() => {
-  const list = allSeries.value.map((item) => ({ value: String(item.id), label: item.name }));
+  const list = allSeries.value.map((item) => ({
+    value: String(item.id),
+    label: seriesLabel(item),
+  }));
   const current = props.gallery.series;
   if (current && !allSeries.value.some((item) => item.id === current.id)) {
     list.unshift({ value: String(current.id), label: current.name });

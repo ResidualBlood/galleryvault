@@ -48,12 +48,17 @@ export interface SeriesSummary {
   name: string;
   match_key?: string | null;
   name_manual?: boolean | null;
+  author?: string | null;
   count: number;
   local_count?: number;
   cloud_count?: number;
   cover_url?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export function seriesLabel(series: Pick<SeriesSummary, "name" | "author">): string {
+  return series.author ? `${series.name} · ${series.author}` : series.name;
 }
 
 export interface SeriesDetail extends SeriesSummary {

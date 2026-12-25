@@ -138,6 +138,13 @@ class SeriesRepository(BaseRepository[Series]):
             Series.created_at,
         ).label("updated_at")
 
+        shared_names = (
+            select(Series.name.label("name"))
+            .group_by(Series.name)
+            .having(func.count() > 1)
+            .cte("series_shared_names")
+        )
+
         base_query = (
             select(
                 Series,
@@ -145,9 +152,11 @@ class SeriesRepository(BaseRepository[Series]):
                 cloud_count_expr,
                 total_count_expr,
                 updated_at_expr,
+                shared_names.c.name.is_not(None).label("name_shared"),
             )
             .outerjoin(local_stats, local_stats.c.series_id == Series.id)
             .outerjoin(cloud_stats, cloud_stats.c.series_id == Series.id)
+            .outerjoin(shared_names, shared_names.c.name == Series.name)
         )
 
         if q and q.strip():
@@ -186,13 +195,14 @@ class SeriesRepository(BaseRepository[Series]):
             return [], total
 
         items: list[dict[str, Any]] = []
-        for series_row, local_count, cloud_count, member_count, updated_at in page_rows:
+        for series_row, local_count, cloud_count, member_count, updated_at, name_shared in page_rows:
             items.append(
                 {
                     "id": series_row.id,
                     "name": series_row.name,
                     "match_key": series_row.match_key,
                     "name_manual": series_row.name_manual,
+                    "name_shared": bool(name_shared),
                     "count": int(member_count or 0),
                     "local_count": int(local_count or 0),
                     "cloud_count": int(cloud_count or 0),

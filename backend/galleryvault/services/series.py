@@ -18,6 +18,7 @@ from .series_titles import (
     gallery_authors,
     parse_title,
     series_authors,
+    split_title,
     volumes_match,
 )
 
@@ -27,6 +28,9 @@ if TYPE_CHECKING:
     from ..db.models import Gallery
 
 logger = logging.getLogger(__name__)
+
+_SQUARE_TAG_RE = re.compile(r"\[[^\[\]]*\]|【[^【】]*】")
+_SQUARE_BRACKETS = str.maketrans("", "", "[]【】")
 
 SCORE_THRESHOLD = 50
 SCORE_SERIES_BOTH = 40
@@ -206,6 +210,16 @@ def calculate_series_score(
 
 def _mode(counts: Counter[str]) -> str:
     return min(counts.items(), key=lambda x: (-x[1], x[0]))[0] if counts else ""
+
+
+def series_author(members: Iterable[Mapping[str, Any]]) -> str | None:
+    names: Counter[str] = Counter()
+    for member in members:
+        for raw in (member.get("title"), member.get("title_jpn")):
+            if raw and (name := split_title(str(raw))[0]):
+                names[name] += 1
+                break
+    return _mode(names) or None
 
 
 def _cluster_key(cores: list[str], artists: Iterable[set[str]]) -> str:
@@ -669,9 +683,17 @@ def determine_group_name(galleries: list[Any]) -> str:
         _, _, count, _, name = max(candidates)
         if count < len(infos):
             name = name.rstrip("0123456789").rstrip(" #") or name
-        return name
+        return _without_stray_brackets(name)
     titles = [t for g in galleries for t in (g.title, g.title_jpn) if t]
-    return min(titles, key=len) if titles else "Series"
+    untagged = [" ".join(_SQUARE_TAG_RE.sub(" ", t).split()) for t in titles]
+    worded = [t for t in untagged if any(ch.isalpha() for ch in t)]
+    return min(worded or titles, key=len) if titles else "Series"
+
+
+def _without_stray_brackets(name: str) -> str:
+    if all(name.count(opening) == name.count(closing) for opening, closing in ("[]", "【】")):
+        return name
+    return " ".join(name.translate(_SQUARE_BRACKETS).split())
 
 
 series_rebuild_state: dict[str, bool] = {"running": False}

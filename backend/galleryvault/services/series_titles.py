@@ -10,6 +10,19 @@ from functools import lru_cache
 from gallery_dedup import is_noise_bracket
 
 from .duplicates import normalize_title
+from .series_markers import (
+    DATE_RE,
+    EDGE_PUNCTUATION,
+    END_FILLER_RE,
+    END_MARKER_RE,
+    MARKER_RE,
+    MONTH_DAY_AHEAD,
+    MONTH_DAY_RE,
+    SUBTITLE_AFTER_RE,
+    SUBTITLE_SPLIT_RE,
+    TAIL_PAREN_RE,
+    WORDY_PAREN_RE,
+)
 
 CORE_MIN_EFFECTIVE_LEN = 6
 STEM_MIN_EFFECTIVE_LEN = 2
@@ -53,20 +66,9 @@ _PLATFORM_MARK_RE = re.compile(
 _TRAILING_NUMBER_RE = re.compile(r"(?<![^ _.\-])\d+$")
 _PLATFORM_SPLIT_RE = re.compile(r"[\s|&+_/・,]+")
 _PLATFORM_NAME_RE = re.compile(r"^[\s\-_]*([^\[\]()【】<>|]{1,32}?)\s*(?=[\[(【<|]|\d{4}|$)")
+_CUT_BRACKET_RE = re.compile(r"[\[【](?:[^\[\]【】]*\d[^\[\]【】]*)?$")
 _ID_SEGMENT_RE = re.compile(r"\([^()]{0,12}(?:\d{4,}|@)[^()]{0,40}\)|<[^<>]{0,40}>")
 
-_YEAR = r"20[1-3]\d"
-_MONTH = r"(?:1[0-2]|0?[1-9])"
-_DAY = r"(?:3[01]|[12]\d|0?[1-9])"
-_DATE_RE = re.compile(
-    rf"(?<![\d.])(?P<y1>{_YEAR}) ?[.\-/年_] ?(?P<m1>{_MONTH})(?: ?[.\-/月_] ?{_DAY}日?|月)?(?!\d)"
-    rf"|(?<![\d.])(?P<y2>{_YEAR}) (?P<m2>{_MONTH})-{_DAY}(?!\d)"
-    rf"|(?<!\d)(?P<y3>{_YEAR})(?P<m3>1[0-2]|0[1-9])(?:3[01]|[12]\d|0[1-9])?(?!\d)"
-    rf"|(?<![\d.])(?P<m4>{_MONTH})月(?![号號])"
-)
-_MONTH_DAY_RE = re.compile(
-    rf"^[\s\-_\[(【]*(?P<m>{_MONTH})[\-./]{_DAY}(?![\d.巻卷話话]| ?[\-~〜] ?\d)"
-)
 _RANGE_BEFORE_RE = re.compile(r"[\d\[(【] ?[\-~〜] ?$")
 _RANGE_AFTER_RE = re.compile(
     r"^ ?(?:[~〜] ?\d|- ?(?:20\d\d|\d{1,2}(?![\dA-Za-z]))|[\-~〜] ?[\])】])"
@@ -81,12 +83,6 @@ _MAGAZINE_RE = re.compile(
 )
 _SQUARE_SEGMENT_RE = re.compile(r"\[[^\[\]]*\]|【[^【】]*】|\{[^{}]*\}")
 _PAREN_SEGMENT_RE = re.compile(r"\([^()]*\)")
-_NUMBERED_PAREN = (
-    r"\( ?(?:(?:(?i:set|part|vol)\.? ?)?\d{1,2}|[上中下]|[上下]半|[前後后中][編编篇]"
-    r"|(?i:jou|chuu|ge)(?:[ \-]?kan)?|(?i:zen|kou|chuu)[ \-]?(?:pen|hen)) ?\)"
-)
-_WORDY_PAREN_RE = re.compile(rf"(?!{_NUMBERED_PAREN})\([^()]*\)")
-_TAIL_PAREN_RE = re.compile(rf"(?!{_NUMBERED_PAREN})\([^()]*\)$")
 _PAGE_COUNT_RE = re.compile(
     r"(?<![\dA-Za-z])(?:\d{2,5} ?|\d)(?:p|pics?|pages?)(?![A-Za-z\-])|\d{1,5} ?[枚張]|\( ?\d+ ?\+ ?\d+ ?\)",
     re.IGNORECASE,
@@ -98,51 +94,11 @@ _SEQUEL_PREFIX_RE = re.compile(r"^(?:motto(?![a-z])|もっと)[!！ ]*", re.IGNO
 _PLUS_SEQUEL_RE = re.compile(r"(?<![\d +])\++$")
 _TILDE_SUBTITLE_RE = re.compile(r"(?:~[^~]{1,80}~|〜[^〜]{1,80}〜| -[^ \-][^\-]{0,80}-)$")
 
-_NUMBER = r"(?:1\d\d|\d{1,2})(?!\d)(?:\.\d)?"
-_RANGE = rf"{_NUMBER}(?: ?[\-~〜+&] ?{_NUMBER}){{0,8}}"
-_KANJI_NUMBER = r"[一二三四五六七八九十]{1,3}"
-_COUNTER = (
-    r"(?![人歳才年日度枚周分秒時つ匹発股本歩次種月号號倍万億円位階]"
-    r"|[\- ]?(?:nin|nen|sai|kagetsu|shuukan|shimai|cm|kg|days?|years?|girls|sisters)(?![A-Za-z]))"
-)
-_MARKER = (
-    rf"{_NUMBERED_PAREN}"
-    r"|(?:(?<![A-Za-z])(?i:vol|volume|ch|chapter|ep|episode|part|pt|act|set|phase|day)\.? ?"
-    rf"|# ?)(?:{_RANGE})"
-    r"|(?<![A-Za-z])(?i:no)\. ?\d{1,3}(?!\d)"
-    r"|第 ?\d{1,3} ?弾"
-    r"|(?<![A-Za-z\d.])\d{1,2}(?:st|nd|rd|th)(?=[:\-~]|$)"
-    r"|(?<= )[1-9][a-c](?![A-Za-z\d])"
-    rf"|(?:第|その|其の|其之) ?(?:{_RANGE}|{_KANJI_NUMBER}) ?[巻卷話话期章回部編编]?"
-    rf"|(?<![\d.])(?:{_RANGE}) ?(?:[巻卷話话期章]|まとめ)"
-    r"|(?:[前後后中][編编篇]|完[結结][編编篇]?|[総總总]集[編编篇]|番外[編编篇]?|[上中下][巻卷]|催眠[編编])"
-    r"|(?<=[ \-~:・])[上中下](?![^ \-~:])"
-    r"|(?<![A-Za-z])(?i:zen ?pen|kou ?hen|chuu ?hen|jou ?kan|ge ?kan|sou ?shuu ?hen"
-    r"|bangai(?: ?hen)?)(?![A-Za-z])"
-    r"|(?<![A-Za-z])(?:VIII|III|VII|XII|II|IV|VI|IX|XI)(?![A-Za-z])"
-)
-_BARE_NUMBER = rf"(?<![\d.A-Za-z])(?:{_RANGE})(?![\d.A-Za-z%]){_COUNTER}"
-_GLUED_EX_NUMBER = r"(?<= EX)\d{1,2}(?![\dA-Za-z])"
-_MARKER_RE = re.compile(rf"{_MARKER}|(?P<number>{_BARE_NUMBER}|{_GLUED_EX_NUMBER})")
-_END_ONLY_MARKER = (
-    r"(?<= )(?:Jou|Chuu|Ge)"
-    r"|[壱弐参肆伍陸漆捌玖拾]{1,3}"
-    r"|(?<= )[一二三四五六七八九十]{1,3}"
-    r"|(?<=[A-Za-z]{2})(?:1-)?[2-9]"
-    r"|(?<= [A-Z])[2-9]"
-)
-_END_MARKER_RE = re.compile(
-    rf"(?:{_MARKER}|{_BARE_NUMBER}|{_GLUED_EX_NUMBER}|{_END_ONLY_MARKER})$"
-)
 _SUBTITLE_THEN_NUMBER_RE = re.compile(r"(?:~[^~]{1,40}~|〜[^〜]{1,40}〜) ?\d{1,2}$")
-_ARC_SUBTITLE_RE = re.compile(r"[\-~〜][^\-~〜]{0,40}(?:(?<![A-Za-z])(?i:hen)|[編编篇])[\-~〜]?$")
-_SUBTITLE_SPLIT_RE = re.compile(r" ?[~〜:]| [\-–—] | -(?=[^\-]*-$)")
-_END_FILLER_RE = re.compile(r"(?<![A-Za-z])(?:complete|final|end)$|(?<= )完$", re.IGNORECASE)
-_SUBTITLE_AFTER_RE = re.compile(r" ?[\-–—―~〜:「『+!?。.♥♡☆★]")
+_ARC_SUBTITLE_RE = re.compile(r"[\-~〜][^\-~〜]{0,40}(?:(?<![A-Za-z])(?<!(?i:shuu) )(?<!(?i:shu) )(?i:hen)|(?<![総總总]集)[編编篇])[\-~〜]?$")
 _WRAPPED_SUBTITLE_RE = re.compile(
     r"(?:-[^\-]{1,40}-|~[^~]{1,40}~|〜[^〜]{1,40}〜|「[^「」]{1,40}」)$"
 )
-_EDGE_PUNCTUATION = ' -–—―_~〜:・|+/,.。、!?♥♡☆★#「『&"“”'
 
 
 @dataclass(frozen=True)
@@ -287,7 +243,10 @@ def _dash_artist(cleaned: str, *, legacy: bool) -> tuple[str, str]:
     ):
         return "", cleaned
     if not legacy and (
-        _TRAILING_NUMBER_RE.search(left) or _is_platform(left) or left.count("(") != left.count(")")
+        _TRAILING_NUMBER_RE.search(left)
+        or _is_platform(left)
+        or left.count("(") != left.count(")")
+        or _CUT_BRACKET_RE.search(left)
     ):
         return "", cleaned
     return left, right
@@ -315,15 +274,15 @@ def _dated_at(text: str) -> int | None:
     found = _single_date(text)
     if found:
         return found[1]
-    m = re.match(rf"^([^\d\[\]()【】]{{2,32}}?)[ _\-]+(?={_MONTH}[\-./]{_DAY})", text)
-    if m and _MONTH_DAY_RE.match(text[m.end() :]) and text[m.end() :].lstrip("0123456789-./"):
+    m = re.match(rf"^([^\d\[\]()【】]{{2,32}}?)[ _\-]+{MONTH_DAY_AHEAD}", text)
+    if m and MONTH_DAY_RE.match(text[m.end() :]) and text[m.end() :].lstrip("0123456789-./"):
         return m.end()
     return None
 
 
 def _single_date(text: str) -> tuple[str, int] | None:
     dates: dict[str, int] = {}
-    for m in _DATE_RE.finditer(text):
+    for m in DATE_RE.finditer(text):
         if _RANGE_BEFORE_RE.search(text, max(0, m.start() - 4), m.start()) or (
             _RANGE_AFTER_RE.match(text[m.end() : m.end() + 8])
         ):
@@ -342,7 +301,7 @@ def find_date(text: str) -> str:
     found = _single_date(flat)
     if found:
         return found[0]
-    m = _MONTH_DAY_RE.match(flat)
+    m = MONTH_DAY_RE.match(flat)
     return f"{int(m['m']):02d}" if m else ""
 
 
@@ -396,14 +355,24 @@ def _body(text: str) -> str:
     )
     text = _PAGE_COUNT_RE.sub(" ", text)
     text = " ".join(_ID_SEGMENT_RE.sub(" ", text).replace("×", "x").split())
-    return next((part.strip() for part in text.split("|") if part.strip(_EDGE_PUNCTUATION)), "")
+    return next((part.strip() for part in text.split("|") if part.strip(EDGE_PUNCTUATION)), "")
+
+
+def split_title(raw: str) -> tuple[str, str, str]:
+    name, rest = _split_artist(raw, legacy=False)
+    body = _body(_PART_BRACKET_RE.sub(r" (\1)", _PLATFORM_MARK_RE.sub("", rest)))
+    return name, rest, body
+
+
+def drop_wordy_parens(body: str) -> str:
+    return " ".join(WORDY_PAREN_RE.sub(" ", body).split())
 
 
 def _without_tail_parens(text: str) -> str:
     while True:
-        text = text.rstrip(_EDGE_PUNCTUATION)
+        text = text.rstrip(EDGE_PUNCTUATION)
         opening = text.rfind("(")
-        if opening < 0 or not _TAIL_PAREN_RE.match(text, opening):
+        if opening < 0 or not TAIL_PAREN_RE.match(text, opening):
             return text
         text = text[:opening]
 
@@ -411,12 +380,12 @@ def _without_tail_parens(text: str) -> str:
 def _strip_end_markers(text: str) -> tuple[str, bool]:
     stripped = False
     while True:
-        text = text.rstrip(_EDGE_PUNCTUATION)
+        text = text.rstrip(EDGE_PUNCTUATION)
         window = max(0, len(text) - _END_MARKER_WINDOW)
-        if filler := _END_FILLER_RE.search(text, window):
+        if filler := END_FILLER_RE.search(text, window):
             text = text[: filler.start()]
             continue
-        m = _END_MARKER_RE.search(text, window)
+        m = END_MARKER_RE.search(text, window)
         if not m:
             return text, stripped
         text = text[: m.start()]
@@ -429,7 +398,7 @@ def _spellings(head: str) -> list[tuple[str, str]]:
     if m := _WRAPPED_SUBTITLE_RE.search(head):
         heads.append(head[: m.start()])
     found = []
-    for text in (h.strip(_EDGE_PUNCTUATION) for h in heads):
+    for text in (h.strip(EDGE_PUNCTUATION) for h in heads):
         key = normalize_title(text)
         if effective_length(key) >= STEM_MIN_EFFECTIVE_LEN and not key.isdigit():
             found.append((key, text))
@@ -446,11 +415,11 @@ def _volume_heads(text: str) -> tuple[list[str], list[tuple[str, str]]]:
     if numbered_subtitle := _SUBTITLE_THEN_NUMBER_RE.search(text):
         strong.append(text[: numbered_subtitle.start()])
     weak = []
-    for m in _MARKER_RE.finditer(text):
+    for m in MARKER_RE.finditer(text):
         after = text[m.end() :]
-        if not after.strip(_EDGE_PUNCTUATION):
+        if not after.strip(EDGE_PUNCTUATION):
             continue
-        if _SUBTITLE_AFTER_RE.match(after) or (not m["number"] and after.startswith(" ")):
+        if SUBTITLE_AFTER_RE.match(after) or (not m["number"] and after.startswith(" ")):
             strong.append(_strip_end_markers(text[: m.start()])[0])
             break
         if m["number"] and after.startswith(" ") and not weak:
@@ -480,14 +449,13 @@ def parse_title(title: str | None, title_jpn: str | None, category: str | None) 
     for raw, japanese in ((title, False), (title_jpn, True)):
         if not (raw or "").strip():
             continue
-        name, rest = _split_artist(str(raw), legacy=False)
+        name, rest, body = split_title(str(raw))
         artist = artist or name
-        body = _body(_PART_BRACKET_RE.sub(r" (\1)", _PLATFORM_MARK_RE.sub("", rest)))
         magazine = magazine or bool(_MAGAZINE_RE.search(_PAREN_SEGMENT_RE.sub(" ", body)))
         if not doujin:
             date = date or find_date(rest.removeprefix(name))
         if doujin:
-            body = " ".join(_WORDY_PAREN_RE.sub(" ", body).split())
+            body = drop_wordy_parens(body)
         if key := normalize_title(body):
             bodies.add(key)
         if doujin and (wrapped := _TILDE_SUBTITLE_RE.search(body)):
@@ -495,7 +463,7 @@ def parse_title(title: str | None, title_jpn: str | None, category: str | None) 
             if effective_length(head) >= CORE_MIN_EFFECTIVE_LEN:
                 subtitled.add(head)
         numbered = _without_tail_parens(body)
-        tail = body[len(numbered) :].strip(_EDGE_PUNCTUATION)
+        tail = body[len(numbered) :].strip(EDGE_PUNCTUATION)
         strong_heads, weak_heads = _volume_heads(numbered)
         for head in strong_heads:
             keys = keep(head, japanese)
@@ -512,7 +480,7 @@ def parse_title(title: str | None, title_jpn: str | None, category: str | None) 
             weak.update((key, glued[0]) for key in keep(numbered[: glued.start()], japanese))
         if not strong_heads:
             bare.update(keep(body, japanese))
-            if split := _SUBTITLE_SPLIT_RE.search(body):
+            if split := SUBTITLE_SPLIT_RE.search(body):
                 head = body[: split.start()]
                 if effective_length(normalize_title(head)) >= _SPLIT_MIN_EFFECTIVE_LEN:
                     bare.update(keep(head, japanese))

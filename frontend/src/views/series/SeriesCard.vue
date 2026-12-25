@@ -4,7 +4,7 @@ import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import Icon from "@/components/icons/Icon.vue";
 import { coverSrc as sanitizeCoverSrc } from "@/views/updates/url";
-import type { SeriesSummary } from "@/api/series";
+import { seriesLabel, type SeriesSummary } from "@/api/series";
 
 const props = defineProps<{
   series: SeriesSummary;
@@ -31,7 +31,7 @@ const countLabel = computed(() =>
 const isManual = computed(() => !props.series.match_key);
 
 const ariaLabel = computed(() =>
-  t("seriesPage.cardAria", { name: props.series.name, count: props.series.count }),
+  t("seriesPage.cardAria", { name: seriesLabel(props.series), count: props.series.count }),
 );
 </script>
 
@@ -73,6 +73,14 @@ const ariaLabel = computed(() =>
       <h2 class="series-card__title" :title="series.name">
         {{ series.name }}
       </h2>
+      <p
+        v-if="series.author"
+        class="series-card__author"
+        :title="series.author"
+        data-testid="series-card-author"
+      >
+        {{ series.author }}
+      </p>
       <p v-if="isManual" class="series-card__meta">
         <span class="series-card__badge" data-testid="series-card-badge">
           {{ t("seriesPage.manual") }}
@@ -186,6 +194,15 @@ const ariaLabel = computed(() =>
   color: var(--gv-color-on-surface);
   font: var(--gv-type-title-small);
   overflow-wrap: anywhere;
+}
+
+.series-card__author {
+  margin: 0;
+  overflow: hidden;
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .series-card__meta {

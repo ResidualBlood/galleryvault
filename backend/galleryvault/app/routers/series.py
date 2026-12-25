@@ -13,7 +13,7 @@ from ...db.models import Gallery
 from ...db.repositories.galleries import GalleryRepository
 from ...db.repositories.series import SeriesRepository
 from ...db.session import safe_transaction
-from ...services.series import rebuild_series_groups, series_rebuild_state
+from ...services.series import rebuild_series_groups, series_author, series_rebuild_state
 from ...services.series_order import sort_series_members
 
 _series_rebuild_state = series_rebuild_state
@@ -291,7 +291,8 @@ async def list_series(
         if items and hasattr(repo, "get_cover_candidates"):
             candidates = await repo.get_cover_candidates([int(item["id"]) for item in items])
             for item in items:
-                members = candidates.get(int(item["id"]))
+                members = candidates.get(int(item["id"]), [])
+                item["author"] = series_author(members) if item.pop("name_shared", False) else None
                 if members:
                     ordered = sort_series_members(members)
                     item["cover_url"] = next(
@@ -330,6 +331,7 @@ async def create_series(
         "name": row.name,
         "match_key": row.match_key,
         "name_manual": row.name_manual,
+        "author": None,
         "count": 0,
         "local_count": 0,
         "cloud_count": 0,
