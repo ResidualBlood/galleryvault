@@ -44,6 +44,7 @@ from .fingerprints import (
     FOLDER_TYPES,
     fill_folder_checksums,
     paced,
+    raise_if_database_lost,
     refresh_fingerprints,
 )
 from .links import recompute_cloud, recompute_pending, refresh_common_looks
@@ -94,6 +95,9 @@ class Worker:
         self._stalls = 0
         self._retry_at = 0.0
         self._unfinished = False
+        self._looks_error = ""
+        self._looks_failures = 0
+        self._looks_retry_at = 0.0
         self._run_id: str | None = None
         self._stage = "fingerprints"
         self._beat_at = 0.0
@@ -112,14 +116,18 @@ class Worker:
             or now - self._full_at >= DEDUP_WORKER_FULL_CHECK_SECONDS
             or (ready and (probe.retry_due or self._unfinished))
         )
-        if not (full or (ready and (probe.links_stale or probe.cloud_unsettled or queued))):
-            await self._finish("success")
+        recount = bool(self._looks_error) and now >= self._looks_retry_at
+        due = probe.links_stale or probe.cloud_unsettled or queued
+        if not (full or recount or (ready and due)):
+            await self._finish("failed" if self._looks_error else "success", self._looks_error)
             return False
         if sum(await self._pending()):
             await self._open_run()
+        failing = bool(self._looks_error)
         with paced(self._after_gallery):
             computed = await self._compute(probe, full=full, ready=ready, now=now)
-        await self._settle(computed, full=full, now=now)
+        recovered = failing and not self._looks_error
+        await self._settle(computed, full=full, ready=ready, recovered=recovered, now=now)
         return computed > 0
 
     async def _compute(self, probe: Any, *, full: bool, ready: bool, now: float) -> int:
@@ -128,7 +136,7 @@ class Worker:
             self._stage = "fingerprints"
             refreshed = await refresh_fingerprints(self._factory, thumbs_root=self._thumbs)
             self._inputs, self._full_at = probe.inputs, now
-        await refresh_common_looks(self._factory)
+        await self._count_looks()
         _, _, links_stale = await self._counts()
         if ready and links_stale:
             self._stage = "links"
@@ -143,21 +151,52 @@ class Worker:
             )
         return refreshed + linked + filled
 
-    async def _settle(self, computed: int, *, full: bool, now: float) -> None:
+    async def _count_looks(self) -> None:
+        if self._clock() < self._looks_retry_at:
+            return
+        try:
+            await refresh_common_looks(self._factory)
+        except Exception as exc:
+            await raise_if_database_lost(self._factory, exc)
+            self._looks_failures += 1
+            delay = _backoff(DEDUP_WORKER_POLL_SECONDS, self._looks_failures)
+            self._looks_retry_at = self._clock() + delay
+            cause = str(getattr(exc, "orig", None) or exc).strip().split("\n", 1)[0]
+            self._looks_error = mask_sensitive(
+                f"boilerplate pages not counted: {cause or type(exc).__name__}"
+            )
+            logger.error(
+                "Boilerplate pages could not be counted",
+                exc_info=exc,
+                extra=log_extra(failures=self._looks_failures, retry_in=delay),
+            )
+        else:
+            self._looks_error, self._looks_failures, self._looks_retry_at = "", 0, 0.0
+
+    async def _settle(
+        self, computed: int, *, full: bool, ready: bool, recovered: bool, now: float
+    ) -> None:
         unfinished, links_stale, queued = await self._pending()
         self._unfinished = unfinished > 0
         async with self._factory() as session:
             cloud_unsettled = await DedupLinkRepository(session).cloud_signature() is None
-        if not (unfinished or links_stale or queued or cloud_unsettled):
+        left = unfinished or links_stale or queued or cloud_unsettled
+        if left and computed:
+            return
+        reasons = [self._looks_error] if self._looks_error else []
+        if not left:
             self._stalls = 0
-            await self._finish("success", record=full)
-        elif not computed:
-            self._stalls += 1
-            self._retry_at = now + _backoff(DEDUP_WORKER_POLL_SECONDS, self._stalls)
-            await self._finish(
-                "failed",
-                f"left uncomputed: {unfinished} fingerprints, {links_stale} relations",
+        else:
+            if full or ready:
+                self._stalls += 1
+                self._retry_at = now + _backoff(DEDUP_WORKER_POLL_SECONDS, self._stalls)
+            reasons.append(
+                f"left uncomputed: {unfinished} fingerprints, {links_stale} relations"
             )
+        if reasons:
+            await self._finish("failed", "; ".join(reasons), record=bool(self._looks_error))
+        else:
+            await self._finish("success", record=full or recovered)
 
     def _retry_before(self) -> datetime:
         return datetime.now(UTC) - timedelta(seconds=DEDUP_ERROR_RETRY_SECONDS)
@@ -223,9 +262,16 @@ class Worker:
             repo = TaskRunRepository(session)
             if self._run_id is None:
                 latest = await repo.latest(TASK_NAME)
-                if latest is not None and latest.status == "success":
+                if latest is not None and (latest.status, latest.reason) == (status, reason or None):
                     return
-                await repo.record(TASK_NAME, status, done=done, total=total)
+                await repo.record(
+                    TASK_NAME,
+                    status,
+                    done=done,
+                    total=total,
+                    reason=reason,
+                    last_error=reason or None,
+                )
             else:
                 await repo.finish(
                     TASK_NAME, status, reason, run_id=self._run_id, done=done, total=total

@@ -32,19 +32,15 @@ CLOUD_SIG_KEY = "dedup_cloud_sig"
 
 COMMON_LOOKS_KEY = "dedup_common_looks"
 
-_LOOK_PAGES = (
-    "(select f.gallery_id, substring(f.looks from page * 32 + 1 for 32) as look"
+_LOOKS_HELD = text(
+    "select look, array_agg(distinct gallery_id) from"
+    " (select f.gallery_id, substring(f.looks from page * 32 + 1 for 32) as look"
     " from (select gallery_id, page_count, looks || '\\x'::bytea as looks"
-    " from gallery_fingerprints offset 0) f, generate_series(0, f.page_count - 1) as page) pages"
-)
-_LOOKS_OFTEN = text(
-    f"select look, array_agg(distinct gallery_id) from {_LOOK_PAGES}"
-    f" where bit_count(look) between {LOOK_MIN_POPCOUNT} and {LOOK_BITS - LOOK_MIN_POPCOUNT}"
-    f" group by look having count(distinct gallery_id) > {COMMON_LOOK_GROUPS}"
-)
-_LOOKS_KEPT = text(
-    f"select look, array_agg(distinct gallery_id) from {_LOOK_PAGES}"
-    " join unnest(cast(:keep as bytea[])) as kept(look) using (look) group by look"
+    " from gallery_fingerprints offset 0) f, generate_series(0, f.page_count - 1) as page"
+    " offset 0) pages"
+    " group by look having look in (select unnest(cast(:keep as bytea[])))"
+    f" or bit_count(look) between {LOOK_MIN_POPCOUNT} and {LOOK_BITS - LOOK_MIN_POPCOUNT}"
+    f" and count(distinct gallery_id) > {COMMON_LOOK_GROUPS}"
 )
 
 _F = GalleryFingerprint
@@ -150,7 +146,7 @@ class DedupLinkRepository:
         computed = _F.links_revision.is_not_distinct_from(_F.revision)
         stmt = update(_F).where(computed).values(revision=_F.revision + 1, updated_at=_F.updated_at)
         if gallery_ids is None:
-            return (await self.session.execute(stmt)).rowcount
+            gallery_ids = (await self.session.scalars(select(_F.gallery_id).where(computed))).all()
         marked = 0
         for chunk in _chunked(sorted(gallery_ids)):
             marked += (await self.session.execute(stmt.where(_F.gallery_id.in_(chunk)))).rowcount
@@ -180,10 +176,8 @@ class DedupLinkRepository:
         return rows
 
     async def look_holders(self, keep: Collection[int]) -> dict[int, list[int]]:
-        found = list(await self.session.execute(_LOOKS_OFTEN))
         kept = [look.to_bytes(LOOK_BITS // 8, "big") for look in keep]
-        if kept:
-            found += list(await self.session.execute(_LOOKS_KEPT, {"keep": kept}))
+        found = await self.session.execute(_LOOKS_HELD, {"keep": kept})
         return {int.from_bytes(look, "big"): holders for look, holders in found}
 
     async def common_looks_state(self) -> dict[str, Any] | None:
