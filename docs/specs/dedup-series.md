@@ -1017,7 +1017,8 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 `sort`（`updated` 默认、`count`、`name`）、`page`（默认 1）、`page_size`（默认 25，超过上限 200 时截断到 200 并在响应里返回实际值）。
 每项返回 `{id, name, match_key, name_manual, author, count, local_count, cloud_count, cover_url, created_at, updated_at}`；
 `author` 只在库里另有同名系列时给出（成员标题里最常见的作者名，取不到为 `null`），不重名的系列恒为 `null`；
-判重看全库，不受本次搜索、分类和分页影响，SQL 条数不随系列数增长。系列列表卡片、标签页「系列」和画廊详情「加入系列」的选项在有 `author` 时带上它。
+判重看全库，不受本次搜索、分类和分页影响，SQL 条数不随系列数增长。系列列表卡片、标签页「系列」、画廊详情的所属系列和「加入系列」的选项在有 `author` 时带上它。
+`GET /api/galleries/{id}` 的 `series` 同样返回 `author`，口径与列表一致，只在重名时读取该系列的成员标题。
 `POST /api/series` 的响应同样带 `author`（恒为 `null`）。
 `cover_url` 与详情页卷号序第一本一致；`updated_at`（及 `sort=updated`）取本地成员入库时间 `Gallery.created_at` 的最大值，
 仅有云端成员时取 `GalleryMetadata.posted_at` 的最大值（空系列回退 `Series.created_at`），不受标签同步或转冷库影响。

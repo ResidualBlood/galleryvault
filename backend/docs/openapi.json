@@ -8795,6 +8795,17 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
           }
         },
         "type": "object",

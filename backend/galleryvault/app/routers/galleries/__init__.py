@@ -18,6 +18,7 @@ from ....scanners import registry  # noqa: F401
 from ....scanners.base import CATEGORIES  # noqa: F401
 from ....services.deletion import delete_galleries_local  # noqa: F401
 from ....services.download_prepare import prepare_galleries  # noqa: F401
+from ....services.series import series_author
 from ....services.tag_sync import TagSyncService  # noqa: F401
 from ....services.tag_translation import translated_tag
 from ....services.thumbnails import ThumbnailService
@@ -189,13 +190,19 @@ async def _gallery_series(
             return await _gallery_series(gallery_id, session=s)
     if not hasattr(session, "execute"):
         return None
+    repo = SeriesRepository(session)
     try:
-        ref = await SeriesRepository(session).get_for_gallery(gallery_id)
+        ref = await repo.get_for_gallery(gallery_id)
+        if ref is None:
+            return None
+        series_id, name, name_shared = ref
+        author = None
+        if name_shared:
+            members = await repo.get_cover_candidates([series_id])
+            author = series_author(members.get(series_id, []))
     except SQLAlchemyError as exc:
         raise db_error(exc) from exc
-    if ref is None:
-        return None
-    return {"id": ref[0], "name": ref[1]}
+    return {"id": series_id, "name": name, "author": author}
 
 
 def _get_thumb_service() -> ThumbnailService:

@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import aliased
 
 from ..models import (
     DuplicateDecision,
@@ -288,10 +289,12 @@ class SeriesRepository(BaseRepository[Series]):
     async def get(self, series_id: int) -> Series | None:
         return await self.session.get(Series, series_id)
 
-    async def get_for_gallery(self, gallery_id: int) -> tuple[int, str] | None:
+    async def get_for_gallery(self, gallery_id: int) -> tuple[int, str, bool] | None:
+        namesake = aliased(Series)
+        name_shared = exists().where(namesake.name == Series.name, namesake.id != Series.id)
         row = (
             await self.session.execute(
-                select(Series.id, Series.name)
+                select(Series.id, Series.name, name_shared)
                 .join(SeriesItem, SeriesItem.series_id == Series.id)
                 .where(SeriesItem.gallery_id == gallery_id)
                 .limit(1)
@@ -299,7 +302,7 @@ class SeriesRepository(BaseRepository[Series]):
         ).first()
         if row is None:
             return None
-        return int(row[0]), str(row[1])
+        return int(row[0]), str(row[1]), bool(row[2])
 
     async def get_with_galleries(self, series_id: int) -> tuple[Series, list[Any]] | None:
         row = await self.get(series_id)

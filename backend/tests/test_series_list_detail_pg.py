@@ -254,7 +254,7 @@ async def test_series_list_search_sort_category_and_detail_pg() -> None:
             assert exc.value.status_code == 404
 
             gallery_res = await get_gallery(g1_id, session=session)
-            assert gallery_res["series"] == {"id": alpha_id, "name": "Alpha Harbor"}
+            assert gallery_res["series"] == {"id": alpha_id, "name": "Alpha Harbor", "author": None}
 
 
 @pytest.mark.asyncio
@@ -507,6 +507,13 @@ async def test_series_list_names_the_author_only_for_shared_names_pg() -> None:
         async with factory() as session:
             listed = await list_series(category="all", sort="name", session=session)
             searched = await list_series(category="all", q="Tide", page_size=1, session=session)
+            details = [await get_gallery(gallery_id, session=session) for gallery_id in (1, 3, 4)]
+
+        assert [(d["series"]["name"], d["series"]["author"]) for d in details] == [
+            ("Tide", "Maker North"),
+            ("Tide", "Maker South"),
+            ("Reef", None),
+        ]
 
         assert sorted((item["name"], item["author"] or "") for item in listed["items"]) == [
             ("Reef", ""),

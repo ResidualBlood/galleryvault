@@ -513,6 +513,39 @@ describe("SeriesView, SeriesDetailView and TagsView series tab", () => {
     wrapper.unmount();
   });
 
+  it("GalleryManageSection names the author of a current series that is not in the fetched page", async () => {
+    vi.mocked(fetchSeries).mockResolvedValue({
+      items: [{ id: 2, name: "Reef", count: 2, author: null }],
+      total: 2,
+      page: 1,
+      page_size: 50,
+    });
+
+    const router = makeRouter();
+    await router.push("/series");
+    await router.isReady();
+
+    const wrapper = mount(GalleryManageSection, {
+      props: {
+        gallery: {
+          id: 55,
+          title: "Sample Gallery",
+          page_count: 10,
+          series: { id: 1, name: "Tide", author: "Maker North" },
+        },
+      },
+      global: { plugins: [createPinia(), router, i18n] },
+    });
+    await flushPromises();
+
+    const select = wrapper.get('[data-testid="gallery-series-select"] select');
+    expect(select.findAll("option").map((option) => option.text())).toEqual([
+      "Tide · Maker North",
+      "Reef",
+    ]);
+    wrapper.unmount();
+  });
+
   it("GalleryManageSection keeps series search input mounted and focused without flashing seriesNone when clearing empty search", async () => {
     vi.mocked(fetchSeries).mockImplementation(async (query) => {
       const q = (query?.q ?? "").trim().toLowerCase();

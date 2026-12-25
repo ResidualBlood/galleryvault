@@ -15,6 +15,7 @@ class GalleryTag(BaseModel):
 class GallerySeriesRef(BaseModel):
     id: int
     name: str
+    author: str | None = None
 
 
 class GalleryPageItem(BaseModel):

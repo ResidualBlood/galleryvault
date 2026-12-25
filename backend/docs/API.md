@@ -307,7 +307,7 @@ tier, the rest download page-by-page.
 | GET | `/api/galleries/expunged` | Paginated list of expunged/banned galleries on EH. Query: `page`, `page_size`. (200 JSON, 422). |
 | GET | `/api/galleries/random` | `{id}` of a random non-expunged gallery (`404` when empty). |
 | GET | `/api/galleries/{identifier}/next` | `{id}` of the next non-expunged gallery (ascending by id) — used by the reader to advance past the last page (`404` when none). |
-| GET | `/api/galleries/{identifier}` | Metadata including `local_rating` / `local_note`, page list, tags (`local:` custom tags live alongside EH tags), `spider_info`, and `eh_url`. |
+| GET | `/api/galleries/{identifier}` | Metadata including `local_rating` / `local_note`, page list, tags (`local:` custom tags live alongside EH tags), `spider_info`, `eh_url`, and `series` (`null` or `{id, name, author}`; `author` follows the `/api/series` list rule and is only filled when another series has the same name). |
 | PATCH | `/api/galleries/{identifier}/local` | Body `{local_rating?, local_note?, local_tags?}`. Local stars 1–5 (null clears), note, and `local:` tags only — does not replace ExHentai tags. |
 | GET | `/api/galleries/{identifier}/lists` | Local lists that contain this gallery. |
 | POST | `/api/galleries/{identifier}/download-original` | `202` – enqueue download for original quality. Body `{archive?: bool}` (supports page-by-page or ExHentai archive channel). A superseded resampled copy under the download root is removed upon completion; a copy under a library root is kept and reported on the duplicates page. |

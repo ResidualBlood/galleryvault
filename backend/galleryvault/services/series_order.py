@@ -278,7 +278,7 @@ def _fill_first(
         if firsts:
             return
         headed = [i for i in free if members[i].heads & lead and not members[i].loose]
-        named = [i for i in headed if members[i].wholes & members[headed[0]].wholes]
+        named = [i for i in free if headed and members[i].wholes & members[headed[0]].wholes]
     for i in named:
         volumes[i] = _Volume(1.0, 1.2 if explicit else 0.0)
 

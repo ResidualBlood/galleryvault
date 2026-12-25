@@ -152,7 +152,7 @@ const seriesOptions = computed(() => {
   }));
   const current = props.gallery.series;
   if (current && !allSeries.value.some((item) => item.id === current.id)) {
-    list.unshift({ value: String(current.id), label: current.name });
+    list.unshift({ value: String(current.id), label: seriesLabel(current) });
   }
   return list;
 });

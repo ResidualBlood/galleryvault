@@ -143,6 +143,24 @@ describe("GalleryDetailView", () => {
     expect(link.attributes("href")).toBe("/series/42");
   });
 
+  it("names the series author when the series name is shared", async () => {
+    vi.mocked(getGallery).mockResolvedValue({
+      ...detailFixture(),
+      series: { id: 42, name: "Harbor Anthology", author: "Maker North" },
+    });
+    vi.mocked(getGalleryProgress).mockResolvedValue({
+      gallery_id: 7,
+      current_page: 0,
+      total_pages: 10,
+      updated_at: null,
+    });
+
+    const { wrapper } = await mountAt("/gallery/7");
+    expect(wrapper.get('[data-testid="gallery-series-link"]').text()).toBe(
+      "Harbor Anthology · Maker North",
+    );
+  });
+
   it("shows the cold badge and the cold date for an archived gallery", async () => {
     vi.mocked(getGallery).mockResolvedValue({
       ...detailFixture(),

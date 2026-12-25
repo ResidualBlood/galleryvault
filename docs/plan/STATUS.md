@@ -25,7 +25,7 @@
   - 修复保存设置后运行时 Cookie/Bot Token 被清空（2026-11-22，`c84d8af`）
 - 进行中：—
 - 阻塞：—
-- 下一步：系列遗留两条未做：带编号前缀的重复首卷仍排在第 2 卷后；画廊详情下拉里补入的当前系列不带作者。网格首屏卡片 eager、阅读器当前页 fetchpriority、AppShell Popover 显式声明非菜单 role（后续可选）；代理遗留两条 P2：坏代理期间看过的封面改正后最多 6 小时仍空白（保存设置的恢复分支调 `clear_remote_cover_negative()`），坏代理来自 `HTTPS_PROXY` 环境变量时下载仍耗重试次数（`proxy_usable` 应按当前客户端是否停用判断）
+- 下一步：网格首屏卡片 eager、阅读器当前页 fetchpriority、AppShell Popover 显式声明非菜单 role（后续可选）；代理遗留两条 P2：坏代理期间看过的封面改正后最多 6 小时仍空白（保存设置的恢复分支调 `clear_remote_cover_negative()`），坏代理来自 `HTTPS_PROXY` 环境变量时下载仍耗重试次数（`proxy_usable` 应按当前客户端是否停用判断）
 
 ## 在飞与阻塞
 

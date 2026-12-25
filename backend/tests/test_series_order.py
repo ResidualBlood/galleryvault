@@ -639,3 +639,15 @@ def test_finale_is_placed_by_its_number_or_after_the_numbered_volumes(titles: li
 
 def test_title_that_naturally_ends_in_end_still_leads_its_series() -> None:
     _assert_order(["[Studio] Quiet End", "[Studio] Quiet End 2", "[Studio] Quiet End 3"])
+
+
+def test_prefixed_duplicate_first_volume_stays_beside_its_namesake() -> None:
+    first = "[灯台工房] 海辺の灯り。-静かな港で暮らすまで- [中国翻訳]"
+    english = "[Lantern Works] Umibe no Akari -Until the Quiet Harbor- [EN]"
+    second = "[Lantern Works] Umibe no Akari 2 -Until the Quiet Harbor- [EN]"
+    members = [
+        _local(1, f"1234567-{first}"),
+        _local(2, second, title_jpn="[灯台工房] 海辺の灯り。2 -静かな港で暮らしてから- [中国翻訳]"),
+        _local(3, english, title_jpn=first),
+    ]
+    assert _titles(members) == [f"1234567-{first}", english, second]

@@ -38,7 +38,7 @@ Browse, search, and read ExHentai galleries online. The legacy `#/discover` link
 - **Category Filtering**: Filter by **Doujinshi & Manga** (default), **Other**, or **All**.
 - **Series Detail (`#/series/:id`)**: Clicking a card opens the series detail page where members are sorted by volume number (date-named works by date, otherwise by posted date) and paginated when exceeding one page. Supports grid/list view switching, renaming, deleting (auto series record tombstones), adding local or cloud favorite items, removing members, and cross-page multi-select batch downloads.
 - **Automatic Clustering & Rebuild**: Groups serialized works by author and title. Recognizes volume, chapter, part and omnibus markers and ignores convention prefixes (C100, COMIC1, Reitaisai), translator and parody brackets. Date-named collections by one creator are grouped per month (named "Creator 2026.03"). Magazines and image sets that differ only in character or outfit are not grouped. Automatically groups series after library scans; you can also manually trigger "Rebuild series" or undo tombstones under "Deleted auto series", with progress recorded in Logs (`#/logs`).
-- **Gallery Detail Link**: Galleries belonging to a series show the series name in the metadata section of `#/gallery/:id`, linking directly to the series detail page.
+- **Gallery Detail Link**: Galleries belonging to a series show the series name (plus the author when several series share a name) in the metadata section of `#/gallery/:id`, linking directly to the series detail page.
 
 ## Library (#/library)
 

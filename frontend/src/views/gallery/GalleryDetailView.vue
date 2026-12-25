@@ -12,6 +12,7 @@ import {
   type GalleryProgress,
   type GalleryTag,
 } from "@/api/gallery";
+import { seriesLabel } from "@/api/series";
 import Button from "@/components/ui/Button.vue";
 import Icon from "@/components/icons/Icon.vue";
 import Input from "@/components/ui/Input.vue";
@@ -164,7 +165,7 @@ const meta = computed<DetailMetaItem[]>(() => {
   if (item.series) {
     rows.push({
       label: t("gallery.meta.series"),
-      value: item.series.name,
+      value: seriesLabel(item.series),
       icon: "series",
       to: { name: "series-detail", params: { id: item.series.id } },
       testid: "gallery-series-link",

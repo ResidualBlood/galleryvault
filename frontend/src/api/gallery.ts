@@ -40,6 +40,7 @@ export interface GalleryPage {
 export interface GallerySeriesRef {
   id: number;
   name: string;
+  author?: string | null;
 }
 
 export interface GalleryDetail {
