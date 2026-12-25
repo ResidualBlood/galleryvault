@@ -367,8 +367,12 @@ async def test_gallery_detail_exposes_image_quality(monkeypatch):
     async def _tags(_gallery_id):
         return []
 
+    async def _series(_gallery_id, session=None):
+        return None
+
     monkeypatch.setattr(galleries_router, "_gallery_lookup", _gallery)
     monkeypatch.setattr(galleries_router, "_gallery_tags_lookup", _tags)
+    monkeypatch.setattr(galleries_router, "_gallery_series", _series)
     orig_settings = app_state.settings
     app_state.settings = Settings(
         exhentai_base_url="https://exhentai.org", title_display="japanese"

@@ -464,8 +464,12 @@ def test_gallery_detail_includes_spider_info(
     async def get_tags(gallery_id: int):
         return []
 
+    async def get_series(gallery_id: int, session=None):
+        return None
+
     monkeypatch.setattr(galleries_router, "_gallery_lookup", get_gallery)
     monkeypatch.setattr(galleries_router, "_gallery_tags_lookup", get_tags)
+    monkeypatch.setattr(galleries_router, "_gallery_series", get_series)
     client.cookies.set("galleryvault_session", create_session("unit-test-secret", 60))
     response = client.get("/api/galleries/7")
     assert response.status_code == 200
