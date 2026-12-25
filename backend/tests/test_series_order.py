@@ -651,3 +651,21 @@ def test_prefixed_duplicate_first_volume_stays_beside_its_namesake() -> None:
         _local(3, english, title_jpn=first),
     ]
     assert _titles(members) == [f"1234567-{first}", english, second]
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        ["[Studio] Harbor: Quiet Tide", "[Studio] Harbor 2", "[Studio] Harbor 3 Quiet Tide"],
+        ["[Studio] Harbor: Quiet Tide", "[Studio] Harbor 2 Quiet Tide", "[Studio] Harbor 3"],
+    ],
+)
+def test_loosely_numbered_volume_sharing_the_subtitle_keeps_its_number(titles: list[str]) -> None:
+    _assert_order(titles)
+
+
+def test_members_without_a_readable_stem_are_not_the_same_first_volume() -> None:
+    _assert_order(
+        ["[Studio] Harbor - Quiet Tide", "[Studio] Harbor 2", "[Studio] [DL版]"],
+        japanese={"[Studio] Harbor - Quiet Tide": "[Studio] [DL版]"},
+    )
