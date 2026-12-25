@@ -41,7 +41,7 @@ jobs:
           if [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -q '^0\+$'; then
             if files=$(git diff --name-only "$BEFORE" "$SHA"); then
               echo "$files"
-              if ! echo "$files" | grep -qE '^(backend/galleryvault/|backend/alembic/|backend/Dockerfile|backend/alembic.ini|backend/entrypoint.sh|backend/pyproject.toml|backend/requirements.txt|backend/\.dockerignore|backend/README.md|\.github/workflows/ci-backend\.yml)'; then
+              if ! echo "$files" | grep -qE '^(backend/galleryvault/|backend/tests/|backend/alembic/|backend/Dockerfile|backend/alembic.ini|backend/entrypoint.sh|backend/pyproject.toml|backend/requirements.txt|backend/\.dockerignore|backend/README.md|\.github/workflows/ci-backend\.yml)'; then
                 image=false
               fi
             fi
