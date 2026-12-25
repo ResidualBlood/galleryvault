@@ -16,6 +16,7 @@ from .series_titles import (
     extract_artist_and_stripped_title,
     gallery_authors,
     parse_title,
+    series_authors,
     volumes_match,
 )
 
@@ -97,11 +98,11 @@ class GalleryFeatures:
         self.core_len = effective_length(self.core)
 
         self.tags = list(tags or [])
-        self.artists = gallery_authors(self.title, self.title_jpn, self.tags)
+        self.artists = series_authors(self.title, self.title_jpn, self.tags)
         if self.parsed_artist:
             self.artists.add(self.parsed_artist)
 
-        self.legacy_artists = gallery_authors(self.title, self.title_jpn, self.tags, legacy=True)
+        self.legacy_artists = gallery_authors(self.title, self.title_jpn, self.tags)
         names = {normalize_title(name) for name in self.artists}
         self.name_only = bool(self.info.bodies) and self.info.bodies <= names
 
@@ -233,7 +234,7 @@ def legacy_match_key(features: list[GalleryFeatures]) -> str:
     ]
     return _cluster_key(
         cores,
-        (gallery_authors(f.title, f.title_jpn, f.tags, legacy=True) for f in features),
+        (gallery_authors(f.title, f.title_jpn, f.tags) for f in features),
     )
 
 

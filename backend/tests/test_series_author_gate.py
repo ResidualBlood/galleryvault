@@ -1,6 +1,8 @@
 import random
 from itertools import combinations, permutations
 
+import pytest
+
 from galleryvault.db.models import Gallery
 from galleryvault.services.series import (
     GalleryFeatures,
@@ -8,6 +10,7 @@ from galleryvault.services.series import (
     calculate_series_score,
     cluster_series,
     gallery_authors,
+    series_authors,
 )
 
 PARODY = [("parody", "made up show")]
@@ -34,6 +37,20 @@ def test_gallery_authors_is_artist_tags_plus_parsed_title() -> None:
     }
     assert gallery_authors(None, "[Writer] Quiet Harbor", []) == {"writer"}
     assert gallery_authors("Quiet Harbor", None, []) == set()
+
+
+@pytest.mark.parametrize(
+    ("title", "for_duplicates", "for_series"),
+    [
+        ("[Pixiv] Alpha (12345)", {"pixiv"}, {"alpha"}),
+        ("[FANBOX] Beta [2024.03]", {"fanbox"}, {"beta"}),
+    ],
+)
+def test_a_platform_name_stays_the_duplicate_finders_author(
+    title: str, for_duplicates: set[str], for_series: set[str]
+) -> None:
+    assert gallery_authors(title, None, []) == for_duplicates
+    assert series_authors(title, None, []) == for_series
 
 
 def test_different_authors_are_not_joined_by_same_title_and_parody() -> None:

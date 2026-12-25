@@ -349,12 +349,12 @@ def extract_artist_and_stripped_title(raw: str, *, legacy: bool = False) -> tupl
     return artist.lower(), cleaned
 
 
-def gallery_authors(
+def _authors(
     title: str | None,
     title_jpn: str | None,
     tags: Iterable[tuple[str, str]] | None,
     *,
-    legacy: bool = False,
+    legacy: bool,
 ) -> set[str]:
     parsed_artist, _ = extract_artist_and_stripped_title(title or title_jpn or "", legacy=legacy)
     names = {parsed_artist} if parsed_artist else set()
@@ -362,6 +362,18 @@ def gallery_authors(
         if str(ns).strip().lower() == "artist" and str(name).strip():
             names.add(str(name).strip().lower())
     return names
+
+
+def gallery_authors(
+    title: str | None, title_jpn: str | None, tags: Iterable[tuple[str, str]] | None
+) -> set[str]:
+    return _authors(title, title_jpn, tags, legacy=True)
+
+
+def series_authors(
+    title: str | None, title_jpn: str | None, tags: Iterable[tuple[str, str]] | None
+) -> set[str]:
+    return _authors(title, title_jpn, tags, legacy=False)
 
 
 def _body(text: str) -> str:
