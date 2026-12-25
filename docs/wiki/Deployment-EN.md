@@ -60,7 +60,7 @@ docker compose up -d
 
 Pre-built Docker Hub images are distributed as multi-arch manifests (`linux/amd64` and `linux/arm64`), which automatically pull the architecture matching your host.
 
-> Open `http://<host-ip>:8000` with the default password **`p1a2s3s4`**. Login goes to the `#/welcome` wizard; you must change the password before the main UI. The shipped compose sets `TZ: Asia/Shanghai` (notification timestamps follow the container TZ). The default password only works while no administrator password is configured; once one is set it is always rejected. OPDS HTTP Basic authentication also does not accept the default password when no password is configured.
+> Open `http://<host-ip>:8000` with the default password **`p1a2s3s4`**. Login lands on `#/browse`, and the login and settings pages remind you to change the default password (no forced redirect); you can also open `#/welcome` manually to walk through the first-run wizard. The shipped compose sets `TZ: Asia/Shanghai` (notification timestamps follow the container TZ). The default password only works while no administrator password is configured; once one is set it is always rejected. OPDS HTTP Basic authentication also does not accept the default password when no password is configured.
 
 ---
 
@@ -283,8 +283,8 @@ The revision depends on the version you are going back to:
 
 | Going back to | Downgrade to |
 |---|---|
-| v1.14.0 (latest release) | `0046_task_runs` |
-| a `dev` image from before the content-dedup migration `0048_dedup_content` | `0047_update_confirmed_at` |
+| v1.14.0 | `0046_task_runs` |
+| a `dev` image with `0047` from before the content-dedup migration `0048_dedup_content` | `0047_update_confirmed_at` |
 | v1.13.5 | `0041_backfill_gallery_uploader` |
 
 For any other version ask its own image; the line marked `(head)` is the revision. Versions too old to have migration scripts need a backup taken on that version:
@@ -293,7 +293,7 @@ For any other version ask its own image; the line marked `(head)` is the revisio
 docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-If the database has the content-dedup migration, export your manual data **before** downgrading, or duplicate decisions, series edits and hand-added members are lost. Follow the upgrade notes in the [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/dev/CHANGELOG.md). Without that migration, downgrade directly:
+If the database has the content-dedup migration, export your manual data **before** downgrading, or duplicate decisions, series edits and hand-added members are lost. Follow the upgrade notes in the [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/main/CHANGELOG.md). Without that migration, downgrade directly:
 
 ```bash
 docker compose stop backend

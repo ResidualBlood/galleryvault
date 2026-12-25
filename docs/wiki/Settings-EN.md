@@ -21,7 +21,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | 2 Reader | Reading mode, fit, slideshow interval, online image channel | Browser |
 | 3 E-Hentai site & network | Site URL, cookies, proxies, H@H toggle, online concurrency/cache, page concurrency cap | Backend / env |
 | 4 Online browsing & quick actions | Default favorite folder, online list defaults | Browser |
-| 5 Library | Library roots, duplicate policy, thumbnail generation, cloud item open mode | Backend |
+| 5 Library | Library roots, duplicate policy, content dedup & verification, thumbnail generation, cloud item open mode | Backend |
 | 6 Downloads | Download root, concurrency, quality, title naming, slow-transfer thresholds, global pause mirror | Backend |
 | 7 Favorite sync | Favorite auto-download, archive toggle and page threshold; per-folder settings stay on the Favorites page | Backend |
 | 8 Archive & cold storage | Archive roots, auto archive, delete source after archiving, archive quality and fallback pages | Backend |
@@ -35,7 +35,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 
 | Setting | Field / values | Notes and defaults |
 | :--- | :--- | :--- |
-| Theme | `gv_theme` | The ◐ button switches dark / light / follow-system (`system`); persisted in local storage, dark by default. |
+| Theme | `gv_theme` | The top-bar theme button switches dark / light / follow-system (`system`); persisted in local storage, dark by default (obsidian + amber). |
 | UI language | `gv_lang` | Chinese / English; also updates `<html lang>`. |
 | Title display | `title_display` | `japanese` / `english` / `directory` for the library, browse, detail, favorites, favorite dedup, and duplicate pages. Default `japanese` (falls back to English). |
 | Page size | `gv_page_size` | List page size; list pages keep a quick selector. |
@@ -77,7 +77,9 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | Setting | Parameter / values | Notes and constraints |
 | :--- | :--- | :--- |
 | Library roots | `library_roots` | One path per line; defaults to `/library` and `/downloads`. A trailing slash does not affect deduplication; a scan root itself is never a valid deletion target. Read-only warnings are exposed via `library_root_warnings`. |
-| Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer`, plus manual selection); the duplicates page links here. |
+| Duplicate policy | `duplicate_policy` | Default keep rule for same-GID copies (`keep_first` / `prefer_more_pages` / `prefer_newer` / `prefer_larger` / `prefer_smaller` / `manual`); the duplicates page links here. |
+| Background page comparison | `dedup_worker_enabled` | Off by default. When enabled, a background worker builds per-page checksums and thumbnail looks and keeps duplicate relations up to date (logged as `dedup-compute`); cannot be turned off while `dedup_engine` is `content`. |
+| Deduplication engine | `dedup_engine` | `title` (default, title-based) or `content` (page-content matching). Switching to `content` requires the worker enabled, backfill complete, and a passing **Run pre-switch verification** (`dedup-verify`), otherwise saving is rejected with blocker reasons; switching back to `title` has no prerequisites. The status panel below shows progress, verification results, skipped high-volume authors, and any fallback notice. |
 | Thumbnail generation | `generate_thumbnails` | Auto-generate toggle plus “Generate now” with live status; worker count comes from `THUMBNAIL_WORKERS` (1–16, default 4). A page that cannot be decoded is recorded and the background task does not re-queue it (the thumbnail fails to load in the UI) until its source file changes; “Generate now” forgets those records and retries every missing page. |
 | Cloud item open mode | `favorites_cloud_open` | Where an un-downloaded cloud item in Favorites opens: `app` (default, in-app online detail) or `external` (new browser tab). |
 | Archives and documents | `.7z` / `.pdf` | `.7z` indexes images only and decompresses pages in memory (128 MB per page); `.pdf` extracts embedded images and skips images over 128 MB or failed extractions. |

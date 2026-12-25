@@ -119,8 +119,8 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 - **Remediation**: For rows with an official parent relation, click **Scan now**; the old copy is removed once the new version is verified on disk. Rows marked "title match only" are never deleted automatically: check them, then select and click **Update selected**, or ignore. Ignored entries are preserved without deletion.
 
 ### 4. What is Cross-GID Deduplication?
-- **Mechanism**: Strips convention prefixes, scanlation tags, and version suffixes to cluster matching works across different GIDs based on core title and `artist` namespace similarity.
-- **Operation**: Compare local ingested copies against upstream bookmark entries under Manage → Duplicates → Cross-GID. Select preferred versions to remove remote bookmarks, delete local copies, or ignore groups.
+- **Mechanism**: Supports two engines — the default title engine strips convention prefixes, scanlation tags, and version suffixes to cluster matching works by core title and `artist` namespace; optionally enable background page comparison under **Settings → Library**, pass verification, and switch to the `content` engine, which matches per-page bytes and thumbnail looks into three tiers (Deletable / Versions / Review) with live-read delete checks and user-data transfer.
+- **Operation**: Compare local ingested copies against upstream bookmark entries under **Manage → Maintenance → Cross-GID** (`#/duplicates/cross-gid`) to remove remote bookmarks, delete local copies, or mark pairs/groups ignored.
 
 ### 5. How do I resolve "File name too long" / "[Errno 36]" errors during archiving or downloads?
 - **Cause**: Linux filesystems enforce a 255-byte limit per filename component. Multi-byte UTF-8 titles combined with temporary staging suffixes like `.cbz.partial` (12 bytes) trigger `[Errno 36]`.
@@ -150,7 +150,7 @@ The banner itself is only a warning. IP bans and exhausted image quota are handl
 - **Details**: Mount patterns are documented in **[Deployment Guide → Tiered Storage & Multi-Disk Mounting](Deployment-EN#2-tiered-storage--multi-disk-mounting)**.
 
 ### 8. How do I detect missing pages or corrupted image archives in the library?
-- **Inspection**: Open Manage → Integrity (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
+- **Inspection**: Open **Manage → Maintenance → Integrity** (`#/integrity`) and click **Scan missing pages & corrupt images**. Checks evaluate magic binary headers (JPEG/PNG/GIF/WebP) and sequential numbering.
 - **Remediation**: Corrupted items are highlighted in red. Click **Repair** or **Select all and repair** to re-download only missing or damaged pages with the original quality tier.
 - **A thumbnail never loads**: A page that cannot be decoded is recorded as failed (log line `thumbnail page failed`) and the background task stops retrying it. The integrity scan only reads file headers and re-downloading only checks the structure of existing files, so delete that page file by hand, re-download with Telegram `/redownload <gid>` (missing or structurally damaged pages are fetched, and with original as the default quality existing WebP pages are downloaded again too; this spends image quota; this works for galleries in the download root only, others get a second copy there), then run “Generate now” in Settings.
 

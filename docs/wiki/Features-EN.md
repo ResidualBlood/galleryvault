@@ -19,7 +19,8 @@ Key capabilities, prerequisites, and core constraints by module. The system cons
 ## 2. Versions and dedupe
 
 - **Cloud re-upload detection (Updates)**: Detects new GIDs assigned when galleries are re-uploaded to the cloud. Supports one-click download of the new version with safe deletion of the old local copy upon confirmed completion; a title match alone never deletes the old copy unless you click update.
-- **Cross-GID deduplication clustering**: Clusters and identifies alternate translations, quality variants, and duplicate entries across favorite folders based on gallery attributes, supporting bulk review and cleanup.
+- **Cross-GID deduplication & page-content matching**: Defaults to the title-and-artist clustering engine; optionally enables page-content deduplication (background per-page byte and thumbnail look analysis, switched after verification) with three tiers (Deletable / Versions / Review), live-read verification before deletion, and transfer of ratings, notes, local tags, lists, manual series memberships, and matching-page reading progress.
+- **Series grouping & detail pages**: Automatically groups serialized works and monthly date collections behind an author gate, with paginated series cards, dedicated series detail pages (volume ordering, manual edits, cross-page downloads), a Series tab in Tags, and author labels for same-named series; manual edits and deleted-series tombstones survive rebuilds.
 - **Same-GID duplicate cleanup**: When identical galleries reside across multiple mount points or paths, redundant copies can be cleaned based on retention policies (stored item, most pages, largest size, newest import, or manual selection).
 - **Multi-tier title display**: Switches between Japanese original title, English title, and local directory name, decoupled from underlying filesystem folder naming.
 - **Detailed references**: See [Favorites Management](Favorites-EN) for version updates and favorite deduplication; see [Library Management & Maintenance](Manage-EN) for duplicate cleanup and safe deletion.
@@ -28,6 +29,7 @@ Key capabilities, prerequisites, and core constraints by module. The system cons
 
 - **Metadata synchronization (gdata)**: Queries cloud categories, tags, ratings, and uploader metadata using configured site cookies, caching results locally.
 - **Ten favorite folders**: Independently manages 10 site favorite folders. Each folder can be assigned an "Incremental download", "Watch only", or "Force download" mode with its own polling schedule, enqueuing galleries accordingly.
+- **Cloud item open mode**: `favorites_cloud_open` (under Library settings) controls where clicking an un-downloaded cloud item in Favorites goes: `app` (default, in-app online detail keeping reading progress and download context) or `external` (new browser tab); falls back to external with a notice when a token or EH cookies are missing.
 - **Allowed domain constraints**: Restricts outbound API and gallery requests to `exhentai.org`, `e-hentai.org`, and their subdomains; all other hostnames return HTTP 422. Tag sync for ExHentai-exclusive galleries is paused when running in public site mode.
 - **Cookie health monitoring**: Checks cookie connectivity and permissions at startup and on background intervals, displaying warning alerts in the top navigation bar when cookies expire or fail.
 - **Online browsing**: Integrates search, Popular, Watched, and Toplist views, with direct favorite / download actions from the list and detail pages; see [Online Reading](Online-Reading-EN).

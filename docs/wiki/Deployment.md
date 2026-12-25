@@ -60,7 +60,7 @@ docker compose up -d
 
 镜像基于多架构 Manifest（`linux/amd64` 与 `linux/arm64`），Docker 会根据宿主硬件自动匹配。
 
-> 首次登录请访问 `http://<主机IP>:8000`，使用默认口令 **`p1a2s3s4`**。登录后进入 `#/welcome` 向导，必须先改密才能进主界面。仓库 compose 默认 `TZ: Asia/Shanghai`（通知时间戳跟容器时区）。默认口令仅在尚未配置管理员密码时有效，已配置密码后一律无效；OPDS 的 HTTP Basic 认证在未配置密码时同样不接受默认口令。
+> 首次登录请访问 `http://<主机IP>:8000`，使用默认口令 **`p1a2s3s4`**。登录后进入 `#/browse`，使用默认密码时登录页与设置页会提示尽快改密（不强制跳转），也可手动打开 `#/welcome` 走完初始化向导。仓库 compose 默认 `TZ: Asia/Shanghai`（通知时间戳跟容器时区）。默认口令仅在尚未配置管理员密码时有效，已配置密码后一律无效；OPDS 的 HTTP Basic 认证在未配置密码时同样不接受默认口令。
 
 ---
 
@@ -289,8 +289,8 @@ Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更�
 
 | 要换回的版本 | 降级到 |
 |---|---|
-| v1.14.0（最近的发布版） | `0046_task_runs` |
-| 带查重迁移 `0048_dedup_content` 的版本之前的 `dev` 镜像 | `0047_update_confirmed_at` |
+| v1.14.0 | `0046_task_runs` |
+| 含 `0047`、早于查重迁移 `0048_dedup_content` 的 `dev` 镜像 | `0047_update_confirmed_at` |
 | v1.13.5 | `0041_backfill_gallery_uploader` |
 
 其他版本问它自己的镜像，输出里带 `(head)` 的就是修订号；更早、没有迁移脚本的版本只能恢复在该版本上做的备份：
@@ -299,7 +299,7 @@ Alembic 数据库结构迁移程序会在 `backend` 启动时自动执行，更�
 docker run --rm --entrypoint alembic residualblood/galleryvault-backend:v1.14.0 heads
 ```
 
-当前库里有查重迁移时，降级前必须先导出人工数据，否则查重决定、系列改动和手动加入的成员会丢。按 [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/dev/CHANGELOG.md) 『升级须知』的步骤做。没有查重迁移的版本直接降级：
+当前库里有查重迁移时，降级前必须先导出人工数据，否则查重决定、系列改动和手动加入的成员会丢。按 [CHANGELOG](https://github.com/ResidualBlood/galleryvault/blob/main/CHANGELOG.md) 『升级须知』的步骤做。没有查重迁移的版本直接降级：
 
 ```bash
 docker compose stop backend

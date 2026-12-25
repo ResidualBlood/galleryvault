@@ -59,7 +59,7 @@
 | POST | `/api/downloads/{task_id}/cancel` | `cancel_download` |
 | DELETE | `/api/downloads/{task_id}` | `delete_download_task` |
 
-### 查重 — `duplicates.py`
+### 查重 — `duplicates.py` + `duplicates_delete.py`
 
 | 方法 | 路径 | 处理函数 |
 | --- | --- | --- |
@@ -73,6 +73,11 @@
 | POST | `/api/library/duplicates/cross-gid/{group_id}/dismiss` | `dismiss_cross_gid_duplicate` |
 | POST | `/api/library/duplicates/cross-gid/{group_id}/restore` | `restore_cross_gid_duplicate` |
 | POST | `/api/library/duplicates/cross-gid/refresh` | `refresh_cross_gid_groups` |
+| POST | `/api/library/duplicates/decisions` | `write_pair_decisions` |
+| POST | `/api/library/duplicates/decisions/revoke` | `revoke_pair_decisions` |
+| POST | `/api/library/duplicates/delete` | `delete_duplicates`（`duplicates_delete.py`） |
+| GET | `/api/library/duplicates/engine` | `dedup_engine_status` |
+| POST | `/api/library/duplicates/verify` | `start_dedup_verify` |
 
 ### ExHentai 在线 — `eh.py` / `eh_online.py` / `eh_online_proxy.py` / `eh_progress.py`
 
@@ -95,6 +100,7 @@
 | GET | `/api/favorites/{favcat}/items` | `favorite_items` |
 | POST | `/api/archives/preview` | `archives_preview` |
 | POST | `/api/favorites/download-selected` | `favorites_download_selected` |
+| POST | `/api/favorites/download-batch` | `favorites_download_batch`（同上别名） |
 | POST | `/api/favorites/remove` | `favorites_remove` |
 | POST | `/api/favorites/move` | `favorites_move` |
 | POST | `/api/favorites/add` | `favorites_add` |
