@@ -1,0 +1,9 @@
+{
+  "heavy": [
+    "docker[ \\t]+(?:compose[ \\t]+(?:[^\\n;&|]*[ \\t]+)?)?exec\\b[^\\n;&|]*\\b(?:galleryvault-test-backend|backend)\\b",
+    "npm[ \\t]+(?:(?:--prefix|-C|--dir)[ \\t]+[^ \\t\\n;&|]+[ \\t]+)?run[ \\t]+(?:typecheck|lint)\\b"
+  ],
+  "e2e": [
+    "npm[ \\t]+(?:(?:--prefix|-C|--dir)[ \\t]+[^ \\t\\n;&|]+[ \\t]+)?run[ \\t]+e2e:(?:mock|real)\\b"
+  ]
+}

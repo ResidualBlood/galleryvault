@@ -27,7 +27,7 @@ node scripts/check-parity.mjs
 npm run e2e:mock -- --grep @shell   # 批处理门禁
 ```
 
-真实环境验证必须进测试容器（测试栈 :8200/:8201），不能只在宿主编译树报绿。
+真实环境验证必须进测试容器（测试栈 :8200/:8201），不能只在宿主编译树报绿。测试栈的 `docker compose start`/`stop` 只启停常驻依赖服务、不占重测试排队名额；后端 `pytest`、容器内 `docker exec galleryvault-test-backend ...` 门禁及前端 `typecheck`/`lint`/`test:unit`/`build`/`e2e:*` 等重计算命令统一经 `test-run` 执行（仓根 `.test-run.json` 已登记项目特有归类）。
 
 ## CI 流水线（`.github/workflows/`）
 
