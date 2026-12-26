@@ -26,8 +26,9 @@ git status
 # 常驻测试栈只启停依赖（不占 test-run 名额）：docker compose start / stop + 同步代码
 # 后端重门禁（经 test-run 排队，测试容器内执行）：
 #   test-run -- 'docker exec galleryvault-test-backend sh -c '\''cd /app && pip install -q -e ".[dev]" && ruff check galleryvault/ && lint-imports && alembic check && pytest -q -n 2 -p no:cacheprovider --cov=galleryvault --cov-fail-under=45'\'''
-# 前端重构建/单测/E2E（经 test-run 排队）：
+# 前端重构建/单测/E2E（经 test-run 排队，E2E 独立命令以走 e2e 名额）：
 #   test-run -- 'cd frontend && npm run typecheck && npm run lint && npm run test:unit && npm run build'
+#   test-run -- 'cd frontend && npm run e2e:mock -- --grep @shell'
 python3 scripts/check_doc_links.py --root .
 ```
 
