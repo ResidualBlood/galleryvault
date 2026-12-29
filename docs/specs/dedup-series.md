@@ -1,13 +1,14 @@
 # 查重与系列：规则、数据模型、接口与验收
 
-> 状态：规格已定，表已建（迁移 `0048_dedup_content`），其余未实现。
+> 状态：已全部实现并合入 `dev`（随 `v1.15.0`、`v1.15.1` 发布），包含迁移 `0048_dedup_content`、全部 0/A/F/B/C/E/X/W/D/G/H 批次及后续修订（`gallery-dedup>=0.4.0` 样板页与成段要求、回填与补校验和并发自适应、系列标题解析/卷内排序/卡片分页与详情页、重名系列带作者、样板页重数查询与分批过期修复）。
+> 未做项：7.5 旧标题引擎代码（`services/duplicates.py`、`services/maintain/favorite_duplicates.py`、`services/duplicate_resolver.py` 纯策略路径）与 `dedup_engine` 配置项按约定仍保留，尚未到移除窗口；其余第 9 节列出的项按设计不做。
 > 覆盖四项功能：重复副本（同 GID）、跨 GID 重复、收藏夹重复、系列作品。
 > 判定规则和全部阈值归 `gallery-dedup` 包（0.3.0 起；样板页与成段要求自 0.4.0，第 12 节）；主仓只调用包，不复制规则，本文按常量名引用。
 > 文中的测量数字来自一份 17,938 个画廊、359 万页的库（2026-12），评测脚本不随主仓发布。
 
 ## 1. 为什么要改
 
-现状（`gallery_dedup` 包 + `services/duplicates.py`、`services/series.py`）只看标题：
+改版前（旧标题引擎 `services/duplicates.py`、`services/maintain/favorite_duplicates.py`，以及改版前的 `services/series.py`）只看标题：
 
 - 跨 GID 与收藏夹重复：标题归一化后同核即成组，组与组只要共享一个 gid 就合并。
   同名不同内容的图集、同一刊物的不同期、同一合集的不同部分被当成重复；
@@ -491,7 +492,7 @@
 所以 `looks_checked_at` 之前生成的缩略图一定已经看过，触发条件里的最后一条不会漏、也不会反复触发。
 不用 `updated_at` 记这件事：缩略图目录列不出来的那一次也会写 `updated_at`，那之前的缩略图其实没看过。
 出错重试用固定间隔，不记重试次数：读不了的画廊每小时各试一次，开销是一次打开文件。
-每轮判断「谁过期了」用聚合查询对全库一次求出，不逐个画廊查；空转一轮的开销在 W 批验收时实测并写进提交说明。
+每轮判断「谁过期了」用聚合查询对全库一次求出，不逐个画廊查；空转一轮的实测开销见 5.5。
 `refresh_fingerprints` 的 `limit` 只数重算成功的画廊，出错被跳过的不占名额。
 
 已知的限度，不修：文件夹画廊换成等字节数的新页、或换成大小不同但修改时间更早的内容时，外观证据可能缺失或沿用旧的。
@@ -535,7 +536,7 @@
 | 读取量 | 压缩包只读中央目录；缩略图读已有缓存（全库约 50 GB、359 万个小文件，各读一次）；文件夹画廊的原文件放在最后、每轮限量 |
 | 断点续跑 | 进度就是表里的状态：算完一个画廊提交一次，重启后从没算的继续，不重复已完成的 |
 | 进度可见 | `GET /api/library/duplicates/engine`（8.2）给出总数、已有指纹数、待算数、出错数；有待算项期间在 `task_runs` 里有一条 `dedup-compute` 运行记录（`done`/`total`、心跳，每 `DEDUP_WORKER_HEARTBEAT_SECONDS = 10` 秒一次；`stage` 依次是 `fingerprints`、`links`、`folders`，`done`/`total` 数的是当前阶段），日志页可见。全量对比过而没有东西要算时也记一条 `success`，这样空库和崩溃后重启也能显示「算过一轮」 |
-| 内存 | 一次只装载一个画廊和它的候选的指纹（每页 32 字节）。子进程设地址空间上限 `DEDUP_WORKER_MEMORY_LIMIT_MB = 2048`，超过即该画廊失败、记日志、下一轮重试；验收时实测常驻内存 |
+| 内存 | 一次只装载一个画廊和它的候选的指纹（每页 32 字节）。子进程设地址空间上限 `DEDUP_WORKER_MEMORY_LIMIT_MB = 2048`，超过即该画廊失败、记日志、下一轮重试；实测常驻内存见本节末尾与 5.1 |
 | 不拖住页面请求 | 列表接口只读 `duplicate_links`，从不触发计算；候选查询（GIN）只在工作进程自己的连接上跑，带 `statement_timeout`（`DEDUP_WORKER_STATEMENT_TIMEOUT_MS = 120000`），超时的画廊留到下一轮。实测缓存热时一个画廊的候选查询合计中位约 25 毫秒、最慢约 80 毫秒，首次碰冷索引页时个别查询到过几秒到 30 秒：这些只会让工作进程变慢 |
 | 失败 | 子进程异常退出由后端按 1、2、4…分钟退避重启，上限 1 小时（`DEDUP_WORKER_RESTART_MAX_SECONDS = 3600`）；连续运行满 `DEDUP_WORKER_HEALTHY_SECONDS = 600` 秒或把开关关掉再打开，连续失败次数清零。每次退出在 `task_runs` 记一条 `failed`（原因取子进程最后一条错误日志和退出码），子进程的日志转进后端日志；状态接口的 `worker` 字段给出是否在跑、连续失败次数、最近的错误和下次重启时间（8.2） |
 
@@ -718,7 +719,7 @@
 - 任何写决定的入口（8.4、8.6 的各路由，两个引擎下都一样）写完后，在同一事务里对成员同时含这对 gid 的旧组重算状态。
   所以内容引擎下的忽略、恢复也会改旧行的 `status`——只改这一列，成员和其余内容不动。
 
-上线顺序：C、D、W 同一次上线，任何一批都不能先于 D 进生产，D 上线之前也不打开 `dedup_worker_enabled`。
+上线顺序（已按此随 `v1.15.0` 同批上线）：C、D、W 同一次上线，任何一批都不能先于 D 进生产，D 上线之前也不打开 `dedup_worker_enabled`。
 补导不只发生在工作进程里：版本更新换 gid 时，`transfer_user_data` 先补导含旧 gid 的旧忽略组，再把决定复制给新 gid（6.1），
 这一步在主进程里，关着工作进程也会跑。而 D 之前的恢复路由只改行状态、不删决定；
 D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已忽略。
@@ -789,6 +790,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 `duplicate_resolver` 的纯策略路径）在生产切到 `content` 之后的下一个版本 tag 里仍然保留。
 再下一个 tag 删除它们和 `dedup_engine` 配置项，前提是生产在 `content` 下连续运行满 14 天且没有回滚过。
 `duplicate_groups` 里 `cross_gid`、`favorites` 的行届时不再有读者；删这些行属于删数据，另行请主人确认，不在本规格内。
+现状：上述标题引擎代码与 `dedup_engine` 配置项目前均仍保留，尚未到移除窗口。
 
 ## 8. 接口契约
 
@@ -797,7 +799,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 - 都在现有登录保护之下。gid 是整数；成对的 gid 不分先后，服务端自己排序。
 - 本节新增的错误一律是 `{"detail": {"code": "<下文的值>", "message": "<给人看的话>", …}}`；
   现有路由原有的错误保持现有的字符串 `detail`。
-- 「现有」= 路径和原有字段不变，只加字段或参数；「新」= 新路由。标题引擎下现有路由的行为与今天一致：
+- 「现有」= 路径和原有字段不变，只加字段或参数；「新」= 新路由。标题引擎下现有路由的行为与改版前一致：
   组对象不变，顶层多出 `engine` 和分页字段。前端按 `engine` 分支。
   例外：标题引擎还没扫描过时，跨 GID 列表仍是原来的 `{"ready": false, "count": 0, "groups": []}`，不带新增字段。
 - 列表里的每个成员 `items[]` 沿用现有字段（`gid`、`gallery_id`、`title`、`title_jpn`、`display_title`、`url`、`token`、
@@ -1059,14 +1061,16 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 ### 8.8 对应的前端页面
 
-| 页面 | 现在 | 内容引擎下 |
+以下页面均已实现（共享内容查重组件在 `views/duplicates/components/DedupContentGroups.vue`、`DedupDeleteDialog.vue`、`DedupDeleteResultDialog.vue`、`dedupContentHelpers.ts`，删除分批与超时常量在 `api/duplicates.ts`、`api/client.ts` 的 `DEDUP_DELETE_BATCH_BYTES`、`DEDUP_DELETE_TIMEOUT_MS` / `DELETE_LOCK_TIMEOUT_MS`）：
+
+| 页面 | 标题引擎下（原有行为） | 内容引擎下 / 改版后 |
 |---|---|---|
 | `views/duplicates/CrossGidView.vue` | 全量取组、本地过滤分页；按 `group.id` 忽略、恢复；删除走 `removeFavorites` | 按 `engine` 分支。级别三个分区（带 `counts`、`total_groups`），服务端分页（每页 50）和 `q`，待确认分区沿用服务端给的顺序、不在前端重排；整组忽略、恢复走 8.4 的按组键形式，收到 409 `group_changed` 就重新拉列表；删除只出现在可删组，走 8.5，按字节分批、单独的超时、超时后重新拉列表，`has_copies` 时引导去「重复副本」页；待确认行两个按钮：「不是重复 / 都保留」（`distinct`）、「是同一作品」（`same`，点完这一行转到版本分区），走 8.4 的按 gid 形式；`size_match` 的行不显示「共同页数」，只显示「页面大小吻合」和占比；`stale` 时提示结果可能不完整 |
 | `views/duplicates/FavoriteDuplicatesView.vue`、`FavoriteDuplicatesIgnoredView.vue` | 按 `key` 忽略 | 同上，数据来自 8.6 |
 | `views/duplicates/DuplicatesView.vue` | 选一份保留、删其余 | 显示 `suggestion`；收到 409 `not_contained` 时列出缺页数并二次确认；409 `delete_busy` 时提示稍后再试 |
-| `views/series/SeriesView.vue` | | 成员（含云端成员）显示 `source`；删除自动系列时说明「重建不会再生成」；墓碑列表与撤销 |
-| 图库的删除、收藏夹的移除并删本地 | | 收到 409 `delete_busy` 时提示有别的删除在进行、稍后再试（13.4） |
-| 设置页 | | `dedup_worker_enabled`、`dedup_engine`，以及 8.2 的进度、`blockers`、核对结果、被跳过的作者键 |
+| `views/series/SeriesView.vue`、`SeriesDetailView.vue`、`SeriesMemberCard.vue` | | `SeriesMemberCard.vue`（详情页）显示成员（含云端成员）`source`；`SeriesDetailView.vue` 删除自动系列时说明「重建不会再生成」；`SeriesView.vue` 提供墓碑列表与撤销 |
+| 图库的删除、收藏夹的移除并删本地 | | 经 `api/errors.ts`（`isDeleteBusyError`、`formatDeleteError`）在 `LibraryManageBar.vue`、`LibraryFilteredDelete.vue`、`GalleryManageSection.vue`、`RecycleView.vue`、`FavListView.vue` 收到 409 `delete_busy` 时提示有别的删除在进行、稍后再试（13.4） |
+| `views/settings/SettingsView.vue`、`DedupEnginePanel.vue` | | `parity/settings-map.json` 暴露 `dedup_worker_enabled`、`dedup_engine`，`DedupEnginePanel.vue` 展示 8.2 的进度、`blockers`、核对结果、引擎退回说明与被跳过的作者键 |
 
 ## 9. 不做
 
@@ -1115,7 +1119,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 ## 10. 验收断言
 
-实现合入前逐条用测试或评测脚本证明；每条对应第 11 节的命令见该节「断言」列。
+实现合入前已逐条用测试或评测脚本证明（对应单测与评测命令见第 11 节「断言」列）。
 
 1. 同一输入算两次，关系与分组完全相同；打乱输入顺序、换进程哈希种子后仍相同。
 2. 逐个画廊增量加入、原地更新、删除再加入、进回收站再恢复、被标成 `expunged` 再回来之后，关系与一次全量重建相同；
@@ -1217,7 +1221,7 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 
 ## 11. 实现拆分
 
-底座（迁移、模型）已在分支上。下表各批改的文件互不重叠；唯一例外是接口快照
+全部批次（0、A、F、B、C、E、X、W、D、G、H）均已完成并合入 `dev`；以下保留原实现拆分与实际落盘模块对照。各批改的文件互不重叠；唯一例外是接口快照
 `backend/docs/openapi.json` 与 `backend/tests/contract/golden/`：改了路由的批次各自重新生成，合入冲突时由协调者重新生成。
 新路由的请求体模型写在各自的路由文件里，不放进 `app/schemas/__init__.py`（它归 B，只加两个配置字段）。
 测试栈同一时间只给一个批次跑门禁。路径省略了前缀 `backend/galleryvault/`，测试在 `backend/tests/`。
@@ -1225,21 +1229,21 @@ D 上线后第一次扫描按决定推导，用户恢复过的组又会变成已
 | 批 | 内容 | 改的文件 | 依赖 | 断言 |
 |---|---|---|---|---|
 | 0 | 迁移与模型：五张表，`series_cloud_items.source`（已完成） | `backend/alembic/versions/0048_dedup_content.py`、`db/models.py`、`tests/test_alembic_0048.py` | 无 | 4、19 |
-| A | 包 0.3.0：第 12 节的全部函数与常量，由原型移植；属性测试 | `gallery-dedup` 仓：`gallery_dedup/content.py`（新）、`gallery_dedup/__init__.py`（只加导出）、`tests/test_content.py`（新）、`pyproject.toml`、`README.md` | 无 | 1、2（大小提名）、3、4、5、6、7、14（`same` 的提升） |
-| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（内容引擎提供服务时直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者的唯一取法 `gallery_authors` | `services/series.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`（新）、`tests/test_series_author_gate.py`（新）、`tests/test_gid_swap_transfer_pg.py`（加用例） | 0 | 6、8、9 |
-| B | 指纹：读中央目录、现读页面键（`read_page_keys`，E、X、W 都用它）、缩略图哈希、标题键与作者键（作者用 F 的 `gallery_authors`）、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖升到 `gallery-dedup>=0.3.0`；两个配置项的字段（只校验取值） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`（均新）、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A、F | 2（回收再恢复）、16、21、23 |
-| C | 关系：候选查询、5.3、云端收藏与摘要、清理；由关系和决定出组的读取函数；决定表的读写、补导、旧组状态派生（7.3 的数据层） | `services/dedup/links.py`、`services/dedup/views.py`、`db/repositories/dedup_links.py`、`db/repositories/dedup_decisions.py`、`tests/test_dedup_links.py`、`tests/test_dedup_views.py`、`tests/test_dedup_decisions_repo.py`（均新） | A；合入在 B 之后 | 2、6、14（`same` 的范围）、15、16、20、22 |
-| E | 同 GID：扫描时算删除建议并随组落库、返回（入库选哪份不动）；副本复核函数 | `services/duplicate_resolver.py`、`services/dedup/copies.py`（新）、`db/repositories/galleries_ingest.py`（`sync_duplicates` 透传 `suggestion`）、`db/repositories/galleries_query.py`（`list_duplicates` 返回 `suggestion`）、`tests/test_duplicate_resolver.py`、`tests/test_dedup_copies.py`（新） | A、B | 7 |
-| X | 删除：复核、用户数据转移、删除路由；删除锁及各入口取锁（13.4 的表） | `services/dedup/deletion.py`（新）、`db/repositories/dedup_transfer.py`（新）、`services/deletion.py`、`app/routers/duplicates_delete.py`（新）、`app/routers/__init__.py` 与 `app/main.py`（只注册新路由和 `LocalDeleteBusy` 的 409 处理）、`services/favorites_mutations.py`、`app/routers/galleries/delete.py`、`app/routers/galleries/listing.py`、`services/library/deletion.py`、`services/maintain/updates_finalize.py`、`services/cold/orchestrate.py`（这六个只加取锁）、`tests/test_dedup_deletion.py`、`tests/test_local_delete_lock.py`（均新） | A、B | 13、24、25 |
-| W | 工作进程（含每轮补导）、进度、切换条件（改配置时的校验）、核对 | `services/dedup/worker.py`、`services/dedup/status.py`、`services/dedup/verify.py`（均新）、`app/lifespan.py`（只启动子进程）、`app/routers/settings.py`、`tests/test_dedup_worker.py`、`tests/test_dedup_status.py`（新） | B、C | 12、17、20、22 |
-| D | 路由：8.2 到 8.6（8.5 除外），含同 GID `resolve` 的复核与取锁；7.3 在扫描落库和各忽略、恢复路由里的接线 | `app/routers/duplicates.py`、`app/routers/maintain/favorite_duplicates.py`、`services/duplicate_groups.py`、`services/duplicates.py`、`services/maintain/favorite_duplicates.py`、`db/repositories/duplicates.py`、`tests/test_duplicates_router.py`、`tests/test_dedup_decisions.py`（新）、`tests/test_dedup_engine_switch.py`（新） | C、E、W、X | 6、11、14、20、22、26 |
-| G | 前端：8.8 | `frontend/src/api/duplicates.ts`、`api/series.ts`、`views/duplicates/`、`views/series/`、图库与收藏夹页的 `delete_busy` 提示、设置页、`locales/` | D、F、X | 27、界面流程 |
-| H | 用评测脚本验收真实实现；检查主仓没有规则副本 | 不改主仓 | A 到 X 全部 | 1、2、3、10、18 |
+| A | 包 0.3.0 / 0.4.0：第 12 节的全部函数与常量，由原型移植；属性测试（已完成，已发布至 0.4.0） | `gallery-dedup` 仓：`gallery_dedup/content.py`、`gallery_dedup/__init__.py`、`tests/test_content.py`、`pyproject.toml`、`README.md` | 无 | 1、2（大小提名）、3、4、5、6、7、14（`same` 的提升） |
+| F | 系列（3.6、6.2、8.7）：作者闸门；重建按计划落库（手动成员只固定自己，用户动过的系列不删）；按 gid 的移除表；墓碑（成员 gid、交集规则）及其路由；云端成员的 `source`；版本并入（内容引擎提供服务时直接读 `duplicate_links`，跳过 `distinct` 的对）；版本更新时移除记录、墓碑成员、查重决定随 gid 迁移；作者取法 `gallery_authors` / `series_authors`（已完成；后续已扩展标题解析、卷内排序与分页详情） | `services/series.py`、`services/series_titles.py`、`services/series_markers.py`、`services/series_order.py`、`db/repositories/series.py`、`app/routers/series.py`、`db/repositories/galleries_transfer.py`（`transfer_user_data` 加移除记录、墓碑成员、`duplicate_decisions`）、`tests/test_series_plan.py`、`tests/test_series_author_gate.py`、`tests/test_series_titles.py`、`tests/test_series_order.py`、`tests/test_series_list_detail_pg.py`、`tests/test_gid_swap_transfer_pg.py` | 0 | 6、8、9 |
+| B | 指纹：读中央目录、现读页面键（`read_page_keys`，E、X、W 都用它）、缩略图哈希、标题键与作者键（作者用 `gallery_authors`）、5.2 全部内容（含删无效画廊的指纹行、出错重试、逐页比对旧键）、文件夹补 CRC；依赖已升至 `gallery-dedup>=0.4.0`；两个配置项的字段（已完成；后续补充并行与自适应并发 `services/dedup/pacing.py`） | `services/dedup/__init__.py`、`services/dedup/fingerprints.py`、`services/dedup/pacing.py`、`db/repositories/dedup_fingerprints.py`、`tests/test_dedup_fingerprints.py`、`tests/test_dedup_pacing.py`、`backend/pyproject.toml`、`backend/requirements.txt`、`config.py`、`services/settings_service.py`、`app/schemas/__init__.py` | A、F | 2（回收再恢复）、16、21、23 |
+| C | 关系：候选查询、5.3、云端收藏与摘要、清理；由关系和决定出组的读取函数；决定表的读写、补导、旧组状态派生（7.3 的数据层）（已完成；后续合入 0.4.0 样板页统计 `refresh_common_looks` / `look_holders`） | `services/dedup/links.py`、`services/dedup/views.py`、`db/repositories/dedup_links.py`、`db/repositories/dedup_decisions.py`、`tests/test_dedup_links.py`、`tests/test_dedup_views.py`、`tests/test_dedup_decisions_repo.py` | A；合入在 B 之后 | 2、6、14（`same` 的范围）、15、16、20、22、28、29 |
+| E | 同 GID：扫描时算删除建议并随组落库、返回（入库选哪份不动）；副本复核函数（已完成） | `services/duplicate_resolver.py`、`services/dedup/copies.py`、`db/repositories/galleries_ingest.py`（`sync_duplicates` 透传 `suggestion`）、`db/repositories/galleries_query.py`（`list_duplicates` 返回 `suggestion`）、`tests/test_duplicate_resolver.py`、`tests/test_dedup_copies.py` | A、B | 7 |
+| X | 删除：复核、用户数据转移、删除路由；删除锁及各入口取锁（13.4 的表）（已完成） | `services/dedup/deletion.py`、`services/dedup/regenerable.py`、`db/repositories/dedup_transfer.py`、`services/deletion.py`、`app/routers/duplicates_delete.py`、`app/routers/__init__.py` 与 `app/main.py`（注册新路由和 `LocalDeleteBusy` 的 409 处理）、`services/favorites_mutations.py`、`app/routers/galleries/delete.py`、`app/routers/galleries/listing.py`、`services/library/deletion.py`、`services/maintain/updates_finalize.py`、`services/cold/orchestrate.py`、`services/cold/restore.py`（这七个加取锁）、`tests/test_dedup_deletion.py`、`tests/test_local_delete_lock.py` | A、B | 13、24、25 |
+| W | 工作进程（含每轮补导）、进度、切换条件（改配置时的校验）、核对（已完成；另含启动退回检查 `startup_fallback` 与人工数据导出导入脚本 `scripts/dedup_manual_data.py`） | `services/dedup/worker.py`、`services/dedup/status.py`、`services/dedup/verify.py`、`scripts/dedup_manual_data.py`、`app/lifespan.py`（启动子进程与 `check_dedup_engine`）、`app/routers/settings.py`、`tests/test_dedup_worker.py`、`tests/test_dedup_status.py`、`tests/test_dedup_fallback.py`、`tests/test_dedup_rollback.py` | B、C | 12、17、20、22 |
+| D | 路由：8.2 到 8.6（8.5 除外），含同 GID `resolve` 的复核与取锁；7.3 在扫描落库和各忽略、恢复路由里的接线（已完成） | `app/routers/duplicates.py`、`app/routers/maintain/favorite_duplicates.py`、`services/duplicate_groups.py`、`services/duplicates.py`、`services/maintain/favorite_duplicates.py`、`db/repositories/duplicates.py`、`tests/test_duplicates_router.py`、`tests/test_dedup_decisions.py`、`tests/test_dedup_engine_switch.py` | C、E、W、X | 6、11、14、20、22、26 |
+| G | 前端：8.8（已完成） | `frontend/src/api/duplicates.ts`、`api/series.ts`、`api/errors.ts`、`views/duplicates/`（含 `components/`）、`views/series/`（含 `SeriesDetailView.vue`、`SeriesMemberCard.vue`）、图库与收藏夹页的 `delete_busy` 提示、`views/settings/DedupEnginePanel.vue`、`parity/settings-map.json`、`locales/` | D、F、X | 27、界面流程 |
+| H | 用评测脚本验收真实实现；检查主仓没有规则副本（已完成） | 不改主仓 | A 到 X 全部 | 1、2、3、10、18 |
 
 不需要改、因此没有负责人的文件：`services/library/__init__.py`、`services/scan_worker.py`。删除建议在 `resolve_group` 里算
-（副本的路径已经在 `Copy` 里），不看引擎，扫描不用多传参数；旧忽略的补导不放在启动步骤里（7.3），`lifespan.py` 只多启动一个子进程。
+（副本的路径已经在 `Copy` 里），不看引擎，扫描不用多传参数；旧忽略的补导不放在启动步骤里（7.3），`lifespan.py` 启动查重子进程 `supervise` 并在启动时执行引擎可用性检查 `check_dedup_engine`。
 
-可并行的波次：A 与 F → B、C、E、X（B 先合入）→ W → D → G 与 H。主仓各批的测试文件除表中列出的以外不改别人的测试。
+原实施波次（均已合入上线）：A 与 F → B、C、E、X（B 先合入）→ W → D → G 与 H。主仓各批的测试文件除表中列出的以外不改别人的测试。
 E 与 X 由同一个 worker 先后做。C、D、W 同一次上线，任何一批都不先于 D 进生产，D 上线之前不打开 `dedup_worker_enabled`（7.3）。
 
 验收命令（主仓的在测试容器 `/app` 下跑，包的在包仓库根目录跑；`::` 后是期望）：
@@ -1263,12 +1267,12 @@ E 与 X 由同一个 worker 先后做。C、D、W 同一次上线，任何一批
 | 每批 | `ruff check galleryvault/ && lint-imports && alembic check` :: 退出码 0 |
 | 合入前 | `pytest -q -n 2 -p no:cacheprovider --cov=galleryvault --cov-fail-under=45` :: 通过（协调者一批跑一次） |
 
-包发版（PyPI）是对外可见动作，由负责人在 A 通过后做；发版前 B 到 X 用 A 分支的可编辑安装开发。
+包发版（PyPI）已完成，主仓依赖现为 `gallery-dedup>=0.4.0`（`backend/pyproject.toml`、`backend/requirements.txt`）。
 
-主仓服务对外的函数（评测脚本和各批之间靠这些名字对接，签名定了不改）：
+主仓服务对外的函数（均已实现，评测脚本和各批之间靠这些名字对接）：
 
 ```python
-# services/series.py（F；作者的唯一取法，B 的作者键用它，3.6）
+# services/series_titles.py（services/series.py 重导出；B 的作者键与系列旧匹配键用它，系列归组另用同模块的 series_authors，3.6）
 def gallery_authors(title: str | None, title_jpn: str | None, tags: Iterable[tuple[str, str]] | None) -> set[str]
 
 # services/dedup/fingerprints.py
@@ -1298,6 +1302,7 @@ class FingerprintInput:        # 评测脚本用它直接灌入证据
     error: str | None = None
 
 # services/dedup/links.py
+async def refresh_common_looks(session_factory) -> None                                # 0.4.0 样板页统计（5.1）
 async def recompute_pending(session_factory, *, limit: int | None = None) -> int       # 返回重算的画廊数
 async def recompute_cloud(session_factory) -> int
 async def mark_all_stale(session) -> int                                               # 全量重建；没有路由调用（8.3）
@@ -1306,7 +1311,9 @@ async def mark_all_stale(session) -> int                                        
 async def supervise(enabled: Callable[[], bool], session_factory, *, command=None, tick: float = 5) -> None   # 后端里常驻，管子进程
 def state_snapshot() -> dict[str, Any]                                                 # 8.2 的 worker 字段
 async def switch_blockers(session, *, worker_enabled: bool) -> list[str]              # 7.2
-async def engine_status(session, *, engine: str, worker_enabled: bool) -> dict[str, Any]   # 8.2 的响应体
+async def startup_fallback(session) -> tuple[str, ...]                                 # 7.2 启动退回检查
+async def relations_ready(session) -> bool                                             # 8.2、8.3 就绪判断
+async def engine_status(session, *, engine: str, worker_enabled: bool, saved_engine: str | None = None, fallback_reasons: Sequence[str] = ()) -> dict[str, Any]   # 8.2 的响应体
 async def start_verify(session_factory, *, worker_enabled: bool, spawn) -> str | None  # None 即已启动，否则是 8.2 的拒绝码
 async def run_verify(session_factory, *, run_id: str) -> bool
 
@@ -1541,7 +1548,7 @@ ZIP 的中央目录必须正好结束在文件末尾、条目数与结尾记录�
 |---|---|---|
 | 查重删除（8.5） | 形式检查之后、第一条复核之前，到最后一条删完 | 409，什么都没动 |
 | 同 GID 副本 `resolve`，`delete_others=true` | 复核之前，到删完 | 409，什么都没动 |
-| `POST /api/favorites/remove` 带 `delete_local` 或 `delete_files` | **云端移除之前**，到本地删完 | 409，云端没动。现在的顺序是云端移除成功后才进本地删除，在那里等不到锁会留下「云端已移除、本地没删」 |
+| `POST /api/favorites/remove` 带 `delete_local` 或 `delete_files` | **云端移除之前**，到本地删完 | 409，云端没动（`services/favorites_mutations.py::remove_favorites` 已先取锁再调云端移除；否则先删云端、后等不到锁会留下「云端已移除、本地没删」） |
 | 图库的单个删除、批量删除、按筛选删除、清空回收站、移进回收站（都经 `delete_galleries_local`） | 整个请求取一次，在第一块之前 | 409，什么都没动。不按块取锁：中途等不到会丢掉已删部分的结果和日志 |
 | 版本更新收尾（`updates_finalize`：换行、删旧版文件） | 收尾事务开始之前 | 记录状态不变。点过「更新选中」的行（`confirmed_at` 非空）改写 `error_message`：`downloading` 的提示会重试（后台收尾循环下次做），其他状态（没有下载任务，循环不会回来）提示重新执行；没点过的行保留原提示，不能盖掉「仅标题匹配」一类的说明（`finalize_gallery_update`）。记录已不在或已被忽略时不写提示，按已撤回返回。取到锁之后依次锁更新记录、旧画廊行、新画廊行，再做线上 `0047_update_confirmed_at` 那批的授权检查和身份复核（未确认或画廊已换身份的不替换、不删旧副本） |
 | 冷归档成功后删 SSD 上的源（`_do_archive_locked`） | 删源之前 | 保留源，写一条 `WARNING` 日志 |
