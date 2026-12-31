@@ -8,6 +8,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-31
+
+本版无需数据库迁移。
+
+### 提速
+
+- 缩略图后台巡检找到第一张缺失页就停止检查这本。在同规模合成数据中，一轮检查的中位耗时从 83.43 秒降到 13.03 秒。
+- 阅读普通目录或 CBZ 时，服务端直接取当前页的记录。用同规模合成数据测量，读取千页以上目录画廊中的一页，后端中位耗时从 38–57 毫秒降到 7–9 毫秒。
+- 列表没有匹配结果，或要看的页超过末页时，服务端直接返回空页。同规模合成数据下，测试场景的后端中位耗时下降约 29%–95%。
+
+### 运维
+
+- 前端访问日志新增请求总耗时和后端响应耗时。URL 查询参数省略，在线画廊路径中的访问令牌会打码。
+
 ## [1.16.0] - 2026-12-31
 
 ### 升级须知
@@ -533,7 +547,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 首个 tag 版本：本地库扫描（Ehviewer 目录、CBZ/CBR、图片目录）入库 PostgreSQL，命名空间标签云与中文翻译，ExHentai 元数据/收藏监控，下载管理、阅读器、活动日志与 Telegram 通知。
 - 单命令部署（amd64/arm64 双镜像 + PostgreSQL）；PBKDF2 鉴权、登录限流、跨源校验、ExHentai 域名白名单与可选 AES-256-GCM 静态加密。
 
-[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.1...HEAD
+[1.16.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.14.0...v1.15.0
