@@ -173,6 +173,7 @@ class TelegramNotifier:
         skipped: int = 0,
         failed: int = 0,
         error: str | None = None,
+        cancelled: bool = False,
     ) -> None:
         token = self.settings.telegram_bot_token
         level = getattr(self.settings, "telegram_notify_level", "summary")
@@ -190,7 +191,9 @@ class TelegramNotifier:
         if level == "failures_only" and not has_failure:
             return
 
-        text = archive_batch_result(done, skipped, failed, self.message_lang)
+        text = archive_batch_result(
+            done, skipped, failed, self.message_lang, has_error=bool(error), cancelled=cancelled
+        )
         await self.send_message(text)
 
     def _resolve_targets(

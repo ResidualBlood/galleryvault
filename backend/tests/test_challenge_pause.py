@@ -96,14 +96,14 @@ async def test_download_worker_challenge_handling_and_probe_loop() -> None:
     assert app_state.settings.global_paused is True
     assert app_state.extra.get("auto_resume_challenge") is True
     assert app_state.extra.get("challenge_sample_path") == "/g/100/tok/"
-    mock_telegram.send_message.assert_awaited_once_with("🚨 触发 302 临时挑战，系统自动暂停下载")
+    mock_telegram.send_message.assert_awaited_once_with("⏸ <b>下载已暂停 · 等待自动恢复</b>\nExHentai 触发 302 临时挑战")
 
     mock_telegram.send_message.reset_mock()
     await _resume_challenge_pause()
     assert app_state.settings.global_paused is False
     assert app_state.extra.get("auto_resume_challenge") is False
     assert "challenge_sample_path" not in app_state.extra
-    mock_telegram.send_message.assert_awaited_once_with("✅ 302 临时挑战解除，自动恢复下载")
+    mock_telegram.send_message.assert_awaited_once_with("✅ <b>下载已自动恢复</b>\nExHentai 302 临时挑战已解除")
 
 
 @pytest.mark.asyncio
@@ -181,4 +181,4 @@ async def test_challenge_probe_loop_clears_pause() -> None:
 
     assert app_state.settings.global_paused is False
     assert app_state.extra.get("auto_resume_challenge") is False
-    mock_telegram.send_message.assert_awaited_once_with("✅ 302 临时挑战解除，自动恢复下载")
+    mock_telegram.send_message.assert_awaited_once_with("✅ <b>下载已自动恢复</b>\nExHentai 302 临时挑战已解除")

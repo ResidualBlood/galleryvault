@@ -935,6 +935,7 @@ async def run_cold_archive(
                 skipped=skipped,
                 failed=failed,
                 error=tm.archive_state.get("last_error"),
+                cancelled=was_cancelled,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to send telegram batch archive end: %s", exc)

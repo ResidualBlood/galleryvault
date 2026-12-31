@@ -130,7 +130,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 ### 10. Notifications
 
 - **Basics**: `telegram_bot_token` (write-only), `telegram_chat_ids`, `telegram_allowed_user_ids`, plus “Send test message”; with a token configured, the command menu is registered at startup.
-- **Notification options**: `telegram_notify_level` (summary / instant / failures only / off) and `telegram_notify_lang` (Chinese / English). Downloads, scans, favorite checks, 302 challenge alerts, and bot replies all follow that language. Messages use Telegram HTML (bold titles, monospace GIDs) and keep gallery titles untranslated.
+- **Notification options**: `telegram_notify_level` (summary / instant / failures only / off) and `telegram_notify_lang` (Chinese / English). Downloads, scans, favorite checks, 302 challenge alerts, and bot replies all follow that language. Gallery titles stay in their original language. Download and archive summaries list each gallery on a separate line, report failures first, and count any omitted entries. Cooldown alerts show the expected recovery time with its UTC offset.
 
 **Command table** (allowed user IDs only; type `/` in the chat for the menu):
 

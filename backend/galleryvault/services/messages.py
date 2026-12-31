@@ -1,34 +1,44 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from html import unescape
+
+from ..redaction import mask_sensitive
 
 LANGS = ("zh", "en")
 GONE_DETAIL = "gallery deleted or not found (404)"
 HOPS_DETAIL = "replacement chain exceeded maximum hops (5)."
-LIST_TITLES_LIMIT = 5
+_TITLE_LIMIT = 120
+_SINGLE_TITLE_LIMIT = 512
+_DETAIL_LIMIT = 240
 MAX_MESSAGE_CHARS = 4096
 
 _TEMPLATES: dict[str, dict[str, str]] = {
     "zh": {
-        "download_ok_verb": "下载完成 ",
-        "download_ok_title": "<b>{title}</b>",
+        "download_ok_verb": "<b>下载完成</b>\n",
+        "download_ok_title": "{title}",
         "download_ok_pages": "（{pages} 页）",
-        "download_fail_verb": "下载失败 ",
-        "download_fail_title": "<b>{title}</b>",
-        "download_fail_detail": "：{detail}",
+        "download_fail_verb": "<b>下载失败 · 请查看下载列表</b>\n",
+        "download_fail_title": "{title}",
+        "download_fail_detail": " · {detail}",
         "download_ingest_fail_detail": "下载完成但入库失败：{error}",
-        "download_summary_head": "📊 下载汇总：完成 <b>{ok}</b>，失败 <b>{fail}</b>",
-        "list_sep": "、",
-        "download_more_failures": "… 还有 {n} 个失败未列出",
-        "scan_ok": "🔎 扫库完成：新增 <b>{new}</b>，移除 <b>{removed}</b>",
-        "scan_dup": "⚠️ <b>{n}</b> 组重复副本（gid <code>{gids}</code>）",
-        "scan_failed": "❌ 扫库失败：{error}",
+        "download_summary_head": "📥 <b>下载汇总</b> · 完成 <b>{ok}</b> / 失败 <b>{fail}</b>",
+        "list_ok": "已完成",
+        "list_fail": "失败明细",
+        "list_more": "… 另有 {n} 本未列出",
+        "download_action": " · 请查看下载列表",
+        "archive_action": " · 请查看归档日志",
+        "no_title": "未命名画廊",
+        "scan_ok": "🔎 <b>扫库完成</b>{action}\n新增 <b>{new}</b> · 移除 <b>{removed}</b>",
+        "scan_dup": "重复副本 <b>{n}</b> 组{gids}",
+        "scan_failed": "❌ <b>扫库失败 · 请查看扫描日志</b>{error}",
         "ellipsis": "…",
         "fav_category": "收藏夹 {name}（#{favcat}）",
         "fav_category_noname": "收藏夹 #{favcat}",
-        "fav_check_failed": "⭐ {cat}：检查失败（{n} 次）",
-        "fav_enqueue_failed": "⭐ {cat}：gid <code>{gid}</code> 入队失败",
-        "fav_summary": "⭐ {cat}：新增 <b>{new}</b>，入队 <b>{queued}</b>",
+        "fav_check_failed": "❌ <b>收藏夹检查失败 · 请查看日志</b>\n{cat} · 已尝试 {n} 次",
+        "fav_enqueue_failed": "❌ <b>收藏夹入队失败 · 请查看日志</b>\n{cat} · gid <code>{gid}</code>",
+        "fav_summary": "⭐ <b>收藏夹检查完成</b>{action}\n{cat}\n新增 <b>{new}</b> · 入队 <b>{queued}</b>",
         "bot_paused": "⏸ 下载已暂停",
         "bot_resumed": "▶️ 下载已恢复",
         "bot_status_running": "📋 下载状态：运行中",
@@ -171,18 +181,29 @@ _TEMPLATES: dict[str, dict[str, str]] = {
             "📊 库 <b>{galleries}</b> 本；队列等待 <b>{pending}</b>，"
             "下载中 <b>{downloading}</b>，失败 <b>{failed}</b>"
         ),
-        "download_gone": "❌ <b>{title}</b>已删除或不存在（404）",
+        "download_gone": "❌ <b>下载失败 · 画廊不存在（404）</b>\n{title}",
         "download_updated": (
-            "🔄 原 gid <code>{old}</code> → 新版 gid <code>{new}</code>，更新 <b>{title}</b>"
+            "🔄 <b>画廊已更新</b>\n{title}\ngid <code>{old}</code> → <code>{new}</code>"
         ),
-        "archive_start": "📦 批量归档开始：共 <b>{total}</b> 本",
-        "archive_ok": "📦 归档完成 <b>{title}</b>",
-        "archive_fail": "❌ 归档失败 <b>{title}</b>：{detail}",
-        "archive_fail_nodetail": "❌ 归档失败 <b>{title}</b>",
-        "archive_batch_ok": "📦 批量归档完成：完成 <b>{done}</b>，跳过 <b>{skipped}</b>",
-        "archive_batch_fail": "❌ 批量归档结束：完成 <b>{done}</b>，跳过 <b>{skipped}</b>，失败 <b>{failed}</b>",
-        "archive_summary_head": "📦 归档汇总：完成 <b>{ok}</b>，失败 <b>{fail}</b>",
-        "test": "📡 Telegram 连接测试 OK",
+        "archive_start": "📦 <b>批量归档开始</b> · 共 <b>{total}</b> 本",
+        "archive_ok": "📦 <b>归档完成</b>\n{title}",
+        "archive_fail": "❌ <b>归档失败 · 请查看归档日志</b>\n{title}\n{detail}",
+        "archive_fail_nodetail": "❌ <b>归档失败 · 请查看归档日志</b>\n{title}",
+        "archive_batch_ok": "📦 <b>批量归档完成</b>\n完成 <b>{done}</b> · 跳过 <b>{skipped}</b>",
+        "archive_batch_fail": "❌ <b>批量归档有失败 · 请查看归档日志</b>\n完成 <b>{done}</b> · 跳过 <b>{skipped}</b> · 失败 <b>{failed}</b>",
+        "archive_batch_error": "❌ <b>批量归档异常 · 请查看归档日志</b>\n完成 <b>{done}</b> · 跳过 <b>{skipped}</b>",
+        "archive_summary_head": "📦 <b>归档汇总</b> · 完成 <b>{ok}</b> / 失败 <b>{fail}</b>",
+        "scan_action": " · 请查看重复副本",
+        "scan_gids": "\ngid <code>{gids}</code>",
+        "scan_error": "\n{error}",
+        "fav_partial": " · {failed} 本入队失败，请查看日志",
+        "download_gone_detail": "画廊已删除或不存在（404）",
+        "archive_batch_cancelled": "⏹ <b>批量归档已取消</b>{action}\n完成 <b>{done}</b> · 跳过 <b>{skipped}</b> · 失败 <b>{failed}</b>",
+        "challenge_pause": "⏸ <b>下载已暂停 · 等待自动恢复</b>\nExHentai 触发 302 临时挑战",
+        "challenge_resume": "✅ <b>下载已自动恢复</b>\nExHentai 302 临时挑战已解除",
+        "cooldown_banned": "🚨 <b>ExHentai IP 被封禁 · 已暂停访问</b>\n预计 {resume} 自动恢复",
+        "cooldown_quota": "⏸ <b>ExHentai 图片配额用尽 · 已暂停下载</b>\n预计 {resume} 自动恢复",
+        "test": "📡 <b>Telegram 连接正常</b>",
     },
     "en": {
         "download_ok_verb": "Download complete: ",
@@ -193,17 +214,21 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         "download_fail_detail": ": {detail}",
         "download_ingest_fail_detail": "download finished but ingest failed: {error}",
         "download_summary_head": "📊 Download summary: <b>{ok}</b> completed, <b>{fail}</b> failed",
-        "list_sep": ", ",
-        "download_more_failures": "… and {n} more failures not listed",
-        "scan_ok": "🔎 Library scan complete: <b>{new}</b> new, <b>{removed}</b> removed",
-        "scan_dup": "⚠️ <b>{n}</b> duplicate-copy group(s) found (gid <code>{gids}</code>)",
-        "scan_failed": "❌ Library scan failed: {error}",
+        "list_ok": "Completed",
+        "list_fail": "Failures",
+        "list_more": "… {n} more not listed",
+        "download_action": " · Check Downloads",
+        "archive_action": " · Check archive logs",
+        "no_title": "Untitled gallery",
+        "scan_ok": "🔎 Library scan complete: <b>{new}</b> new, <b>{removed}</b> removed{action}",
+        "scan_dup": "⚠️ <b>{n}</b> duplicate-copy group(s) found{gids}",
+        "scan_failed": "❌ Library scan failed{error}",
         "ellipsis": ", …",
         "fav_category": "Favorites category {favcat} ({name})",
         "fav_category_noname": "Favorites category {favcat}",
         "fav_check_failed": "⭐ {cat}: check failed after {n} attempts",
         "fav_enqueue_failed": "⭐ {cat}: download failed for gid <code>{gid}</code>",
-        "fav_summary": "⭐ {cat}: <b>{new}</b> new galleries, <b>{queued}</b> queued",
+        "fav_summary": "⭐ {cat}: <b>{new}</b> new galleries, <b>{queued}</b> queued{action}",
         "bot_paused": "⏸ Downloads paused",
         "bot_resumed": "▶️ Downloads resumed",
         "bot_status_running": "📋 GalleryVault downloads are running",
@@ -366,7 +391,18 @@ _TEMPLATES: dict[str, dict[str, str]] = {
         "archive_fail_nodetail": "❌ Archive failed: <b>{title}</b>",
         "archive_batch_ok": "📦 Batch archive complete: <b>{done}</b> completed, <b>{skipped}</b> skipped",
         "archive_batch_fail": "❌ Batch archive finished: <b>{done}</b> completed, <b>{skipped}</b> skipped, <b>{failed}</b> failed",
+        "archive_batch_error": "❌ Batch archive error · Check archive logs\n<b>{done}</b> completed · <b>{skipped}</b> skipped",
         "archive_summary_head": "📦 Archive summary: <b>{ok}</b> completed, <b>{fail}</b> failed",
+        "scan_action": "",
+        "scan_gids": " (gid <code>{gids}</code>)",
+        "scan_error": ": {error}",
+        "fav_partial": " · {failed} could not be queued. Check logs.",
+        "download_gone_detail": "Gallery deleted or not found (404)",
+        "archive_batch_cancelled": "⏹ Batch archive cancelled{action}\n<b>{done}</b> completed · <b>{skipped}</b> skipped · <b>{failed}</b> failed",
+        "challenge_pause": "⏸ <b>Downloads paused · Waiting for automatic recovery</b>\nExHentai triggered a 302 challenge",
+        "challenge_resume": "✅ <b>Downloads resumed automatically</b>\nThe ExHentai 302 challenge has cleared",
+        "cooldown_banned": "🚨 <b>ExHentai IP banned · Access paused</b>\nExpected to resume automatically at {resume}",
+        "cooldown_quota": "⏸ <b>ExHentai image quota exhausted · Downloads paused</b>\nExpected to resume automatically at {resume}",
         "test": "📡 Telegram connection test OK",
     },
 }
@@ -396,22 +432,75 @@ def _plain_len(text: str) -> int:
     return len(_TAG_RE.sub("", text))
 
 
-def _entry_ok(title: str, pages: str | None, lang: str) -> str:
-    text = _t(lang, "download_ok_title").format(title=esc(title))
-    if pages not in (None, ""):
-        text += _t(lang, "download_ok_pages").format(pages=esc(pages))
+def _notification_length(text: str) -> int:
+    return len(unescape(_TAG_RE.sub("", text)).encode("utf-16-le")) // 2
+
+
+def _notification_field(value: object, limit: int) -> str:
+    text = " ".join(str(value).split()) if value is not None else ""
+    return esc(text if len(text) <= limit else text[: limit - 1].rstrip() + "…")
+
+
+def _notification_title(value: object, lang: str, limit: int = _SINGLE_TITLE_LIMIT) -> str:
+    return _notification_field(value, limit) or _t(lang, "no_title")
+
+
+def _notification_detail(value: object) -> str:
+    return _notification_field(mask_sensitive(value), _DETAIL_LIMIT)
+
+
+def _entry_ok(title: str, pages: str | None, lang: str, *, limit: int = _TITLE_LIMIT) -> str:
+    text = _t(lang, "download_ok_title").format(title=_notification_title(title, lang, limit))
+    shown = _notification_field(pages, 32)
+    if shown:
+        text += _t(lang, "download_ok_pages").format(pages=shown)
     return text
 
 
-def _entry_fail(title: str, detail: str | None, lang: str) -> str:
-    text = _t(lang, "download_fail_title").format(title=esc(title))
-    if detail:
-        text += _t(lang, "download_fail_detail").format(detail=esc(detail))
+def _entry_fail(title: str, detail: str | None, lang: str, *, limit: int = _TITLE_LIMIT) -> str:
+    text = _t(lang, "download_fail_title").format(title=_notification_title(title, lang, limit))
+    reason = _notification_detail(detail)
+    if reason:
+        text += _t(lang, "download_fail_detail").format(detail=reason)
     return text
+
+
+def _list_section(entries: list[str], label: str | None, budget: int, lang: str) -> str:
+    if not entries:
+        return ""
+    text = f"\n\n<b>{_t(lang, label)}</b>" if label else ""
+    remaining = budget - _notification_length(text)
+    more = _t(lang, "list_more")
+    reserve = _notification_length("\n" + more.format(n=len(entries)))
+    for i, entry in enumerate(entries):
+        line = "\n• " + entry
+        width = _notification_length(line)
+        if width + (reserve if i + 1 < len(entries) else 0) > remaining:
+            return text + "\n" + more.format(n=len(entries) - i)
+        text += line
+        remaining -= width
+    return text
+
+
+def _outcome_summary(
+    head: str, action: str, ok_entries: list[str], fail_entries: list[str], lang: str
+) -> str:
+    if fail_entries:
+        head += _t(lang, action)
+    budget = MAX_MESSAGE_CHARS - _notification_length(head)
+    failures = _list_section(
+        fail_entries, "list_fail" if ok_entries else None, budget - (480 if ok_entries else 0), lang
+    )
+    completed = _list_section(
+        ok_entries, "list_ok" if fail_entries else None, budget - _notification_length(failures), lang
+    )
+    return head + failures + completed
 
 
 def download_ok(title: str, pages: str | None = None, lang: str = "zh") -> str:
-    return "✅ " + _t(lang, "download_ok_verb") + _entry_ok(title, pages, lang)
+    return "✅ " + _t(lang, "download_ok_verb") + _entry_ok(
+        title, pages, lang, limit=_SINGLE_TITLE_LIMIT
+    )
 
 
 def is_gone_detail(detail: str | None) -> bool:
@@ -427,8 +516,10 @@ def is_gone_detail(detail: str | None) -> bool:
 
 def download_fail(title: str, detail: str | None = None, lang: str = "zh") -> str:
     if is_gone_detail(detail):
-        return _t(lang, "download_gone").format(title=esc(title))
-    return "❌ " + _t(lang, "download_fail_verb") + _entry_fail(title, detail, lang)
+        return _t(lang, "download_gone").format(title=_notification_title(title, lang))
+    return "❌ " + _t(lang, "download_fail_verb") + _entry_fail(
+        title, detail, lang, limit=_SINGLE_TITLE_LIMIT
+    )
 
 
 def download_ingest_fail_detail(error: object, lang: str = "zh") -> str:
@@ -436,7 +527,11 @@ def download_ingest_fail_detail(error: object, lang: str = "zh") -> str:
 
 
 def download_updated(old_gid: object, new_gid: object, title: str, lang: str = "zh") -> str:
-    return _t(lang, "download_updated").format(old=esc(old_gid), new=esc(new_gid), title=esc(title))
+    return _t(lang, "download_updated").format(
+        old=_notification_field(old_gid, 32) or "—",
+        new=_notification_field(new_gid, 32) or "—",
+        title=_notification_title(title, lang),
+    )
 
 
 def download_summary(
@@ -444,56 +539,47 @@ def download_summary(
     fail_entries: list[tuple[str, str | None]],
     lang: str = "zh",
 ) -> str:
-    ok, fail = len(ok_entries), len(fail_entries)
-    if ok == 1 and fail == 0:
+    if len(ok_entries) == 1 and not fail_entries:
         return download_ok(*ok_entries[0], lang)
-    if ok == 0 and fail == 1:
-        return download_fail(*fail_entries[0], lang=lang)
-    text = _t(lang, "download_summary_head").format(ok=ok, fail=fail)
-    if ok and ok <= LIST_TITLES_LIMIT:
-        text += "\n✅ " + _t(lang, "list_sep").join(
-            _entry_ok(title, pages, lang) for title, pages in ok_entries
-        )
-    if fail:
-        lines: list[str] = []
-        for title, detail in fail_entries:
-            if is_gone_detail(detail):
-                entry = (
-                    _t(lang, "download_gone").format(title=esc(title)).removeprefix("❌ ").strip()
-                )
-            else:
-                entry = _entry_fail(title, detail, lang)
-            candidate = "\n❌ " + "\n".join(lines + [entry])
-            if _plain_len(text) + _plain_len(candidate) > MAX_MESSAGE_CHARS - 100:
-                lines.append(
-                    _t(lang, "download_more_failures").format(n=len(fail_entries) - len(lines))
-                )
-                break
-            lines.append(entry)
-        text += "\n❌ " + "\n".join(lines)
-    return text
+    if len(fail_entries) == 1 and not ok_entries:
+        return download_fail(*fail_entries[0], lang)
+    gone = _t(lang, "download_gone_detail")
+    return _outcome_summary(
+        _t(lang, "download_summary_head").format(ok=len(ok_entries), fail=len(fail_entries)),
+        "download_action",
+        [_entry_ok(title, pages, lang) for title, pages in ok_entries],
+        [
+            _entry_fail(title, gone if is_gone_detail(detail) else detail, lang)
+            for title, detail in fail_entries
+        ],
+        lang,
+    )
 
 
 def scan_summary(
     persisted: int, expunged: int, duplicates: int, duplicate_gids: list[int], lang: str = "zh"
 ) -> str:
-    text = _t(lang, "scan_ok").format(new=persisted, removed=expunged)
+    action = _t(lang, "scan_action") if duplicates else ""
+    text = _t(lang, "scan_ok").format(new=persisted, removed=expunged, action=action)
     if duplicates:
-        gids = [str(g) for g in (duplicate_gids or [])][:5]
-        shown = ", ".join(gids)
+        shown = ", ".join(str(g) for g in (duplicate_gids or [])[:5])
         if len(duplicate_gids or []) > 5:
             shown += _t(lang, "ellipsis")
-        text += "\n" + _t(lang, "scan_dup").format(n=duplicates, gids=esc(shown))
+        gids = _t(lang, "scan_gids").format(gids=_notification_field(shown, _TITLE_LIMIT)) if shown else ""
+        text += "\n" + _t(lang, "scan_dup").format(n=duplicates, gids=gids)
     return text
 
 
 def scan_failed(error: object, lang: str = "zh") -> str:
-    return _t(lang, "scan_failed").format(error=esc(error))
+    detail = _notification_detail(error)
+    suffix = _t(lang, "scan_error").format(error=detail) if detail else ""
+    return _t(lang, "scan_failed").format(error=suffix)
 
 
 def category_label(favcat: int, name: object = None, lang: str = "zh") -> str:
-    if name:
-        return _t(lang, "fav_category").format(favcat=favcat, name=esc(name))
+    shown = _notification_field(name, _TITLE_LIMIT)
+    if shown:
+        return _t(lang, "fav_category").format(favcat=favcat, name=shown)
     return _t(lang, "fav_category_noname").format(favcat=favcat)
 
 
@@ -503,14 +589,27 @@ def favorites_check_failed(favcat: int, name: object, attempts: int, lang: str =
 
 def favorites_enqueue_failed(favcat: int, name: object, gid: object, lang: str = "zh") -> str:
     return _t(lang, "fav_enqueue_failed").format(
-        cat=category_label(favcat, name, lang), gid=esc(gid)
+        cat=category_label(favcat, name, lang), gid=_notification_field(gid, 32) or "—"
     )
 
 
-def favorites_summary(favcat: int, name: object, new: int, queued: int, lang: str = "zh") -> str:
+def favorites_summary(
+    favcat: int, name: object, new: int, queued: int, lang: str = "zh", *, failed: int = 0
+) -> str:
+    action = _t(lang, "fav_partial").format(failed=failed) if failed else ""
     return _t(lang, "fav_summary").format(
-        cat=category_label(favcat, name, lang), new=new, queued=queued
+        cat=category_label(favcat, name, lang), new=new, queued=queued, action=action
     )
+
+
+def download_challenge(*, resumed: bool, lang: str = "zh") -> str:
+    return _t(lang, "challenge_resume" if resumed else "challenge_pause")
+
+
+def download_cooldown(kind: str, until: datetime, lang: str = "zh") -> str:
+    offset = until.strftime("%z")
+    resume = f"{until:%m-%d %H:%M} UTC{offset[:3]}:{offset[3:]}"
+    return _t(lang, f"cooldown_{kind}").format(resume=resume)
 
 
 def format_bytes(size: float | None) -> str:
@@ -881,21 +980,30 @@ def archive_start(total: int, lang: str = "zh") -> str:
 
 
 def archive_ok(title: str, lang: str = "zh") -> str:
-    return _t(lang, "archive_ok").format(title=esc(title))
+    return _t(lang, "archive_ok").format(title=_notification_title(title, lang))
 
 
 def archive_fail(title: str, detail: str | None = None, lang: str = "zh") -> str:
-    if detail:
-        return _t(lang, "archive_fail").format(title=esc(title), detail=esc(detail))
-    return _t(lang, "archive_fail_nodetail").format(title=esc(title))
+    reason = _notification_detail(detail)
+    key = "archive_fail" if reason else "archive_fail_nodetail"
+    return _t(lang, key).format(title=_notification_title(title, lang), detail=reason)
 
 
-def archive_batch_result(done: int, skipped: int, failed: int, lang: str = "zh") -> str:
-    if failed > 0:
-        return _t(lang, "archive_batch_fail").format(
-            done=int(done), skipped=int(skipped), failed=int(failed)
-        )
-    return _t(lang, "archive_batch_ok").format(done=int(done), skipped=int(skipped))
+def archive_batch_result(
+    done: int, skipped: int, failed: int, lang: str = "zh", *, has_error: bool = False,
+    cancelled: bool = False,
+) -> str:
+    has_failure = failed > 0 or has_error
+    if cancelled:
+        key = "archive_batch_cancelled"
+    elif failed > 0:
+        key = "archive_batch_fail"
+    elif has_error:
+        key = "archive_batch_error"
+    else:
+        key = "archive_batch_ok"
+    action = _t(lang, "archive_action") if has_failure else ""
+    return _t(lang, key).format(done=int(done), skipped=int(skipped), failed=int(failed), action=action)
 
 
 def archive_summary(
@@ -903,26 +1011,14 @@ def archive_summary(
     fail_entries: list[tuple[str, str | None]],
     lang: str = "zh",
 ) -> str:
-    ok, fail = len(ok_entries), len(fail_entries)
-    if ok == 1 and fail == 0:
-        return archive_ok(ok_entries[0][0], lang=lang)
-    if ok == 0 and fail == 1:
-        return archive_fail(fail_entries[0][0], fail_entries[0][1], lang=lang)
-    text = _t(lang, "archive_summary_head").format(ok=ok, fail=fail)
-    if ok and ok <= LIST_TITLES_LIMIT:
-        text += "\n📦 " + _t(lang, "list_sep").join(
-            _t(lang, "download_ok_title").format(title=esc(title)) for title, _ in ok_entries
-        )
-    if fail:
-        lines: list[str] = []
-        for title, detail in fail_entries:
-            entry = _entry_fail(title, detail, lang)
-            candidate = "\n❌ " + "\n".join(lines + [entry])
-            if _plain_len(text) + _plain_len(candidate) > MAX_MESSAGE_CHARS - 100:
-                lines.append(
-                    _t(lang, "download_more_failures").format(n=len(fail_entries) - len(lines))
-                )
-                break
-            lines.append(entry)
-        text += "\n❌ " + "\n".join(lines)
-    return text
+    if len(ok_entries) == 1 and not fail_entries:
+        return archive_ok(ok_entries[0][0], lang)
+    if len(fail_entries) == 1 and not ok_entries:
+        return archive_fail(*fail_entries[0], lang)
+    return _outcome_summary(
+        _t(lang, "archive_summary_head").format(ok=len(ok_entries), fail=len(fail_entries)),
+        "archive_action",
+        [_entry_ok(title, None, lang) for title, _ in ok_entries],
+        [_entry_fail(title, detail, lang) for title, detail in fail_entries],
+        lang,
+    )

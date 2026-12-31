@@ -1,7 +1,7 @@
 {
   "name": "galleryvault-frontend",
   "private": true,
-  "version": "1.16.1",
+  "version": "1.16.2",
   "type": "module",
   "description": "GalleryVault Vue 3 + Vite + TypeScript frontend (project root: frontend/)",
   "scripts": {

@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-31
+
+本版无需数据库迁移。
+
+### 变更
+
+- Telegram 中文通知先显示事件和结果，画廊标题另起一行。下载和归档汇总逐本列出，失败在前，并标明省略的条数。
+- 更新通知把新旧 GID 放在标题下方。ExHentai 封禁与配额告警写明暂停范围，预计恢复时间带 UTC 偏移。
+- 单条通知保留最多 512 字的画廊标题，汇总中每本标题保留最多 120 字。长消息会按 Telegram 的长度上限收束。
+
 ## [1.16.1] - 2026-12-31
 
 本版无需数据库迁移。
@@ -547,7 +557,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 首个 tag 版本：本地库扫描（Ehviewer 目录、CBZ/CBR、图片目录）入库 PostgreSQL，命名空间标签云与中文翻译，ExHentai 元数据/收藏监控，下载管理、阅读器、活动日志与 Telegram 通知。
 - 单命令部署（amd64/arm64 双镜像 + PostgreSQL）；PBKDF2 鉴权、登录限流、跨源校验、ExHentai 域名白名单与可选 AES-256-GCM 静态加密。
 
-[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.1...HEAD
+[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.2...HEAD
+[1.16.2]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.1...v1.16.2
 [1.16.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.0...v1.15.1

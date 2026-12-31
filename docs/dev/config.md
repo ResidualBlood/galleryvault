@@ -68,6 +68,8 @@
 | `online_reader_concurrency` / `online_cache_max_mb` | 3 / 512 | 在线阅读并发与页缓存上限 |
 | `global_paused` | False | 全局暂停开关 |
 
+`messages.download_summary` 和 `messages.archive_summary` 先列失败再列成功，保留组内原顺序，空间不足时列出省略数量。`messages._notification_title` 按 `_SINGLE_TITLE_LIMIT` 限制单条通知标题，汇总用 `_TITLE_LIMIT`。标题与错误明细先限长再转义，`messages._notification_length` 按 HTML 实体解析后的 UTF-16 长度计数。`messages.download_cooldown` 用本地时间及 UTC 偏移显示预计恢复时间。
+
 ## 前端偏好（localStorage，非环境变量）
 
 - `gv_theme`（dark/light/system）、`gv_lang`（zh/en）、`gv_page_size`、`gv_view_mode`（每页视图模式）——见 `frontend/src/stores/settings.ts` 的 `THEME_KEY`/`LANG_KEY`/`PAGE_SIZE_KEY` 与 `frontend/src/composables/useViewMode.ts`。
