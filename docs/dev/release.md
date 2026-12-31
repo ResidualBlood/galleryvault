@@ -44,7 +44,7 @@ npm run e2e:mock -- --grep @shell   # 批处理门禁
 ## 发布节奏
 
 1. **日常**：`git push origin HEAD:dev` → 触发 ci-backend/ci-frontend，测试通过后自动推送 `:dev` 镜像（生产 compose 跟 `:dev` + watchtower 会**自动**拉取，见 [pitfalls](pitfalls.md)）。
-2. **发版**：`dev → main` 才发版；`git tag v*` 触发 `release-images.yml`。合 main 必须任务正文点名。Release 附注手工从 `CHANGELOG.md` 对应小节复制（工作流不解析 CHANGELOG）。
+2. **发版**：`dev → main` 才发版；`git tag v*` 触发 `release-images.yml`。合 main 必须任务正文点名。Release 附注手工从 `CHANGELOG.md` 对应小节复制（工作流不解析 CHANGELOG）。推 `main` 的 `ci-backend`/`ci-frontend` 也写 `latest`，晚于 `release-images` 结束时会覆盖它；发版后核对两个镜像的版本标签与 `latest` 摘要，不一致就在它们结束后重跑 `release-images` 的对应 `merge-*` 作业。
 3. **生产更新**（仅授权后）：生产 `docker compose pull && up -d`；启动时 alembic 自动迁移。
 4. **回滚**：镜像 tag（`rb-*`）+ 生产 DB 备份（`gv-pre-*.dump`）；有迁移的回滚先 `alembic downgrade <target>`（目标看 `alembic history` 与当次发布提交）。历史发布明细看 `CHANGELOG.md` 与 `git log`。
 
