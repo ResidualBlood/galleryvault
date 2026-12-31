@@ -86,6 +86,10 @@ describe("filters", () => {
       min_rating: 5,
       list: "search",
       tl: 15,
+      min_pages: null,
+      max_pages: null,
+      from: "",
+      to: "",
     });
   });
 

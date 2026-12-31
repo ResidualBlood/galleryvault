@@ -59,5 +59,6 @@
     "label": "评分 {value}",
     "none": "无评分"
   },
-  "loadedAll": "已全部加载"
+  "loadedAll": "已全部加载",
+  "loadMore": "加载更多"
 }

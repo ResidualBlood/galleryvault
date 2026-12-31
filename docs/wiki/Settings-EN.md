@@ -20,7 +20,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | 1 Appearance & language | Theme, UI language, title display, list page size | Browser / backend |
 | 2 Reader | Reading mode, fit, slideshow interval, online image channel | Browser |
 | 3 E-Hentai site & network | Site URL, cookies, proxies, H@H toggle, online concurrency/cache, page concurrency cap | Backend / env |
-| 4 Online browsing & quick actions | Default favorite folder, online list defaults | Browser |
+| 4 Online browsing & quick actions | Default favorite folder, online list defaults, load on scroll | Browser |
 | 5 Library | Library roots, duplicate policy, content dedup & verification, thumbnail generation, cloud item open mode | Backend |
 | 6 Downloads | Download root, concurrency, quality, title naming, slow-transfer thresholds, global pause mirror | Backend |
 | 7 Favorite sync | Favorite auto-download, archive toggle and page threshold; per-folder settings stay on the Favorites page | Backend |
@@ -71,6 +71,7 @@ Settings are organised into 13 groups. The group navigation sits on the left (a 
 | :--- | :--- | :--- |
 | Default favorite folder | `gv_default_favcat` | Target folder for the online card / detail quick favorite; the first favorite asks once and can remember it. |
 | Online list defaults | `gv_online_defaults` | List type, Toplist period, and minimum rating; the old frontend only wrote these into the URL and never remembered them. |
+| Load online list automatically on scroll | `gv_online_auto_load` | On by default; when off, the online list loads more only from the “Load more” button. |
 
 ### 5. Library
 

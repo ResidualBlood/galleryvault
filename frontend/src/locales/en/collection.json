@@ -59,5 +59,6 @@
     "label": "Rating {value}",
     "none": "No rating"
   },
-  "loadedAll": "All items loaded"
+  "loadedAll": "All items loaded",
+  "loadMore": "Load more"
 }

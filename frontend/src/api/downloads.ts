@@ -214,6 +214,62 @@ export async function createDownloadsBatch(
   };
 }
 
+export const DOWNLOAD_BATCH_SIZE = 25;
+
+export interface ChunkedDownloadResult {
+  queued: number;
+  skipped: number;
+  gone: number;
+  failed: number;
+  items: DownloadBatchResult["items"];
+  submittedGids: number[];
+  failedGids: number[];
+  unsubmittedGids: number[];
+  requestFailedGids: number[];
+  error: string | null;
+}
+
+export async function createDownloadsInChunks(
+  input: DownloadBatchInput,
+): Promise<ChunkedDownloadResult> {
+  const out: ChunkedDownloadResult = {
+    queued: 0,
+    skipped: 0,
+    gone: 0,
+    failed: 0,
+    items: [],
+    submittedGids: [],
+    failedGids: [],
+    unsubmittedGids: [],
+    requestFailedGids: [],
+    error: null,
+  };
+  for (let index = 0; index < input.items.length; index += DOWNLOAD_BATCH_SIZE) {
+    const chunk = input.items.slice(index, index + DOWNLOAD_BATCH_SIZE);
+    const gids = chunk.map((item) => item.gid);
+    let result: DownloadBatchResult;
+    try {
+      result = await createDownloadsBatch({ ...input, items: chunk });
+    } catch (cause) {
+      out.error = cause instanceof Error ? cause.message : String(cause);
+      out.requestFailedGids = gids;
+      out.failedGids.push(...gids);
+      out.unsubmittedGids = input.items.slice(index + chunk.length).map((item) => item.gid);
+      break;
+    }
+    out.queued += result.queued;
+    out.skipped += result.skipped;
+    out.gone += result.gone;
+    out.failed += result.failed;
+    out.items.push(...result.items);
+    gids.forEach((gid, position) => {
+      if (result.items[position]?.status === "failed") out.failedGids.push(gid);
+      else out.submittedGids.push(gid);
+    });
+  }
+  return out;
+}
+
 function downloadTaskPath(template: string, id: number): string {
   return template.replace("{id}", String(id));
 }

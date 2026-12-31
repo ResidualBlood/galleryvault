@@ -43,6 +43,23 @@ def classify_search_response(response: httpx.Response) -> str:
         return "not_logged_in"
     return "ok"
 
+def check_page_range(kind: str, min_pages: int | None, max_pages: int | None) -> None:
+    if min_pages is None and max_pages is None:
+        return
+    if kind not in {"search", "watched"}:
+        raise ValueError("page range is only supported for search and watched")
+    if min_pages is not None and not 1 <= min_pages <= 1000:
+        raise ValueError("min_pages must be between 1 and 1000")
+    if max_pages is not None and max_pages < 10:
+        raise ValueError("max_pages must be at least 10")
+    if (
+        min_pages is not None
+        and max_pages is not None
+        and (max_pages - min_pages < 20 or min_pages * 5 > max_pages * 4)
+    ):
+        raise ValueError("page range is too narrow")
+
+
 async def search_galleries(
     client,
     *,
@@ -55,6 +72,8 @@ async def search_galleries(
     tl: int | None = None,
     jump: str | None = None,
     seek: str | None = None,
+    min_pages: int | None = None,
+    max_pages: int | None = None,
 ) -> EhSearchResult:
     kind = (list_type or "search").strip().lower()
     if kind not in {"search", "popular", "watched", "toplist"}:
@@ -70,6 +89,7 @@ async def search_galleries(
             raise ValueError("toplist uses page cursors, not date jump")
         if not (next_cursor or prev_cursor):
             raise ValueError("date jump requires a cursor")
+    check_page_range(kind, min_pages, max_pages)
     params: dict[str, object] = {}
     path = "/"
     if kind == "popular":
@@ -122,6 +142,13 @@ async def search_galleries(
         params["advsearch"] = 1
         params["f_sr"] = "on"
         params["f_srdd"] = srdd
+    if min_pages is not None or max_pages is not None:
+        params["advsearch"] = 1
+        params["f_sp"] = "on"
+        if min_pages is not None:
+            params["f_spf"] = min_pages
+        if max_pages is not None:
+            params["f_spt"] = max_pages
     req_kwargs: dict[str, Any] = {"params": params}
     if kind == "toplist":
         raw_cookies = getattr(client.settings, "exhentai_cookies", None)

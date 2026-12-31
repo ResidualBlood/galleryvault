@@ -19,6 +19,8 @@ withDefaults(
     failures?: number;
     total?: number;
     testid?: string;
+    autoLoad?: boolean;
+    loadMoreLabel?: string;
   }>(),
   {
     columns: () => [],
@@ -32,6 +34,8 @@ withDefaults(
     failures: 0,
     total: 0,
     testid: "gallery-collection",
+    autoLoad: true,
+    loadMoreLabel: "",
   },
 );
 
@@ -59,6 +63,8 @@ const emit = defineEmits<{
     :failures="failures"
     :total="total"
     :testid="testid"
+    :auto-load="autoLoad"
+    :load-more-label="loadMoreLabel"
     :data-mode="mode"
     @load-more="emit('loadMore')"
     @retry="emit('retry')"

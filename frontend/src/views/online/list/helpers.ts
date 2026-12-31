@@ -45,6 +45,21 @@ export function appendEhTagQuery(
   return [...tokens, token].join(" ");
 }
 
+const UPLOADER_TOKEN = /^"?uploader:/i;
+
+export function readUploader(query: string | null | undefined): string {
+  const token = splitEhQuery(query).find((entry) => UPLOADER_TOKEN.test(entry));
+  if (!token) return "";
+  return token.replace(/"/g, "").slice("uploader:".length).replace(/\$$/, "").trim();
+}
+
+export function withUploader(query: string | null | undefined, name: string): string {
+  const tokens = splitEhQuery(query).filter((entry) => !UPLOADER_TOKEN.test(entry));
+  const clean = name.replace(/"/g, "").trim();
+  if (clean) tokens.push(/\s/.test(clean) ? `uploader:"${clean}"` : `uploader:${clean}`);
+  return tokens.join(" ");
+}
+
 export function languageTag(tags: readonly TagLike[] | null | undefined): TagLike | null {
   if (!Array.isArray(tags)) return null;
   return tags.find((tag) => tagNamespace(tag) === "language") ?? null;

@@ -118,5 +118,42 @@
     "thumbsEnd": "All thumbnails loaded",
     "back": "Back",
     "breadcrumb": "Breadcrumb"
+  },
+  "selectAllLoaded": "Select all loaded ({count})",
+  "extra": {
+    "label": "Pages, uploader and posted date",
+    "minPages": "Min pages",
+    "maxPages": "Max pages",
+    "uploader": "Uploader",
+    "from": "Posted from",
+    "to": "Posted to",
+    "apply": "Apply",
+    "clear": "Clear",
+    "utc": "Dates follow E-Hentai's displayed time (UTC) and include both ends",
+    "unsupported": "This list does not support filtering by pages, uploader or posted date",
+    "invalid": {
+      "minPagesLimit": "Min pages cannot exceed 1000",
+      "maxPagesLimit": "Max pages cannot be below 10",
+      "pagesNarrow": "Page range too narrow: ends must differ by 20 or more and min must be at most 80% of max",
+      "dateOrder": "The start date cannot be after the end date"
+    }
+  },
+  "uploader": {
+    "searchBy": "Search uploader {name}"
+  },
+  "range": {
+    "continue": "Continue loading",
+    "loading": "Loading page {count}…",
+    "notReached": "The start date has not been reached yet",
+    "capped": "Loaded {count} pages in a row",
+    "empty": "No results in this date range",
+    "emptyBody": "Change the posted date or other filters and try again.",
+    "noDate": "Results have no posted date, so they cannot be filtered by date"
+  },
+  "batch": {
+    "confirmTitle": "Batch download",
+    "confirmBody": "{total} galleries will be submitted; {inLibrary} of them are already in the library.",
+    "confirm": "Submit",
+    "summary": "Submitted {submitted}, failed {failed}, not submitted {unsubmitted}. Failed and unsubmitted items stay selected; run batch download again to retry."
   }
 }

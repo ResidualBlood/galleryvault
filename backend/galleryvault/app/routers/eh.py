@@ -12,6 +12,7 @@ from ...services.eh_client import (
     EhClientError,
     EhSearchResult,
     SearchGallery,
+    check_page_range,
     normalize_jump,
     normalize_seek,
 )
@@ -89,7 +90,9 @@ def _search_cache_key(
     prev_cursor: str | None = None,
     jump: str | None = None,
     seek: str | None = None,
-) -> tuple[str, str, str, str, str, str, str, str, str]:
+    min_pages: int | None = None,
+    max_pages: int | None = None,
+) -> tuple[str, ...]:
     rating = "" if min_rating is None else str(min_rating)
     cats = "" if f_cats is None else str(f_cats)
     tl_key = "" if list_type != "toplist" or tl is None else str(tl)
@@ -103,6 +106,8 @@ def _search_cache_key(
         prev_cursor or "",
         jump or "",
         seek or "",
+        "" if min_pages is None else str(min_pages),
+        "" if max_pages is None else str(max_pages),
     )
 
 
@@ -206,6 +211,8 @@ async def eh_search(
     seek: str | None = None,
     list_type: Annotated[str, Query(alias="list")] = "search",
     tl: int | None = None,
+    min_pages: Annotated[int | None, Query(ge=1)] = None,
+    max_pages: Annotated[int | None, Query(ge=1)] = None,
     session: AsyncSession = Depends(get_session),  # noqa: B008
     uow: UnitOfWork = Depends(get_unit_of_work),  # noqa: B008
     client_mgr: EhClientManager = Depends(get_eh_client_manager),  # noqa: B008
@@ -259,6 +266,10 @@ async def eh_search(
             )
         if not (next_cursor or prev_cursor):
             raise HTTPException(status_code=422, detail="date jump requires a cursor")
+    try:
+        check_page_range(kind, min_pages, max_pages)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     f_cats = parse_category_param(category)
     key = _search_cache_key(
         q.strip() if q else "",
@@ -270,6 +281,8 @@ async def eh_search(
         prev_cursor,
         jump,
         seek,
+        min_pages,
+        max_pages,
     )
     payload = _search_cache_get(key)
     if payload is None:
@@ -286,6 +299,8 @@ async def eh_search(
                     tl=tl,
                     jump=jump,
                     seek=seek,
+                    min_pages=min_pages,
+                    max_pages=max_pages,
                 )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

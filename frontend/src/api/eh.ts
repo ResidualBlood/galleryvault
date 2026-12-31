@@ -27,6 +27,8 @@ export interface OnlineSearchQuery {
   prev?: string | null;
   jump?: string | null;
   seek?: string | null;
+  min_pages?: number | null;
+  max_pages?: number | null;
 }
 
 export const ONLINE_JUMP_VALUES = ["1d", "3d", "1w", "2w", "1m", "6m", "1y", "2y"] as const;
@@ -142,6 +144,10 @@ export interface OnlineStatusItem {
   download_status: string | null;
 }
 
+export function supportsSearchExtras(list: OnlineListType): boolean {
+  return list === "search" || list === "watched";
+}
+
 export function mapOnlineState(raw: unknown): OnlineState {
   const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   switch (value) {
@@ -206,6 +212,8 @@ export function buildSearchParams(query: OnlineSearchQuery): Record<string, stri
   else if (query.prev) out.prev = query.prev;
   if (query.jump) out.jump = query.jump;
   if (query.seek) out.seek = query.seek;
+  if (query.min_pages) out.min_pages = String(query.min_pages);
+  if (query.max_pages) out.max_pages = String(query.max_pages);
   return out;
 }
 

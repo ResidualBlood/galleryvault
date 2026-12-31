@@ -5,12 +5,41 @@ import {
   ONLINE_TOPLIST_VALUES,
   mapOnlineState,
   searchOnline,
+  supportsSearchExtras,
   type OnlineListType,
   type OnlineSearchItem,
   type OnlineState,
 } from "@/api/eh";
+import {
+  dateInRange,
+  isDateText,
+  normalizePageBound,
+  pageRangeProblem,
+  postedDay,
+  seekTarget,
+  todayUtc,
+} from "./online-range";
 
 export const ONLINE_DEFAULTS_KEY = "gv_online_defaults";
+export const ONLINE_AUTO_LOAD_KEY = "gv_online_auto_load";
+export const RANGE_RUN_LIMIT = 10;
+export const RANGE_INTERVAL_MS = 3000;
+
+export function readOnlineAutoLoad(): boolean {
+  try {
+    return localStorage.getItem(ONLINE_AUTO_LOAD_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeOnlineAutoLoad(value: boolean): void {
+  try {
+    localStorage.setItem(ONLINE_AUTO_LOAD_KEY, value ? "1" : "0");
+  } catch {
+    /* storage may be blocked; the default stays automatic */
+  }
+}
 
 export const ONLINE_CATEGORIES = [
   "doujinshi",
@@ -48,6 +77,10 @@ export interface OnlineFilters {
   min_rating: number | null;
   list: OnlineListType;
   tl: number;
+  min_pages: number | null;
+  max_pages: number | null;
+  from: string;
+  to: string;
 }
 
 export const DEFAULT_ONLINE_FILTERS: OnlineFilters = {
@@ -56,9 +89,23 @@ export const DEFAULT_ONLINE_FILTERS: OnlineFilters = {
   min_rating: null,
   list: "search",
   tl: 15,
+  min_pages: null,
+  max_pages: null,
+  from: "",
+  to: "",
 };
 
-export const FILTER_QUERY_KEYS = ["q", "category", "min_rating", "list", "tl"] as const;
+export const FILTER_QUERY_KEYS = [
+  "q",
+  "category",
+  "min_rating",
+  "list",
+  "tl",
+  "min_pages",
+  "max_pages",
+  "from",
+  "to",
+] as const;
 type FilterKey = (typeof FILTER_QUERY_KEYS)[number];
 
 function clampMask(value: unknown): number {
@@ -119,6 +166,10 @@ export function normalizeFilters(input: Partial<OnlineFilters> = {}): OnlineFilt
     min_rating: normalizeRating(input.min_rating),
     list,
     tl: normalizeTl(input.tl, list),
+    min_pages: normalizePageBound(input.min_pages),
+    max_pages: normalizePageBound(input.max_pages),
+    from: isDateText(input.from) ? input.from : "",
+    to: isDateText(input.to) ? input.to : "",
   };
 }
 
@@ -148,6 +199,14 @@ export function parseFiltersFromQuery(
     const parsed = Number.parseInt(String(tl), 10);
     if (Number.isFinite(parsed)) out.tl = parsed;
   }
+  const minPages = normalizePageBound(get("min_pages"));
+  if (minPages !== null) out.min_pages = minPages;
+  const maxPages = normalizePageBound(get("max_pages"));
+  if (maxPages !== null) out.max_pages = maxPages;
+  const from = get("from");
+  if (isDateText(from)) out.from = from;
+  const to = get("to");
+  if (isDateText(to)) out.to = to;
   return out;
 }
 
@@ -166,6 +225,10 @@ export function filtersToQuery(filters: OnlineFilters): Record<string, string> {
   if (normalized.min_rating !== null) out.min_rating = String(normalized.min_rating);
   if (normalized.list !== "search") out.list = normalized.list;
   if (normalized.list === "toplist") out.tl = String(normalized.tl);
+  if (normalized.min_pages !== null) out.min_pages = String(normalized.min_pages);
+  if (normalized.max_pages !== null) out.max_pages = String(normalized.max_pages);
+  if (normalized.from) out.from = normalized.from;
+  if (normalized.to) out.to = normalized.to;
   return out;
 }
 
@@ -193,7 +256,8 @@ export function loadOnlineDefaults(): OnlineFilters {
 export function saveOnlineDefaults(filters: OnlineFilters): void {
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(ONLINE_DEFAULTS_KEY, JSON.stringify(normalizeFilters(filters)));
+    const stored = { ...normalizeFilters(filters), from: "", to: "" };
+    localStorage.setItem(ONLINE_DEFAULTS_KEY, JSON.stringify(stored));
   } catch {
     /* storage may be blocked; the in-memory filters still drive this session */
   }
@@ -235,7 +299,13 @@ interface CacheEntry {
   jump: string | null;
   seek: string | null;
   scrollY: number;
+  rangeDone: RangeDone | null;
+  seeked: boolean;
+  runRequests: number;
+  totalRequests: number;
 }
+
+export type RangeDone = "reached" | "end" | "nodate";
 
 const listCache = new Map<string, CacheEntry>();
 
@@ -264,12 +334,77 @@ export const useOnlineStore = defineStore("online-list", () => {
   const currentKey = ref("");
   const currentFilters = ref<OnlineFilters>({ ...DEFAULT_ONLINE_FILTERS });
 
+  const listVersion = ref(0);
+  const rangeDone = ref<RangeDone | null>(null);
+  const seeked = ref(false);
+  const runRequests = ref(0);
+  const totalRequests = ref(0);
+  const running = ref(false);
+
   let controller: AbortController | null = null;
   let requestSeq = 0;
+  let lastRequestEnd = 0;
+  let failedAppend = false;
+  let runToken = 0;
 
   const initialLoading = computed(() => loading.value && items.value.length === 0);
   const hasMore = computed(() => Boolean(nextCursor.value) && !error.value);
   const hasPrev = computed(() => Boolean(prevCursor.value) && !error.value);
+
+  const rangeActive = computed(() => {
+    const filters = currentFilters.value;
+    return supportsSearchExtras(filters.list) && Boolean(filters.from || filters.to);
+  });
+  const problem = computed(() => {
+    const filters = currentFilters.value;
+    if (!supportsSearchExtras(filters.list)) return null;
+    if (filters.from && filters.to && filters.from > filters.to) return "dateOrder" as const;
+    return pageRangeProblem(filters.min_pages, filters.max_pages);
+  });
+  const visibleItems = computed(() => {
+    if (!rangeActive.value) return items.value;
+    const { from, to } = currentFilters.value;
+    return items.value.filter((item) => dateInRange(postedDay(item), from, to));
+  });
+  const canLoadRange = computed(
+    () => rangeActive.value && rangeDone.value === null && Boolean(nextCursor.value) && !error.value,
+  );
+  const rangeCapped = computed(
+    () => canLoadRange.value && runRequests.value >= RANGE_RUN_LIMIT,
+  );
+
+  function rangeSnapshot() {
+    return {
+      rangeDone: rangeDone.value,
+      seeked: seeked.value,
+      runRequests: runRequests.value,
+      totalRequests: totalRequests.value,
+    };
+  }
+
+  function resetRange(): void {
+    runToken += 1;
+    rangeDone.value = null;
+    seeked.value = false;
+    runRequests.value = 0;
+    totalRequests.value = 0;
+    running.value = false;
+  }
+
+  async function waitForInterval(): Promise<void> {
+    const delay = lastRequestEnd + RANGE_INTERVAL_MS - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  function trackRange(page: OnlineSearchItem[]): void {
+    runRequests.value += 1;
+    totalRequests.value += 1;
+    const days = page.map(postedDay).filter(Boolean);
+    const { from } = currentFilters.value;
+    if (page.length && !days.length) rangeDone.value = "nodate";
+    else if (from && days.some((day) => day < from)) rangeDone.value = "reached";
+    else if (!nextCursor.value) rangeDone.value = "end";
+  }
 
   function remember(): void {
     if (!currentKey.value) return;
@@ -284,6 +419,7 @@ export const useOnlineStore = defineStore("online-list", () => {
       jump: jump.value,
       seek: seek.value,
       scrollY: previous?.scrollY ?? 0,
+      ...rangeSnapshot(),
     });
   }
 
@@ -305,11 +441,18 @@ export const useOnlineStore = defineStore("online-list", () => {
     controller = new AbortController();
     loading.value = true;
     error.value = null;
+    failedAppend = false;
     const direction = options.direction ?? "next";
     const jumpValue = options.jump ?? null;
     const seekValue = options.seek ?? null;
+    const ranged = rangeActive.value;
     try {
+      if (ranged) {
+        await waitForInterval();
+        if (seq !== requestSeq) return false;
+      }
       const filters = currentFilters.value;
+      const extras = supportsSearchExtras(filters.list);
       const data = await searchOnline(
         {
           q: filters.q,
@@ -321,14 +464,21 @@ export const useOnlineStore = defineStore("online-list", () => {
           prev: direction === "prev" ? cursor : null,
           jump: jumpValue,
           seek: seekValue,
+          min_pages: extras ? filters.min_pages : null,
+          max_pages: extras ? filters.max_pages : null,
         },
         controller.signal,
       );
+      lastRequestEnd = Date.now();
       if (seq !== requestSeq || key !== currentKey.value) return false;
 
       const mapped = mapOnlineState(data.state);
       state.value =
-        mapped === "ok" && data.items.length === 0 && !append ? "empty" : mapped;
+        mapped === "ok" && data.items.length === 0 && !append
+          ? "empty"
+          : mapped === "empty" && append
+            ? "ok"
+            : mapped;
       items.value = append ? mergeUnique(items.value, data.items) : data.items;
       nextCursor.value = mapped === "ok" ? data.next : null;
       prevCursor.value = mapped === "ok" ? (data.prev ?? null) : null;
@@ -337,12 +487,16 @@ export const useOnlineStore = defineStore("online-list", () => {
         currentDirection.value = direction;
         jump.value = jumpValue;
         seek.value = seekValue;
+        listVersion.value += 1;
       }
+      if (ranged && (mapped === "ok" || mapped === "empty")) trackRange(data.items);
       remember();
       return true;
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") return false;
       if (seq !== requestSeq) return false;
+      lastRequestEnd = Date.now();
+      failedAppend = append;
       error.value = caught instanceof Error ? caught.message : String(caught);
       return false;
     } finally {
@@ -371,6 +525,7 @@ export const useOnlineStore = defineStore("online-list", () => {
       currentDirection.value === direction &&
       jump.value === jumpValue &&
       seek.value === seekValue;
+    const previousKey = currentKey.value;
     currentFilters.value = normalized;
     if (
       key === currentKey.value &&
@@ -380,12 +535,14 @@ export const useOnlineStore = defineStore("online-list", () => {
       return true;
     }
 
+    if (previousKey && previousKey !== key) resetRange();
     const cached = listCache.get(key);
     currentKey.value = key;
     error.value = null;
     requestSeq += 1;
     controller?.abort();
     controller = null;
+    listVersion.value += 1;
     if (
       cached &&
       cached.cursor === cursor &&
@@ -401,12 +558,26 @@ export const useOnlineStore = defineStore("online-list", () => {
       currentDirection.value = cached.direction;
       jump.value = cached.jump;
       seek.value = cached.seek;
+      rangeDone.value = cached.rangeDone;
+      seeked.value = cached.seeked;
+      runRequests.value = cached.runRequests;
+      totalRequests.value = cached.totalRequests;
+      running.value = false;
       loading.value = false;
       return true;
     }
     items.value = [];
     state.value = "ok";
     emptyCursorState();
+    resetRange();
+    if (problem.value) {
+      loading.value = false;
+      return false;
+    }
+    if (rangeActive.value) {
+      void startRange();
+      return false;
+    }
     void load(cursor, false, {
       direction,
       jump: jumpValue,
@@ -415,8 +586,59 @@ export const useOnlineStore = defineStore("online-list", () => {
     return false;
   }
 
+  async function loadRangePage(): Promise<boolean> {
+    if (loading.value || !canLoadRange.value || rangeCapped.value) return false;
+    const { to } = currentFilters.value;
+    const oldest = items.value.map(postedDay).filter(Boolean).sort()[0];
+    const jumpToEnd = !seeked.value && Boolean(to) && to < todayUtc() && Boolean(oldest) && oldest > to;
+    if (jumpToEnd) seeked.value = true;
+    const token = runToken;
+    const ok = await load(nextCursor.value, true, { seek: jumpToEnd ? seekTarget(to) : null });
+    if (!ok && jumpToEnd && token === runToken) seeked.value = false;
+    return ok;
+  }
+
+  async function runRange(): Promise<void> {
+    const token = runToken;
+    running.value = true;
+    while (token === runToken && readOnlineAutoLoad()) {
+      if (!currentFilters.value.from && visibleItems.value.length > 0) break;
+      if (!(await loadRangePage())) break;
+    }
+    if (token === runToken) running.value = false;
+  }
+
+  async function startRange(): Promise<void> {
+    resetRange();
+    if (!(await load(null, false))) return;
+    if (readOnlineAutoLoad()) await runRange();
+    else if (visibleItems.value.length === 0 && !seeked.value) await seekOnce();
+  }
+
+  async function seekOnce(): Promise<void> {
+    const { to } = currentFilters.value;
+    if (to && to < todayUtc()) await loadRangePage();
+  }
+
+  async function continueRange(): Promise<void> {
+    if (loading.value || running.value) return;
+    runRequests.value = 0;
+    if ((await loadRangePage()) && readOnlineAutoLoad()) await runRange();
+  }
+
+  function pause(): void {
+    if (!rangeActive.value) return;
+    requestSeq += 1;
+    runToken += 1;
+    controller?.abort();
+    controller = null;
+    loading.value = false;
+    running.value = false;
+  }
+
   async function loadMore(): Promise<boolean> {
     if (loading.value || !nextCursor.value || !currentKey.value || error.value) return false;
+    if (rangeActive.value) return loadRangePage();
     return load(nextCursor.value, true);
   }
 
@@ -457,6 +679,15 @@ export const useOnlineStore = defineStore("online-list", () => {
   async function retry(): Promise<boolean> {
     if (loading.value || !currentKey.value) return false;
     error.value = null;
+    if (failedAppend) {
+      if (!rangeActive.value) return load(nextCursor.value, true);
+      await continueRange();
+      return true;
+    }
+    if (rangeActive.value) {
+      await startRange();
+      return true;
+    }
     return load(currentCursor.value, false, {
       direction: currentDirection.value,
       jump: jump.value,
@@ -479,6 +710,7 @@ export const useOnlineStore = defineStore("online-list", () => {
         jump: jump.value,
         seek: seek.value,
         scrollY: Math.max(0, scrollY),
+        ...rangeSnapshot(),
       });
     }
   }
@@ -507,6 +739,17 @@ export const useOnlineStore = defineStore("online-list", () => {
     hasPrev,
     currentKey,
     currentFilters,
+    listVersion,
+    rangeActive,
+    rangeDone,
+    rangeCapped,
+    canLoadRange,
+    running,
+    totalRequests,
+    visibleItems,
+    problem,
+    continueRange,
+    pause,
     start,
     loadMore,
     goNext,

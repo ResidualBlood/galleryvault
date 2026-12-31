@@ -668,6 +668,61 @@ async def test_search_list_hits_popular_watched_toplist_paths() -> None:
         await client.client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_search_page_range_sends_upstream_params() -> None:
+    seen: list[httpx.URL] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        return httpx.Response(200, text=SEARCH_LIST_HTML)
+
+    client = await _client_for(handler)
+    try:
+        await client.search_galleries(q="foo", min_pages=20, max_pages=60)
+        await client.search_galleries(list_type="watched", min_pages=30)
+        await client.search_galleries(max_pages=10)
+        await client.search_galleries(q="foo")
+    finally:
+        await client.client.aclose()
+    first = seen[0].params
+    assert (first.get("advsearch"), first.get("f_sp")) == ("1", "on")
+    assert (first.get("f_spf"), first.get("f_spt")) == ("20", "60")
+    assert seen[1].params.get("f_spf") == "30"
+    assert seen[1].params.get("f_spt") is None
+    assert seen[2].params.get("f_spf") is None
+    assert seen[2].params.get("f_spt") == "10"
+    assert seen[3].params.get("f_sp") is None
+    assert seen[3].params.get("advsearch") is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"list_type": "popular", "min_pages": 20},
+        {"list_type": "toplist", "max_pages": 60},
+        {"min_pages": 1001},
+        {"max_pages": 9},
+        {"min_pages": 30, "max_pages": 49},
+        {"min_pages": 90, "max_pages": 110},
+    ],
+)
+@pytest.mark.asyncio
+async def test_search_page_range_rejects_unsupported(kwargs: dict[str, object]) -> None:
+    seen: list[httpx.URL] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        return httpx.Response(200, text=SEARCH_LIST_HTML)
+
+    client = await _client_for(handler)
+    try:
+        with pytest.raises(ValueError):
+            await client.search_galleries(**kwargs)
+    finally:
+        await client.client.aclose()
+    assert seen == []
+
+
 def test_parse_favorite_note_from_html() -> None:
     from galleryvault.services.eh_client import parse_favorite_note
 
@@ -783,6 +838,11 @@ async def test_search_toplist_pagination_cursor() -> None:
         ("/api/eh/search?list=search&next=1-2&seek=2024-02-30", 422, None),
         ("/api/eh/search?list=search&next=1-2&jump=1d&seek=2024-01-01", 422, None),
         ("/api/eh/search?list=toplist&next=1&jump=1d", 422, None),
+        ("/api/eh/search?min_pages=20&max_pages=60", 200, None),
+        ("/api/eh/search?list=popular&min_pages=20", 422, None),
+        ("/api/eh/search?list=toplist&max_pages=60", 422, None),
+        ("/api/eh/search?min_pages=0", 422, None),
+        ("/api/eh/search?min_pages=30&max_pages=40", 422, None),
     ],
 )
 def test_eh_search_router_cursor_validation(
