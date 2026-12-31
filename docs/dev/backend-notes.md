@@ -60,6 +60,7 @@
 
 ## 接口层（`app/`）
 
+- `galleries_media.get_page` 仅对三种目录扫描器及 CBZ/ZIP 扫描器使用 `GalleryQueryMixin.get_page` 点查。这些扫描器读原页时只需要路径和当前页信息。依赖全页表的扫描器仍收到完整页表。
 - `routers/galleries/__init__.py` 和 `routers/favorites.py` 里标了 `noqa: F401` 的导入不是没用：它们是再导出和测试打桩点，子模块在调用时经 `_gal()`、`_fav()` 从这里取这些名字（`saved_searches.py` 的 `_settings()` 同样从 `routers/settings.py` 取 `SettingsRepository`）。删掉或改成在子模块里直接导入，测试的打桩就不生效。
 - `routers/galleries/__init__.py` 里 `include_router` 的先后有意义：`DELETE /api/galleries/progress` 必须先于 `DELETE /api/galleries/{identifier}` 注册，否则被后者接走。
 - 首次安装没有配置密码时，只有网页登录和登录后修改密码时的「当前密码」接受内置默认密码（`_matches_default_password`）。OPDS 和 CBZ 导出的 Basic 认证走 `verify_login_password`，没配置密码时一律拒绝，不要合成一个入口。
@@ -78,6 +79,7 @@
 
 ## 数据库连接与模型（`db/`）
 
+- `GalleryQueryMixin.list_page` 以计数语句所见的结果判定空页。总数小于或等于请求偏移时直接返回该总数和空列表，避免再发一次取页查询。
 - `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
 - `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式要照 PostgreSQL 的 `pg_get_indexdef` 输出写，中间的括号也要一样，否则 `alembic check` 会报索引有变化（大小写、空格和 `::` 类型转换的差别它会忽略）。
 - asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要切开（`_chunked`，`series.py` 里按 `_INSERT_CHUNK`），多行插入也要分批；要在一条语句里写完时用数组传参，见下面的 `_insert_arrays`。
@@ -125,6 +127,7 @@
 - 代理取图（`online_image_cache.py`）的解析和下载分两次占用阅读并发名额，不能把下载嵌进解析里：名额只有 1 个时会自己等自己。
 - `measure_dir_bytes`（`storage_usage.py`）的 `du -sbx` 带 `-x`，只算起始目录所在的文件系统，挂在库目录下的冷存储才不会重复计入。没有 `du` 时退回的 `_walk` 不分文件系统，会算进去。
 - 缩略图把 Pillow 的全局开关 `ImageFile.LOAD_TRUNCATED_IMAGES` 换成了 `_TruncationSwitch`：平时容忍残缺图，`strict` 里的线程不容忍。别处直接给这个开关赋值，会影响整个进程。
+- `ThumbnailService.has_missing_pages` 用单次文件状态检查识别每页是否可用，遇到首个缺页就返回。它与 `cached` 一样跟随软链接，要求目标为非空普通文件。需要失败标记或重试所用的完整缺页编号时调用 `missing_pages`。
 - `backend/scripts/fix_corrupted_gallery_pages.py` 默认就下载好页、替换坏页，只想看结果要加 `--dry-run`；`repair_cold_archives.py`、`repair_cbz_filenames.py` 相反，默认只预览，加 `--execute` 才动手。两份修复脚本先将待修记录提取为普通 `_GallerySnap` 值对象，逐条在独立会话中先 `item_session.get(Gallery, snap.id)` 加载数据库行（`get()` 失败或缺失时记录跳过且不碰磁盘），再执行 `os.replace` 与 `commit()`，提交失败时回滚会话、还原磁盘文件且只读 `_GallerySnap` 字段（避免 `rollback()` 后访问过期 ORM 属性触发 `MissingGreenlet`）并继续后续条目；无 `gid` 冷画廊经 `_stable_ungid_key` 从现有文件名提取 64 位稳定前缀以保持幂等；`cold:` 前缀经 `parse_cold_storage_info` / `_resolve_cold_target` 剥离前缀定位磁盘文件，入库仍保留 `cold:` 前缀，并以真实磁盘路径更新 `path_hash` 与 `sync_storage_tier`。
 - `duplicate_records` 表已不再写入，同 gid 的副本记录都在 `duplicate_groups`（`kind='same_gid'`）。
 - Telegram 消息按 HTML 解析，标题、错误文字没转义时，一个 `<` 或 `&` 就会让整条消息被拒收；新模板里的外来文字都要转义（`messages.py`）。

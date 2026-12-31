@@ -193,6 +193,9 @@ class GalleryQueryMixin:
             query = query.where(has_media.exists())
         query = query.where(Gallery.trashed.is_(False))
         total = await count_select(self.session, query)
+        offset = (page - 1) * page_size
+        if total <= offset:
+            return total, []
         title_col = _title_sort_column(title_display)
         order_map = {
             "id_desc": [Gallery.id.desc()],
@@ -211,7 +214,7 @@ class GalleryQueryMixin:
         order_clauses = order_map.get(order_by, [Gallery.id.desc()])
         rows = (
             await self.session.scalars(
-                query.order_by(*order_clauses).offset((page - 1) * page_size).limit(page_size)
+                query.order_by(*order_clauses).offset(offset).limit(page_size)
             )
         ).all()
         return total, list(rows)
@@ -712,6 +715,15 @@ class GalleryQueryMixin:
                     .order_by(GalleryPage.page_index)
                 )
             ).all()
+        )
+
+    async def get_page(self, gallery_id: int, page_index: int) -> GalleryPage | None:
+        if not -(2**31) <= page_index < 2**31:
+            return None
+        return await self.session.scalar(
+            select(GalleryPage).where(
+                GalleryPage.gallery_id == gallery_id, GalleryPage.page_index == page_index
+            )
         )
 
     async def tags_for_gallery(self, gallery_id: int) -> list[tuple[str, str]]:

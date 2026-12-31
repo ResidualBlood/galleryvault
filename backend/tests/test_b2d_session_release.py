@@ -8,7 +8,7 @@ import pytest
 from fastapi.responses import StreamingResponse
 
 from galleryvault.app.dependencies import release_session
-from galleryvault.app.routers import favorites, galleries
+from galleryvault.app.routers import favorites, galleries, galleries_media
 from galleryvault.app.schemas import (
     ArchivePreviewRequest,
     DownloadOriginalRequest,
@@ -223,11 +223,13 @@ async def test_get_page_releases_before_streaming(
 
     class _Scanner:
         def open_page(self, meta: object, info: object) -> io.BytesIO:
+            assert [p.index for p in meta.pages] == [0, 1]
             return io.BytesIO(b"page-bytes")
 
-    monkeypatch.setattr(
-        galleries, "_invoke_gallery", AsyncMock(return_value=(row, [page]))
-    )
+    other_page = SimpleNamespace(page_index=1, member_name="0002.jpg", media_type="jpg", manifest={})
+    repo = SimpleNamespace(get_pages=AsyncMock(return_value=[page, other_page]))
+    monkeypatch.setattr(galleries_media, "GalleryRepository", lambda _session: repo)
+    monkeypatch.setattr(galleries, "_gallery_row", AsyncMock(return_value=row))
     monkeypatch.setattr(galleries.registry, "for_path", lambda _path: _Scanner())
 
     response = await galleries.get_page(7, 0, session=session)

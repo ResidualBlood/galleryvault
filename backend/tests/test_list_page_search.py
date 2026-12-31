@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy.dialects import postgresql
 
 from galleryvault.db.models import Gallery
@@ -42,6 +43,21 @@ class _ListPageSession:
 
 def _gallery(id_, title):
     return Gallery(id=id_, gid=id_, title=title, storage_type="folder", storage_path=f"/x/{id_}")
+
+
+@pytest.mark.parametrize(
+    ("total", "page", "q", "expected_ids"),
+    [(0, 1, "no match", []), (4, 2, None, [2, 1]), (4, 3, None, []),
+     (0, 1, None, []), (3, 1, None, [3, 2])],
+)
+async def test_list_page_count_proves_empty_page(total, page, q, expected_ids):
+    rows = [_gallery(id_, "Sample") for id_ in expected_ids]
+    session = _ListPageSession(total, rows)
+    assert await GalleryRepository(session).list_page(page, 2, q=q) == (total, rows)
+    assert len(session.sql) == (2 if rows else 1)
+    assert "count(" in session.sql[0].lower()
+    if rows:
+        assert f"OFFSET {(page - 1) * 2}" in session.sql[1]
 
 
 async def _list_sql(total, rows, q) -> str:

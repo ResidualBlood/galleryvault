@@ -98,6 +98,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _gallery_row(repo: GalleryRepository, identifier: int) -> Gallery:
+    row = await repo.get_by_id(identifier)
+    if row is None:
+        row = await repo.get_by_gid(identifier)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Gallery not found")
+    return row
+
+
 async def _gallery_lookup(
     identifier: int, session: AsyncSession | None = None
 ) -> tuple[Gallery, list[GalleryPage]]:
@@ -108,11 +117,7 @@ async def _gallery_lookup(
             return await _gallery_lookup(identifier, session=s)
     try:
         repo = GalleryRepository(session)
-        row = await repo.get_by_id(identifier)
-        if row is None:
-            row = await repo.get_by_gid(identifier)
-        if row is None:
-            raise HTTPException(status_code=404, detail="Gallery not found")
+        row = await _gallery_row(repo, identifier)
         pages = await repo.get_pages(row.id)
         return row, list(pages)
     except HTTPException:

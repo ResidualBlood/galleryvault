@@ -153,16 +153,16 @@ def test_page_helpers_keep_their_behaviour() -> None:
     assert stream.closed
 
 
-async def test_moved_get_page_uses_patched_invoke_gallery(
+async def test_moved_get_page_uses_patched_gallery_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[int] = []
 
-    async def fake_invoke(identifier: int, session: object = None):
+    async def fake_lookup(repo: object, identifier: int):
         calls.append(identifier)
-        raise _Sentinel("patched _invoke_gallery reached")
+        raise _Sentinel("patched _gallery_row reached")
 
-    monkeypatch.setattr(galleries, "_invoke_gallery", fake_invoke)
+    monkeypatch.setattr(galleries, "_gallery_row", fake_lookup)
 
     with pytest.raises(_Sentinel):
         await galleries_media.get_page(7, 0, session=object())
@@ -181,12 +181,10 @@ async def test_moved_endpoints_use_patched_gallery_lookup(
     monkeypatch.setattr(galleries, "_gallery", fake_gallery)
 
     with pytest.raises(_Sentinel):
-        await galleries_media.get_page(11, 2, session=object())
-    with pytest.raises(_Sentinel):
         await galleries_media.get_page_meta(11, 2, session=object())
     with pytest.raises(_Sentinel):
         await galleries_media.export_gallery_cbz(11, session=object())
-    assert calls == [11, 11, 11]
+    assert calls == [11, 11]
 
 
 

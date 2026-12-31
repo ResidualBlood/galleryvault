@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -134,7 +135,15 @@ class ThumbnailService:
         return [i for i in range(page_count) if self.cached(gallery_id, i) is None]
 
     def has_missing_pages(self, gallery_id: int, page_count: int) -> bool:
-        return bool(self.missing_pages(gallery_id, page_count))
+        prefix = f"{self.root / str(gallery_id)}/"
+        for page_index in range(page_count):
+            try:
+                info = os.stat(f"{prefix}{page_index}.jpg")
+            except OSError:
+                return True
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+                return True
+        return False
 
     def prune_dup_cache(self, valid_keys: set[str]) -> int:
         dup_root = self.root / "dup"

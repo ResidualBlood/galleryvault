@@ -10,13 +10,21 @@ from typing import Any, BinaryIO
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from ...db.models import Gallery, GalleryPage
+from ...db.repository import GalleryRepository
 from ...logging import log_extra
-from ...scanners import registry
+from ...scanners import (
+    BareImageDirScanner,
+    CbzZipScanner,
+    EhviewerDirScanner,
+    JhentaiDirScanner,
+    registry,
+)
 from ...scanners.base import GalleryMeta, PageInfo
 from ...services.export_cbz import (
     UnsafeExportPath,
@@ -27,6 +35,7 @@ from ...services.export_cbz import (
 from ...services.favorites_worker import ensure_remote_cover
 from ...services.thumbnails import JPEG_MIME, ThumbnailError
 from ..dependencies import (
+    db_error,
     get_current_settings,
     get_session,
     image_content_type,
@@ -39,6 +48,7 @@ logger = logging.getLogger("galleryvault.app.routers.galleries")
 router = APIRouter()
 
 _PAGE_STREAM_CHUNK = 256 * 1024
+_SINGLE_PAGE_SCANNERS = (BareImageDirScanner, CbzZipScanner, EhviewerDirScanner, JhentaiDirScanner)
 
 
 def _gal():
@@ -165,14 +175,29 @@ async def get_page(
     session: AsyncSession = Depends(get_session),  # noqa: B008
 ) -> StreamingResponse:
     session = await resolve_session(session, fallback_dep=get_session)
-    row, pages = await _gal()._invoke_gallery(identifier, session=session)
-    page = next((p for p in pages if p.page_index == page_index), None)
+    repo = GalleryRepository(session)
+    scanner_error: OSError | None = None
+    try:
+        row = await _gal()._gallery_row(repo, identifier)
+        try:
+            scanner = registry.for_path(Path(row.storage_path or ""))
+        except OSError as exc:
+            scanner_error = exc
+            scanner = None
+        if type(scanner) in _SINGLE_PAGE_SCANNERS:
+            page = await repo.get_page(row.id, page_index)
+            pages = [page] if page is not None else []
+        else:
+            pages = await repo.get_pages(row.id)
+            page = next((p for p in pages if p.page_index == page_index), None)
+    except SQLAlchemyError as exc:
+        raise db_error(exc) from exc
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
+    if scanner_error is not None:
+        raise scanner_error
     media_type = _page_media_type(page.media_type or "jpg")
     page_info = PageInfo(page.page_index, page.member_name or "", page.media_type or "jpg")
-    storage_path = Path(row.storage_path or "")
-    scanner = registry.for_path(storage_path)
     if scanner is None:
         raise HTTPException(status_code=500, detail="No scanner for gallery storage")
     try:
