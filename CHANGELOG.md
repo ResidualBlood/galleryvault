@@ -8,6 +8,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-31
+
+### 升级须知
+
+- 本版没有新的数据库迁移（仍是 `0048_dedup_content`），换回 `v1.15.1` 镜像不用降级。
+- 在线列表默认仍是滚动自动加载，想改成手动的到「设置 → 在线浏览与快捷操作」关闭。
+
+### 新增
+
+- 在线搜索与关注列表可按页数范围、发布者、发布时间区间筛选（[#63](https://github.com/ResidualBlood/galleryvault/issues/63)）。页数由 E 站过滤，`GET /api/eh/search` 新增 `min_pages`、`max_pages`；发布时间区间跳到截止日期后向更早加载，一轮最多 10 次请求、间隔至少 3 秒。
+- 列表视图点发布者名即可按该发布者搜索。
+- 设置页新增「在线列表滚动自动加载」开关，关闭后点「加载更多」才加载。
+- 在线列表新增「全选已加载」，只选已加载、可见且未入库的项。
+
+### 变更
+
+- 在线列表批量下载按 25 本一批提交，超过 25 本先确认；有画廊没建任务时分别列出各类数量，未成功的保持选中可重试，断线后无法确认的项不会自动重发。
+- 翻页、日期跳转、改筛选会清空选择。
+
+### 安全与依赖
+
+- py7zr 更新到 1.1.5（安全修复）。
+- FastAPI 下限 0.168.5（GET 路由起自动支持 HEAD）、uvicorn 0.58.0、SQLAlchemy 2.1.10。
+
 ## [1.15.1] - 2026-12-25
 
 ### 升级须知
@@ -509,7 +533,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 首个 tag 版本：本地库扫描（Ehviewer 目录、CBZ/CBR、图片目录）入库 PostgreSQL，命名空间标签云与中文翻译，ExHentai 元数据/收藏监控，下载管理、阅读器、活动日志与 Telegram 通知。
 - 单命令部署（amd64/arm64 双镜像 + PostgreSQL）；PBKDF2 鉴权、登录限流、跨源校验、ExHentai 域名白名单与可选 AES-256-GCM 静态加密。
 
-[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.1...HEAD
+[Unreleased]: https://github.com/ResidualBlood/galleryvault/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.1...v1.16.0
 [1.15.1]: https://github.com/ResidualBlood/galleryvault/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/ResidualBlood/galleryvault/compare/v1.13.5...v1.14.0
