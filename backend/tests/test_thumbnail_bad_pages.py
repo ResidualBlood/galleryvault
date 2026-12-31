@@ -17,6 +17,56 @@ from galleryvault.services import thumbnail_worker
 from galleryvault.services.thumbnails import ThumbnailService
 
 
+@pytest.mark.parametrize(
+    ("kind", "missing_index"),
+    [("valid", None), ("link", None), ("broken", 0), ("absent", 2),
+     ("empty", 0), ("directory", 2), ("denied", 1)],
+)
+def test_has_missing_pages_matches_cached_and_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, missing_index: int | None
+) -> None:
+    service = ThumbnailService(tmp_path)
+    gallery_id = 1
+    paths = [service.cache_path(gallery_id, index) for index in range(3)]
+    paths[0].parent.mkdir()
+    target = tmp_path / "real.jpg"
+    target.write_bytes(b"image")
+    for index, path in enumerate(paths):
+        if index != missing_index:
+            if kind == "link":
+                path.symlink_to(target)
+            else:
+                path.write_bytes(b"page")
+        elif kind == "broken":
+            path.symlink_to(tmp_path / "missing")
+        elif kind == "empty":
+            path.touch()
+        elif kind == "directory":
+            path.mkdir()
+        elif kind == "denied":
+            path.write_bytes(b"unreadable")
+
+    called: list[Path] = []
+    real_stat = os.stat
+
+    def record_stat(path, *args, **kwargs):
+        if isinstance(path, (Path, str)) and (checked := Path(path)) in paths:
+            called.append(checked)
+            if kind == "denied" and checked == paths[missing_index]:
+                raise PermissionError(checked)
+        return real_stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", record_stat)
+        assert service.missing_pages(gallery_id, len(paths)) == (
+            [] if missing_index is None else [missing_index]
+        )
+        called.clear()
+        found = service.has_missing_pages(gallery_id, len(paths))
+    assert found is (missing_index is not None)
+    assert called == (paths if missing_index is None else paths[:missing_index + 1])
+
+
 class _Session:
     def __init__(self, gallery: Any, pages: list[Any]) -> None:
         self.gallery = gallery
