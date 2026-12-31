@@ -79,6 +79,7 @@
 
 ## 数据库连接与模型（`db/`）
 
+- `GalleryQueryMixin.list_page` 以计数语句所见的结果判定空页。总数小于或等于请求偏移时直接返回该总数和空列表，避免再发一次取页查询。
 - `release_session` 要在返回流式响应或发起外部请求之前显式调用：FastAPI 在响应发完之后才收尾 `yield` 依赖，否则整个传输期间都占着一条连接。它会回滚事务，已加载的 ORM 对象随之过期，后面要用的字段先取成普通值。
 - `Gallery` 的标题全文索引 `idx_galleries_title_fts` 由迁移 0001 建，模型里的表达式要照 PostgreSQL 的 `pg_get_indexdef` 输出写，中间的括号也要一样，否则 `alembic check` 会报索引有变化（大小写、空格和 `::` 类型转换的差别它会忽略）。
 - asyncpg 每条语句最多绑定 32767 个参数。调用方给的列表进 `in_()` 之前要切开（`_chunked`，`series.py` 里按 `_INSERT_CHUNK`），多行插入也要分批；要在一条语句里写完时用数组传参，见下面的 `_insert_arrays`。

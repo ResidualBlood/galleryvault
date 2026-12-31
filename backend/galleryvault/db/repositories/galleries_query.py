@@ -193,6 +193,9 @@ class GalleryQueryMixin:
             query = query.where(has_media.exists())
         query = query.where(Gallery.trashed.is_(False))
         total = await count_select(self.session, query)
+        offset = (page - 1) * page_size
+        if total <= offset:
+            return total, []
         title_col = _title_sort_column(title_display)
         order_map = {
             "id_desc": [Gallery.id.desc()],
@@ -211,7 +214,7 @@ class GalleryQueryMixin:
         order_clauses = order_map.get(order_by, [Gallery.id.desc()])
         rows = (
             await self.session.scalars(
-                query.order_by(*order_clauses).offset((page - 1) * page_size).limit(page_size)
+                query.order_by(*order_clauses).offset(offset).limit(page_size)
             )
         ).all()
         return total, list(rows)
