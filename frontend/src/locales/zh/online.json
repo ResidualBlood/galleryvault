@@ -132,6 +132,7 @@
     "utc": "日期按 E 站显示时间（UTC），两端都含当天",
     "unsupported": "当前列表不支持按页数、发布者或发布时间筛选",
     "invalid": {
+      "pagesInvalid": "页数必须是正整数。",
       "minPagesLimit": "最少页数不能超过 1000",
       "maxPagesLimit": "最多页数不能小于 10",
       "pagesNarrow": "页数范围过窄：两端相差至少 20，且下限不超过上限的 80%",

@@ -26,16 +26,22 @@ export function dateInRange(day: string, from: string, to: string): boolean {
 }
 
 export function normalizePageBound(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export type PageRangeProblem = "minPagesLimit" | "maxPagesLimit" | "pagesNarrow";
+export function isPageBound(value: number | null): boolean {
+  return value === null || (Number.isInteger(value) && value > 0);
+}
+
+export type PageRangeProblem = "pagesInvalid" | "minPagesLimit" | "maxPagesLimit" | "pagesNarrow";
 
 export function pageRangeProblem(
   min: number | null,
   max: number | null,
 ): PageRangeProblem | null {
+  if (!isPageBound(min) || !isPageBound(max)) return "pagesInvalid";
   if (min !== null && min > 1000) return "minPagesLimit";
   if (max !== null && max < 10) return "maxPagesLimit";
   if (min !== null && max !== null && (max - min < 20 || min * 5 > max * 4)) return "pagesNarrow";

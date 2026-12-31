@@ -559,12 +559,11 @@ async function submitBatchDownload(): Promise<void> {
       }
     }
     const alreadyQueued = picked.length - pending.length;
-    const incomplete = result.failedGids.length + result.unsubmittedGids.length > 0;
-    if (incomplete) {
-      if (version === store.listVersion) {
-        const keep = new Set([...result.failedGids, ...result.unsubmittedGids]);
-        dropSelected(picked.map((card) => card.gid as number).filter((gid) => !keep.has(gid)));
-      }
+    const keep = new Set([...result.failedGids, ...result.unsubmittedGids]);
+    if (version === store.listVersion) {
+      dropSelected(picked.map((card) => card.gid as number).filter((gid) => !keep.has(gid)));
+    }
+    if (keep.size) {
       batchSummary.value = {
         submitted: result.submittedGids.length + alreadyQueued,
         failed: result.failedGids.length,
@@ -914,6 +913,12 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </GalleryCollection>
+
+    <OnlineStateNotice
+      v-if="store.appendState"
+      :state="store.appendState"
+      @retry="store.retry"
+    />
 
     <Pager
       v-if="

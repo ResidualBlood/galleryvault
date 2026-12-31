@@ -13,6 +13,7 @@ import {
 import {
   dateInRange,
   isDateText,
+  isPageBound,
   normalizePageBound,
   pageRangeProblem,
   postedDay,
@@ -256,6 +257,8 @@ export function saveOnlineDefaults(filters: OnlineFilters): void {
   if (typeof localStorage === "undefined") return;
   try {
     const stored = { ...normalizeFilters(filters), from: "", to: "" };
+    if (!isPageBound(stored.min_pages)) stored.min_pages = null;
+    if (!isPageBound(stored.max_pages)) stored.max_pages = null;
     localStorage.setItem(ONLINE_DEFAULTS_KEY, JSON.stringify(stored));
   } catch {
     /* storage may be blocked; the in-memory filters still drive this session */
@@ -330,6 +333,7 @@ export const useOnlineStore = defineStore("online-list", () => {
   const seek = ref<string | null>(null);
   const loading = ref(false);
   const error = ref<string | null>(null);
+  const appendState = ref<OnlineState | null>(null);
   const currentKey = ref("");
   const currentFilters = ref<OnlineFilters>({ ...DEFAULT_ONLINE_FILTERS });
 
@@ -341,6 +345,7 @@ export const useOnlineStore = defineStore("online-list", () => {
   const running = ref(false);
 
   let controller: AbortController | null = null;
+  let inFlight: AbortController | null = null;
   let requestSeq = 0;
   let lastRequestEnd = 0;
   let failedAppend = false;
@@ -379,6 +384,12 @@ export const useOnlineStore = defineStore("online-list", () => {
       runRequests: runRequests.value,
       totalRequests: totalRequests.value,
     };
+  }
+
+  function abortRequest(): void {
+    if (controller && controller === inFlight) lastRequestEnd = Date.now();
+    controller?.abort();
+    controller = null;
   }
 
   function resetRange(): void {
@@ -426,6 +437,7 @@ export const useOnlineStore = defineStore("online-list", () => {
     direction?: OnlinePageDirection;
     jump?: string | null;
     seek?: string | null;
+    toRangeEnd?: boolean;
   }
 
   async function load(
@@ -436,10 +448,12 @@ export const useOnlineStore = defineStore("online-list", () => {
     const key = currentKey.value;
     if (!key) return false;
     const seq = ++requestSeq;
-    controller?.abort();
-    controller = new AbortController();
+    abortRequest();
+    const own = new AbortController();
+    controller = own;
     loading.value = true;
     error.value = null;
+    appendState.value = null;
     failedAppend = false;
     const direction = options.direction ?? "next";
     const jumpValue = options.jump ?? null;
@@ -452,6 +466,7 @@ export const useOnlineStore = defineStore("online-list", () => {
       }
       const filters = currentFilters.value;
       const extras = supportsSearchExtras(filters.list);
+      inFlight = own;
       const data = await searchOnline(
         {
           q: filters.q,
@@ -466,12 +481,19 @@ export const useOnlineStore = defineStore("online-list", () => {
           min_pages: extras ? filters.min_pages : null,
           max_pages: extras ? filters.max_pages : null,
         },
-        controller.signal,
+        own.signal,
       );
       lastRequestEnd = Date.now();
       if (seq !== requestSeq || key !== currentKey.value) return false;
 
       const mapped = mapOnlineState(data.state);
+      if (append && mapped !== "ok" && mapped !== "empty") {
+        failedAppend = true;
+        appendState.value = mapped;
+        error.value = mapped;
+        return false;
+      }
+      if (options.toRangeEnd) seeked.value = true;
       state.value =
         mapped === "ok" && data.items.length === 0 && !append
           ? "empty"
@@ -499,6 +521,7 @@ export const useOnlineStore = defineStore("online-list", () => {
       error.value = caught instanceof Error ? caught.message : String(caught);
       return false;
     } finally {
+      if (inFlight === own) inFlight = null;
       if (seq === requestSeq) loading.value = false;
     }
   }
@@ -538,9 +561,9 @@ export const useOnlineStore = defineStore("online-list", () => {
     const cached = listCache.get(key);
     currentKey.value = key;
     error.value = null;
+    appendState.value = null;
     requestSeq += 1;
-    controller?.abort();
-    controller = null;
+    abortRequest();
     listVersion.value += 1;
     if (
       cached &&
@@ -590,11 +613,10 @@ export const useOnlineStore = defineStore("online-list", () => {
     const { to } = currentFilters.value;
     const oldest = items.value.map(postedDay).filter(Boolean).sort()[0];
     const jumpToEnd = !seeked.value && Boolean(to) && to < todayUtc() && Boolean(oldest) && oldest > to;
-    if (jumpToEnd) seeked.value = true;
-    const token = runToken;
-    const ok = await load(nextCursor.value, true, { seek: jumpToEnd ? to : null });
-    if (!ok && jumpToEnd && token === runToken) seeked.value = false;
-    return ok;
+    return load(nextCursor.value, true, {
+      seek: jumpToEnd ? to : null,
+      toRangeEnd: jumpToEnd,
+    });
   }
 
   async function runRange(): Promise<void> {
@@ -629,8 +651,7 @@ export const useOnlineStore = defineStore("online-list", () => {
     if (!rangeActive.value) return;
     requestSeq += 1;
     runToken += 1;
-    controller?.abort();
-    controller = null;
+    abortRequest();
     loading.value = false;
     running.value = false;
   }
@@ -698,20 +719,6 @@ export const useOnlineStore = defineStore("online-list", () => {
     if (!currentKey.value) return;
     const cached = listCache.get(currentKey.value);
     if (cached) cached.scrollY = Math.max(0, scrollY);
-    else {
-      listCache.set(currentKey.value, {
-        items: [...items.value],
-        state: state.value,
-        nextCursor: nextCursor.value,
-        prevCursor: prevCursor.value,
-        cursor: currentCursor.value,
-        direction: currentDirection.value,
-        jump: jump.value,
-        seek: seek.value,
-        scrollY: Math.max(0, scrollY),
-        ...rangeSnapshot(),
-      });
-    }
   }
 
   function savedScroll(): number {
@@ -734,6 +741,7 @@ export const useOnlineStore = defineStore("online-list", () => {
     loading,
     initialLoading,
     error,
+    appendState,
     hasMore,
     hasPrev,
     currentKey,

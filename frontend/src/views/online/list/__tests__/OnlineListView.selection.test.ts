@@ -224,3 +224,91 @@ describe("lists without search extras", () => {
     expect(document.querySelectorAll('[data-testid="online-card"]').length).toBeGreaterThan(0);
   });
 });
+
+async function submitSelected(): Promise<void> {
+  await click('[data-testid="online-batch-download"]');
+  await click('[data-testid="online-batch-download-confirm"]');
+}
+
+describe("selection after a fully successful batch", () => {
+  it("drops every submitted gallery so it cannot be sent twice", async () => {
+    search = () => ({ state: "ok", items: range(100, 30), next: null, prev: null });
+    await mountView();
+    await selectAll();
+    await submitSelected();
+    await submitSelected();
+
+    expect(shownSelectedCount()).toBe(0);
+    expect(batches.map((batch) => batch.length)).toEqual([25, 5]);
+  });
+
+  it("does the same when a retry succeeds", async () => {
+    search = () => ({ state: "ok", items: range(100, 30), next: null, prev: null });
+    failingBatches = new Set([2]);
+    await mountView();
+    await selectAll();
+    await submitSelected();
+    expect(shownSelectedCount()).toBe(5);
+
+    failingBatches = new Set();
+    await click('[data-testid="online-batch-download"]');
+
+    expect(shownSelectedCount()).toBe(0);
+  });
+});
+
+describe("abnormal state while appending", () => {
+  it("keeps the loaded cards and shows the notice next to a retry", async () => {
+    localStorage.setItem("gv_online_auto_load", "0");
+    search = (params) =>
+      params.get("next")
+        ? { state: "banned", items: [], next: null }
+        : { state: "ok", items: range(100, 3), next: "100" };
+    await mountView();
+    await click('[data-testid="grid-load-more"]');
+
+    expect(document.querySelectorAll('[data-testid="online-card"]')).toHaveLength(3);
+    expect(document.querySelector('[data-testid="online-state-banned"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="grid-retry"]')).not.toBeNull();
+  });
+});
+
+describe("page bounds that are not positive integers", () => {
+  function searches(): URLSearchParams[] {
+    const seen: URLSearchParams[] = [];
+    search = (params) => {
+      seen.push(params);
+      return { state: "ok", items: range(100, 2), next: null };
+    };
+    return seen;
+  }
+
+  const hint = () => document.querySelector('[data-testid="online-extra-error"]');
+
+  it.each(["0", "-5", "1.5"])("flags %s typed into the form and sends nothing", async (value) => {
+    const seen = searches();
+    await mountView();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="online-min-pages"] input')!;
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(hint()).not.toBeNull();
+
+    document
+      .querySelector('[data-testid="online-extra-filters"]')!
+      .dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushPromises();
+    expect(seen).toHaveLength(1);
+  });
+
+  it.each(["min_pages=0", "min_pages=-5", "max_pages=1.5", "min_pages=abc"])(
+    "flags %s from the address and sends nothing",
+    async (query) => {
+      const seen = searches();
+      await mountView(`/online?${query}`);
+
+      expect(hint()).not.toBeNull();
+      expect(seen).toHaveLength(0);
+    },
+  );
+});

@@ -201,3 +201,108 @@ describe("search extras", () => {
     expect(pageRangeProblem(20, 60)).toBeNull();
   });
 });
+
+function abortable(replies: Array<ReturnType<typeof page> | "hang">): void {
+  let index = 0;
+  searchMock.mockImplementation((_query: unknown, signal: AbortSignal) => {
+    starts.push(Date.now());
+    const reply = replies[Math.min(index++, replies.length - 1)];
+    if (reply !== "hang") return Promise.resolve(reply);
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    });
+  });
+}
+
+function leave(store: ReturnType<typeof useOnlineStore>): void {
+  store.pause();
+  store.saveScroll(0);
+}
+
+describe("request interval after a cancelled request", () => {
+  it("counts a request cancelled by a filter change", async () => {
+    abortable(["hang", page(["2026-05-01"], null)]);
+    const store = useOnlineStore();
+    store.start(filters({ from: "2026-06-01" }));
+    await vi.advanceTimersByTimeAsync(100);
+    store.start(filters({ from: "2026-06-02" }));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(starts).toHaveLength(2);
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(3000);
+  });
+
+  it("counts a request cancelled by leaving the page", async () => {
+    abortable(["hang", page(["2026-05-01"], null)]);
+    const store = useOnlineStore();
+    store.start(filters({ from: "2026-06-01" }));
+    await vi.advanceTimersByTimeAsync(100);
+    leave(store);
+    store.start(filters({ from: "2026-06-01" }));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(starts).toHaveLength(2);
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(3000);
+  });
+});
+
+describe("leaving and returning", () => {
+  it("reloads a first page that never arrived", async () => {
+    abortable(["hang", page(["2026-06-10"], null)]);
+    const store = useOnlineStore();
+    store.start(filters({ from: "2026-06-01" }));
+    await vi.advanceTimersByTimeAsync(100);
+    leave(store);
+    store.start(filters({ from: "2026-06-01" }));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(store.visibleItems).toHaveLength(1);
+  });
+
+  it("still jumps to the end date when the wait for it was interrupted", async () => {
+    serve([page(["2026-06-20"], "10"), page(["2026-06-09"], "9")]);
+    const store = useOnlineStore();
+    const range = filters({ from: "2026-06-05", to: "2026-06-10" });
+    store.start(range);
+    await vi.advanceTimersByTimeAsync(100);
+    leave(store);
+    store.start(range);
+    void store.continueRange();
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(queries()[1]).toMatchObject({ next: "10", seek: "2026-06-10" });
+  });
+});
+
+describe("abnormal state while appending", () => {
+  const blocked = { state: "not_logged_in", next: null, prev: null, items: [] };
+
+  it.each([
+    ["date range", { from: "2026-06-01" }],
+    ["plain list", {}],
+  ])("keeps results and cursor until a manual retry (%s)", async (_name, extra) => {
+    searchMock
+      .mockResolvedValueOnce(page(["2026-06-29"], "7"))
+      .mockResolvedValueOnce(blocked)
+      .mockResolvedValue(page(["2026-06-28"], null));
+    const store = useOnlineStore();
+    store.start(filters(extra));
+    await vi.advanceTimersByTimeAsync(100);
+    void store.loadMore();
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    expect(store.items).toHaveLength(1);
+    expect(store.state).toBe("ok");
+    expect(store.nextCursor).toBe("7");
+    expect(store.appendState).toBe("auth");
+    expect(store.hasMore).toBe(false);
+    expect(store.canLoadRange).toBe(false);
+
+    void store.retry();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(queries()[2]).toMatchObject({ next: "7" });
+    expect(store.items).toHaveLength(2);
+    expect(store.appendState).toBeNull();
+  });
+});

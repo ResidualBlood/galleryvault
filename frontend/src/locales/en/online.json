@@ -132,6 +132,7 @@
     "utc": "Dates follow E-Hentai's displayed time (UTC) and include both ends",
     "unsupported": "This list does not support filtering by pages, uploader or posted date",
     "invalid": {
+      "pagesInvalid": "Page counts must be positive whole numbers.",
       "minPagesLimit": "Min pages cannot exceed 1000",
       "maxPagesLimit": "Max pages cannot be below 10",
       "pagesNarrow": "Page range too narrow: ends must differ by 20 or more and min must be at most 80% of max",
