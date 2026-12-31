@@ -519,6 +519,10 @@ async function splitForRetry(picked: GalleryItem[]) {
     ? await fetchOnlineStatus(unsure.map((card) => card.gid as number))
     : [];
   const rows = new Map(statuses.map((row) => [row.gid, row]));
+  downloads.syncLibrary(statuses);
+  for (const row of statuses) {
+    downloads.applySeed(row.gid, { status: row.download_status, inLibrary: row.in_library });
+  }
   for (const card of picked) {
     const gid = card.gid as number;
     const before = store.uncertain.get(gid);
@@ -529,10 +533,9 @@ async function splitForRetry(picked: GalleryItem[]) {
     const row = rows.get(gid);
     const status = row?.download_status ?? null;
     const active = status === "pending" || status === "downloading";
-    const newlyFailed = status === "failed" && before.status !== "failed";
     if (active || (row?.in_library && !before.inLibrary)) {
       confirmed.push(gid);
-    } else if (!before.warned && (before.inLibrary || newlyFailed)) {
+    } else if (!before.warned) {
       before.warned = true;
       held.push(gid);
     } else {
@@ -589,7 +592,6 @@ async function submitBatchDownload(): Promise<void> {
       const gid = card.gid as number;
       if (result.requestFailedGids.includes(gid)) {
         store.uncertain.set(gid, {
-          status: card.download_status ?? null,
           inLibrary: Boolean(card.in_library),
           warned: false,
         });
@@ -826,8 +828,13 @@ onBeforeUnmount(() => {
       {{ t("online.mask", { mask: filters.category }) }}
     </p>
 
-    <div v-if="selectableGids.length" class="online__select-all">
-      <Button variant="outlined" data-testid="online-select-all" @click="selectAllLoaded">
+    <div v-if="cards.length" class="online__select-all">
+      <Button
+        variant="outlined"
+        :disabled="!selectableGids.length"
+        data-testid="online-select-all"
+        @click="selectAllLoaded"
+      >
         {{ t("online.selectAllLoaded", { count: selectableGids.length }) }}
       </Button>
     </div>

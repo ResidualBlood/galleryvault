@@ -324,7 +324,6 @@ function mergeUnique(existing: OnlineSearchItem[], incoming: OnlineSearchItem[])
 }
 
 export interface UncertainDownload {
-  status: string | null;
   inLibrary: boolean;
   warned: boolean;
 }

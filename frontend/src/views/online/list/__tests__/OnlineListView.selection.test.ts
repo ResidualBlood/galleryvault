@@ -197,7 +197,12 @@ describe("batch download failure", () => {
     await click('[data-testid="online-batch-download"]');
     await click('[data-testid="online-batch-download-confirm"]');
 
-    expect(batches).toEqual([range(145, 15).map(({ gid }) => gid)]);
+    expect(batches).toEqual([range(150, 10).map(({ gid }) => gid)]);
+
+    batches = [];
+    await click('[data-testid="online-batch-download"]');
+
+    expect(batches).toEqual([range(145, 5).map(({ gid }) => gid)]);
   });
 });
 
@@ -217,6 +222,17 @@ describe("select all loaded", () => {
     await click('[data-testid="online-select-all"]');
 
     expect(shownSelectedCount()).toBe(2);
+  });
+});
+
+describe("select all with nothing left to select", () => {
+  it("stays visible and disabled", async () => {
+    listing([item(1, { in_library: true })]);
+    await mountView();
+
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="online-select-all"]');
+    expect(button?.textContent).toContain("0");
+    expect(button?.disabled).toBe(true);
   });
 });
 
@@ -283,6 +299,7 @@ describe("selection after a fully successful batch", () => {
     expect(shownSelectedCount()).toBe(5);
 
     failingBatches = new Set();
+    await click('[data-testid="online-batch-download"]');
     await click('[data-testid="online-batch-download"]');
 
     expect(shownSelectedCount()).toBe(0);
@@ -421,12 +438,12 @@ describe("retry after a lost response", () => {
     statusRows = [{ gid: 1, in_library: true, download_status: null }];
     await submitSelected();
 
-    expect(batches).toEqual([[2]]);
-    expect(summaryCounts()).toEqual(counts({ total: 2, submitted: 1, unconfirmed: 1 }));
-    expect(shownSelectedCount()).toBe(1);
+    expect(batches).toEqual([]);
+    expect(summaryCounts()).toEqual(counts({ total: 2, unconfirmed: 2 }));
+    expect(shownSelectedCount()).toBe(2);
 
     await submitSelected();
-    expect(batches).toEqual([[2], [1]]);
+    expect(batches).toEqual([[1, 2]]);
     expect(shownSelectedCount()).toBe(0);
   });
 
@@ -465,12 +482,34 @@ describe("retry after a lost response", () => {
     expect(summaryCounts()).toEqual(counts({ total: 1, unconfirmed: 1 }));
   });
 
-  it("resends a gallery the server never received", async () => {
+  it("resends an unconfirmed gallery only on the second click", async () => {
     await loseResponse([item(1)]);
     statusRows = [{ gid: 1, in_library: false, download_status: null }];
     await submitSelected();
 
+    expect(batches).toEqual([]);
+    expect(summaryCounts()).toEqual(counts({ total: 1, unconfirmed: 1 }));
+
+    await submitSelected();
     expect(batches).toEqual([[1]]);
+  });
+
+  it("asks before resending a gallery that had already failed and failed again", async () => {
+    await loseResponse([item(1, { download_status: "failed" })]);
+    statusRows = [{ gid: 1, in_library: false, download_status: "failed" }];
+    await submitSelected();
+
+    expect(batches).toEqual([]);
+    expect(summaryCounts()).toEqual(counts({ total: 1, unconfirmed: 1 }));
+  });
+
+  it("does not select again a gallery the retry found ingested", async () => {
+    await loseResponse([item(1)]);
+    statusRows = [{ gid: 1, in_library: true, download_status: null }];
+    await submitSelected();
+    await click('[data-testid="online-select-all"]');
+
+    expect(shownSelectedCount()).toBe(0);
   });
 });
 
