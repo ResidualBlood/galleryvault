@@ -130,7 +130,7 @@
 ### 10. 通知
 
 - **基础配置**：`telegram_bot_token`（只写不回显）、`telegram_chat_ids`、`telegram_allowed_user_ids`，提供「发送测试消息」；配置 token 后启动会自动注册客户端指令菜单。
-- **通知选项**：`telegram_notify_level` 支持汇总 / 即时 / 仅失败 / 关闭；`telegram_notify_lang` 支持中文 / English。下载、扫库、收藏夹检查、302 挑战告警与 Bot 回复统一采用该语言。消息使用 Telegram HTML 格式（标题加粗、GID 等宽），画廊标题保持原文。
+- **通知选项**：`telegram_notify_level` 支持汇总 / 即时 / 仅失败 / 关闭；`telegram_notify_lang` 支持中文 / English。下载、扫库、收藏夹检查、302 挑战告警与 Bot 回复统一采用该语言。画廊标题保持原文。中文主动通知突出事件结果，下载和归档汇总逐本列出，失败在前，省略时显示条数。更新通知在标题下方列出新旧 GID，冷却恢复时间带 UTC 偏移。
 
 **控制命令表**（仅限允许的 user ID；聊天框输入 `/` 可见菜单）：
 
