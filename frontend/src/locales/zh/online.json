@@ -155,6 +155,12 @@
     "confirmTitle": "批量下载",
     "confirmBody": "将提交 {total} 本，其中已入库 {inLibrary} 本。",
     "confirm": "提交",
-    "summary": "已提交 {submitted}，失败 {failed}，未提交 {unsubmitted}。失败和未提交的仍保持选中，可再次批量下载。"
+    "total": "本次共 {count} 本：",
+    "submitted": "已提交 {count} 本",
+    "failed": "失败 {count} 本",
+    "unsubmitted": "未提交 {count} 本",
+    "unconfirmed": "待核对 {count} 本",
+    "kept": "没有建任务或待核对的项仍保持选中，可再次批量下载。",
+    "checkFirst": "有 {count} 本无法确认上次是否已建任务（已入库或任务已失败）。请先到下载页核对，仍需下载再点一次批量下载。"
   }
 }

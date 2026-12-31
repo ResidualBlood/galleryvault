@@ -298,20 +298,26 @@ export async function fetchOnlinePages(
   };
 }
 
+const STATUS_CHUNK_SIZE = 100;
+
 export async function fetchOnlineStatus(
   gids: number[],
   signal?: AbortSignal,
 ): Promise<OnlineStatusItem[]> {
-  const list = gids.filter((gid) => Number.isInteger(gid) && gid > 0).slice(0, 100);
-  if (!list.length) return [];
-  const data = await request<{ items?: OnlineStatusItem[] }>(
-    {
-      method: ehStatusEp.method,
-      path: pathWithQuery(ehStatusEp.path, { gids: list.join(",") }),
-    },
-    { signal },
-  );
-  return Array.isArray(data?.items) ? data.items : [];
+  const list = gids.filter((gid) => Number.isInteger(gid) && gid > 0);
+  const out: OnlineStatusItem[] = [];
+  for (let index = 0; index < list.length; index += STATUS_CHUNK_SIZE) {
+    const chunk = list.slice(index, index + STATUS_CHUNK_SIZE);
+    const data = await request<{ items?: OnlineStatusItem[] }>(
+      {
+        method: ehStatusEp.method,
+        path: pathWithQuery(ehStatusEp.path, { gids: chunk.join(",") }),
+      },
+      { signal },
+    );
+    if (Array.isArray(data?.items)) out.push(...data.items);
+  }
+  return out;
 }
 
 export function officialGalleryUrl(gid: number, token: string): string {

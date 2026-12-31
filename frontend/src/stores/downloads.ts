@@ -150,6 +150,19 @@ export const useDownloadsStore = defineStore("downloads", () => {
     }
   }
 
+  function clearLibrary(entry: DownloadEntry): void {
+    entry.inLibrary = false;
+    if (entry.ingestStatus === "done") entry.ingestStatus = null;
+    if (entry.status === "success") entry.status = "idle";
+  }
+
+  function syncLibrary(items: Array<{ gid: number; in_library?: boolean }>): void {
+    for (const item of items) {
+      const entry = entries[item.gid];
+      if (entry && !item.in_library) clearLibrary(entry);
+    }
+  }
+
   function get(gid: number): DownloadEntry {
     return entries[gid] ?? ensure(gid);
   }
@@ -235,6 +248,7 @@ export const useDownloadsStore = defineStore("downloads", () => {
         entry.status = "success";
         entry.currentPage = entry.totalPages ?? entry.currentPage;
       } else {
+        clearLibrary(entry);
         const mapped = mapDownloadStatus(item.download_status);
         if (mapped !== "idle") {
           entry.status = mapped;
@@ -396,6 +410,7 @@ export const useDownloadsStore = defineStore("downloads", () => {
     pauseLoaded,
     ensure,
     applySeed,
+    syncLibrary,
     get,
     hasActive,
     nextInterval,

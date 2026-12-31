@@ -19,6 +19,7 @@ import {
   postedDay,
   todayUtc,
 } from "./online-range";
+import { useDownloadsStore } from "./downloads";
 
 export const ONLINE_DEFAULTS_KEY = "gv_online_defaults";
 export const ONLINE_AUTO_LOAD_KEY = "gv_online_auto_load";
@@ -322,7 +323,15 @@ function mergeUnique(existing: OnlineSearchItem[], incoming: OnlineSearchItem[])
   return merged;
 }
 
+export interface UncertainDownload {
+  status: string | null;
+  inLibrary: boolean;
+  warned: boolean;
+}
+
 export const useOnlineStore = defineStore("online-list", () => {
+  const downloads = useDownloadsStore();
+  const uncertain = new Map<number, UncertainDownload>();
   const items = ref<OnlineSearchItem[]>([]);
   const state = ref<OnlineState>("ok");
   const nextCursor = ref<string | null>(null);
@@ -493,6 +502,7 @@ export const useOnlineStore = defineStore("online-list", () => {
         error.value = mapped;
         return false;
       }
+      downloads.syncLibrary(data.items);
       if (options.toRangeEnd) seeked.value = true;
       state.value =
         mapped === "ok" && data.items.length === 0 && !append
@@ -755,6 +765,7 @@ export const useOnlineStore = defineStore("online-list", () => {
     totalRequests,
     visibleItems,
     problem,
+    uncertain,
     continueRange,
     pause,
     start,

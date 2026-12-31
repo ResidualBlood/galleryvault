@@ -155,6 +155,12 @@
     "confirmTitle": "Batch download",
     "confirmBody": "{total} galleries will be submitted; {inLibrary} of them are already in the library.",
     "confirm": "Submit",
-    "summary": "Submitted {submitted}, failed {failed}, not submitted {unsubmitted}. Failed and unsubmitted items stay selected; run batch download again to retry."
+    "total": "{count} selected:",
+    "submitted": "{count} submitted",
+    "failed": "{count} failed",
+    "unsubmitted": "{count} not submitted",
+    "unconfirmed": "{count} to check",
+    "kept": "Galleries without a task, or still to check, stay selected; run batch download again.",
+    "checkFirst": "{count} may already have a task from the last attempt (already in the library, or the task failed). Check the Downloads page first; to download anyway, run batch download again."
   }
 }

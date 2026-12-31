@@ -109,8 +109,17 @@ const favoriteCategories = ref<FavoriteCategory[]>([]);
 const autoLoad = ref(readOnlineAutoLoad());
 const supportsExtras = computed(() => supportsSearchExtras(filters.list));
 const batchConfirmOpen = ref(false);
-const batchSummary = ref<{ submitted: number; failed: number; unsubmitted: number } | null>(null);
-const uncertain = new Map<number, { status: string | null; inLibrary: boolean }>();
+interface BatchSummary {
+  total: number;
+  submitted: number;
+  skipped: number;
+  gone: number;
+  failed: number;
+  unsubmitted: number;
+  unconfirmed: number;
+}
+
+const batchSummary = ref<BatchSummary | null>(null);
 
 const favoriteOptions = computed(() => {
   const source = favoriteCategories.value.length
@@ -200,7 +209,7 @@ const cards = computed<GalleryItem[]>(() =>
       rating: item.rating ?? null,
       favorite: favorite ? favorite.favorited : Boolean(item.favorited),
       favorite_category: favorite ? favorite.favcat : (item.favcat ?? null),
-      in_library: download ? download.inLibrary : Boolean(item.in_library),
+      in_library: Boolean(item.in_library) || Boolean(download?.inLibrary),
       download_status:
         download && download.status !== "idle" ? download.status : (item.download_status ?? null),
     };
@@ -501,25 +510,53 @@ function batchDownload(): void {
   else void submitBatchDownload();
 }
 
-async function withoutAlreadyQueued(picked: GalleryItem[]): Promise<GalleryItem[]> {
-  const unsure = picked.filter((card) => uncertain.has(card.gid as number));
-  if (!unsure.length) return picked;
-  const statuses = await fetchOnlineStatus(unsure.map((card) => card.gid as number));
-  const done = new Set<number>();
-  for (const row of statuses) {
-    const before = uncertain.get(row.gid);
-    if (!before) continue;
-    const status = row.download_status;
+async function splitForRetry(picked: GalleryItem[]) {
+  const send: GalleryItem[] = [];
+  const confirmed: number[] = [];
+  const held: number[] = [];
+  const unsure = picked.filter((card) => store.uncertain.has(card.gid as number));
+  const statuses = unsure.length
+    ? await fetchOnlineStatus(unsure.map((card) => card.gid as number))
+    : [];
+  const rows = new Map(statuses.map((row) => [row.gid, row]));
+  for (const card of picked) {
+    const gid = card.gid as number;
+    const before = store.uncertain.get(gid);
+    if (!before) {
+      send.push(card);
+      continue;
+    }
+    const row = rows.get(gid);
+    const status = row?.download_status ?? null;
     const active = status === "pending" || status === "downloading";
-    const finished = status === "success" && before.status !== "success";
-    if (active || finished || (row.in_library && !before.inLibrary)) done.add(row.gid);
+    const newlyFailed = status === "failed" && before.status !== "failed";
+    if (active || (row?.in_library && !before.inLibrary)) {
+      confirmed.push(gid);
+    } else if (!before.warned && (before.inLibrary || newlyFailed)) {
+      before.warned = true;
+      held.push(gid);
+    } else {
+      send.push(card);
+    }
   }
-  return picked.filter((card) => !done.has(card.gid as number));
+  return { send, confirmed, held };
 }
 
 function dropSelected(gids: Iterable<number>): void {
   const gone = new Set(gids);
   selected.value = selected.value.filter((gid) => !gone.has(gid));
+}
+
+function summaryParts(summary: BatchSummary): string[] {
+  const parts: Array<[number, string, string]> = [
+    [summary.submitted, "online.batch.submitted", "count"],
+    [summary.skipped, "legacy.dlSkippedCount", "count"],
+    [summary.gone, "legacy.dlGoneCount", "count"],
+    [summary.failed, "online.batch.failed", "count"],
+    [summary.unsubmitted, "online.batch.unsubmitted", "count"],
+    [summary.unconfirmed, "online.batch.unconfirmed", "count"],
+  ];
+  return parts.filter(([count]) => count > 0).map(([count, key]) => t(key, { count }));
 }
 
 async function submitBatchDownload(): Promise<void> {
@@ -531,9 +568,9 @@ async function submitBatchDownload(): Promise<void> {
   batchSummary.value = null;
   const version = store.listVersion;
   try {
-    const pending = await withoutAlreadyQueued(picked);
+    const { send, confirmed, held } = await splitForRetry(picked);
     const result: ChunkedDownloadResult = await createDownloadsInChunks({
-      items: pending.map((card) => ({
+      items: send.map((card) => ({
         gid: card.gid as number,
         token: card.token as string,
         title: card.title,
@@ -547,36 +584,43 @@ async function submitBatchDownload(): Promise<void> {
         downloads.watch(item.gid);
       }
     }
-    for (const card of pending) {
+    for (const gid of confirmed) store.uncertain.delete(gid);
+    for (const card of send) {
       const gid = card.gid as number;
       if (result.requestFailedGids.includes(gid)) {
-        uncertain.set(gid, {
+        store.uncertain.set(gid, {
           status: card.download_status ?? null,
           inLibrary: Boolean(card.in_library),
+          warned: false,
         });
-      } else if (result.submittedGids.includes(gid)) {
-        uncertain.delete(gid);
+      } else if (!result.unsubmittedGids.includes(gid)) {
+        store.uncertain.delete(gid);
       }
     }
-    const alreadyQueued = picked.length - pending.length;
-    const keep = new Set([...result.failedGids, ...result.unsubmittedGids]);
+    const summary: BatchSummary = {
+      total: picked.length,
+      submitted: result.submittedGids.length,
+      skipped: result.skippedGids.length + confirmed.length,
+      gone: result.goneGids.length,
+      failed: result.failedGids.length,
+      unsubmitted: result.unsubmittedGids.length,
+      unconfirmed: held.length,
+    };
+    const keep = new Set([
+      ...result.goneGids,
+      ...result.failedGids,
+      ...result.unsubmittedGids,
+      ...held,
+    ]);
     if (version === store.listVersion) {
       dropSelected(picked.map((card) => card.gid as number).filter((gid) => !keep.has(gid)));
     }
     if (keep.size) {
-      batchSummary.value = {
-        submitted: result.submittedGids.length + alreadyQueued,
-        failed: result.failedGids.length,
-        unsubmitted: result.unsubmittedGids.length,
-      };
+      batchSummary.value = summary;
       if (result.error) ui.error(result.error);
       return;
     }
-    const parts = [t("legacy.dlQueuedCount", { count: result.queued })];
-    const skipped = result.skipped + alreadyQueued;
-    if (skipped) parts.push(t("legacy.dlSkippedCount", { count: skipped }));
-    if (result.gone) parts.push(t("legacy.dlGone"));
-    ui.success(parts.join(" · "));
+    ui.success(summaryParts(summary).join(" · "));
   } catch (cause) {
     ui.error(cause instanceof Error ? cause.message : t("legacy.discoverError"));
   } finally {
@@ -788,9 +832,28 @@ onBeforeUnmount(() => {
       </Button>
     </div>
 
-    <p v-if="batchSummary" class="online__notice" role="status" data-testid="online-batch-summary">
-      {{ t("online.batch.summary", batchSummary) }}
-    </p>
+    <div
+      v-if="batchSummary"
+      class="online__notice"
+      role="status"
+      data-testid="online-batch-summary"
+      :data-total="batchSummary.total"
+      :data-submitted="batchSummary.submitted"
+      :data-skipped="batchSummary.skipped"
+      :data-gone="batchSummary.gone"
+      :data-failed="batchSummary.failed"
+      :data-unsubmitted="batchSummary.unsubmitted"
+      :data-unconfirmed="batchSummary.unconfirmed"
+    >
+      <p>
+        {{ t("online.batch.total", { count: batchSummary.total }) }}
+        {{ summaryParts(batchSummary).join(" · ") }}
+      </p>
+      <p>{{ t("online.batch.kept") }}</p>
+      <p v-if="batchSummary.unconfirmed" data-testid="online-batch-unconfirmed">
+        {{ t("online.batch.checkFirst", { count: batchSummary.unconfirmed }) }}
+      </p>
+    </div>
 
     <p v-if="rangeNotice" class="online__notice" role="status" data-testid="online-range-notice">
       {{ rangeNotice }}
@@ -1085,6 +1148,10 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--gv-color-on-surface-variant);
   font: var(--gv-type-body-medium);
+}
+
+.online__notice p {
+  margin: 0;
 }
 
 .online__mask {
