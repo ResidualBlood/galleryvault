@@ -16,7 +16,6 @@ import {
   normalizePageBound,
   pageRangeProblem,
   postedDay,
-  seekTarget,
   todayUtc,
 } from "./online-range";
 
@@ -593,7 +592,7 @@ export const useOnlineStore = defineStore("online-list", () => {
     const jumpToEnd = !seeked.value && Boolean(to) && to < todayUtc() && Boolean(oldest) && oldest > to;
     if (jumpToEnd) seeked.value = true;
     const token = runToken;
-    const ok = await load(nextCursor.value, true, { seek: jumpToEnd ? seekTarget(to) : null });
+    const ok = await load(nextCursor.value, true, { seek: jumpToEnd ? to : null });
     if (!ok && jumpToEnd && token === runToken) seeked.value = false;
     return ok;
   }

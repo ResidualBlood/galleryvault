@@ -8,12 +8,6 @@ export function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function seekTarget(to: string): string {
-  const date = new Date(`${to}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
-}
-
 export function postedDay(item: {
   posted_text?: string | null;
   posted?: string | number | null;

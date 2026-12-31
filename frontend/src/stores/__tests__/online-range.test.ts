@@ -6,7 +6,7 @@ import {
   useOnlineStore,
   type OnlineFilters,
 } from "@/stores/online";
-import { pageRangeProblem, seekTarget } from "@/stores/online-range";
+import { pageRangeProblem } from "@/stores/online-range";
 import { readUploader, withUploader } from "@/views/online/list/helpers";
 
 const searchMock = vi.hoisted(() => vi.fn());
@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe("posted date range", () => {
-  it("jumps past the end date, keeps both boundary days and stops before the start", async () => {
+  it("jumps to the end date, keeps both boundary days and stops before the start", async () => {
     serve([
       page(["2026-06-20"], "10"),
       page(["2026-06-11", "2026-06-10"], "9"),
@@ -75,7 +75,7 @@ describe("posted date range", () => {
     store.start(filters({ from: "2026-06-05", to: "2026-06-10" }));
     await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(queries()[1]).toMatchObject({ next: "10", seek: "2026-06-11" });
+    expect(queries()[1]).toMatchObject({ next: "10", seek: "2026-06-10" });
     expect(queries()[2]).toMatchObject({ next: "9", seek: null });
     expect(store.visibleItems.map((item) => item.posted_text?.slice(0, 10))).toEqual([
       "2026-06-10",
@@ -199,9 +199,5 @@ describe("search extras", () => {
     expect(pageRangeProblem(30, 49)).toBe("pagesNarrow");
     expect(pageRangeProblem(90, 110)).toBe("pagesNarrow");
     expect(pageRangeProblem(20, 60)).toBeNull();
-  });
-
-  it("seeks to the day after the end date", () => {
-    expect(seekTarget("2026-12-31")).toBe("2027-01-01");
   });
 });

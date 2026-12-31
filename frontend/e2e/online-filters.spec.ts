@@ -85,7 +85,7 @@ test.describe("online search filters @online", () => {
     });
     await page.goto("/#/online?from=2020-03-05&to=2020-03-10");
     await expect(page.getByTestId("online-grid")).toHaveAttribute("data-loaded", "2");
-    expect(seen[1].get("seek")).toBe("2020-03-11");
+    expect(seen[1].get("seek")).toBe("2020-03-10");
     await expect(page.getByTestId("online-pager")).toHaveCount(0);
 
     await page.goto("/#/online?from=2020-03-06&to=2020-03-08");
