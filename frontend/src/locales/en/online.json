@@ -161,6 +161,6 @@
     "unsubmitted": "{count} not submitted",
     "unconfirmed": "{count} to check",
     "kept": "Galleries without a task, or still to check, stay selected; run batch download again.",
-    "checkFirst": "{count} may already have a task from the last attempt (already in the library, or the task failed). Check the Downloads page first; to download anyway, run batch download again."
+    "checkFirst": "{count} could not be confirmed after the connection failed and will not be resent automatically. Check the Downloads page first; to download anyway, run batch download again."
   }
 }
