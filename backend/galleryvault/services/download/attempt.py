@@ -33,7 +33,7 @@ from ..eh_client import (  # noqa: F401
     GalleryReplacedError,
     eh_cooldown,
 )
-from ..messages import GONE_DETAIL, HOPS_DETAIL
+from ..messages import GONE_DETAIL, HOPS_DETAIL, download_challenge, download_cooldown
 from ..notifications import push_notification
 from . import wake
 from .ingest_pump import _resolve_notify_old_gid, serialize_ingest_payload
@@ -293,7 +293,10 @@ async def _trigger_challenge_pause(
 
         if app_state.telegram is not None:
             try:
-                await app_state.telegram.send_message("🚨 触发 302 临时挑战，系统自动暂停下载")
+                settings = app_state.settings or get_settings()
+                await app_state.telegram.send_message(
+                    download_challenge(resumed=False, lang=settings.telegram_notify_lang)
+                )
             except Exception as exc:  # noqa: BLE001
                 alert_extra: dict[str, Any] = {"error": type(exc).__name__}
                 if task_id is not None:
@@ -342,7 +345,10 @@ async def _resume_challenge_pause() -> None:
 
         if app_state.telegram is not None:
             try:
-                await app_state.telegram.send_message("✅ 302 临时挑战解除，自动恢复下载")
+                settings = app_state.settings or get_settings()
+                await app_state.telegram.send_message(
+                    download_challenge(resumed=True, lang=settings.telegram_notify_lang)
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "failed to send challenge resume telegram alert",
@@ -424,11 +430,15 @@ async def _publish_cooldown(kind: str, until: float, fresh: bool) -> None:
                 notify_new_task()
         if fresh:
             title = _COOLDOWN_TITLES[kind]
-            resume = datetime.fromtimestamp(until).astimezone().strftime("%m-%d %H:%M %Z")
+            resume_at = datetime.fromtimestamp(until).astimezone()
+            resume = resume_at.strftime("%m-%d %H:%M %Z")
             logger.warning("ExHentai cooldown started", extra=log_extra(kind=kind, until=resume))
             push_notification(f"eh_{kind}", title, resume)
             if app_state.telegram is not None:
-                await app_state.telegram.send_message(f"🚨 {title}（{resume}）")
+                settings = app_state.settings or get_settings()
+                await app_state.telegram.send_message(
+                    download_cooldown(kind, resume_at, settings.telegram_notify_lang)
+                )
     except Exception as exc:  # noqa: BLE001
         logger.warning("cooldown publish failed", extra=log_extra(error=type(exc).__name__))
 

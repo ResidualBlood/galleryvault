@@ -236,7 +236,7 @@ async def test_telegram_summary_buffers_until_flush() -> None:
         assert await notifier.flush_summary()
         assert len(bodies) == 1
         text = bodies[0]["text"]
-        assert "📊 下载汇总：完成 <b>2</b>，失败 <b>1</b>" == text.split("\n")[0]
+        assert "📥 <b>下载汇总</b> · 完成 <b>2</b> / 失败 <b>1</b> · 请查看下载列表" == text.split("\n")[0]
         assert "C" in text and "Timeout" in text
         assert not notifier.pending_events
 
@@ -258,7 +258,7 @@ async def test_telegram_summary_single_event_is_immediate_on_flush() -> None:
         notifier = TelegramNotifier(settings, client=client)
         await notifier.record_download_outcome("ok", "A", "3")
         assert await notifier.flush_summary()
-        assert bodies[0]["text"] == "✅ 下载完成 <b>A</b>（3 页）"
+        assert bodies[0]["text"] == "✅ <b>下载完成</b>\nA（3 页）"
 
 
 @pytest.mark.asyncio

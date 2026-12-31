@@ -229,7 +229,7 @@ class FavoritesService:
             await log_check(favcat, sorted(item.gid for item in candidates), attempts, failed == 0)
         if self.notifier and candidates:
             await self.notifier.send_message(
-                favorites_summary(favcat, cat_name, len(candidates), downloaded, lang)
+                favorites_summary(favcat, cat_name, len(candidates), downloaded, lang, failed=failed)
             )
         return FavoritesCheckResult(favcat, len(unique), len(candidates), downloaded, failed)
 
