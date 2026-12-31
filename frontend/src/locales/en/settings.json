@@ -149,7 +149,8 @@
     "integration_companion_script": "Companion script",
     "integration_comic_looms": "Comic Looms",
     "integration_opds_url": "OPDS address",
-    "thumbnail_cache_dir": "Thumbnail cache directory"
+    "thumbnail_cache_dir": "Thumbnail cache directory",
+    "gv_online_auto_load": "Load online list automatically on scroll"
   },
   "option": {
     "theme": {
@@ -416,7 +417,8 @@
       "integration_companion_script": "Injects download, favourite and library-state buttons on official gallery pages; authenticates with the API token.",
       "integration_comic_looms": "Recommended official-page reader enhancement (MIT); this app does not ship its own script reader.",
       "integration_opds_url": "OPDS 1.0 catalogue with HTTP Basic auth for third-party readers.",
-      "thumbnail_cache_dir": "Configured by the backend environment; read only."
+      "thumbnail_cache_dir": "Configured by the backend environment; read only.",
+      "gv_online_auto_load": "When off, the online list loads more only when you press “Load more”. Stored in this browser."
     },
     "action": {
       "ehTest": "Makes one EH request with the current cookies.",

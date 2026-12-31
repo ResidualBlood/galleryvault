@@ -26,11 +26,17 @@ import {
   isValidCursor,
   isValidJump,
   isValidSeekDate,
+  supportsSearchExtras,
   type OnlineJumpValue,
   type OnlineListType,
 } from "@/api/eh";
 import type { TagLike } from "@/components/tags/tag-utils";
-import { createDownloadsBatch } from "@/api/downloads";
+import {
+  createDownloadsInChunks,
+  DOWNLOAD_BATCH_SIZE,
+  type ChunkedDownloadResult,
+} from "@/api/downloads";
+import { fetchOnlineStatus } from "@/api/eh";
 import { addFavoritesBatch, type FavoriteCategory } from "@/api/favorites";
 import { useFavoritesStore } from "@/stores/favorites";
 import { readDefaultQuality, useDownloadsStore } from "@/stores/downloads";
@@ -45,6 +51,8 @@ import {
   loadOnlineDefaults,
   normalizeFilters,
   parseFiltersFromQuery,
+  readOnlineAutoLoad,
+  RANGE_RUN_LIMIT,
   saveOnlineDefaults,
   toggleCategory,
   useOnlineStore,
@@ -52,6 +60,7 @@ import {
   type OnlineCursorState,
   type OnlineFilters,
 } from "@/stores/online";
+import OnlineExtraFilters from "./OnlineExtraFilters.vue";
 import OnlineListRow from "./OnlineListRow.vue";
 import OnlineStateNotice from "./OnlineStateNotice.vue";
 import { categoryToken } from "./category";
@@ -60,6 +69,7 @@ import {
   ONLINE_TABLE_COLUMNS,
   appendEhTagQuery,
   normalizePosted,
+  withUploader,
   withoutLanguageTags,
 } from "./helpers";
 
@@ -96,7 +106,20 @@ const batchBusy = ref(false);
 const batchFavoriteOpen = ref(false);
 const favoriteTarget = ref("0");
 const favoriteCategories = ref<FavoriteCategory[]>([]);
-const selectedCount = computed(() => selected.value.length);
+const autoLoad = ref(readOnlineAutoLoad());
+const supportsExtras = computed(() => supportsSearchExtras(filters.list));
+const batchConfirmOpen = ref(false);
+interface BatchSummary {
+  total: number;
+  submitted: number;
+  skipped: number;
+  gone: number;
+  failed: number;
+  unsubmitted: number;
+  unconfirmed: number;
+}
+
+const batchSummary = ref<BatchSummary | null>(null);
 
 const favoriteOptions = computed(() => {
   const source = favoriteCategories.value.length
@@ -144,6 +167,8 @@ const activeFilterCount = computed(
   () =>
     (filters.category > 0 ? 1 : 0) +
     (filters.min_rating !== null ? 1 : 0) +
+    (filters.min_pages !== null || filters.max_pages !== null ? 1 : 0) +
+    (filters.from || filters.to ? 1 : 0) +
     (filters.list !== "search" ? 1 : 0),
 );
 
@@ -160,7 +185,7 @@ function categoryLabel(name: OnlineCategory): string {
 }
 
 const cards = computed<GalleryItem[]>(() =>
-  store.items.map((item) => {
+  store.visibleItems.map((item) => {
     const favorite = favorites.entries[item.gid];
     const download = downloads.entries[item.gid];
     const tags = (item.tags ?? []).map((tag) => ({
@@ -184,7 +209,7 @@ const cards = computed<GalleryItem[]>(() =>
       rating: item.rating ?? null,
       favorite: favorite ? favorite.favorited : Boolean(item.favorited),
       favorite_category: favorite ? favorite.favcat : (item.favcat ?? null),
-      in_library: download ? download.inLibrary : Boolean(item.in_library),
+      in_library: Boolean(item.in_library) || Boolean(download?.inLibrary),
       download_status:
         download && download.status !== "idle" ? download.status : (item.download_status ?? null),
     };
@@ -211,10 +236,14 @@ function onSelect(id: number, next: boolean): void {
   selected.value = selected.value.filter((value) => value !== id);
 }
 
+const selectableGids = computed(() =>
+  cards.value
+    .filter((card) => card.token && !card.in_library)
+    .map((card) => card.gid ?? card.id),
+);
+
 function selectAllLoaded(): void {
-  selected.value = cards.value
-    .filter((card) => card.token)
-    .map((card) => card.gid ?? card.id);
+  selected.value = [...new Set([...selected.value, ...selectableGids.value])];
 }
 
 function clearSelection(): void {
@@ -240,6 +269,56 @@ function onTagSelect(tag: TagLike): void {
   term.value = next;
   apply({ q: next });
 }
+
+function onUploaderSelect(name: string): void {
+  const next = withUploader(filters.q, name);
+  term.value = next;
+  apply({ q: next });
+}
+
+const selectedCount = computed(() => selectedCards().length);
+const selectedInLibrary = computed(
+  () => selectedCards().filter((card) => card.in_library).length,
+);
+
+const gridAutoLoad = computed(() => {
+  if (!autoLoad.value) return false;
+  if (!store.rangeActive) return true;
+  return !filters.from && !store.rangeCapped && store.visibleItems.length > 0;
+});
+
+const gridHasMore = computed(() => (store.rangeActive ? store.canLoadRange : store.hasMore));
+
+const gridLoadMoreLabel = computed(() =>
+  store.rangeActive && autoLoad.value ? t("online.range.continue") : "",
+);
+
+function onGridLoadMore(): void {
+  if (store.rangeActive && !gridAutoLoad.value) void store.continueRange();
+  else void store.loadMore();
+}
+
+const rangeFinishedEmpty = computed(
+  () =>
+    store.rangeActive &&
+    !store.loading &&
+    !store.error &&
+    store.rangeDone !== null &&
+    store.visibleItems.length === 0,
+);
+
+const rangeNotice = computed(() => {
+  if (!store.rangeActive) return "";
+  if (store.rangeDone === "nodate") return t("online.range.noDate");
+  if (store.loading) return t("online.range.loading", { count: store.totalRequests + 1 });
+  if (store.rangeCapped) {
+    return filters.from
+      ? t("online.range.notReached")
+      : t("online.range.capped", { count: RANGE_RUN_LIMIT });
+  }
+  if (store.canLoadRange && filters.from && !store.running) return t("online.range.notReached");
+  return "";
+});
 
 function onTagClickCapture(event: MouseEvent): void {
   const target = event.target;
@@ -297,6 +376,10 @@ function assignFilters(next: OnlineFilters): void {
   filters.min_rating = next.min_rating;
   filters.list = next.list;
   filters.tl = next.tl;
+  filters.min_pages = next.min_pages;
+  filters.max_pages = next.max_pages;
+  filters.from = next.from;
+  filters.to = next.to;
   term.value = next.q;
 }
 
@@ -416,17 +499,81 @@ function selectAllCats(): void {
   apply({ category: 0 });
 }
 
-async function batchDownload(): Promise<void> {
+function batchDownload(): void {
   if (batchBusy.value) return;
-  const picked = selectedCards();
-  if (!picked.length) {
+  const count = selectedCards().length;
+  if (!count) {
     ui.info(t("legacy.select"));
     return;
   }
+  if (count > DOWNLOAD_BATCH_SIZE) batchConfirmOpen.value = true;
+  else void submitBatchDownload();
+}
+
+async function splitForRetry(picked: GalleryItem[]) {
+  const send: GalleryItem[] = [];
+  const confirmed: number[] = [];
+  const held: number[] = [];
+  const unsure = picked.filter((card) => store.uncertain.has(card.gid as number));
+  const statuses = unsure.length
+    ? await fetchOnlineStatus(unsure.map((card) => card.gid as number))
+    : [];
+  const rows = new Map(statuses.map((row) => [row.gid, row]));
+  downloads.syncLibrary(statuses);
+  for (const row of statuses) {
+    downloads.applySeed(row.gid, { status: row.download_status, inLibrary: row.in_library });
+  }
+  for (const card of picked) {
+    const gid = card.gid as number;
+    const before = store.uncertain.get(gid);
+    if (!before) {
+      send.push(card);
+      continue;
+    }
+    const row = rows.get(gid);
+    const status = row?.download_status ?? null;
+    const active = status === "pending" || status === "downloading";
+    if (active || (row?.in_library && !before.inLibrary)) {
+      confirmed.push(gid);
+    } else if (!before.warned) {
+      before.warned = true;
+      held.push(gid);
+    } else {
+      send.push(card);
+    }
+  }
+  return { send, confirmed, held };
+}
+
+function dropSelected(gids: Iterable<number>): void {
+  const gone = new Set(gids);
+  selected.value = selected.value.filter((gid) => !gone.has(gid));
+}
+
+function summaryParts(summary: BatchSummary): string[] {
+  const parts: Array<[number, string, string]> = [
+    [summary.submitted, "online.batch.submitted", "count"],
+    [summary.skipped, "legacy.dlSkippedCount", "count"],
+    [summary.gone, "legacy.dlGoneCount", "count"],
+    [summary.failed, "online.batch.failed", "count"],
+    [summary.unsubmitted, "online.batch.unsubmitted", "count"],
+    [summary.unconfirmed, "online.batch.unconfirmed", "count"],
+  ];
+  return parts.filter(([count]) => count > 0).map(([count, key]) => t(key, { count }));
+}
+
+async function submitBatchDownload(): Promise<void> {
+  batchConfirmOpen.value = false;
+  if (batchBusy.value) return;
+  const picked = selectedCards();
+  if (!picked.length) return;
   batchBusy.value = true;
+  batchSummary.value = null;
+  const version = store.listVersion;
   try {
-    const result = await createDownloadsBatch({
-      items: picked.map((card) => ({
+    const { send, confirmed, held } = await splitForRetry(picked);
+    const result: ChunkedDownloadResult = await createDownloadsInChunks({
+      items: send.map((card) => ({
         gid: card.gid as number,
         token: card.token as string,
         title: card.title,
@@ -440,11 +587,42 @@ async function batchDownload(): Promise<void> {
         downloads.watch(item.gid);
       }
     }
-    const parts = [t("legacy.dlQueuedCount", { count: result.queued })];
-    if (result.skipped) parts.push(t("legacy.dlSkippedCount", { count: result.skipped }));
-    if (result.gone) parts.push(t("legacy.dlGone"));
-    if (result.failed) parts.push(t("legacy.dlFailedCount", { count: result.failed }));
-    ui.success(parts.join(" · "));
+    for (const gid of confirmed) store.uncertain.delete(gid);
+    for (const card of send) {
+      const gid = card.gid as number;
+      if (result.requestFailedGids.includes(gid)) {
+        store.uncertain.set(gid, {
+          inLibrary: Boolean(card.in_library),
+          warned: false,
+        });
+      } else if (!result.unsubmittedGids.includes(gid)) {
+        store.uncertain.delete(gid);
+      }
+    }
+    const summary: BatchSummary = {
+      total: picked.length,
+      submitted: result.submittedGids.length,
+      skipped: result.skippedGids.length + confirmed.length,
+      gone: result.goneGids.length,
+      failed: result.failedGids.length,
+      unsubmitted: result.unsubmittedGids.length,
+      unconfirmed: held.length,
+    };
+    const keep = new Set([
+      ...result.goneGids,
+      ...result.failedGids,
+      ...result.unsubmittedGids,
+      ...held,
+    ]);
+    if (version === store.listVersion) {
+      dropSelected(picked.map((card) => card.gid as number).filter((gid) => !keep.has(gid)));
+    }
+    if (keep.size) {
+      batchSummary.value = summary;
+      if (result.error) ui.error(result.error);
+      return;
+    }
+    ui.success(summaryParts(summary).join(" · "));
   } catch (cause) {
     ui.error(cause instanceof Error ? cause.message : t("legacy.discoverError"));
   } finally {
@@ -517,9 +695,10 @@ watch(
 );
 
 watch(
-  () => store.currentKey,
-  (key, previous) => {
-    if (previous && key !== previous) selected.value = [];
+  () => store.listVersion,
+  () => {
+    selected.value = [];
+    batchSummary.value = null;
   },
 );
 
@@ -533,6 +712,7 @@ onMounted(() => {
 });
 
 onBeforeRouteLeave(() => {
+  store.pause();
   store.saveScroll(window.scrollY);
   selected.value = [];
 });
@@ -637,8 +817,53 @@ onBeforeUnmount(() => {
       />
     </div>
 
+    <OnlineExtraFilters
+      v-show="filtersOpen"
+      :filters="filters"
+      :disabled="!supportsExtras"
+      @apply="apply"
+    />
+
     <p v-if="filters.category > 0" class="online__mask" data-testid="online-mask">
       {{ t("online.mask", { mask: filters.category }) }}
+    </p>
+
+    <div v-if="cards.length" class="online__select-all">
+      <Button
+        variant="outlined"
+        :disabled="!selectableGids.length"
+        data-testid="online-select-all"
+        @click="selectAllLoaded"
+      >
+        {{ t("online.selectAllLoaded", { count: selectableGids.length }) }}
+      </Button>
+    </div>
+
+    <div
+      v-if="batchSummary"
+      class="online__notice"
+      role="status"
+      data-testid="online-batch-summary"
+      :data-total="batchSummary.total"
+      :data-submitted="batchSummary.submitted"
+      :data-skipped="batchSummary.skipped"
+      :data-gone="batchSummary.gone"
+      :data-failed="batchSummary.failed"
+      :data-unsubmitted="batchSummary.unsubmitted"
+      :data-unconfirmed="batchSummary.unconfirmed"
+    >
+      <p>
+        {{ t("online.batch.total", { count: batchSummary.total }) }}
+        {{ summaryParts(batchSummary).join(" · ") }}
+      </p>
+      <p>{{ t("online.batch.kept") }}</p>
+      <p v-if="batchSummary.unconfirmed" data-testid="online-batch-unconfirmed">
+        {{ t("online.batch.checkFirst", { count: batchSummary.unconfirmed }) }}
+      </p>
+    </div>
+
+    <p v-if="rangeNotice" class="online__notice" role="status" data-testid="online-range-notice">
+      {{ rangeNotice }}
     </p>
 
     <SelectionBar
@@ -649,9 +874,6 @@ onBeforeUnmount(() => {
       :clear-label="t('online.clearSelection')"
       @clear="clearSelection"
     >
-      <Button variant="outlined" data-testid="online-select-all" @click="selectAllLoaded">
-        {{ t("legacy.selectAll") }}
-      </Button>
       <Button
         variant="outlined"
         :loading="batchBusy"
@@ -670,7 +892,9 @@ onBeforeUnmount(() => {
       </Button>
     </SelectionBar>
 
-    <div v-if="store.initialLoading" class="online__skeletons" aria-hidden="true">
+    <template v-if="store.problem" />
+
+    <div v-else-if="store.initialLoading" class="online__skeletons" aria-hidden="true">
       <Skeleton v-for="index in skeletonCount" :key="index" variant="list" />
     </div>
 
@@ -687,6 +911,15 @@ onBeforeUnmount(() => {
       v-else-if="store.state !== 'ok' && store.state !== 'empty'"
       :state="store.state"
       @retry="store.retry"
+    />
+
+    <EmptyState
+      v-else-if="rangeFinishedEmpty"
+      :title="t('online.range.empty')"
+      :body="t('online.range.emptyBody')"
+      :action-label="t('online.reset')"
+      testid="online-range-empty"
+      @action="reset"
     />
 
     <template v-else-if="store.state === 'empty' || (store.items.length === 0 && !store.loading)">
@@ -716,11 +949,13 @@ onBeforeUnmount(() => {
       :selectable="true"
       :selected="selected"
       :loading="store.loading"
-      :has-more="store.hasMore"
+      :has-more="gridHasMore"
+      :auto-load="gridAutoLoad"
+      :load-more-label="gridLoadMoreLabel"
       :error="store.error"
-      :total="store.items.length"
+      :total="store.visibleItems.length"
       testid="online-grid"
-      @load-more="store.loadMore"
+      @load-more="onGridLoadMore"
       @retry="store.retry"
       @select="onSelect"
     >
@@ -731,6 +966,8 @@ onBeforeUnmount(() => {
             :item="item"
             :selected="isSelected(item.id)"
             :tag-max="tagMax"
+            :uploader-clickable="supportsExtras"
+            @uploader="onUploaderSelect"
             @select="onSelect"
             @tag="onTagSelect"
           />
@@ -747,8 +984,16 @@ onBeforeUnmount(() => {
       </template>
     </GalleryCollection>
 
+    <OnlineStateNotice
+      v-if="store.appendState"
+      :state="store.appendState"
+      @retry="store.retry"
+    />
+
     <Pager
       v-if="
+        !store.rangeActive &&
+        !store.problem &&
         !store.initialLoading &&
         store.state !== 'error' &&
         (store.items.length > 0 || store.hasPrev || store.hasMore)
@@ -789,6 +1034,25 @@ onBeforeUnmount(() => {
         </form>
       </template>
     </Pager>
+
+    <Dialog
+      :open="batchConfirmOpen"
+      :title="t('online.batch.confirmTitle')"
+      testid="online-batch-download-dialog"
+      @close="batchConfirmOpen = false"
+    >
+      <p class="online__favorite-count">
+        {{ t("online.batch.confirmBody", { total: selectedCount, inLibrary: selectedInLibrary }) }}
+      </p>
+      <template #footer>
+        <Button variant="text" type="button" @click="batchConfirmOpen = false">
+          {{ t("legacy.cancel") }}
+        </Button>
+        <Button type="button" data-testid="online-batch-download-confirm" @click="submitBatchDownload">
+          {{ t("online.batch.confirm") }}
+        </Button>
+      </template>
+    </Dialog>
 
     <Dialog
       :open="batchFavoriteOpen"
@@ -881,6 +1145,20 @@ onBeforeUnmount(() => {
   border-color: transparent;
   background: var(--chip-bg, var(--gv-color-secondary-container));
   color: var(--chip-ink, var(--gv-color-on-secondary-container));
+}
+
+.online__select-all {
+  display: flex;
+}
+
+.online__notice {
+  margin: 0;
+  color: var(--gv-color-on-surface-variant);
+  font: var(--gv-type-body-medium);
+}
+
+.online__notice p {
+  margin: 0;
 }
 
 .online__mask {

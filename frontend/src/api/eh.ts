@@ -27,6 +27,8 @@ export interface OnlineSearchQuery {
   prev?: string | null;
   jump?: string | null;
   seek?: string | null;
+  min_pages?: number | null;
+  max_pages?: number | null;
 }
 
 export const ONLINE_JUMP_VALUES = ["1d", "3d", "1w", "2w", "1m", "6m", "1y", "2y"] as const;
@@ -142,6 +144,10 @@ export interface OnlineStatusItem {
   download_status: string | null;
 }
 
+export function supportsSearchExtras(list: OnlineListType): boolean {
+  return list === "search" || list === "watched";
+}
+
 export function mapOnlineState(raw: unknown): OnlineState {
   const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   switch (value) {
@@ -206,6 +212,8 @@ export function buildSearchParams(query: OnlineSearchQuery): Record<string, stri
   else if (query.prev) out.prev = query.prev;
   if (query.jump) out.jump = query.jump;
   if (query.seek) out.seek = query.seek;
+  if (query.min_pages) out.min_pages = String(query.min_pages);
+  if (query.max_pages) out.max_pages = String(query.max_pages);
   return out;
 }
 
@@ -290,20 +298,26 @@ export async function fetchOnlinePages(
   };
 }
 
+const STATUS_CHUNK_SIZE = 100;
+
 export async function fetchOnlineStatus(
   gids: number[],
   signal?: AbortSignal,
 ): Promise<OnlineStatusItem[]> {
-  const list = gids.filter((gid) => Number.isInteger(gid) && gid > 0).slice(0, 100);
-  if (!list.length) return [];
-  const data = await request<{ items?: OnlineStatusItem[] }>(
-    {
-      method: ehStatusEp.method,
-      path: pathWithQuery(ehStatusEp.path, { gids: list.join(",") }),
-    },
-    { signal },
-  );
-  return Array.isArray(data?.items) ? data.items : [];
+  const list = gids.filter((gid) => Number.isInteger(gid) && gid > 0);
+  const out: OnlineStatusItem[] = [];
+  for (let index = 0; index < list.length; index += STATUS_CHUNK_SIZE) {
+    const chunk = list.slice(index, index + STATUS_CHUNK_SIZE);
+    const data = await request<{ items?: OnlineStatusItem[] }>(
+      {
+        method: ehStatusEp.method,
+        path: pathWithQuery(ehStatusEp.path, { gids: chunk.join(",") }),
+      },
+      { signal },
+    );
+    if (Array.isArray(data?.items)) out.push(...data.items);
+  }
+  return out;
 }
 
 export function officialGalleryUrl(gid: number, token: string): string {

@@ -149,7 +149,8 @@
     "integration_companion_script": "伴侣脚本",
     "integration_comic_looms": "Comic Looms",
     "integration_opds_url": "OPDS 地址",
-    "thumbnail_cache_dir": "缩略图缓存目录"
+    "thumbnail_cache_dir": "缩略图缓存目录",
+    "gv_online_auto_load": "在线列表滚动自动加载"
   },
   "option": {
     "theme": {
@@ -416,7 +417,8 @@
       "integration_companion_script": "安装后在官方画廊页注入下载、收藏与库内状态按钮；使用 API token 认证。",
       "integration_comic_looms": "推荐的官方页阅读增强脚本（MIT）；本应用不自研脚本阅读器。",
       "integration_opds_url": "支持 HTTP Basic 的 OPDS 1.0 目录，用于第三方阅读器。",
-      "thumbnail_cache_dir": "由后端环境配置，只读。"
+      "thumbnail_cache_dir": "由后端环境配置，只读。",
+      "gv_online_auto_load": "关闭后在线列表不随滚动加载，底部点「加载更多」。仅保存在本浏览器。"
     },
     "action": {
       "ehTest": "使用当前 Cookie 访问一次 EH。",

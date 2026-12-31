@@ -41,6 +41,8 @@ const props = withDefaults(
     sort?: SortState | null;
     selectable?: boolean;
     selected?: number[];
+    autoLoad?: boolean;
+    loadMoreLabel?: string;
   }>(),
   {
     loading: false,
@@ -57,6 +59,8 @@ const props = withDefaults(
     sort: null,
     selectable: false,
     selected: () => [],
+    autoLoad: true,
+    loadMoreLabel: "",
   },
 );
 
@@ -225,14 +229,14 @@ function sentinelInRange(): boolean {
 let lastAutoLoadLength = -1;
 
 function chainIfSentinelVisible(): void {
-  if (props.loading || !props.hasMore || props.error) return;
+  if (!props.autoLoad || props.loading || !props.hasMore || props.error) return;
   if (props.items.length === lastAutoLoadLength) return;
   lastAutoLoadLength = props.items.length;
   if (sentinelInRange()) emit("loadMore");
 }
 
 watch(
-  () => [props.loading, props.items.length, props.hasMore, props.error] as const,
+  () => [props.loading, props.items.length, props.hasMore, props.error, props.autoLoad] as const,
   async () => {
     await nextTick();
     chainIfSentinelVisible();
@@ -240,7 +244,7 @@ watch(
 );
 
 function onIntersect(entries: IntersectionObserverEntry[]): void {
-  if (entries.some((entry) => entry.isIntersecting)) maybeLoadMore();
+  if (props.autoLoad && entries.some((entry) => entry.isIntersecting)) maybeLoadMore();
 }
 
 function retry(): void {
@@ -397,6 +401,14 @@ onBeforeUnmount(() => {
         @click="retry"
       >
         {{ t("legacy.clickToRetry") }}
+      </Button>
+      <Button
+        v-else-if="hasMore && !autoLoad"
+        variant="outlined"
+        data-testid="grid-load-more"
+        @click="maybeLoadMore"
+      >
+        {{ loadMoreLabel || t("collection.loadMore") }}
       </Button>
       <span v-else-if="!hasMore && items.length" class="virtual-grid__status">
         {{ t("collection.loadedAll") }}

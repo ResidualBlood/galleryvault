@@ -118,5 +118,49 @@
     "thumbsEnd": "已加载全部缩略图",
     "back": "返回",
     "breadcrumb": "面包屑导航"
+  },
+  "selectAllLoaded": "全选已加载（{count}）",
+  "extra": {
+    "label": "页数、发布者与发布时间",
+    "minPages": "最少页数",
+    "maxPages": "最多页数",
+    "uploader": "发布者",
+    "from": "发布起始日期",
+    "to": "发布截止日期",
+    "apply": "应用",
+    "clear": "清除",
+    "utc": "日期按 E 站显示时间（UTC），两端都含当天",
+    "unsupported": "当前列表不支持按页数、发布者或发布时间筛选",
+    "invalid": {
+      "pagesInvalid": "页数必须是正整数。",
+      "minPagesLimit": "最少页数不能超过 1000",
+      "maxPagesLimit": "最多页数不能小于 10",
+      "pagesNarrow": "页数范围过窄：两端相差至少 20，且下限不超过上限的 80%",
+      "dateOrder": "起始日期不能晚于截止日期"
+    }
+  },
+  "uploader": {
+    "searchBy": "搜索发布者 {name}"
+  },
+  "range": {
+    "continue": "继续加载",
+    "loading": "正在加载第 {count} 页…",
+    "notReached": "还没到起始日期",
+    "capped": "已连续加载 {count} 页",
+    "empty": "区间内没有结果",
+    "emptyBody": "调整发布时间或其他条件后再试。",
+    "noDate": "读不到结果的发布时间，无法按时间筛选"
+  },
+  "batch": {
+    "confirmTitle": "批量下载",
+    "confirmBody": "将提交 {total} 本，其中已入库 {inLibrary} 本。",
+    "confirm": "提交",
+    "total": "本次共 {count} 本：",
+    "submitted": "已提交 {count} 本",
+    "failed": "失败 {count} 本",
+    "unsubmitted": "未提交 {count} 本",
+    "unconfirmed": "待核对 {count} 本",
+    "kept": "没有建任务或待核对的项仍保持选中，可再次批量下载。",
+    "checkFirst": "有 {count} 本在断线后无法确认是否已建任务，不会自动重发。请先到下载页核对，仍需下载再点一次批量下载。"
   }
 }

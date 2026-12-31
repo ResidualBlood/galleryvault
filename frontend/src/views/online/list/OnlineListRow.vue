@@ -19,13 +19,15 @@ const props = withDefaults(
     item: GalleryItem;
     selected?: boolean;
     tagMax?: number;
+    uploaderClickable?: boolean;
   }>(),
-  { selected: false, tagMax: 4 },
+  { selected: false, tagMax: 4, uploaderClickable: false },
 );
 
 const emit = defineEmits<{
   select: [id: number, selected: boolean];
   tag: [tag: TagLike];
+  uploader: [name: string];
 }>();
 
 const { t, locale } = useI18n();
@@ -98,11 +100,12 @@ const visibleTags = computed<TagLike[]>(() => inlineTags(tags.value));
 const language = computed(() => languageLabel(tags.value, locale.value));
 const uploader = computed(() => props.item.uploader?.trim() || empty.value);
 const dateText = computed(() => formatDate(props.item.posted_at) || empty.value);
-const subLine = computed(() => {
-  const parts = [uploader.value, dateText.value];
+const subRest = computed(() => {
+  const parts = [dateText.value];
   if (language.value) parts.push(language.value);
   return parts.join(" · ");
 });
+const subLine = computed(() => `${uploader.value} · ${subRest.value}`);
 
 const pagesText = computed(() =>
   props.item.page_count > 0
@@ -186,7 +189,18 @@ function onTagSelect(tag: TagLike): void {
     <div class="online-row__body">
       <h3 class="online-row__title" data-testid="online-row-title">{{ item.title }}</h3>
       <p class="online-row__sub" data-testid="online-row-meta" :title="subLine">
-        {{ subLine }}
+        <button
+          v-if="uploaderClickable && item.uploader"
+          type="button"
+          class="online-row__uploader"
+          data-testid="online-row-uploader"
+          :aria-label="t('online.uploader.searchBy', { name: item.uploader })"
+          @click="emit('uploader', item.uploader)"
+        >
+          {{ uploader }}
+        </button>
+        <span v-else>{{ uploader }}</span>
+        · {{ subRest }}
       </p>
 
       <TagList
@@ -384,6 +398,18 @@ function onTagSelect(tag: TagLike): void {
   font: var(--gv-type-body-small);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.online-row__uploader {
+  position: relative;
+  z-index: 3;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gv-color-primary);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .online-row__tags {

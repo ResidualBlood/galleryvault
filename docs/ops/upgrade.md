@@ -5,7 +5,7 @@
 ## 升级路径
 
 1. **代码**：`git push origin HEAD:dev` → CI（ci-backend/ci-frontend）测试通过后自动构建并推送 `:dev` 镜像。
-2. **测试栈验证**：先 `docker cp` 同步代码 + `pip install -e ".[dev]"` 再 `start`，跑 pytest/ruff/冒烟（见 skill `galleryvault-maintenance`）。
+2. **测试栈验证**：`docker compose start` 仅启停常驻测试栈（不占重测试排队名额），同步代码后容器内 `pip install -e ".[dev]"` / `ruff` / `pytest` 门禁经 `test-run` 执行，测完 `docker compose stop`（见 skill `galleryvault-maintenance`）。
 3. **生产**（仅授权后）：`docker compose pull && up -d`；启动时 alembic 自动迁移（迁移版本见 `backend/alembic/versions/`）。
 4. **发版**：`dev → main` + `git tag v*` 触发 `release-images.yml`；合 main 必须任务正文点名。
 

@@ -22,7 +22,7 @@
 
 ## 通用
 
-- **验证必须进测试容器**（测试栈 compose，:8200/:8201），不能只在宿主编译树报绿（AGENTS.md 铁律）；测试栈命令见 skill `galleryvault-maintenance`。
+- **验证必须进测试容器**（测试栈 compose，:8200/:8201），不能只在宿主编译树报绿（AGENTS.md 铁律）；测试栈 `docker compose start`/`stop` 只启停常驻依赖、不占排队名额，重测试与重构建统一经 `test-run` 执行（见 `.test-run.json` 与 skill `galleryvault-maintenance`）。
 - **完成态拆三截**：验证 → commit（只 commit，默认 `dev`）→ 发布（人授权才 push）。
 - **文档**：权威源 `docs/wiki/`（中英成对）；dev 推送后由 `.github/workflows/sync-wiki.yml` rsync 到 wiki 仓，不直接改 wiki 仓。
 - **凭据**：密码/cookie/token 不写进仓库、wiki、commit、PLAN 或任何被跟踪文档；值用 `op-run`/env 注入，只写“值放哪”。

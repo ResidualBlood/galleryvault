@@ -17,6 +17,7 @@ from .eh.favorites import (  # noqa: F401
 from .eh.gallery import _page_token_from_href  # noqa: F401
 from .eh.search import (  # noqa: F401
     _search_response_urls,
+    check_page_range,
     classify_search_response,
 )
 from .eh.session import (  # noqa: F401
@@ -177,6 +178,7 @@ __all__ = [
     "PreviewPage",
     "SearchGallery",
     "ShowkeyState",
+    "check_page_range",
     "classify_search_body",
     "classify_search_response",
     "cookie_health_loop",

@@ -9,7 +9,12 @@ import {
   writeSlideshowInterval,
 } from "@/reader/storage";
 import { readOnlineImageMode, writeOnlineImageMode } from "@/reader/sources/mode";
-import { loadOnlineDefaults, saveOnlineDefaults } from "@/stores/online";
+import {
+  loadOnlineDefaults,
+  readOnlineAutoLoad,
+  saveOnlineDefaults,
+  writeOnlineAutoLoad,
+} from "@/stores/online";
 import { readDefaultFavcat, rememberDefaultFavcat } from "@/stores/favorites";
 import type { SettingField } from "./schema";
 
@@ -30,6 +35,8 @@ export function readPreference(key: string): unknown {
       return readSlideshowInterval();
     case "gv_online_image_mode":
       return readOnlineImageMode();
+    case "gv_online_auto_load":
+      return readOnlineAutoLoad();
     case "gv_default_favcat": {
       const value = readDefaultFavcat();
       return value === null ? "0" : String(value);
@@ -70,6 +77,9 @@ export function writePreference(key: string, value: unknown): void {
       break;
     case "gv_online_image_mode":
       writeOnlineImageMode(value === "proxy" ? "proxy" : "direct");
+      break;
+    case "gv_online_auto_load":
+      writeOnlineAutoLoad(Boolean(value));
       break;
     case "gv_default_favcat":
       rememberDefaultFavcat(Number(value));

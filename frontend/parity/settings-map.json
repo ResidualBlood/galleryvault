@@ -277,6 +277,14 @@
           "control": "online-defaults",
           "labelKey": "settings.field.gv_online_defaults",
           "helpKey": "settings.help.field.gv_online_defaults"
+        },
+        {
+          "key": "gv_online_auto_load",
+          "storage": "ls",
+          "control": "switch",
+          "default": true,
+          "labelKey": "settings.field.gv_online_auto_load",
+          "helpKey": "settings.help.field.gv_online_auto_load"
         }
       ],
       "actions": []
