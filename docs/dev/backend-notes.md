@@ -60,6 +60,7 @@
 
 ## 接口层（`app/`）
 
+- `galleries_media.get_page` 仅对三种目录扫描器及 CBZ/ZIP 扫描器使用 `GalleryQueryMixin.get_page` 点查。这些扫描器读原页时只需要路径和当前页信息。依赖全页表的扫描器仍收到完整页表。
 - `routers/galleries/__init__.py` 和 `routers/favorites.py` 里标了 `noqa: F401` 的导入不是没用：它们是再导出和测试打桩点，子模块在调用时经 `_gal()`、`_fav()` 从这里取这些名字（`saved_searches.py` 的 `_settings()` 同样从 `routers/settings.py` 取 `SettingsRepository`）。删掉或改成在子模块里直接导入，测试的打桩就不生效。
 - `routers/galleries/__init__.py` 里 `include_router` 的先后有意义：`DELETE /api/galleries/progress` 必须先于 `DELETE /api/galleries/{identifier}` 注册，否则被后者接走。
 - 首次安装没有配置密码时，只有网页登录和登录后修改密码时的「当前密码」接受内置默认密码（`_matches_default_password`）。OPDS 和 CBZ 导出的 Basic 认证走 `verify_login_password`，没配置密码时一律拒绝，不要合成一个入口。

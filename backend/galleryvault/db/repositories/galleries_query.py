@@ -714,6 +714,15 @@ class GalleryQueryMixin:
             ).all()
         )
 
+    async def get_page(self, gallery_id: int, page_index: int) -> GalleryPage | None:
+        if not -(2**31) <= page_index < 2**31:
+            return None
+        return await self.session.scalar(
+            select(GalleryPage).where(
+                GalleryPage.gallery_id == gallery_id, GalleryPage.page_index == page_index
+            )
+        )
+
     async def tags_for_gallery(self, gallery_id: int) -> list[tuple[str, str]]:
         rows = await self.session.execute(
             select(Tag.namespace, Tag.name)
