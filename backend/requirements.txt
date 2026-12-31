@@ -1,5 +1,5 @@
 fastapi>=0.168.5,<1
-uvicorn>=0.54.0,<1
+uvicorn>=0.58.0,<1
 pydantic-settings>=2.16.4,<3
 SQLAlchemy[asyncio]>=2.1.9,<3
 asyncpg>=0.32.0,<1
