@@ -413,5 +413,7 @@ alter list payloads or the API contract should read those first.
   bundles the logs, downloads them locally, then runs the analyzer.
 - `scripts/analyze_prod_logs.py <log_dir_or_archive>` — reports HTTP status
   breakdown, top routes/errors, exception clusters, and per-component health.
+  Its Nginx access parser accepts both the older combined format and the
+  current format with trailing `request_time` and `upstream_response_time`.
 
 Both are read-only diagnostics.

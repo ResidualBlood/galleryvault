@@ -7,6 +7,7 @@
 - **健康**：`GET /healthz` 返回 `{status:"ok"}`，DB 不可达时 `503`（`backend/galleryvault/app/routers/core.py`）。
 - **指标**：`GET /metrics` 返回 Prometheus 文本（请求/错误计数）。
 - **日志**：容器内 `docker compose logs -f`；应用内 日志页 可在线调级（DEBUG/INFO/WARNING/ERROR）与导出 `galleryvault.log`（见 wiki [库维护](../wiki/Manage.md#日志页logs)）。
+- **前端访问耗时**：`docker compose logs frontend` 中的 `request_time` 是客户端请求总耗时，`upstream_response_time` 是上游响应耗时，单位均为秒。静态文件等无需访问上游的请求显示 `upstream_response_time=-`。访问日志记录路径，隐藏在线画廊的路径令牌，来源页只记录站点来源（协议、主机和端口）。
 - **Cookie 状态**：顶栏 Cookie 健康横幅；`GET /api/settings/cookie-health`。
 
 ## 常见现象速查
